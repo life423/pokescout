@@ -49,12 +49,14 @@ test("queue covers price and cleaner claims beyond four without stale or damaged
 
 test("parallel review never exceeds four and retains out-of-order results without cheap-price early stop", async () => {
     let active = 0, peak = 0; const completed: string[] = [];
+    let releaseFirst!: () => void;
+    const first = new Promise<void>(resolve => { releaseFirst = resolve; });
     const rows = Array.from({ length: 9 }, (_, n) => row(n + 1));
     const count = await autoReviewListings(rows, async item => {
         active++; peak = Math.max(active, peak);
-        await new Promise(resolve => setTimeout(resolve, item.id === "1" ? 25 : 1));
+        await (item.id === "1" ? first : Promise.resolve());
         active--; return review(item.id, 1);
-    }, item => completed.push(item.id), () => {}, new AbortController().signal);
+    }, item => { completed.push(item.id); if (completed.length === 8) releaseFirst(); }, () => {}, new AbortController().signal);
     assert.equal(count, 9); assert.equal(peak, REVIEW_CONCURRENCY);
     assert.equal(completed.at(-1), "1"); assert.equal(new Set(completed).size, 9);
 });
