@@ -52,6 +52,13 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         const r = entry as unknown as Reading;
         if (r.source === "photo") {
             if (!Number.isInteger(r.photoIndex) || r.photoIndex! < 1 || r.photoIndex! > photos || r.field === "year") return fail();
+            // A generic back identifies neither the printed card name nor the
+            // front's foil finish. Reject these claims instead of presenting a
+            // false card-identity conflict; the caller retains seller evidence.
+            if (r.field === "name" && /^(?:(?:pokemon )?card )?back(?:side)?$|^back(?:side)? of (?:the )?(?:pokemon )?card$/.test(norm(r.value))) return fail();
+            const evidence = norm(r.evidence);
+            if (r.field === "finish" && /\b(?:card back|back(?:side)? of (?:the )?(?:pokemon )?card|back (?:image|photo|view))\b/.test(evidence) &&
+                !/\b(?:front|face|obverse)\b/.test(evidence)) return fail();
         } else {
             if (r.photoIndex !== null) return fail();
             const source = r.source === "title" ? details.title : Object.entries(details.aspects).map(([key, item]) => `${key}: ${item}`).join("; ");

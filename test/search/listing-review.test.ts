@@ -64,6 +64,40 @@ test("citations must refer to a real supplied photo or exact seller quotation", 
 
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
 const input = { listingId: details.id, searchId, criteria };
+test("a generic card-back name becomes unconfirmed while real printed-name conflicts remain", async () => {
+    const withName = (value: string) => ({ ...reading(), observations: reading().observations.map(row => row.field === "name" ? photo("name", value) : row) });
+    for (const value of ["Pokémon card back", "Card back", "Back of the Pokémon card"]) {
+        const output = withName(value);
+        assert.throws(() => validateListingReading(output, details, 1), /usable evidence/);
+        let reads = 0;
+        const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
+            images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => { reads++; return output; } })(input);
+        assert.equal(reads, 1);
+        assert.equal(result.verdict, "unclear"); assert.equal(result.eligibleForComparison, false);
+        assert.equal(result.observations.some(row => row.field === "name" && row.relation === "conflicts"), false);
+    }
+    const conflict = reconcileListingReading(validateListingReading(withName("Charizard"), details, 1), details, criteria, photos, at);
+    assert.equal(conflict.verdict, "conflicting-evidence");
+    assert.ok(conflict.observations.some(row => row.field === "name" && row.value === "Charizard" && row.relation === "conflicts"));
+});
+
+test("back-only finish evidence becomes unconfirmed while explicit front finish evidence remains usable", async () => {
+    const withFinish = (evidence: string) => ({ ...reading(), observations: reading().observations.map(row => row.field === "finish"
+        ? { ...photo("finish", "non-holo"), evidence } : row) });
+    const output = withFinish("Card back shown; no foil pattern visible on the back image.");
+    assert.throws(() => validateListingReading(output, details, 1), /usable evidence/);
+    let reads = 0;
+    const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
+        images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => { reads++; return output; } })(input);
+    assert.equal(reads, 1);
+    assert.equal(result.verdict, "unclear"); assert.equal(result.eligibleForComparison, false);
+    assert.equal(result.observations.some(row => row.field === "finish" && row.source === "photo"), false);
+    const front = withFinish("Front artwork has a clearly matte non-foil surface; the card back is also shown.");
+    const conflict = reconcileListingReading(validateListingReading(front, details, 1), details, criteria, photos, at);
+    assert.equal(conflict.verdict, "conflicting-evidence");
+    assert.ok(conflict.observations.some(row => row.field === "finish" && row.source === "photo" && row.relation === "conflicts"));
+});
+
 test("review refreshes server-selected listing/photos and retains original usage attribution", async () => {
     let reads = 0;
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
@@ -255,9 +289,9 @@ test("grading citation aliases are restricted to the matching real seller field"
     assert.doesNotThrow(() => validateListingReading(wrap(specific("grade", "9", "Grade: 9 Mint")), source, 1));
 });
 
-test("saved seller-text reading survives a redundant unreadable flag without losing photo caveats", () => {
-    // Accepted response for 336901170000: the model marked grader unreadable
-    // despite quoting Graded: No. Reuse that evidence without another AI call.
+test("seller-text reading survives a redundant unreadable flag without losing photo caveats", () => {
+    // Based on 336901170000: isolate the redundant Graded: No flag from its
+    // back-only finish claim, which the dedicated guard now rejects separately.
     const liveDetails = { ...details, id: "v1|336901170000|0",
         title: "Pokemon Mewtwo 10/102 Holo Rare Base Set Unlimited Pokemon Heavily Played J",
         cardCondition: "Heavily played (Poor)", price: 20, shipping: 0,
@@ -274,7 +308,6 @@ test("saved seller-text reading survives a redundant unreadable flag without los
         { ...photo("name", "Mewtwo"), evidence: 'Top name reads "Mewtwo"; Basic Pokémon card front visible.' },
         { ...photo("number", "10/102"), evidence: 'Bottom right collector number reads "10/102".' },
         { ...photo("language", "English"), evidence: 'Readable English text: "Psychic Does 10 damage plus 10 more damage" and "Barrier".' },
-        { ...photo("finish", "non-holo"), photoIndex: 2, evidence: "Card back shown; no foil pattern visible on the back image." },
     ], issues: ["multiple-cards", "stock-photo"], unreadableFields: ["edition", "grader", "grade"] };
     const before = JSON.stringify(saved);
     const validated = validateListingReading(saved, liveDetails, 3);
