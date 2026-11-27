@@ -193,7 +193,10 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
     const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
     if (!preferred || !query.year && !query.set && !query.number || !validQuery(query)) return resolveTcgDexCatalog(query, options);
     const dependencies = { ...defaults, ...options };
-    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v2:");
+    // Rebuild derived matches after collector-ID suffix normalization. The
+    // accounted provider transport retains and reuses accepted raw metadata;
+    // an older single match may have omitted a second numbered printing.
+    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v3:");
     const stored = await dependencies.read(key, 24);
     if (stored !== null) {
         if (!primaryCacheResult(stored) || !cachedNumbersMatchQuery(stored, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");

@@ -31,11 +31,6 @@ function checkPriceText(input: string) {
         fail("Price limits belong in the Minimum and Maximum price fields below. Enter the card description here, then set your price range.");
 }
 
-export function isPlainCardName(input: string): boolean {
-    return input.length <= 80 && /^[\p{L}\p{M}'’ &.-]+$/u.test(input) && input.split(/\s+/).length <= 4 &&
-        !/\b(?:find|show|search|look|looking|want|please|best|cheapest|cheap|deal|deals|buy|card|cards|pokemon|pokémon|holo|holographic|reverse|mint|nm|lp|played|raw|ungraded|graded|psa|cgc|bgs|sgc|tag|japanese|korean|chinese|german|french|italian|spanish|portuguese|set|edition|shadowless|unlimited|under|and|or|from|with|for)\b/i.test(input);
-}
-
 interface Reading { name: string; set: string | null; number: string | null; year: number | null;
     finish: CardSearchRequest["finish"] | null; edition: CardSearchRequest["edition"] | null;
     grader: CardSearchRequest["grader"] | null; grade: string | null; condition: CardSearchRequest["condition"] | null; unsupported: string[] }
@@ -97,7 +92,6 @@ export function createSearchInterpreter({ interpret = (text: string, signal?: Ab
         const text = input.trim().replace(/\s+/g, " ");
         signal?.throwIfAborted();
         checkPriceText(text);
-        if (isPlainCardName(text)) return describe(text, { name: text }, null, "local");
         try {
             const context = getAiUsageContext();
             const answer = await withAiUsageContext({ searchId: context.searchId ?? randomUUID() }, () => interpret(text, signal));
@@ -107,7 +101,7 @@ export function createSearchInterpreter({ interpret = (text: string, signal?: Ab
             signal?.throwIfAborted();
             if (error instanceof SearchInterpretationError) throw error;
             const spending = aiSpendingFailure(error);
-            throw new SearchInterpretationError(spending?.message ?? "AI search interpretation is unavailable. You can still search by card name and fill in the filters.",
+            throw new SearchInterpretationError(spending?.message ?? "AI search interpretation is unavailable. Try again shortly; your search details are preserved.",
                 spending?.code ?? "INTERPRETATION_UNAVAILABLE", 503, { cause: error });
         }
     };

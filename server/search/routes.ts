@@ -95,9 +95,9 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             if (cancelled.signal.aborted || res.destroyed) return;
             const guard = aiSpendingFailure(error);
             const invalid = error instanceof SearchInputError;
-            const message = signal.aborted ? "Understanding this search took too long. Try again or enter a card name and its details manually."
+            const message = signal.aborted ? "Understanding this search took too long. Your details are preserved; try again."
                 : invalid ? error.message
-                : guard ? "AI search is stopped by the app’s existing spending controls. You can still search by card name and fill in the details."
+                : guard ? "AI search is stopped by the app’s existing spending controls. Your search details are preserved."
                 : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
                 : error instanceof SearchInterpretationError ? error.message
                 : "The card description could not be understood right now. Try a card name, with the other details in the fields below.";

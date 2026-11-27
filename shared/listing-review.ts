@@ -64,6 +64,9 @@ export interface ListingReview {
     analysisOutcome?: "assessed" | "invalid-response" | "no-usable-photos";
     reviewStage?: "identity" | "condition";
     identityStatus?: "confirmed" | "conflicting" | "unresolved";
+    /** Stronger full-gallery identity evidence takes precedence over an ordinary
+     * reading of the same unchanged listing; it is not a confidence score. */
+    identityAnalysis?: "standard" | "full-photo-reasoning";
     conditionStatus?: "not-reviewed" | "not-required" | "complete" | "insufficient-evidence" | "failed";
     conditionConcerns?: { kind: "different-card" | "different-release" | "multiple-copies" | "stock-photo"; photoIndices: number[]; evidence: string }[];
     printingAssessment?: PrintingAssessment;

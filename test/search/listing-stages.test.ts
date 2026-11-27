@@ -93,6 +93,7 @@ test("cached legacy identity buys only a bounded front supplement and maps its c
             ["front-layout", "copyright-line"].includes(item.feature) ? { ...item, photoIndices: [3] } : item) } };
     const before = JSON.stringify(legacy), requested: string[] = [];
     const reviewer = createListingReviewer({ ...base, cachedRead: async request => {
+        if (request.schemaName === "listing_identity_reading_v2") return null;
         assert.equal(request.schemaName, "listing_identity_reading_v1"); return { output: legacy };
     }, read: async request => {
         requested.push(request.schemaName);
@@ -193,9 +194,95 @@ test("one distinct stronger full-photo identity task resolves missing proof and 
         } });
     const initial = await reviewer(input);
     assert.equal(initial.identityStatus, "confirmed"); assert.equal(initial.reviewedPhotoCount, 9);
+    assert.equal(initial.identityAnalysis, "full-photo-reasoning");
     const final = await reviewer({ ...input, mode: "deep" });
     assert.equal(final.eligibleForComparison, true);
+    assert.equal(final.identityAnalysis, "full-photo-reasoning");
     assert.deepEqual(requests, ["identity", "identity-escalation", "condition"], "full finalist reuses the accepted stronger identity instead of buying an ordinary full extraction");
+});
+
+test("a stronger supported identity remains authoritative over later ordinary uncertainty of unchanged evidence", async () => {
+    const searchId = "e23e726a-0323-442a-bd36-e57d5bed6015";
+    const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:00:00.000Z"), read: async () => identity() });
+    const confirmed = { ...await reviewer({ ...input, searchId }), identityAnalysis: "full-photo-reasoning" as const };
+    await saveReviewContext(searchId, criteria, confirmed);
+    const weaker: ListingReview = { ...confirmed, checkedAt: "2026-11-27T23:01:00.000Z", identityAnalysis: "standard",
+        identityStatus: "unresolved", printingStatus: "unresolved", reviewStatus: "insufficient-evidence", verdict: "unclear" };
+    assert.equal((await saveReviewContext(searchId, criteria, weaker)).identityStatus, "confirmed");
+    assert.equal((await readReviewContext(searchId, details.id))?.review.identityAnalysis, "full-photo-reasoning");
+    const withCondition: ListingReview = { ...confirmed, checkedAt: "2026-11-27T23:01:10.000Z", identityAnalysis: "standard", reviewStage: "condition",
+        conditionStatus: "complete", conditionAssessment: condition(), eligibleForComparison: true };
+    const advanced = await saveReviewContext(searchId, criteria, withCondition);
+    assert.equal(advanced.reviewStage, "condition", "a valid later condition pass must advance the stronger identity receipt");
+    assert.equal(advanced.conditionAssessment?.grade, 8);
+    assert.equal(advanced.identityAnalysis, "full-photo-reasoning");
+    const differentEdition: ListingReview = { ...withCondition, checkedAt: "2026-11-27T23:01:20.000Z",
+        printingAssessment: { ...originalPrinting(), edition: "shadowless" } };
+    assert.equal((await saveReviewContext(searchId, criteria, differentEdition)).printingAssessment?.edition, "unlimited",
+        "later condition cannot quietly replace the stronger identified edition with a different ordinary reading");
+    const conflicting: ListingReview = { ...weaker, checkedAt: "2026-11-27T23:01:30.000Z", verdict: "conflicting-evidence", printingStatus: "conflicting", identityStatus: "conflicting" };
+    assert.equal((await saveReviewContext(searchId, criteria, conflicting)).identityStatus, "conflicting");
+    await saveReviewContext(searchId, criteria, { ...confirmed, checkedAt: "2026-11-27T23:02:00.000Z", sourceFingerprint: "b".repeat(64) });
+    const changed = { ...weaker, checkedAt: "2026-11-27T23:03:00.000Z", sourceFingerprint: "d".repeat(64) };
+    assert.equal((await saveReviewContext(searchId, criteria, changed)).identityStatus, "unresolved");
+    const slowerStronger = { ...confirmed, checkedAt: "2026-11-27T23:02:30.000Z", sourceFingerprint: changed.sourceFingerprint };
+    assert.equal((await saveReviewContext(searchId, criteria, slowerStronger)).identityAnalysis, "full-photo-reasoning",
+        "the full-photo pass that started first but finishes last must beat later-started ordinary uncertainty");
+});
+
+test("a late stronger identity augments completed condition and cannot clear an existing photo conflict", async () => {
+    const searchId = "f23e726a-0323-442a-bd36-e57d5bed6015";
+    const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:30:00.000Z"), read: async request =>
+        JSON.parse(request.prompt).analysisStage === "identity" ? identity() : { conditionAssessment: condition(), identityConcerns: [] } });
+    const completed = await reviewer({ ...input, searchId, mode: "deep" });
+    await saveReviewContext(searchId, criteria, completed);
+    const slowerStrongIdentity: ListingReview = { ...completed, checkedAt: "2026-11-27T23:29:00.000Z", identityAnalysis: "full-photo-reasoning",
+        reviewStage: "identity", conditionStatus: "not-reviewed", conditionAssessment: undefined, eligibleForComparison: false };
+    const retained = await saveReviewContext(searchId, criteria, slowerStrongIdentity);
+    assert.equal(retained.identityAnalysis, "full-photo-reasoning"); assert.equal(retained.reviewStage, "condition");
+    assert.equal(retained.conditionAssessment?.grade, 8); assert.equal(retained.eligibleForComparison, true);
+    assert.equal(retained.checkedAt, completed.checkedAt, "the newer condition assessment keeps its timestamp");
+    const conflicting: ListingReview = { ...completed, checkedAt: "2026-11-27T23:31:00.000Z", reviewStatus: "insufficient-evidence",
+        verdict: "conflicting-evidence", printingStatus: "conflicting", identityStatus: "conflicting", eligibleForComparison: false,
+        conditionConcerns: [{ kind: "different-release", photoIndices: [3], evidence: "The close-up clearly shows a different release mark." }] };
+    await saveReviewContext(searchId, criteria, conflicting);
+    for (const checkedAt of ["2026-11-27T23:29:00.000Z", "2026-11-27T23:32:00.000Z"]) {
+        const keptConflict = await saveReviewContext(searchId, criteria, { ...slowerStrongIdentity, checkedAt });
+        assert.equal(keptConflict.identityStatus, "conflicting"); assert.equal(keptConflict.eligibleForComparison, false);
+    }
+});
+
+test("a newer complete condition report with stronger identity keeps its updated grade and findings", async () => {
+    const searchId = "a13e726a-0323-442a-bd36-e57d5bed6015";
+    const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:40:00.000Z"), read: async request =>
+        JSON.parse(request.prompt).analysisStage === "identity" ? identity() : { conditionAssessment: condition(), identityConcerns: [] } });
+    const ordinary = await reviewer({ ...input, searchId, mode: "deep" });
+    await saveReviewContext(searchId, criteria, ordinary);
+    const updatedCondition = { ...condition(), grade: 7, summary: "A full-view assessment identifies additional mild corner wear.", findings: [
+        ...condition().findings, { area: "corners" as const, detail: "The back upper corners show mild wear.", photoIndices: [2], severity: "minor" as const },
+    ] };
+    const updated: ListingReview = { ...ordinary, checkedAt: "2026-11-27T23:41:00.000Z", identityAnalysis: "full-photo-reasoning", conditionAssessment: updatedCondition };
+    const saved = await saveReviewContext(searchId, criteria, updated);
+    assert.equal(saved.reviewStage, "condition"); assert.equal(saved.identityAnalysis, "full-photo-reasoning");
+    assert.equal(saved.checkedAt, updated.checkedAt); assert.equal(saved.conditionAssessment?.grade, 7);
+    assert.deepEqual(saved.conditionAssessment?.findings, updatedCondition.findings);
+});
+
+test("expanded Base Set guidance reuses accepted earlier full-photo identity rather than buying replacement work", async () => {
+    let generated = 0, acceptedLegacy = 0;
+    const reviewer = createListingReviewer({ ...base, cachedRead: async request => {
+        if (request.schemaName === "listing_identity_escalation_v1" && !request.instructions.includes("PRINTED drop shadow immediately")) {
+            acceptedLegacy++; return { output: identity() };
+        }
+        return null;
+    }, read: async request => {
+        generated++;
+        assert.equal(JSON.parse(request.prompt).analysisStage, "condition", "the earlier stronger identity must remain reusable");
+        return { conditionAssessment: condition(), identityConcerns: [] };
+    } });
+    const report = await reviewer({ ...input, mode: "deep" });
+    assert.equal(report.identityAnalysis, "full-photo-reasoning"); assert.equal(report.eligibleForComparison, true);
+    assert.equal(acceptedLegacy, 1); assert.equal(generated, 1);
 });
 
 test("malformed accepted identity can buy a distinct stronger task, while a valid conflicting photo skips it", async () => {

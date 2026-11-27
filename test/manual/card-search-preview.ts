@@ -22,7 +22,7 @@ const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolv
 const imageFailure = (name: string) => /(?:photo|image) fail/i.test(name);
 const fixtureSpecs = [
     { price: 20, shipping: 2, condition: "lightly-played", grade: 6, label: "cheaper copy" },
-    { price: 29, shipping: 0, condition: "near-mint", grade: 8, label: "cleaner copy" },
+    { price: 29, shipping: 0, condition: "near-mint", grade: 8, label: "near-mint estimate" },
     { price: 48, shipping: 0, condition: "mint", grade: 9, label: "highest photo grade" },
     { price: 10, shipping: null, condition: "moderately-played", grade: 4, label: "unquoted shipping" },
 ] satisfies { price: number; shipping: number | null; condition: ConditionAssessment["condition"]; grade: number; label: string }[];
@@ -164,7 +164,7 @@ app.post("/api/card-search/chat", async (req, res) => {
 });
 app.post("/api/card-search/interpret", async (req, res) => {
     const input = String(req.body?.input ?? "");
-    if (input === "AI error") return res.status(503).json({ error: "TEST FIXTURE: AI unavailable. Enter the card fields manually." });
+    if (input === "AI error") return res.status(503).json({ error: "TEST FIXTURE: AI unavailable. Your search details are preserved; try again." });
     if (input.startsWith("Slow AI")) await new Promise(resolve => setTimeout(resolve, 5_000));
     if (/blastoise/i.test(input)) {
         return res.json({ input, criteria: { name: /mislabeled/i.test(input) ? "Blastoise mislabeled" : "Blastoise", year: 1999, number: "2/102", set: "Base Set", edition: "unlimited", finish: "holo", grader: "raw", ...req.body.overrides },

@@ -66,6 +66,21 @@ test("edition checks allow a visible first-edition stamp without assuming every 
     assert.equal(validatePrintingAssessment({ ...first, observations: [{ ...first.observations[0], photoIndices: [2] }] }, 1), null);
 });
 
+test("Shadowless and Unlimited require both clearly observed stamp and printed-frame shadow regions", () => {
+    const shadowless = { ...originalPrinting(), edition: "shadowless" as const, observations: originalPrinting().observations.map(item =>
+        item.feature === "artwork-shadow" ? { ...item, value: "absent" as const, evidence: "The right and lower illustration frame edges have no printed drop shadow." } : item) };
+    assert.equal(baseSetPrintingGate(shadowless, "shadowless").supported, true);
+    assert.equal(baseSetPrintingGate(shadowless, "unlimited").conflict, true);
+    assert.equal(baseSetPrintingGate(originalPrinting(), "shadowless").conflict, true);
+    for (const feature of ["edition-stamp", "artwork-shadow"] as const) {
+        const obscured = { ...shadowless, observations: shadowless.observations.map(item => item.feature === feature
+            ? { ...item, value: "unreadable" as const, evidence: "Glare obstructs the required printed region." } : item) };
+        assert.equal(baseSetPrintingGate(obscured, "shadowless").supported, false);
+        assert.equal(baseSetPrintingGate(obscured, "unlimited").supported, false);
+        assert.equal(baseSetPrintingGate(obscured, "any").conflict, false, "an unreadable region is not a positive wrong-edition observation");
+    }
+});
+
 test("v5 requires every visual feature explicitly and normalizes complete readings without filling legacy omissions", () => {
     const legacy = originalPrinting();
     const features = Object.fromEntries(legacy.observations.map(({ feature, ...observation }) => [feature, observation]));

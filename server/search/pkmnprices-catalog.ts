@@ -52,6 +52,15 @@ function sameNumber(expected: string, found: string) {
     const wanted = normalizeCardNumber(expected), actual = normalizeCardNumber(found);
     return compareCardNumbers(expected, found) === true && (wanted?.total == null || actual?.total != null);
 }
+/** Some catalog titles append their collector ID, e.g. "Ampharos (H1)".
+ * Remove only that verified suffix, never an owner, form or arbitrary label.
+ */
+function printedCatalogName(value: RecordValue): string {
+    const name = String(value.name).trim();
+    const suffix = /\s+\((#?\s*[a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)\)\s*$/i.exec(name);
+    const number = collectorNumber(value);
+    return suffix && number && sameNumber(suffix[1]!, number) ? name.slice(0, suffix.index).trim() : name;
+}
 export function catalogEdition(setName: string): CatalogChoice["edition"] {
     if (/\b(?:1st|first)[ -]+edition\b/i.test(setName)) return "first-edition";
     if (/\bshadowless\b/i.test(setName)) return "shadowless";
@@ -62,7 +71,7 @@ export function catalogEdition(setName: string): CatalogChoice["edition"] {
  * update. This is cache-only evidence; it never makes a provider request. */
 export function pkmnCachedImage(candidate: CatalogChoice, value: unknown): string | undefined {
     if (candidate.provider !== "PKMNPrices" || !card(value) || candidate.catalogId !== `pkmnprices-${value.id}` ||
-        !sameCatalogName(candidate.name, value.name) || setKey(candidate.set) !== setKey(value.set.name) ||
+        !sameCatalogName(candidate.name, printedCatalogName(value)) || setKey(candidate.set) !== setKey(value.set.name) ||
         catalogEdition(candidate.set) !== catalogEdition(value.set.name)) return undefined;
     const number = collectorNumber(value);
     return number && sameNumber(candidate.number, number) && sameNumber(number, candidate.number) ? pkmnCatalogImage(value.image_url) : undefined;
@@ -131,7 +140,7 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
             truncated ||= listed.truncated;
             for (const brief of listed.rows) {
                 if (!card(brief)) throw new ProviderError("The card catalog returned invalid card identity.");
-                if (!sameCatalogName(brief.name, query.name) || query.set && setKey(brief.set.name) !== setKey(query.set) || specialPrinting(brief)) continue;
+                if (!sameCatalogName(printedCatalogName(brief), query.name) || query.set && setKey(brief.set.name) !== setKey(query.set) || specialPrinting(brief)) continue;
                 const edition = catalogEdition(brief.set.name);
                 if (query.edition && query.edition !== "any" && edition && edition !== query.edition) continue;
                 const number = collectorNumber(brief);
@@ -147,14 +156,14 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
                 if (set.language !== "English" || setKey(set.name) !== setKey(brief.set.name) || catalogEdition(set.name) !== edition) continue;
                 const detailed = await get(`/cards/${brief.id}?currency=usd`);
                 const detailNumber = card(detailed) ? collectorNumber(detailed) : null;
-                if (!card(detailed) || detailed.id !== brief.id || detailed.set.id !== brief.set.id || !sameCatalogName(detailed.name, brief.name) ||
+                if (!card(detailed) || detailed.id !== brief.id || detailed.set.id !== brief.set.id || !sameCatalogName(printedCatalogName(detailed), printedCatalogName(brief)) ||
                     setKey(detailed.set.name) !== setKey(brief.set.name) || catalogEdition(detailed.set.name) !== edition ||
                     !detailNumber || !sameNumber(number, detailNumber) || !sameNumber(detailNumber, number) || specialPrinting(detailed))
                     throw new ProviderError("The card catalog returned conflicting card details.");
                 const knownFinishes = finishes(detailed);
                 if (query.finish && query.finish !== "any" && knownFinishes.length && !knownFinishes.includes(query.finish)) continue;
                 const image = pkmnCatalogImage(detailed.image_url ?? brief.image_url);
-                candidates.push({ catalogId: `pkmnprices-${brief.id}`, provider: "PKMNPrices", name: detailed.name, set: set.name, number,
+                candidates.push({ catalogId: `pkmnprices-${brief.id}`, provider: "PKMNPrices", name: printedCatalogName(detailed), set: set.name, number,
                     year: null, finishes: knownFinishes, ...(edition && { edition }), ...(image && { image }), sourceUrl: `https://api.pkmnprices.com/v1/cards/${brief.id}` });
             }
         }

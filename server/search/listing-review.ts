@@ -63,6 +63,11 @@ The supplied identityEvidence describes the prior independent public identity re
 Separately assess the raw card's visible condition using conditionAssessment. Inspect front, back, corners, edges, surface and centering; distinguish defects from glare, sleeve marks, shadows and blur. Record up to 18 concrete findings with area, a concise detail (220 characters maximum), actual 1-based photoIndices, and severity none-visible/minor/moderate/major/unassessable. Include front and back findings explicitly. Coverage is true only when a supplied useful view supports it. Seller adjectives are claims, never proof of condition. A clean front or catalog/stock image is not proof of a clean actual copy.
 Use condition mint/near-mint/lightly-played/moderately-played/heavily-played/damaged, or null when unsupported. When useful actual-copy front, back and surface views support a judgment, provide your best-supported single integer AI estimated grade from 1 to 10: 10 virtually flawless, 9 mint with a very minor flaw, 8 very slight wear, 7 mild wear, 6 noticeable light wear, 5 moderate wear, 4 more pronounced wear, 3 heavy wear, 2 severe wear, 1 major damage. It is a photo estimate, not a prediction of certification. Ordinary uncertainty between adjacent numbers is not a reason to omit every numerical estimate: select the better-supported integer and explain the visible reasons. If evidence truly cannot support a number, leave it null and identify the specific missing/obscured area; do not invent precision. Consider centering, corners, edges and surface together and include findings for all six areas when assessable. Do not derive a grade from seller adjectives. Mint/9–10 requires clear surface, corners, edges and centering; 9 can have a very minor flaw, 10 cannot have visible wear. A low grade does not require perfectly sharp close-ups when obvious damage is already clear, but the actual front and back must still be shown. Do not grade a slab as a raw card. Use null for stock/substitute photos or an indeterminate copy. Keep summary under 320 characters. Confidence is high/medium/low and reflects evidence quality. For deep analysis inspect every supplied distinct view, reconcile close-ups with full-card views, and give fuller findings. Do not claim to have inspected unavailable photos. Output only the schema.`;
 const ESCALATION_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}\nResolve the previously incomplete visual identification using every supplied full-resolution seller view and careful reasoning. The PHOTOGRAPHED readable identity takes priority over seller title and item specifics; record mistaken seller claims separately. Inspect the actual name, collector number, language, finish, slab label if present, and all release/edition regions. Do not treat absent seller metadata as absent photo evidence. Resolve a field from a clear close-up when another view obscures it; never guess an actually unseen region. No requested card is supplied, so independently report the card that the pictures establish.`;
+// Keep legacy instruction constants byte-for-byte for read-only accepted-cache
+// lookup. Newly generated readings get this more precise photographic guide.
+// Primary reference: CGC, "How to Tell if a Pokemon Card is a First Edition"
+// https://www.cgcgrading.com/news/articles/pokemon-first-editions-3RuIuDcH5mM8koeRHgmzrx/
+const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
 
 const norm = (value: string) => value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const contains = (full: string, part: string) => (` ${norm(full)} `).includes(` ${norm(part)} `);
@@ -565,6 +570,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             let availablePhotoCount = sourcePhotoCount;
             let photoCoverage = { attempted: 0, failed: 0, omitted: sourcePhotoCount, duplicates: sourceUrls.length - sourcePhotoCount };
             let duplicatePhotos: NonNullable<ListingReview["duplicatePhotos"]> = [];
+            let identityAnalysis: NonNullable<ListingReview["identityAnalysis"]> = "standard";
             const finish = async (result: ListingReview, assessment = unknownCondition("Condition has not been reviewed yet."),
                 analysisOutcome: NonNullable<ListingReview["analysisOutcome"]> = "assessed", reviewStage: NonNullable<ListingReview["reviewStage"]> = "identity"): Promise<ListingReview> => {
                 const qualitySupported = criteria.grader !== "raw" || assessment.condition !== null && Number.isInteger(assessment.grade) &&
@@ -577,7 +583,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const remainingQuestions = [...new Set([...(result.remainingQuestions ?? []), ...(partialReason ? [partialReason] : [])])];
                 const review: ListingReview = { ...result, mode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount: result.photos.length,
                     photoCoverage, duplicatePhotos, remainingQuestions, warnings: remainingQuestions,
-                    reviewStage, identityStatus: identityConfirmed ? "confirmed" : result.verdict === "conflicting-evidence" ? "conflicting" : "unresolved",
+                    reviewStage, identityAnalysis, identityStatus: identityConfirmed ? "confirmed" : result.verdict === "conflicting-evidence" ? "conflicting" : "unresolved",
                     conditionStatus: reviewStage === "identity" ? "not-reviewed" : analysisOutcome !== "assessed" ? "failed" :
                         criteria.grader !== "raw" ? "not-required" : complete ? "complete" : "insufficient-evidence",
                     conditionAssessment: assessment, analysisOutcome, reviewStatus: complete ? "complete" : "insufficient-evidence",
@@ -627,15 +633,20 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const legacyIdentityRequest = { prompt: JSON.stringify({ ...publicEvidence, analysisStage: "identity", analysisMode: images.length <= 6 ? "initial" : "deep" }),
                 instructions: IDENTITY_INSTRUCTIONS, schemaName: "listing_identity_reading_v1", schema: LISTING_REVIEW_SCHEMA,
                 images: images.map(image => image.dataUrl) };
-            const escalationRequest = (evidence: typeof publicEvidence, views: typeof images) => ({
+            const escalationRequest = (evidence: typeof publicEvidence, views: typeof images, enhanced = true) => ({
                 prompt: JSON.stringify({ ...evidence, analysisStage: "identity-escalation", analysisMode: "deep" }),
-                instructions: ESCALATION_INSTRUCTIONS, schemaName: "listing_identity_escalation_v1", schema: LISTING_IDENTITY_SCHEMA,
+                instructions: enhanced ? `${ESCALATION_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}` : ESCALATION_INSTRUCTIONS, schemaName: "listing_identity_escalation_v1", schema: LISTING_IDENTITY_SCHEMA,
                 images: views.map(image => image.dataUrl),
             });
-            const acceptedEscalation = mode === "deep" ? await cachedAccepted(escalationRequest(publicEvidence, images), signal) : null;
-            const acceptedIdentity = acceptedEscalation ? null : await cachedAccepted(legacyIdentityRequest, signal);
+            const cachedEscalation = async (evidence: typeof publicEvidence, views: typeof images) =>
+                await cachedAccepted(escalationRequest(evidence, views), signal) ?? await cachedAccepted(escalationRequest(evidence, views, false), signal);
+            const acceptedEscalation = mode === "deep" ? await cachedEscalation(publicEvidence, images) : null;
+            const legacyPhotoIdentityRequest = { ...legacyIdentityRequest, instructions: `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}`,
+                schemaName: "listing_identity_reading_v2", schema: LISTING_IDENTITY_SCHEMA };
+            const acceptedIdentity = acceptedEscalation ? null : await cachedAccepted(legacyPhotoIdentityRequest, signal) ?? await cachedAccepted(legacyIdentityRequest, signal);
             const output = acceptedEscalation ? acceptedEscalation.output : acceptedIdentity ? acceptedIdentity.output : await readAccepted({ ...legacyIdentityRequest,
-                instructions: `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}`, schemaName: "listing_identity_reading_v2", schema: LISTING_IDENTITY_SCHEMA }, signal);
+                instructions: `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}`, schemaName: "listing_identity_reading_v2", schema: LISTING_IDENTITY_SCHEMA }, signal);
+            if (acceptedEscalation) identityAnalysis = "full-photo-reasoning";
             signal?.throwIfAborted();
             let photos = images.map((image, index) => ({ index: index + 1, url: image.url }));
             let reading: Extraction;
@@ -698,7 +709,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (fullImages.length) {
                     const fullPhotos = fullImages.map((image, index) => ({ index: index + 1, url: image.url }));
                     const fullEvidence = { ...publicEvidence, photoOrder: fullImages.map((_, index) => index + 1) };
-                    const stronger = await readAccepted(escalationRequest(fullEvidence, fullImages), signal);
+                    const acceptedStronger = await cachedEscalation(fullEvidence, fullImages);
+                    const stronger = acceptedStronger ? acceptedStronger.output : await readAccepted(escalationRequest(fullEvidence, fullImages), signal);
                     signal?.throwIfAborted();
                     let strongerReading: Extraction;
                     try { strongerReading = { ...validateListingReading(stronger, details, fullImages.length), conditionAssessment: undefined }; }
@@ -708,6 +720,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                             unknownCondition(), "invalid-response");
                     }
                     images = fullImages; photos = fullPhotos; publicEvidence = fullEvidence; reading = strongerReading; validIdentityResponse = true;
+                    identityAnalysis = "full-photo-reasoning";
                     const fullAudit = fullImages.audit;
                     duplicatePhotos = fullAudit?.duplicates ?? [];
                     availablePhotoCount = sourcePhotoCount - duplicatePhotos.length;

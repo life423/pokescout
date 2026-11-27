@@ -2,7 +2,7 @@
 
 A local Pokémon card app that compares current eBay offers. The current interface retains the Pokémon Flipper branding.
 
-Describe a card, set an optional price range, and compare item price plus quoted shipping before tax. A confirmed card proceeds directly to search; if several cards fit, selecting one starts the search once its finish is resolved. The selected card shows catalog reference artwork and identity details.
+Describe a card, set an optional price range, and compare item price plus quoted shipping before tax. Every submitted description goes through AI interpretation before catalog matching, including a single name. A confirmed card proceeds directly to search; if several cards fit, selecting one starts the search once its finish is resolved. The selected card shows catalog reference artwork and identity details. Repeated searches retain the original description and explicitly requested year while respecting edited filters.
 
 Exact-card searches combine price and relevance queries, refresh a bounded selection of listings, then automatically run three AI stages: identify the photographed card, assess promising copies' condition, and compare quality for the current delivered price. Up to three picks explain their condition and price tradeoffs. No slot is reserved for the cheapest card. Each recommendation requires supported photo identity, usable condition evidence, a numerical AI grade for raw cards and a fresh destination-specific offer.
 

@@ -11,15 +11,42 @@ import { createAiSpendingGuard, aiInputHash } from "../../server/ai/spending.ts"
 const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard", set: null, number: null, year: null,
     finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [], ...changes });
 
-test("ordinary printed names bypass AI and keep forms", async () => {
-    const plan = createSearchInterpreter({ interpret: async () => { throw new Error("must not call"); } });
-    for (const input of ["charizard", "Charizard ex", "Dark Charizard", "Blaine's Charizard", "Mr. Mime"]) {
+test("single-token printed names always use AI interpretation", async () => {
+    for (const input of ["charizard", "Ampharos", "Ho-Oh", "Farfetch'd"]) {
+        let calls = 0;
+        const plan = createSearchInterpreter({ interpret: async text => {
+            calls++; assert.equal(text, input); return reading({ name: input });
+        } });
         const result = await plan(input);
-        assert.equal(result.source, "local");
+        assert.equal(calls, 1); assert.equal(result.source, "ai");
         assert.equal(result.criteria.name, input);
         assert.equal(result.year, null);
         assert.deepEqual(result.ambiguous, ["set", "number", "edition", "finish"]);
     }
+});
+test("compound printed names retain their complete form through interpretation", async () => {
+    for (const input of ["Charizard ex", "Dark Charizard", "Blaine's Charizard", "Mr. Mime"]) {
+        let calls = 0;
+        const plan = createSearchInterpreter({ interpret: async text => {
+            calls++; assert.equal(text, input); return reading({ name: input });
+        } });
+        const result = await plan(input);
+        assert.equal(calls, 1); assert.equal(result.source, "ai");
+        assert.equal(result.criteria.name, input); assert.equal(result.criteria.set, undefined);
+    }
+});
+test("Ampharos Aquapolis uses interpretation to separate the card from its set", async () => {
+    let calls = 0;
+    const plan = createSearchInterpreter({ interpret: async text => {
+        calls++; assert.equal(text, "ampharos aquapolis");
+        return reading({ name: "Ampharos", set: "Aquapolis" });
+    } });
+    const result = await plan("ampharos aquapolis");
+    assert.equal(calls, 1); assert.equal(result.source, "ai");
+    assert.deepEqual(result.criteria, { name: "Ampharos", set: "Aquapolis" });
+    assert.equal(result.year, null);
+    assert.throws(() => validateInterpretation(reading({ name: "Blastoise", set: "Base Set", number: "2/102" }), "ampharos aquapolis"),
+        /did not preserve your card request/);
 });
 test("1999 Charizard holo is interpreted without invented set, number or edition", async () => {
     let calls = 0;
@@ -76,9 +103,10 @@ test("typed budgets direct users to price controls before any AI request", async
         await assert.rejects(plan(input), /Minimum and Maximum price fields/);
     assert.equal(calls, 0);
 });
-test("safe unavailable error and abort preserve plain search fallback", async () => {
+test("AI unavailability never silently skips interpretation and aborted inputs do no work", async () => {
     const plan = createSearchInterpreter({ interpret: async () => { throw new Error("provider details"); } });
-    await assert.rejects(plan("1999 Charizard holo"), error => error instanceof SearchInterpretationError && error.status === 503 && !error.message.includes("provider details"));
+    for (const input of ["charizard", "Ampharos", "1999 Charizard holo"])
+        await assert.rejects(plan(input), error => error instanceof SearchInterpretationError && error.status === 503 && !error.message.includes("provider details"));
     const controller = new AbortController(); controller.abort();
     await assert.rejects(plan("charizard", controller.signal), { name: "AbortError" });
     await assert.rejects(plan(""), SearchInterpretationError);

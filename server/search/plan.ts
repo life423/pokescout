@@ -42,7 +42,7 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         if (found.truncated) notes.push("Only a sample of catalog matches is shown. Add a set or card number to narrow it down.");
         if (/^base set$/i.test(criteria.set) && criteria.edition === "any") notes.push("Any edition compares the included Base Set editions together. Select an edition if you want only that printing.");
         const readyToSearch = exactCard && (criteria.finish !== "any" || explicitAnyFinish);
-        return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview: !readyToSearch && (parsed.source === "ai" || found.status !== "skipped"),
+        return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview: !readyToSearch && found.status !== "skipped",
             catalogStatus: found.status, choices: found.candidates, notes };
     };
 }

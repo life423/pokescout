@@ -4,9 +4,25 @@ import { createSearchPlanner } from "../../server/search/plan.ts";
 import { SearchInputError } from "../../server/search/card-search.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 import type { SearchInterpretation } from "../../shared/search-interpretation.ts";
+import { createSearchInterpreter } from "../../server/search/interpret.ts";
 
 const interpreted: SearchInterpretation = { input: "1999 Charizard holo", criteria: { name: "Charizard", finish: "holo" }, year: 1999, source: "ai", ambiguous: ["set", "number", "edition"], notes: [] };
 const card = { catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo" as const], image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" };
+test("Ampharos Aquapolis reaches its catalog with no inherited Blastoise identity", async () => {
+    const prepare = createSearchPlanner({ interpret: createSearchInterpreter({ interpret: async () => ({
+        name: "Ampharos", set: "Aquapolis", number: null, year: null, finish: null,
+        edition: null, grader: null, grade: null, condition: null, unsupported: [],
+    }) }), catalog: async query => {
+        assert.equal(query.name, "Ampharos"); assert.equal(query.set, "Aquapolis");
+        assert.equal(query.number, undefined); assert.equal(query.year, undefined);
+        return { status: "matched", candidates: [{ ...card, catalogId: "ecard2-H1", name: "Ampharos", number: "H1/H32", set: "Aquapolis", year: 2003 }], truncated: false };
+    } });
+    const result = await prepare({ input: "ampharos aquapolis", overrides: { condition: "any", minPrice: "", maxPrice: "" } });
+    assert.equal(result.criteria.name, "Ampharos"); assert.equal(result.criteria.set, "Aquapolis");
+    assert.equal(result.criteria.number, "H1/H32"); assert.equal(result.criteria.maxPrice, null);
+    assert.equal(result.requiresReview, false);
+    assert.equal(result.choices[0]!.name, "Ampharos");
+});
 test("one catalog-confirmed card continues directly and preserves Any edition", async () => {
     const prepare = createSearchPlanner({ interpret: async () => interpreted, catalog: async query => {
         assert.equal(query.year, 1999); assert.equal(query.name, "Charizard"); return { status: "matched", candidates: [card], truncated: false };
@@ -35,11 +51,15 @@ test("ambiguous catalog never auto-picks a card; storage failures propagate", as
     const failed = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => { throw new StorageUnavailableError(); } });
     await assert.rejects(failed({ input: interpreted.input }), StorageUnavailableError);
 });
-test("name-only searches remain direct with no confirmation", async () => {
-    const prepare = createSearchPlanner({ interpret: async () => ({ ...interpreted, input: "Charizard", criteria: { name: "Charizard" }, year: null, source: "local" }),
+test("AI-interpreted name-only searches do not add an unnecessary catalog confirmation", async () => {
+    let calls = 0;
+    const prepare = createSearchPlanner({ interpret: async () => { calls++; return { ...interpreted, input: "Charizard", criteria: { name: "Charizard" }, year: null, source: "ai" }; },
         catalog: async () => ({ status: "skipped", candidates: [], truncated: false }) });
     const result = await prepare({ input: "Charizard" });
     assert.equal(result.requiresReview, false); assert.equal(result.criteria.name, "Charizard");
+    assert.equal(result.source, "ai"); assert.equal(calls, 1);
+    await prepare({ input: "Charizard", overrides: { number: "4/102", set: "Base Set", finish: "holo" } });
+    assert.equal(calls, 2, "A subsequent manually specified search must still go through interpretation.");
 });
 
 test("1999 mewtwo unlimited preserves inclusive total-price overrides through catalog resolution", async () => {

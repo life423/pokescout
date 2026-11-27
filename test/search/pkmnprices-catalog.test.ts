@@ -101,6 +101,39 @@ test("set-only queries narrow by set ID and avoid redundant set detail requests"
     assert.equal(f.calls[1]!.searchParams.get("set_id"), "1");
 });
 
+test("a verified collector-number suffix preserves both Aquapolis Ampharos printings", async () => {
+    const aquapolis = { id: 491, name: "Aquapolis", language: "English", card_count: 186 };
+    const holo = card({ id: 15612, name: "Ampharos (H1)", number: "H01", total_set_number: "H32", set: aquapolis });
+    const regular = card({ id: 15629, name: "Ampharos", number: "001", total_set_number: "147", set: aquapolis });
+    const paths: string[] = [];
+    const result = await resolvePkmnPricesCatalog({ name: "Ampharos", set: "Aquapolis", finish: "any" }, undefined, { get: async path => {
+        paths.push(path);
+        const url = new URL(path, "https://api.pkmnprices.com");
+        if (url.pathname === "/sets") return page([aquapolis]);
+        if (url.pathname === "/cards") return page([holo, regular]);
+        if (url.pathname === "/cards/15612") return { ...holo, prices: [{ variant: "Holofoil" }] };
+        if (url.pathname === "/cards/15629") return { ...regular, prices: [{ variant: "Normal" }, { variant: "Reverse Holofoil" }] };
+        throw Error("Unexpected catalog request");
+    } });
+    assert.equal(result?.status, "ambiguous"); assert.equal(result?.truncated, false);
+    assert.deepEqual(result?.candidates.map(c => ({ name: c.name, number: c.number, finishes: c.finishes })), [
+        { name: "Ampharos", number: "H01/H32", finishes: ["holo"] },
+        { name: "Ampharos", number: "001/147", finishes: ["non-holo", "reverse-holo"] },
+    ]);
+    assert.equal(paths.length, 4);
+    assert.equal(pkmnCachedImage(result!.candidates[0]!, holo), holo.image_url);
+});
+
+test("collector suffix normalization cannot erase wrong numbers, owners or printed forms", async () => {
+    for (const name of ["Mewtwo (11)", "Mewtwo (10/130)", "Rocket's Mewtwo (10)", "Mewtwo EX (10)", "Mewtwo (Unknown)"]) {
+        const f = fixture({ briefs: [card({ name })] });
+        assert.equal((await resolvePkmnPricesCatalog(query, undefined, f))?.status, "not-found", name);
+        assert.equal(f.calls.length, 1);
+    }
+    const good = fixture({ briefs: [card({ name: "Mewtwo (10/102)" })], detail: { ...card({ name: "Mewtwo (010)" }), prices: [{ variant: "Holofoil" }] } });
+    assert.equal((await resolvePkmnPricesCatalog(query, undefined, good))?.candidates[0]?.name, "Mewtwo");
+});
+
 test("partial provider pages stay ambiguous and never trigger pagination or duplicate detail calls", async () => {
     const f = fixture({ briefs: [card(), card()], pagination: { total: 100, total_pages: 13, next_cursor: "next" } });
     const result = await resolvePkmnPricesCatalog(query, undefined, f);

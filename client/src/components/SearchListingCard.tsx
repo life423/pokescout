@@ -165,12 +165,16 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
     const conflict = report?.verdict === "conflicting-evidence";
     const identityConfirmed = report?.identityStatus === "confirmed" && !conflict &&
         (!listing.sourceFingerprint || report.sourceFingerprint === listing.sourceFingerprint);
-    const correctedIdentity = identityConfirmed && report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint && report.resolvedIdentity?.some(item => item.sellerCorrections.length)
+    const correctedIdentity = identityConfirmed && report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint && report.resolvedIdentity?.some(item => item.source === "photo" && item.sellerCorrections.length)
         ? report.resolvedIdentity : [];
     const photographedCard = (["name", "number", "set", "finish", "edition"] as const).flatMap(field => {
         const fact = correctedIdentity.find(item => item.field === field && item.source === "photo");
         return fact ? [valueLabel(field, fact.value)] : [];
     }).join(" · ");
+    const correctionFields = correctedIdentity.filter(item => item.source === "photo" && item.sellerCorrections.length).map(item => labels[item.field].toLowerCase());
+    const correctionSummary = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(correctionFields);
+    const photoIdentification = correctedIdentity.filter(item => item.source === "photo" && item.sellerCorrections.length)
+        .map(item => `${labels[item.field]}: ${valueLabel(item.field, item.value)}`).join(" · ");
     const displayTitle = photographedCard || listing.title;
     const eligible = report ? report.eligibleForComparison === true && !conflict : listing.match === "verified";
     const resolved = report?.resolvedQuestions ?? [];
@@ -183,7 +187,7 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
         .map(group => `${labels[group.field]} differs from your search: ${group.value}.`);
     const cautions = summarizeQuestions([...conflicts, ...questions.filter(question => !conditionPending ||
         !["The card condition is not confirmed by the seller.", "Condition has not been reviewed yet."].includes(question))]);
-    const recommendationLabels = { "best-overall": "Best overall deal", "good-deal": "Good deal", "lowest-total": "Lowest reviewed total", "cleaner-copy": "Cleaner copy", "highest-grade": "Highest AI estimated grade", "reviewed-option": "Reviewed option", "best-supported": "Lowest total among checked matches" };
+    const recommendationLabels = { "best-overall": "Best overall deal", "good-deal": "Good deal", "lowest-total": "Lowest reviewed total", "cleaner-copy": "Good deal", "highest-grade": "Highest AI estimated grade", "reviewed-option": "Reviewed option", "best-supported": "Lowest total among checked matches" };
     const recommendationLabel = recommendation && recommendation !== "lowest-candidate" ? recommendationLabels[recommendation] : best ? "Lowest total among checked matches" : null;
     // A failed follow-up does not invalidate an unchanged, still-current deal decision.
     const showBest = Boolean(report && eligible && !conditionPending && recommendationLabel && !review?.loading);
@@ -192,9 +196,9 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
                     : showBest ? { label: recommendationLabel!, tone: "positive" }
                         : !report && review?.state?.error ? { label: "Assessment unavailable", tone: "error" }
                             : !report && review?.state?.stopped ? { label: "Assessment stopped", tone: "neutral" }
-                        : eligible ? { label: "Matches the selected card", tone: "supported" }
+                        : eligible ? null
                             : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "warning" }
-                                : conditionPending && identityConfirmed ? { label: "Card confirmed", tone: "neutral" }
+                                : conditionPending && identityConfirmed ? null
                                 : report ? { label: report.verdict === "likely-match" ? "Card identified; offer details need checking" : "Card details need confirmation", tone: "warning" }
                                     : null;
     const href = safeUrl(listing.url);
@@ -242,7 +246,7 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
             <div className={styles.info}>
                 <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>
                 <h3 id={titleId}><button type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button></h3>
-                {photographedCard && <p className={styles.identityCorrection}>Identified from seller photos. Seller details differ.</p>}
+                {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
                 <p className={styles.condition}>{listing.condition || "Condition not specified"}</p>
                 {conditionPending && <p className={styles.conditionPending}>Condition not assessed yet.</p>}
                 {assessment && <dl className={styles.aiCondition}>
@@ -281,7 +285,10 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
                 <div className={styles.detailInfo}>
                     <h4>About this listing</h4>
                     <dl className={styles.facts}>
-                        {photographedCard && <div><dt>Seller title</dt><dd>{listing.title}</dd></div>}
+                        {photographedCard && <>
+                            <div><dt>Identified in photos</dt><dd>{photoIdentification || photographedCard}</dd></div>
+                            <div><dt>Seller listed</dt><dd>{listing.title}</dd></div>
+                        </>}
                         <div><dt>Seller-stated condition</dt><dd>{listing.condition || "Not specified"}</dd></div>
                         <div><dt>Seller</dt><dd>{seller?.username || "Not specified"}</dd></div>
                         <div><dt>Positive feedback</dt><dd>{seller?.feedbackPercentage == null ? "Not provided" : `${seller.feedbackPercentage}%${seller.feedbackScore == null ? "" : ` (${seller.feedbackScore.toLocaleString()} feedback)`}`}</dd></div>

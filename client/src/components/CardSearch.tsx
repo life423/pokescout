@@ -3,7 +3,7 @@ import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import styles from "./CardSearch.module.css";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
-import { AUTO_REVIEW_LIMIT, autoReviewListings, reviewCandidates, rankOffers, selectedReference, applyOfferRefresh, ListingReviewFailure } from "../search-workflow";
+import { AUTO_REVIEW_LIMIT, autoReviewListings, reviewCandidates, rankOffers, selectedReference, interpretationText, applyOfferRefresh, ListingReviewFailure } from "../search-workflow";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
 import { validShippingZip } from "../../../shared/shipping-zip.ts";
@@ -82,6 +82,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const knownZip = useRef<string | null | undefined>(undefined);
     const seq = useRef(0);
     const manualFields = useRef(new Set<keyof SearchInput>());
+    const originalIntent = useRef<{ input: string; name: string } | null>(null);
     const planHeading = useRef<HTMLHeadingElement>(null);
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
         ? "Maximum price must be at least the minimum price." : "";
@@ -132,9 +133,10 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     }
     function update(key: keyof SearchInput, value: string) {
         clearReviews();
+        if (key === "name") originalIntent.current = null;
         if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
         manualFields.current.add(key);
-        if (["name", "number", "set", "finish"].includes(key)) { setPlan(null); setSelectedCatalogId(null); setChoicesOpen(true); }
+        if (["name", "number", "set"].includes(key)) { setPlan(null); setSelectedCatalogId(null); setChoicesOpen(true); }
         setForm(previous => {
             const next = { ...previous, [key]: value };
             if (key === "name" && plan) for (const field of ["number", "set", "finish", "edition", "grader", "grade", "condition"] as const) {
@@ -151,25 +153,17 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         const needsFinish = next.finish === "any" && card.finishes.length !== 1 && !manualFields.current.has("finish");
         const selectedPlan: SearchPlan = { ...plan, requiresReview: needsFinish,
             criteria: { ...plan.criteria, name: next.name, set: next.set, number: next.number, finish: next.finish as CardSearchRequest["finish"], edition: next.edition as CardSearchRequest["edition"] } };
+        originalIntent.current = { input: plan.input, name: next.name };
         clearReviews(); setPlan(selectedPlan); setForm(next); setChoicesOpen(false); setSelectedCatalogId(card.catalogId); setDetailsOpen(needsFinish);
         if (needsFinish) {
             if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
             requestAnimationFrame(() => searchForm.current?.querySelector<HTMLSelectElement>('[name="card-finish"]')?.focus());
         } else void search(undefined, true, { fields: next, plan: selectedPlan });
     }
-    async function search(event?: FormEvent, direct = false, selection?: { fields: SearchInput; plan: SearchPlan }) {
+    async function search(event?: FormEvent, confirmCatalogFallback = false, selection?: { fields: SearchInput; plan: SearchPlan }) {
         event?.preventDefault();
         const input = selection?.fields ?? form;
-        const activePlan = selection?.plan ?? plan;
         if (!input.name.trim() || busy && !selection) return;
-        if (!direct && activePlan?.requiresReview) {
-            if (activePlan.catalogStatus === "ambiguous" && !selectedCatalogId) {
-                setChoicesOpen(true); requestAnimationFrame(() => planHeading.current?.focus()); return;
-            }
-            if (selectedCatalogId && input.finish === "any" && !manualFields.current.has("finish")) {
-                refineSearch("finish"); return;
-            }
-        }
         maxPriceField.current?.setCustomValidity(budgetError);
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         clearReviews(); setCompletion(null); setReviewProgress({ completed: 0, total: 0 }); setAutoReviewNote("");
@@ -178,19 +172,23 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         const request = new AbortController(); controller.current = request;
         const current = ++seq.current;
         setBusy(true); setError(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
-        let body = { ...input, year: activePlan?.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
+        let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         setSubmitted(JSON.stringify(input));
         requestAnimationFrame(() => statusPanel.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
         try {
-            if (!activePlan && !direct) {
+            // Every submitted search is interpreted by AI, including repeated
+            // names and manually completed fields. A catalog selection only
+            // continues the already-interpreted search that opened its picker.
+            if (!selection) {
                 setPhase("understanding");
                 const overrides = Object.fromEntries(Object.entries(body).filter(([key, value]) => key !== "name" &&
                     (manualFields.current.has(key as keyof SearchInput) || key === "grade" && body.grader !== "raw" || value !== initial[key as keyof SearchInput])));
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-                    body: JSON.stringify({ input: body.name, overrides }), signal: request.signal });
+                    body: JSON.stringify({ input: interpretationText(originalIntent.current, body.name), overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
-                if (!understood.ok) throw new Error(prepared.error || "Could not understand this card description. You can fill in its details manually.");
+                if (!understood.ok) throw new Error(prepared.error || "Could not understand this card description. Your search details are preserved; try again.");
                 if (current !== seq.current || request.signal.aborted) return;
+                originalIntent.current = { input: prepared.input, name: prepared.criteria.name };
                 const next = { ...initial, ...prepared.criteria, grade: prepared.criteria.grade || initial.grade,
                     minPrice: Object.hasOwn(prepared.criteria, "minPrice") ? prepared.criteria.minPrice == null ? "" : String(prepared.criteria.minPrice) : form.minPrice,
                     maxPrice: Object.hasOwn(prepared.criteria, "maxPrice") ? prepared.criteria.maxPrice == null ? "" : String(prepared.criteria.maxPrice) : form.maxPrice,
@@ -202,7 +200,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                     setChoicesOpen(prepared.requiresReview && !exactChoice);
                     setSelectedCatalogId(exactChoice ? prepared.choices[0]!.catalogId : null);
                 }
-                if (prepared.requiresReview) {
+                if (prepared.requiresReview && (!confirmCatalogFallback || prepared.catalogStatus === "ambiguous")) {
                     setDetailsOpen(prepared.catalogStatus !== "ambiguous");
                     requestAnimationFrame(() => planHeading.current?.focus({ preventScroll: true }));
                     return;
@@ -496,7 +494,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 : result && completion && freshResults ? <><span aria-hidden="true">{completion === "complete" ? "✓" : "!"}</span><div><strong>{completion === "complete" ? "Search complete" : "Search finished with partial results"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result).length} listings checked by AI</p></div></> : null}
         </div>
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Any results below are partial; you can search again.</p>}
-        {error && <div className={styles.error} role="alert"><strong>Search update</strong><p>{error}</p>{!busy && <button type="button" className={styles.textButton} onClick={() => void search(undefined, true)}>Search the entered fields directly</button>}</div>}
+        {error && <div className={styles.error} role="alert"><strong>Search update</strong><p>{error}</p>{!busy && <button type="button" className={styles.textButton} onClick={() => void search()}>Try search again</button>}</div>}
         {result && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><p className={styles.eyebrow}>THE SHORTLIST</p><h2 ref={resultsHeading} tabIndex={-1}>{busy ? "Comparing current offers" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? "Your reviewed offers" : remaining.length ? "Available offers" : "No matching offer in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
@@ -524,7 +522,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more offers ({shownCandidates} of {remaining.length} shown)</button>}
             <p className={styles.resultsFoot}>Prices are snapshots and may change. Confirm the photos, condition, shipping and tax on eBay before buying.{result.shippingDestination ? ` Shipping quoted for ${result.shippingDestination}.` : " Add a ZIP code for destination-specific shipping."}</p>
         </section>}
-        {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); setDetailsOpen(true); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true">{index === 0 ? "ϟ" : index === 1 ? "✦" : "☾"}</span><span><strong>{example.label}</strong><small>{example.subtitle}</small></span><span className={styles.exampleArrow} aria-hidden="true">↗</span></button>)}</div></div>}
+        {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); originalIntent.current = null; manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); setDetailsOpen(true); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true">{index === 0 ? "ϟ" : index === 1 ? "✦" : "☾"}</span><span><strong>{example.label}</strong><small>{example.subtitle}</small></span><span className={styles.exampleArrow} aria-hidden="true">↗</span></button>)}</div></div>}
         <footer className={styles.method}><div><span className={styles.methodNumber}>01</span><p><strong>Match the card</strong><span>Set, number, condition and printing.</span></p></div><div><span className={styles.methodNumber}>02</span><p><strong>Count the full cost</strong><span>Item + quoted shipping, before tax.</span></p></div><div><span className={styles.methodNumber}>03</span><p><strong>Check the actual listing</strong><span>Seller details and a fresh price check.</span></p></div></footer>
         <details className={styles.searchCoverage}><summary>About AI reviews</summary><p>AI condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p></details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>

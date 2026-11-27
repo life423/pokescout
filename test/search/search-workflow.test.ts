@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AUTO_REVIEW_LIMIT, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, rankOffers, reviewCandidates, selectedReference } from "../../client/src/search-workflow.ts";
+import { AUTO_REVIEW_LIMIT, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
@@ -18,6 +18,18 @@ const referencePlan: SearchPlan = { input: "Mewtwo 10/102 Base Set", criteria: {
     year: null, source: "local", requiresReview: false, catalogStatus: "matched", notes: [], choices: [{ catalogId: "pkmnprices-123", name: "Mewtwo",
         number: "10/102", set: "Base Set", year: null, finishes: ["holo"], provider: "PKMNPrices", image: "https://images.pkmnprices.com/cards/123.jpg", sourceUrl: "https://api.pkmnprices.com/v1/cards/123" }] };
 const referenceFields = { name: "Mewtwo", number: "10/102", set: "Base Set" };
+
+test("repeat searches reinterpret the original year and preserve the chosen catalog identity", () => {
+    const intent = { input: "1999 mewtwo unlimited", name: "Mewtwo" };
+    assert.equal(interpretationText(intent, referenceFields.name), "1999 mewtwo unlimited");
+    assert.equal(interpretationText(intent, " MEWTWO "), "1999 mewtwo unlimited");
+    // Catalog refinements and finish/budget changes may clear the plan but do
+    // not replace the original text or its explicit release-year constraint.
+    for (const fields of [{ ...referenceFields, number: "3" }, { ...referenceFields, set: "Base Set 2" }, { ...referenceFields, finish: "reverse-holo" }])
+        assert.equal(interpretationText(intent, fields.name), "1999 mewtwo unlimited");
+    assert.equal(interpretationText(intent, "ampharos aquapolis"), "ampharos aquapolis");
+    assert.equal(interpretationText(null, " Ampharos Aquapolis "), "Ampharos Aquapolis");
+});
 
 test("browser price inputs canonicalize to the same identity as parsed server numbers", () => {
     assert.equal(dealCriteriaKey({ name: "Mewtwo", minPrice: "" as any, maxPrice: "20" as any }),

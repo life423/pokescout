@@ -52,9 +52,9 @@ resolved. Do not reinterpret or penalize the matched card for those corrected fi
 Grades are ordinal photo estimates; do not divide dollars by grade or assume a linear grade-price scale. A raw estimated grade
 never implies a certified PSA/CGC/BGS grade, grading probability, authenticity, resale price, profit, or below-market value.
 First pick: best balance of supported quality and price using reasonCode quality-for-price, or only-reviewed-match if only one candidate exists.
-Optionally add up to two DISTINCT good alternatives when useful: cleaner-copy must have strictly higher supported quality than
+Optionally add up to two DISTINCT good alternatives when useful: the internal cleaner-copy code requires a strictly higher supported condition grade than
 the first pick; lower-total must cost strictly less than the first pick. Do not fill slots with worse copies or redundant offers.
-A more expensive much cleaner copy can be best overall. Prefer modest premiums for visible quality, but a very large premium
+A more expensive copy with a higher supported condition grade can be best overall. Prefer modest premiums for visible quality, but a very large premium
 needs a meaningful condition advantage. Do not invent monetary thresholds or outside market knowledge. Compare supplied evidence.
 For each raw pick cite one concrete relevant condition finding by its zero-based findingIndex. Prefer the visible feature that
 explains its value or its wear tradeoff. Null is allowed only if there are no condition findings, or for a certified slab.

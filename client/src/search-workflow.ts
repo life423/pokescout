@@ -3,6 +3,16 @@ import type { ListingReview, ListingOfferRefresh } from "../../shared/listing-re
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { dealCriteriaKey, dealEvidenceKey, supportedQuality, supportedReview, unresolvedRefreshReasons, hasUnresolvedIdentityConflict, type DealEvaluation } from "../../shared/deals.ts";
 
+/** Reinterpret the original intent while the selected identity is unchanged.
+ * The form displays a normalized name after interpretation; using that name
+ * alone on a repeat would silently discard an explicitly requested year.
+ * Set and number remain explicit overrides, including a chosen catalog entry.
+ */
+export function interpretationText(intent: { input: string; name: string } | null, currentName: string): string {
+    const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+    return intent && normalize(currentName) === normalize(intent.name) ? intent.input : currentName.trim();
+}
+
 /** Artwork belongs to the resolved identity, never to subsequently edited fields. */
 export function selectedReference(plan: SearchPlan | null, id: string | null, fields: { name: string; number: string; set: string }) {
     const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();

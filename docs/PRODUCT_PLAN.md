@@ -17,6 +17,12 @@ Find the best current eBay offer for the card the person intended, with enough p
 
 People can describe a card naturally, correct the interpreted identity, choose an edition and condition, and set optional minimum and maximum totals. A clear match should proceed without an unnecessary confirmation click. Catalog artwork is a reference for recognition; it is separate from the seller's actual photos and never promises the offered copy is mint.
 
+Every submitted description requires AI interpretation before catalog resolution, including a single Pokémon name. No word-count shortcut may bypass this stage. Reuse accepted interpretations for unchanged input and retain a user's explicit catalog choice. On November 27, the letters-only shortcut incorrectly treated “Ampharos Aquapolis” as a complete card name, skipping useful catalog resolution and its reference artwork; this behavior is rejected.
+
+When readable photos correct seller identity, show a neutral note naming the affected fields, with “Identified in photos” and “Seller listed” details. Recommendation wording uses condition and supported grades rather than “cleaner.” A stronger successful identity analysis of unchanged photos takes precedence over earlier weaker uncertainty; genuine conflicting photo evidence still needs resolution.
+
+Matching the requested card stays an internal eligibility requirement. Do not display a success banner merely for finding a matching card; prominent labels identify recommended deals and material concerns. Condition-quality calibration remains a follow-up: the user flagged visible holo scratches in a preview example. That example's condition text was scripted fixture content, so it cannot establish live-model accuracy.
+
 ### Baseline before the November 27 implementation phases
 
 - PKMNPrices is the preferred configured catalog source, with accepted evidence reused and TCGdex available for fallback or missing metadata.

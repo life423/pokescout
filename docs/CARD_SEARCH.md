@@ -2,6 +2,22 @@
 
 The implemented flow is three automatic AI stages: identity, condition, then deal comparison. Listing chat remains; there is no optional Deep dive or extra per-card review action. The November 27 Blastoise acceptance below completed this flow before publication.
 
+## November 27 input and identity corrections
+
+Every submitted description now uses AI interpretation, including single-word names and manually filled filters. Selecting a catalog option continues that already-interpreted request. Unchanged descriptions reuse accepted AI responses. Repeated submissions and filter changes preserve the original typed intent and year; editing the name clears the previous intent. Provider errors preserve the form and offer a retry, never a hidden AI bypass.
+
+The live `ampharos aquapolis` check initially exposed two separate bugs: a short-name shortcut skipped AI interpretation, and the catalog discarded `Ampharos (H1)` as a different printed name. The shortcut is removed. A parenthetical collector number is now removed from a PKMNPrices name only when it agrees with that record's own number. Wrong labels, owners and EX forms remain distinct. Derived catalog matches are rebuilt from retained raw metadata.
+
+Live verification now returned both Aquapolis choices: H01/H32 holo and 001/147 non-holo/reverse holo. Both PKMNPrices reference images loaded at their supplied 600×825 resolution. Selecting the holo choice started the matching eBay search, and Stop search cancelled it. This was an interpretation, catalog, artwork and cancellation check; it did not run a new full Ampharos condition/deal analysis. The earlier full Blastoise acceptance remains recorded below.
+
+Shadowless guidance explicitly examines the printed right/lower illustration-frame shadow separately from the edition stamp, glare and physical shadows. It retains the Machamp exception and later Unlimited copyright evidence, and does not apply English Base Set layout rules to unrelated sets or languages. Reference: [CGC's edition-identification guide](https://www.cgcgrading.com/news/articles/pokemon-first-editions-3RuIuDcH5mM8koeRHgmzrx/).
+
+Stronger successful identity findings carry explicit provenance. Later weaker uncertainty cannot replace them for unchanged evidence. A later completed condition assessment can advance independently; a slow identity-only response cannot erase its grade. Actual photo conflicts remain blocking, and newer stronger condition findings can replace older findings. Existing accepted ordinary and stronger responses remain reusable.
+
+Ordinary matching-card banners are removed. Corrections use neutral wording naming the affected fields, with “Identified in photos” and “Seller listed” details. Recommendations retain “Best overall deal,” “Good deal,” condition and numerical grade rather than “cleaner.” Desktop fixture inspection verified this presentation, inline evidence and the absence of match badges, with no JavaScript errors. The prior phone/tablet checks below remain the responsive baseline: the browser viewport override did not change the viewport during this follow-up, so it does not establish new phone/tablet verification. No layout CSS changed.
+
+Validation: 395 tests passed, one optional SQL integration test skipped; server/client typecheck, production build and diff checks passed. The single new paid intent analysis settled in the original ledger. Rechecking after catalog normalization added no AI attempt; existing accepted raw metadata was reused. No purchases, bids, offers or seller messages occurred.
+
 ## Product behavior
 
 Find a card compares the supported condition and current price of available offers for the requested printing. Price means item price plus destination shipping before tax. The best overall deal can be a more expensive, better-condition copy; cheapest alone does not determine the winner. A single suitable listing can be the best available offer found. A price below market value is not required; resale valuation belongs to Flipper.
