@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createListingReviewer, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { getAiUsageContext } from "../../server/ai/usage-context.ts";
+import { getProviderContext } from "../../server/lib/provider-context.ts";
+import type { ListingDetails } from "../../server/ebay/listings.ts";
+import type { IdentityField } from "../../shared/listing-review.ts";
+
+const at = "2026-11-27T19:00:00.000Z";
+const criteria = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo" });
+const details: ListingDetails = { id: "v1|120000000001|0", title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: "https://www.ebay.com/itm/120000000001",
+    images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg"], price: 25, shipping: 4, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
+    seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 }, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [], availability: "ACTIVE",
+    aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999" } };
+const photo = (field: IdentityField, value: string) => ({ field, value, source: "photo" as const, photoIndex: 1, evidence: `Readable ${field}: ${value}` });
+const title = (field: IdentityField, value: string, evidence = value) => ({ field, value, source: "title" as const, photoIndex: null, evidence });
+const reading = () => ({ observations: [photo("name", "Mewtwo"), photo("number", "10/102"), photo("language", "English"), title("finish", "holo", "Holo"), title("edition", "unlimited", "Unlimited")], issues: [],
+    unreadableFields: ["set", "year", "grader", "grade"] as IdentityField[] });
+const photos = [{ index: 1, url: details.images[0]! }];
+
+test("readable missing metadata supports identity without becoming a verified deal", () => {
+    const before = JSON.stringify(details);
+    const result = reconcileListingReading(validateListingReading(reading(), details, 1), details, criteria, photos, at);
+    assert.equal(result.verdict, "likely-match");
+    assert.equal(result.observations.find(row => row.field === "language")?.source, "photo");
+    assert.equal(result.eligibleForComparison, true);
+    assert.equal(result.warnings.length, 0);
+    assert.deepEqual(result.resolvedQuestions?.map(answer => answer.field), ["language", "finish"]);
+    assert.equal(result.resolvedQuestions?.find(answer => answer.field === "language")?.answer, "English");
+    assert.equal(result.refreshedTerms?.total, 29);
+    assert.match(result.limitations, /cannot authenticate/);
+    assert.equal(JSON.stringify(details), before);
+    assert.equal(Object.hasOwn(result, "best"), false);
+});
+
+test("wrong denominator or title/photo/aspect contradictions remain conflicts", () => {
+    for (const observation of [photo("number", "10/130"), photo("edition", "first-edition"), photo("name", "Dark Mewtwo"), photo("language", "Japanese")]) {
+        const result = reconcileListingReading({ observations: [...reading().observations, observation], issues: [] }, details, criteria, photos, at);
+        assert.equal(result.verdict, "conflicting-evidence");
+        assert.ok(result.observations.some(row => row.relation === "conflicts"));
+    }
+    const missingDenominator = reconcileListingReading({ observations: [photo("name", "Mewtwo"), photo("number", "10")], issues: [] }, details, criteria, photos, at);
+    assert.notEqual(missingDenominator.verdict, "likely-match");
+});
+
+test("special printings, low seller feedback, blurry or multiple cards cannot become likely matches", () => {
+    for (const issue of ["multiple-cards", "unclear-photos", "special-printing"] as const)
+        assert.equal(reconcileListingReading({ ...reading(), issues: [issue] }, details, criteria, photos, at).verdict, "unclear");
+    for (const modified of [{ ...details, title: details.title + " 30th Anniversary" }, { ...details, seller: { username: "fixture", feedbackPercentage: 0, feedbackScore: 0 } }])
+        assert.equal(reconcileListingReading(reading(), modified, criteria, photos, at).verdict, "unclear");
+    assert.equal(reconcileListingReading({ observations: [], issues: [] }, details, criteria, photos, at).verdict, "unclear");
+    assert.equal(reconcileListingReading(reading(), details, parseCardSearch({ name: "Mewtwo" }), photos, at).verdict, "unclear");
+});
+
+test("citations must refer to a real supplied photo or exact seller quotation", () => {
+    for (const observation of [{ ...photo("name", "Mewtwo"), photoIndex: 4 }, photo("year", "1999"), title("finish", "holo", "Imaginary citation"),
+        title("number", "4/102", "10/102"), { ...title("name", "Mewtwo"), photoIndex: 1 }])
+        assert.throws(() => validateListingReading({ observations: [observation], issues: [] }, details, 1));
+    assert.throws(() => validateListingReading({ observations: [], issues: [], verdict: "verified" }, details, 1));
+});
+
+const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
+const input = { listingId: details.id, searchId, criteria };
+test("review refreshes server-selected listing/photos and retains original usage attribution", async () => {
+    let reads = 0;
+    const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
+        details: async id => { assert.equal(id, details.id); assert.deepEqual(getProviderContext(), { searchId, listingId: id }); return details; },
+        images: async urls => { assert.deepEqual(urls, details.images); return [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }]; },
+        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id });
+            assert.match(body.instructions, /untrusted data/); assert.doesNotMatch(body.prompt, /criteria|requested/);
+            assert.equal(body.images.length, 1); return reading(); },
+    });
+    assert.equal((await review(input)).verdict, "likely-match"); assert.equal(reads, 1);
+    await assert.rejects(review({ ...input, imageUrl: "http://localhost/secrets" }));
+    await assert.rejects(review({ ...input, searchId: "fake" }));
+    assert.equal(reads, 1);
+});
+
+test("unavailable photos and incompatible refreshed listing do not spend AI", async () => {
+    let ai = 0, downloads = 0;
+    const overrides = { ready: async () => {}, now: () => new Date(at), images: async () => { downloads++; return []; }, read: async () => { ai++; return reading(); } };
+    assert.equal((await createListingReviewer({ ...overrides, details: async () => details })(input)).verdict, "unclear");
+    assert.equal((await createListingReviewer({ ...overrides, details: async () => ({ ...details, availability: "UNAVAILABLE" }) })(input)).verdict, "conflicting-evidence");
+    assert.equal(ai, 0); assert.equal(downloads, 1);
+});
+
+test("cancellation prevents later AI work and storage failure never becomes a replacement request", async () => {
+    let ai = 0, downloaded = 0;
+    const controller = new AbortController();
+    const review = createListingReviewer({ ready: async () => {}, details: async () => { controller.abort(); return details; },
+        images: async () => { downloaded++; return []; }, read: async () => { ai++; return reading(); } });
+    await assert.rejects(review(input, controller.signal), { name: "AbortError" });
+    assert.equal(downloaded, 0); assert.equal(ai, 0);
+    const broken = createListingReviewer({ ready: async () => { throw new Error("storage offline"); }, details: async () => { throw new Error("should not fetch"); } });
+    await assert.rejects(broken(input), /storage offline/);
+});
+
+test("a listing with many images selects at most three distinct photos and empty photos cost nothing", async () => {
+    let downloads = 0, ai = 0;
+    const many = [details.images[0]!, details.images[0]!.replace("1600", "500"), ...[2, 3, 4, 5].map(n => `https://i.ebayimg.com/images/g/fixture${n}/s-l1600.jpg`)];
+    const dependencies = { ready: async () => {}, now: () => new Date(at),
+        images: async (urls: string[]) => { downloads++; assert.equal(urls.length, 3); assert.ok(urls[1]!.includes("fixture2")); return urls.map(url => ({ url, dataUrl: "fixture" })); },
+        read: async () => { ai++; return reading(); } };
+    const result = await createListingReviewer({ ...dependencies, details: async () => ({ ...details, images: many }) })(input);
+    assert.equal(result.photos.length, 3); assert.equal(result.verdict, "likely-match");
+    const empty = await createListingReviewer({ ...dependencies, details: async () => ({ ...details, images: [] }) })(input);
+    assert.equal(empty.verdict, "unclear"); assert.equal(downloads, 1); assert.equal(ai, 1);
+});
+
+test("slab evidence conflicts with an ungraded request and appended card numbers are normalized", () => {
+    assert.equal(reconcileListingReading({ ...reading(), observations: [...reading().observations, photo("grader", "PSA"), photo("grade", "9")] }, details, criteria, photos, at).verdict, "conflicting-evidence");
+    const appended = { ...details, aspects: { ...details.aspects, "Card Name": "Mewtwo 10/102" } };
+    assert.equal(reconcileListingReading(reading(), appended, criteria, photos, at).verdict, "likely-match");
+});
+
+test("incomplete numbers do not conflict and grading descriptions normalize", () => {
+    const partial = { ...details, aspects: { ...details.aspects, "Card Number": "10" } };
+    const result = reconcileListingReading(reading(), partial, criteria, photos, at);
+    assert.equal(result.verdict, "likely-match");
+    assert.equal(result.observations.find(row => row.value === "10")?.relation, "inconclusive");
+    const slab = { ...details, condition: "Graded", aspects: { ...details.aspects, "Professional Grader": "Professional Sports Authenticator (PSA)", Grade: "9 Mint" } };
+    const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
+    assert.equal(reconcileListingReading({ ...reading(), observations: [...reading().observations, photo("grader", "PSA"), photo("grade", "9")] }, slab, target, photos, at).verdict, "likely-match");
+});
+
+test("every extracted field is explicitly readable or unreadable, especially language", () => {
+    assert.throws(() => validateListingReading({ ...reading(), unreadableFields: ["set", "year", "grader"] }, details, 1), /usable evidence/);
+    assert.throws(() => validateListingReading({ ...reading(), unreadableFields: [...reading().unreadableFields, "language"] }, details, 1), /usable evidence/);
+    const noLanguage = { ...reading(), observations: reading().observations.filter(row => row.field !== "language"), unreadableFields: [...reading().unreadableFields, "language" as const] };
+    const result = reconcileListingReading(validateListingReading(noLanguage, details, 1), details, criteria, photos, at);
+    assert.equal(result.verdict, "unclear");
+    assert.equal(result.eligibleForComparison, false);
+    assert.ok(result.unresolvedFields?.includes("language"));
+    assert.ok(result.remainingQuestions?.includes("English language is not confirmed in item specifics."));
+    assert.deepEqual(result.resolvedQuestions?.map(answer => answer.field), ["finish"]);
+});
+
+test("answered identity questions never dismiss condition, damage, seller or special-printing concerns", () => {
+    const cases: Array<[Partial<ListingDetails>, RegExp]> = [
+        [{ cardCondition: null }, /condition is not confirmed/],
+        [{ conditionNotes: ["The card has a crease"] }, /seller discloses damage/i],
+        [{ seller: { username: "fixture", feedbackPercentage: 0, feedbackScore: 0 } }, /below 95/],
+        [{ title: details.title + " 30th Anniversary" }, /special printing/],
+        [{ availability: "UNKNOWN" }, /Availability/],
+    ];
+    for (const [override, expected] of cases) {
+        const result = reconcileListingReading(reading(), { ...details, ...override }, criteria, photos, at);
+        assert.equal(result.eligibleForComparison, false);
+        assert.ok(result.remainingQuestions?.some(question => expected.test(question)));
+        assert.ok(result.resolvedQuestions?.some(answer => answer.field === "language"));
+        assert.ok(result.resolvedQuestions?.some(answer => answer.field === "finish"));
+    }
+});
+
+test("photo issues and conflicting field evidence cannot answer away the same orange question", () => {
+    const confused = reconcileListingReading({ ...reading(), observations: [...reading().observations, photo("language", "Japanese")] }, details, criteria, photos, at);
+    assert.equal(confused.verdict, "conflicting-evidence");
+    assert.equal(confused.eligibleForComparison, false);
+    assert.equal(confused.resolvedQuestions?.some(answer => answer.field === "language"), false);
+    assert.ok(confused.remainingQuestions?.includes("English language is not confirmed in item specifics."));
+    const multiple = reconcileListingReading({ ...reading(), issues: ["multiple-cards"] }, details, criteria, photos, at);
+    assert.equal(multiple.resolvedQuestions?.some(answer => answer.field === "language"), false);
+    assert.ok(multiple.remainingQuestions?.some(question => /more than one card/.test(question)));
+});
+
+test("fresh total and captured destination gate comparison eligibility without stale quote fallback", () => {
+    const budget = parseCardSearch({ ...criteria, minPrice: 20, maxPrice: 40 });
+    const inRange = reconcileListingReading(reading(), { ...details, shippingDestination: "76133" }, budget, photos, at, "76133");
+    assert.equal(inRange.eligibleForComparison, true); assert.equal(inRange.refreshedTerms?.total, 29);
+    const above = reconcileListingReading(reading(), { ...details, price: 45 }, budget, photos, at);
+    assert.equal(above.eligibleForComparison, false); assert.equal(above.refreshedTerms?.total, 49);
+    assert.ok(above.remainingQuestions?.some(question => /outside your selected price range/.test(question)));
+    const changedDestination = reconcileListingReading(reading(), { ...details, shippingDestination: "60601" }, budget, photos, at, "76133");
+    assert.equal(changedDestination.eligibleForComparison, false); assert.equal(changedDestination.refreshedTerms?.shipping, null); assert.equal(changedDestination.refreshedTerms?.total, null);
+    assert.ok(changedDestination.remainingQuestions?.some(question => /Delivery cost/.test(question)));
+    for (const shipping of [null, NaN, -1, 1e100]) {
+        const unknown = reconcileListingReading(reading(), { ...details, shipping }, budget, photos, at);
+        assert.equal(unknown.eligibleForComparison, false); assert.equal(unknown.refreshedTerms?.total, null);
+    }
+    const overlargePrice = reconcileListingReading(reading(), { ...details, price: 1e100 }, budget, photos, at);
+    assert.equal(overlargePrice.eligibleForComparison, false); assert.equal(overlargePrice.refreshedTerms?.price, null);
+});
+
+test("saved live Mewtwo reading accepts Graded No alias and supplies explicit title claims without another AI call", () => {
+    const liveDetails = { ...details, condition: "Used", aspects: { ...details.aspects, Graded: "No" },
+        title: "Mewtwo 10/102 HOLO Rare Base Set Unlimited Edition Pokemon Card 1999 WOTC USED" };
+    const specific = (field: IdentityField, value: string, evidence: string) => ({ field, value, evidence, source: "item-specifics" as const, photoIndex: null });
+    const saved = { observations: [photo("name", "Mewtwo"), photo("number", "10/102"), specific("set", "Base Set", 'Set: "Base Set"'),
+        { ...photo("language", "English"), evidence: 'Attack text: "Does 10 damage plus 10 more" / "During your opponent\'s next turn"' },
+        photo("finish", "holo"), specific("year", "1999", 'Year Manufactured: "1999"'), specific("name", "Mewtwo", 'Card Name: "Mewtwo"'),
+        specific("grader", "ungraded", 'Graded: "No"')], issues: ["stock-photo"] as const, unreadableFields: ["edition", "grade"] };
+    const result = reconcileListingReading(validateListingReading(saved, liveDetails, 1), liveDetails, criteria, photos, at);
+    assert.equal(result.verdict, "likely-match"); assert.equal(result.eligibleForComparison, true);
+    assert.equal(result.unresolvedFields?.includes("edition"), false);
+    assert.ok(result.observations.some(row => row.field === "edition" && row.source === "title" && row.value === "unlimited"));
+    assert.ok(result.resolvedQuestions?.some(answer => answer.field === "language" && answer.source === "photo"));
+    assert.ok(result.resolvedQuestions?.some(answer => answer.field === "finish"));
+    assert.ok(result.remainingQuestions?.some(question => /stock image/.test(question)));
+    const extracted = { observations: [], issues: [] };
+    const titleOnly = reconcileListingReading(extracted, liveDetails, criteria, photos, at);
+    for (const field of ["edition", "finish", "number", "year"]) assert.ok(titleOnly.observations.some(row => row.field === field && row.source === "title"));
+});
+
+test("grading citation aliases are restricted to the matching real seller field", () => {
+    const specific = (field: IdentityField, value: string, evidence: string) => ({ field, value, evidence, source: "item-specifics" as const, photoIndex: null });
+    const source = { ...details, aspects: { ...details.aspects, Autographed: "No", Graded: "Yes", Grade: "9 Mint", "Professional Grader": "Professional Sports Authenticator" } };
+    const wrap = (observation: ReturnType<typeof specific>) => ({ observations: [observation], issues: [], unreadableFields: ["name", "number", "set", "language", "finish", "edition", "year", "grader", "grade"].filter(field => field !== observation.field) });
+    for (const bad of [specific("grader", "ungraded", "Autographed: No"), specific("grader", "ungraded", "Graded: Yes"), specific("grade", "10", "Grade: 9 Mint")])
+        assert.throws(() => validateListingReading(wrap(bad), source, 1), /usable evidence/);
+    assert.doesNotThrow(() => validateListingReading(wrap(specific("grader", "PSA", "Professional Grader: Professional Sports Authenticator")), source, 1));
+    assert.doesNotThrow(() => validateListingReading(wrap(specific("grade", "9", "Grade: 9 Mint")), source, 1));
+});
+
+test("stock-photo caveat permits seller-offer comparison only with all other checks satisfied", () => {
+    const stock = reconcileListingReading({ ...reading(), issues: ["stock-photo"] }, details, criteria, photos, at);
+    assert.equal(stock.eligibleForComparison, true); assert.equal(stock.verdict, "likely-match");
+    assert.ok(stock.warnings.some(question => /stock image/.test(question)));
+    for (const issue of ["unclear-photos", "multiple-cards", "special-printing"] as const) {
+        const blocked = reconcileListingReading({ ...reading(), issues: ["stock-photo", issue] }, details, criteria, photos, at);
+        assert.equal(blocked.eligibleForComparison, false); assert.equal(blocked.verdict, "unclear");
+        assert.ok(blocked.warnings.some(question => /stock image/.test(question)));
+    }
+    const unknownCondition = reconcileListingReading({ ...reading(), issues: ["stock-photo"] }, { ...details, cardCondition: null }, criteria, photos, at);
+    assert.equal(unknownCondition.eligibleForComparison, false);
+});
+
+test("Any condition keeps unknown-condition and damage cautions without blocking an exact current offer", () => {
+    const any = { ...criteria, condition: "any" as const };
+    const worn = { ...details, cardCondition: null, conditionNotes: ["The card has a crease"] };
+    const result = reconcileListingReading(reading(), worn, any, photos, at);
+    assert.equal(result.verdict, "likely-match");
+    assert.equal(result.eligibleForComparison, true);
+    assert.match(result.remainingQuestions!.join(" "), /condition is not confirmed/);
+    assert.match(result.remainingQuestions!.join(" "), /seller discloses damage/);
+    for (const condition of ["near-mint", "lightly-played"] as const) {
+        assert.equal(reconcileListingReading(reading(), worn, { ...criteria, condition }, photos, at).eligibleForComparison, false);
+        const stated = { ...worn, cardCondition: condition === "near-mint" ? "Near mint or better" : "Lightly played" };
+        assert.equal(reconcileListingReading(reading(), stated, { ...criteria, condition }, photos, at).eligibleForComparison, false);
+    }
+    for (const blocked of [
+        { ...worn, title: details.title + " stamped" },
+        { ...worn, availability: "UNKNOWN" as const },
+        { ...worn, shipping: null },
+        { ...worn, aspects: { ...details.aspects, "Card Number": "10/130" } },
+    ]) assert.equal(reconcileListingReading(reading(), blocked, any, photos, at).eligibleForComparison, false);
+    assert.equal(reconcileListingReading({ ...reading(), issues: ["multiple-cards"] }, worn, any, photos, at).eligibleForComparison, false);
+});

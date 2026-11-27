@@ -1,0 +1,67 @@
+/* User's purple/lavender palette; grading stays neutral, outcomes stay distinct. */
+:root {
+    color-scheme: dark;
+
+    --bg: #0f1017;
+    --surface: #171923;
+    --surface-alt: #242630;
+    --surface-feature: #1b2029;
+    --border: #353344;
+    --border-control: #77758a;
+    --text: #f3f0fa;
+    --text-muted: #b6b2c7;
+
+    --success: #22c55e;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+    --accent: #a78bfa;
+    --accent-strong: #7c3aed;
+    --accent-hover: #6d28d9;
+    --on-accent: #ffffff;
+    --on-success: #10281f;
+    --grade: #94a3b8;
+
+    /* What each color means, everywhere it appears. */
+    --tone-buy: var(--success);
+    --tone-grade: var(--grade);
+    --tone-watch: var(--warning);
+    --tone-pass: var(--danger);
+    --tone-action: var(--accent);
+    /* The same colors as text on dark surfaces, light enough to read. */
+    --grade-text: #d6deea;
+    --action-text: #c4b5fd;
+    --pass-text: #fca5a5;
+
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+    /* A consistent type scale and four-pixel spacing rhythm. */
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-md: 1rem;
+    --text-lg: 1.25rem;
+    --text-xl: 1.75rem;
+    --text-hero: 2.25rem;
+
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-5: 1.5rem;
+    --space-6: 2rem;
+    --space-7: 3rem;
+
+    --radius-card: 14px;
+    --radius-control: 10px;
+    --radius-pill: 999px;
+
+    /* Motion: short, natural, and only where it explains a change. */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+    --dur-fast: 150ms;
+    --dur-base: 220ms;
+    --dur-slow: 300ms;
+    --lift: 0 12px 28px rgb(0 0 0 / 0.35);
+
+    /* Minimum touch target. */
+    --tap: 44px;
+}

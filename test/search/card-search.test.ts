@@ -1,0 +1,576 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { inspectDetails, parseCardSearch, runCardSearch, SearchInputError, SEARCH_PAGE_SIZE, DETAIL_CHECK_LIMIT, DETAIL_WORK_BUDGET_MS, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { EbayError } from "../../server/ebay/api.ts";
+import type { ListingDetails } from "../../server/ebay/listings.ts";
+
+const at = new Date("2026-11-27T16:00:00Z");
+const input = { name: "Eevee", number: "51/64", set: "Jungle", finish: "non-holo", edition: "unlimited", condition: "near-mint", grader: "raw" } as const;
+const request = parseCardSearch(input);
+const id = (n: number) => `v1|${120000000000 + n}|0`;
+function summary(n: number, price = 10, shipping = 2): SearchItem {
+    return { itemId: id(n), title: "Pokemon Eevee Jungle 51/64 Unlimited Non-Holo NM", buyingOptions: ["FIXED_PRICE"], price: { value: String(price), currency: "USD" },
+        shippingOptions: [{ shippingCost: { value: String(shipping), currency: "USD" } }], image: { imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l500.jpg" } };
+}
+function details(n: number, overrides: Partial<ListingDetails> = {}): ListingDetails {
+    return { id: id(n), title: summary(n).title, url: `https://www.ebay.com/itm/${120000000000 + n}`, images: [],
+        price: 10, shipping: 2, shippingDestination: "60601", buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
+        seller: null, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [], availability: "ACTIVE", retrievedAt: at.toISOString(),
+        aspects: { "Card Name": "Eevee", "Card Number": "51/64", Set: "Jungle", Finish: "Non-Holo", Language: "English", Features: "Unlimited" }, ...overrides };
+}
+function deps(items: SearchItem[], values: ListingDetails[] = [], overrides: Partial<SearchDependencies> = {}) {
+    const calls: string[] = [];
+    let searches = 0;
+    const dependencies: SearchDependencies = {
+        search: async parameters => {
+            searches++;
+            assert.equal(parameters.get("category_ids"), "183454");
+            assert.equal(parameters.get("limit"), "200");
+            assert.match(parameters.get("filter")!, /buyingOptions:\{FIXED_PRICE\}/);
+            return { itemSummaries: items, total: 900 };
+        },
+        details: async selected => { calls.push(selected); return values.find(value => value.id === selected) ?? details(Number(selected.split("|")[1]) - 120000000000); },
+        now: () => at, searchId: () => "offline-test", destination: () => "60601",
+        quoteShipping: item => item.shippingOptions?.[0]?.shippingCost?.currency === "USD" ? Number(item.shippingOptions[0].shippingCost.value) : null,
+        ...overrides,
+    };
+    return { dependencies, calls, searches: () => searches };
+}
+
+test("one 200-summary page refreshes at most twenty details and ranks current delivered totals", async () => {
+    assert.equal(SEARCH_PAGE_SIZE, 200);
+    assert.equal(DETAIL_CHECK_LIMIT, 20);
+    const data = deps(Array.from({ length: 205 }, (_, n) => summary(n, n + 1)), [details(0, { price: 20 }), details(1, { price: 2, shipping: 1 })]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(data.searches(), 1);
+    assert.equal(data.calls.length, 20);
+    assert.equal(result.searched, 200);
+    assert.equal(result.detailChecks, 20);
+    assert.equal(result.totalFound, 900);
+    assert.equal(result.candidates.length, 180);
+    assert.equal(result.best?.id, id(1));
+    assert.equal(result.best?.total, 3);
+    assert.match(result.notice, /sample of eBay/);
+    assert.match(result.notice, /one page of up to 200 listings and refreshed at most 20/);
+});
+
+test("expanded sampling considers affordable matching copies beyond the old fifty-row boundary", async () => {
+    const items = Array.from({ length: 201 }, (_, n) => summary(n, 20 + n, 2));
+    items[150] = summary(150, 10, 2);
+    // Even an unexpectedly oversized provider response cannot expand this page.
+    items[200] = summary(200, 1, 0);
+    const data = deps(items, [details(150, { price: 9, shipping: 1 })]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(data.searches(), 1);
+    assert.equal(result.searched, 200);
+    assert.equal(data.calls.length, 20);
+    assert.equal(data.calls[0], id(150));
+    assert.equal(result.best?.id, id(150));
+    assert.ok(!data.calls.includes(id(200)));
+    assert.ok(!result.candidates.some(row => row.id === id(200)));
+});
+
+test("missing and foreign-currency shipping never become free shipping or a winner", async () => {
+    const items = [summary(0), { ...summary(1), shippingOptions: [] }, { ...summary(2), shippingOptions: [{ shippingCost: { value: "1", currency: "EUR" } }] }];
+    const data = deps(items, [details(0, { shipping: 0 }), details(1, { shipping: null }), details(2, { shipping: null })]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(result.verified.length, 1);
+    assert.equal(result.best?.total, 10);
+    assert.ok(result.candidates.every(listing => listing.total === null));
+});
+
+test("a delivery quote from another destination cannot qualify", async () => {
+    const data = deps([summary(0)], [details(0, { shippingDestination: "90210" })]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(result.best, null);
+    assert.equal(result.candidates[0].shipping, null);
+    assert.equal(result.candidates[0].total, null);
+});
+
+test("auctions, mixed-format auctions, variations, proxies and lots are excluded before detail spending", async () => {
+    const items = [
+        { ...summary(0), buyingOptions: ["AUCTION"] }, { ...summary(1), buyingOptions: ["FIXED_PRICE", "AUCTION"] },
+        { ...summary(2), itemId: "v1|120000000002|123" }, { ...summary(3), itemGroupType: "SELLER_DEFINED_VARIATIONS" },
+        { ...summary(4), title: "Pokemon Eevee Jungle 51/64 proxy" }, { ...summary(5), title: "Pokemon Eevee Jungle 51/64 lot of 4" },
+    ];
+    const data = deps(items);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(data.calls.length, 0);
+    assert.equal(result.excluded, items.length);
+    assert.equal(result.best, null);
+});
+
+test("wrong identity, grade, finish, language and edition cannot win", () => {
+    const cases: Partial<ListingDetails>[] = [
+        { aspects: { ...details(0).aspects, "Card Name": "Dark Eevee" } },
+        { aspects: { ...details(0).aspects, "Card Number": "51/82" } },
+        { aspects: { ...details(0).aspects, Set: "Base Set 2" } },
+        { aspects: { ...details(0).aspects, Finish: "Reverse Holo" } },
+        { aspects: { ...details(0).aspects, Language: "Japanese" } },
+        { title: "Pokemon Eevee Jungle 51/64 1st Edition Non-Holo NM", aspects: { ...details(0).aspects, Features: "1st Edition" } },
+        { condition: "Graded", aspects: { ...details(0).aspects, "Professional Grader": "PSA", Grade: "9" } },
+        { cardCondition: "Heavily played" },
+    ];
+    for (const value of cases) assert.equal(inspectDetails(details(0, value), request, at.getTime()).excluded, true, JSON.stringify(value));
+});
+
+test("metadata omissions and contradictions stay candidates", async () => {
+    const data = deps([summary(0), summary(1), summary(2)], [
+        details(0, { aspects: { ...details(0).aspects, Language: "" } }),
+        details(1, { title: "Pokemon Eevee Jungle 51/64 Unlimited Reverse Holo NM" }),
+        details(2, { availability: "UNKNOWN" }),
+    ]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(result.best, null);
+    assert.equal(result.candidates.length, 3);
+    assert.ok(result.candidates.every(listing => listing.reasons.length));
+});
+
+test("broad name, any finish and ambiguous vintage printing need narrowing", async () => {
+    for (const inputRequest of [parseCardSearch({ name: "Eevee" }), parseCardSearch({ ...input, finish: "any" }), parseCardSearch({ ...input, edition: "any" })]) {
+        const data = deps([summary(0)]);
+        const result = await runCardSearch(inputRequest, data.dependencies);
+        assert.equal(result.best, null);
+        assert.equal(result.candidates.length, 1);
+    }
+});
+
+test("Any condition can recommend a single matching offer or the cheapest damaged copy, keeping condition cautions", async () => {
+    const any = parseCardSearch({ ...input, condition: "any" });
+    const single = await runCardSearch(any, deps([summary(0)]).dependencies);
+    assert.equal(single.best?.id, id(0));
+    const damaged = details(1, { price: 5, cardCondition: "Damaged", title: summary(1).title.replace("NM", "Damaged"), conditionNotes: ["The card has a crease"] });
+    const unknown = details(2, { price: 8, cardCondition: null });
+    const result = await runCardSearch(any, deps([summary(0), summary(1), summary(2)], [details(0), damaged, unknown]).dependencies);
+    assert.equal(result.best?.id, id(1));
+    assert.equal(result.best?.total, 7);
+    assert.equal(result.best?.condition, "Damaged");
+    assert.match(result.best!.reasons.join(" "), /seller discloses damage/);
+    assert.match(result.verified.find(row => row.id === id(2))!.reasons.join(" "), /condition is not confirmed/);
+    assert.equal(result.verified.length, 3);
+    assert.ok(result.verified.every(row => !row.reasons.some(reason => /Choose a condition/.test(reason))));
+});
+
+test("Any condition does not waive identity, special-printing, seller or availability blockers", async () => {
+    const any = parseCardSearch({ ...input, condition: "any" });
+    const values = [
+        details(0, { aspects: { ...details(0).aspects, Language: "" } }),
+        details(1, { title: summary(1).title + " stamped" }),
+        details(2, { title: "Pokemon Eevee Jungle 51/64 Unlimited Reverse Holo" }),
+        details(3, { availability: "UNKNOWN" }),
+        details(4, { seller: { username: "fixture", feedbackPercentage: 90, feedbackScore: 100 } }),
+        details(5, { aspects: { ...details(5).aspects, "Card Number": "51/82" } }),
+    ];
+    const result = await runCardSearch(any, deps(values.map((_, index) => summary(index)), values).dependencies);
+    assert.equal(result.best, null);
+    assert.equal(result.verified.length, 0);
+    assert.equal(result.candidates.length, 5);
+    assert.equal(result.excluded, 1);
+});
+
+test("selected Near mint and Lightly played still require seller condition and reject damage cautions", async () => {
+    for (const condition of ["near-mint", "lightly-played"] as const) {
+        const selected = parseCardSearch({ ...input, condition });
+        const cardCondition = condition === "near-mint" ? "Near mint or better" : "Lightly played";
+        const result = await runCardSearch(selected, deps([summary(0), summary(1)], [
+            details(0, { cardCondition: null }),
+            details(1, { cardCondition, conditionNotes: ["The card has a crease"] }),
+        ]).dependencies);
+        assert.equal(result.best, null);
+        assert.equal(result.candidates.length, 2);
+        assert.match(result.candidates[0]!.reasons.join(" "), /condition is not confirmed/);
+        assert.match(result.candidates[1]!.reasons.join(" "), /seller discloses damage/);
+    }
+});
+
+test("lightly played is a distinct condition bucket", () => {
+    const lp = parseCardSearch({ ...input, condition: "lightly-played" });
+    assert.equal(inspectDetails(details(0), lp, at.getTime()).excluded, true);
+    assert.equal(inspectDetails(details(0, { cardCondition: "Lightly played" }), lp, at.getTime()).excluded, false);
+});
+
+test("grade matching requires the selected grader and exact grade", () => {
+    const psa = parseCardSearch({ ...input, grader: "PSA", grade: "9" });
+    const graded = details(0, { condition: "Graded", cardCondition: null, aspects: { ...details(0).aspects, "Professional Grader": "Professional Sports Authenticator (PSA)", Grade: "9" } });
+    assert.deepEqual(inspectDetails(graded, psa, at.getTime()), { excluded: false, reasons: [] });
+    assert.equal(inspectDetails({ ...graded, aspects: { ...graded.aspects, Grade: "10" } }, psa, at.getTime()).excluded, true);
+    assert.equal(inspectDetails({ ...graded, aspects: { ...graded.aspects, "Professional Grader": "CGC" } }, psa, at.getTime()).excluded, true);
+    assert.match(inspectDetails({ ...graded, aspects: { ...graded.aspects, Grade: "" } }, psa, at.getTime()).reasons.join(" "), /exact grade/);
+});
+
+test("damage disclosures and grade qualifiers require review", () => {
+    assert.match(inspectDetails(details(0, { conditionNotes: ["Seller description: the card has a crease"] }), request, at.getTime()).reasons.join(" "), /damage/);
+    const psa = parseCardSearch({ ...input, grader: "PSA", grade: "9" });
+    const result = inspectDetails(details(0, { title: summary(0).title + " PSA 9 OC", condition: "Graded", cardCondition: null,
+        aspects: { ...details(0).aspects, "Professional Grader": "PSA", Grade: "9" } }), psa, at.getTime());
+    assert.match(result.reasons.join(" "), /qualifier/);
+});
+
+test("number prefixes and denominator conflicts remain distinct", () => {
+    assert.equal(inspectDetails(details(0, { aspects: { ...details(0).aspects, "Card Number": "TG51/TG64" } }), request, at.getTime()).excluded, true);
+    assert.equal(inspectDetails(details(0, { title: "Pokemon Eevee Jungle 51/82 Unlimited Non-Holo NM" }), request, at.getTime()).excluded, true);
+    const partial = details(0, { title: "Pokemon Eevee Jungle #51 Unlimited Non-Holo NM", aspects: { ...details(0).aspects, "Card Number": "51" } });
+    assert.match(inspectDetails(partial, request, at.getTime()).reasons.join(" "), /exact card number/);
+});
+
+test("ended, changed and missing items are excluded after refresh", async () => {
+    const data = deps([summary(0), summary(1), summary(2)], [], { details: async selected => {
+        if (selected === id(0)) return details(0, { availability: "UNAVAILABLE" });
+        if (selected === id(1)) return details(99);
+        throw new EbayError("not found", 404);
+    } });
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(result.excluded, 3);
+    assert.equal(result.best, null);
+});
+
+test("a provider failure stops additional detail spending and never promotes unrefreshed summaries", async () => {
+    let calls = 0;
+    const data = deps([summary(0), summary(1), summary(2)], [], { details: async () => { calls++; throw new Error("upstream"); } });
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(calls, 1);
+    assert.equal(result.best, null);
+    assert.equal(result.candidates.length, 3);
+    assert.equal(result.partialReason, "provider-unavailable");
+    assert.match(result.notice, /Further detail checks stopped/);
+});
+
+test("detail deadline returns completed offers even when an in-flight dependency ignores cancellation", async () => {
+    assert.equal(DETAIL_WORK_BUDGET_MS, 60_000);
+    const deadline = new AbortController();
+    const calls: string[] = [];
+    let finishSlow: ((value: ListingDetails) => void) | undefined;
+    const data = deps([summary(0), summary(1), summary(2)], [], {
+        detailDeadline: milliseconds => { assert.equal(milliseconds, 60_000); return deadline.signal; },
+        details: async (selected, signal) => {
+            calls.push(selected);
+            assert.equal(signal, deadline.signal);
+            if (selected === id(0)) return details(0);
+            const pending = new Promise<ListingDetails>(resolve => { finishSlow = resolve; });
+            deadline.abort(new DOMException("Detail time limit", "TimeoutError"));
+            return pending;
+        },
+    });
+    const result = await runCardSearch(request, data.dependencies);
+    assert.deepEqual(calls, [id(0), id(1)]);
+    assert.equal(result.partialReason, "detail-time-limit");
+    assert.equal(result.best?.id, id(0));
+    assert.equal(result.verified.length, 1);
+    assert.equal(result.candidates.length, 2);
+    assert.match(result.candidates[0]!.reasons.join(" "), /could not be checked before the search time limit/);
+    assert.match(result.candidates[1]!.reasons.join(" "), /have not been refreshed/);
+    assert.match(result.notice, /60-second time limit/);
+    finishSlow!(details(1, { price: 1 }));
+    await Promise.resolve();
+    assert.equal(result.best?.id, id(0), "A late response cannot change the returned recommendation");
+    assert.equal(calls.length, 2);
+});
+
+test("an exhausted detail budget dispatches nothing, and user cancellation still rejects", async () => {
+    const deadline = new AbortController();
+    deadline.abort(new DOMException("Detail time limit", "TimeoutError"));
+    const data = deps([summary(0)], [], { detailDeadline: () => deadline.signal });
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(result.partialReason, "detail-time-limit");
+    assert.equal(result.detailChecks, 0);
+    assert.equal(data.calls.length, 0);
+    assert.equal(result.best, null);
+    const user = new AbortController(), simultaneousDeadline = new AbortController();
+    const interrupted = deps([summary(0), summary(1)], [], {
+        detailDeadline: () => simultaneousDeadline.signal,
+        details: async (_selected, combined) => {
+            assert.notEqual(combined, user.signal);
+            user.abort(); simultaneousDeadline.abort();
+            return new Promise<ListingDetails>(() => {});
+        },
+    });
+    await assert.rejects(runCardSearch(request, interrupted.dependencies, user.signal), { name: "AbortError" });
+});
+
+test("cancellation stops collection before the next paid call", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const data = deps([summary(0), summary(1)], [], { details: async () => { calls++; controller.abort(); return details(0); } });
+    await assert.rejects(runCardSearch(request, data.dependencies, controller.signal), { name: "AbortError" });
+    assert.equal(calls, 1);
+});
+
+test("input validation runs without provider requests", () => {
+    for (const invalid of [null, [], { name: "" }, { name: "x" }, { name: "Eevee", number: "../../" }, { name: "Eevee", finish: "rainbow" }, { name: "Eevee", grader: "PSA", grade: "9.5" }, { name: "Eevee", grader: "BGS", grade: "11" }])
+        assert.throws(() => parseCardSearch(invalid), SearchInputError);
+    assert.equal(parseCardSearch({ name: "  Eevee  ", grader: "BGS", grade: "9.5" }).grade, "9.5");
+});
+
+test("explicit modern set aliases and species metadata support the same identified card", () => {
+    const modern = parseCardSearch({ name: "Pikachu", number: "173/165", set: "151", finish: "holo" });
+    const value = details(0, { title: "Pokemon Pikachu 173/165 Scarlet & Violet 151 Holo NM", aspects: {
+        Character: "Pikachu", "Card Number": "173/165", Set: "Scarlet & Violet 151", Language: "English", Finish: "Holo" } });
+    assert.deepEqual(inspectDetails(value, modern, at.getTime()), { excluded: false, reasons: [] });
+    const ex = parseCardSearch({ ...modern, name: "Pikachu ex" });
+    assert.deepEqual(inspectDetails({ ...value, title: value.title.replace("Pikachu", "Pikachu ex") }, ex, at.getTime()), { excluded: false, reasons: [] });
+    assert.equal(inspectDetails({ ...value, aspects: { ...value.aspects, Set: "151 Japanese" } }, modern, at.getTime()).excluded, true);
+});
+
+test("owner forms and special printings cannot silently win standard-card comparisons", () => {
+    assert.match(inspectDetails(details(0, { seller: { username: "review-needed", feedbackPercentage: 0, feedbackScore: 84 } }), request, at.getTime()).reasons.join(" "), /Seller feedback/);
+    assert.match(inspectDetails(details(0, { title: summary(0).title + " 30th Anniversary" }), request, at.getTime()).reasons.join(" "), /special printing/);
+    for (const title of ["Pokemon Misty's Eevee Jungle 51/64 Unlimited Non-Holo NM", "Pokemon Team Rocket's Eevee Jungle 51/64 Unlimited Non-Holo NM", "Pokemon Dark Eevee Jungle 51/64 Unlimited Non-Holo NM"])
+        assert.equal(inspectDetails(details(0, { title, aspects: { ...details(0).aspects, "Card Name": "", Character: "Eevee" } }), request, at.getTime()).excluded, true);
+    assert.match(inspectDetails(details(0, { title: summary(0).title + " STAFF STAMPED" }), request, at.getTime()).reasons.join(" "), /special printing/);
+});
+
+test("edition and slab title contradictions require review", () => {
+    const printing = inspectDetails(details(0, { aspects: { ...details(0).aspects, Features: "1st Edition" } }), request, at.getTime());
+    assert.equal(printing.excluded, false);
+    assert.match(printing.reasons.join(" "), /disagree about the printing/);
+    const slab = inspectDetails(details(0, { title: summary(0).title + " PSA 9", condition: "Graded", cardCondition: null,
+        aspects: { ...details(0).aspects, "Professional Grader": "PSA", Grade: "10" } }), parseCardSearch({ ...input, grader: "PSA", grade: "10" }), at.getTime());
+    assert.match(slab.reasons.join(" "), /disagree about the slab/);
+    assert.equal(inspectDetails(details(0, { title: summary(0).title + " TAG 10" }), request, at.getTime()).excluded, true);
+});
+
+test("title wear contradictions demote but negated damage and binder-copy wording do not", async () => {
+    assert.match(inspectDetails(details(0, { title: summary(0).title + " DAMAGED LP" }), request, at.getTime()).reasons.join(" "), /damage/);
+    assert.deepEqual(inspectDetails(details(0, { conditionNotes: ["Seller description: no dents or creases"] }), request, at.getTime()), { excluded: false, reasons: [] });
+    const data = deps([{ ...summary(0), title: summary(0).title + " binder copy" }]);
+    assert.ok((await runCardSearch(request, data.dependencies)).best);
+});
+
+test("an interrupted detail pass retains the best checked offer and explicitly marks partial coverage", async () => {
+    const data = deps([summary(0), summary(1)], [], { details: async selected => {
+        if (selected === id(0)) return details(0);
+        throw new Error("budget storage unavailable");
+    } });
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(result.verified.length, 1);
+    assert.equal(result.best?.id, id(0));
+    assert.equal(result.partialReason, "provider-unavailable");
+    assert.match(result.notice, /Further detail checks stopped/);
+});
+
+test("item-specific special printings and premium slab labels remain separate comparisons", () => {
+    assert.match(inspectDetails(details(0, { aspects: { ...details(0).aspects, Features: "Unlimited STAFF" } }), request, at.getTime()).reasons.join(" "), /special printing/);
+    assert.match(inspectDetails(details(0, { aspects: { ...details(0).aspects, Autographed: "Yes" } }), request, at.getTime()).reasons.join(" "), /special printing/);
+    const premium = details(0, { condition: "Graded", cardCondition: null, title: summary(0).title + " CGC Pristine 10", aspects: { ...details(0).aspects, "Professional Grader": "CGC", Grade: "10" } });
+    assert.match(inspectDetails(premium, parseCardSearch({ ...input, grader: "CGC", grade: "10" }), at.getTime()).reasons.join(" "), /premium grading label/);
+});
+
+test("observed Holofoil metadata and a matching numeric name suffix identify Pikachu without weakening missing fields", () => {
+    const pikachu = parseCardSearch({ name: "Pikachu", number: "173/165", set: "151", finish: "holo" });
+    const observed = details(0, { title: "Pikachu [Holofoil NM - SV: Scarlet & Violet 151 173/165]", aspects: {
+        "Card Name": "Pikachu - 173/165", "Card Number": "173/165", Set: "SV: Scarlet & Violet 151", Finish: "Holofoil", Language: "English" } });
+    assert.deepEqual(inspectDetails(observed, pikachu, at.getTime()), { excluded: false, reasons: [] });
+    for (const suffix of ["Pikachu 0173/0165", "Pikachu -173/165", "Pikachu #173/165"]) {
+        assert.deepEqual(inspectDetails({ ...observed, aspects: { ...observed.aspects, "Card Name": suffix } }, pikachu, at.getTime()), { excluded: false, reasons: [] });
+    }
+    for (const cardName of ["Pikachu - 173/172", "Pikachu - 173", "Pikachu Illustration Rare - 173/165"]) {
+        assert.ok(inspectDetails({ ...observed, aspects: { ...observed.aspects, "Card Name": cardName } }, pikachu, at.getTime()).reasons.length, cardName);
+    }
+    for (const cardName of ["Pikachu ex - 173/165", "Ash's Pikachu - 173/165", "Dark Pikachu - 173/165"]) {
+        assert.equal(inspectDetails({ ...observed, aspects: { ...observed.aspects, "Card Name": cardName } }, pikachu, at.getTime()).excluded, true, cardName);
+    }
+    assert.match(inspectDetails({ ...observed, aspects: { ...observed.aspects, Finish: "" } }, pikachu, at.getTime()).reasons.join(" "), /finish is not confirmed/);
+});
+
+test("holofoil aliases preserve reverse and non-holo distinctions", () => {
+    for (const [finish, declared] of [["holo", "Holofoil"], ["reverse-holo", "Reverse Holofoil"], ["non-holo", "Non-Holofoil"]] as const) {
+        const selected = parseCardSearch({ ...input, finish });
+        const value = details(0, { title: "Pokemon Eevee Jungle 51/64 Unlimited NM", aspects: { ...details(0).aspects, Finish: declared } });
+        assert.deepEqual(inspectDetails(value, selected, at.getTime()), { excluded: false, reasons: [] });
+        const different = parseCardSearch({ ...input, finish: finish === "holo" ? "reverse-holo" : "holo" });
+        assert.equal(inspectDetails(value, different, at.getTime()).excluded, true);
+    }
+});
+
+test("explicit foreign language summaries are omitted before the bounded detail checks", async () => {
+    const languages = ["Japanese", "JPN", "Korean", "Chinese", "German", "French", "Italian", "Spanish", "Portuguese"];
+    const data = deps([...languages.map((language, index) => ({ ...summary(index), title: summary(index).title + ` ${language}` })), summary(20)]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.deepEqual(data.calls, [id(20)]);
+    assert.equal(result.detailChecks, 1);
+    assert.equal(result.excluded, languages.length);
+    assert.equal(result.candidates.length, 0);
+    assert.equal(result.best?.id, id(20));
+});
+
+test("plain Charizard discovers relevant ex, V and Radiant cards without choosing a cross-printing winner", async () => {
+    const titles = ["Pokemon Charizard ex 125/197 Holo NM", "Pokemon Charizard V 019/189 NM", "Pokemon Radiant Charizard 011/078 NM"];
+    const items = titles.map((title, n) => ({ ...summary(n), title }));
+    const values = titles.map((title, n) => details(n, { title, aspects: { "Card Name": ["Charizard ex", "Charizard V", "Radiant Charizard"][n], Language: "English", Finish: "Holo" } }));
+    const data = deps(items, values, { search: async parameters => {
+        assert.equal(parameters.get("sort"), null, "Use eBay relevance for a name-only search rather than the cheapest code-card page");
+        return { itemSummaries: items, total: 5000 };
+    } });
+    const result = await runCardSearch(parseCardSearch({ name: "charizard" }), data.dependencies);
+    assert.equal(result.mode, "discovery");
+    assert.equal(result.detailChecks, 3);
+    assert.equal(result.candidates.length, 3);
+    assert.equal(result.best, null);
+    assert.equal(result.verified.length, 0);
+});
+
+test("specific Charizard names and numbered comparisons retain their form restrictions", async () => {
+    const titles = ["Pokemon Charizard ex 125/197 Holo NM", "Pokemon Charizard V 019/189 NM", "Pokemon Charizard 4/102 Base Set Holo NM"];
+    const items = titles.map((title, n) => ({ ...summary(n), title }));
+    const values = titles.map((title, n) => details(n, { title, aspects: { "Card Name": ["Charizard ex", "Charizard V", "Charizard"][n], Language: "English", Finish: "Holo", "Card Number": ["125/197", "019/189", "4/102"][n], Set: ["Obsidian Flames", "Darkness Ablaze", "Base Set"][n] } }));
+    const broad = await runCardSearch(parseCardSearch({ name: "Charizard ex" }), deps(items, values).dependencies);
+    assert.deepEqual(broad.candidates.map(item => item.id), [id(0)]);
+    const exact = deps(items, values, { search: async parameters => {
+        assert.equal(parameters.get("sort"), "price");
+        return { itemSummaries: items };
+    } });
+    await runCardSearch(parseCardSearch({ name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" }), exact.dependencies);
+    assert.deepEqual(exact.calls, [id(2)]);
+});
+
+test("broad Charizard discovery still rejects code-only offers, lots and variations", async () => {
+    const titles = ["Charizard ex Box Unused Code Pokemon TCG Online Trading Card Via Messaged", "Charizard Codes EMAILED", "Charizard PTCGL", "Charizard lot of 4", "Charizard proxy", "Charizard ex 125/197 NM"];
+    const items = titles.map((title, n) => ({ ...summary(n), title }));
+    items.push({ ...summary(6), title: "Charizard choose your card", itemGroupType: "SELLER_DEFINED_VARIATIONS" });
+    items.push({ ...summary(7), title: "Charizard Pokemon Card FULL ART Display Art Card" });
+    items.push({ ...summary(8), title: "Charizard GEM MINT 10", condition: "Graded" });
+    const data = deps(items, [details(5, { title: titles[5], aspects: { "Card Name": "Charizard ex", Language: "English" } })]);
+    const result = await runCardSearch(parseCardSearch({ name: "charizard" }), data.dependencies);
+    assert.deepEqual(data.calls, [id(5)]);
+    assert.equal(result.candidates.length, 1);
+    assert.equal(result.best, null);
+});
+
+test("requested year and edition reach eBay and conflicting seller years are rejected", async () => {
+    const request = parseCardSearch({ ...input, year: 1999 });
+    const item = details(0, { aspects: { ...details(0).aspects, "Year Manufactured": "2020" } });
+    assert.equal(inspectDetails(item, request, Date.now()).excluded, true);
+    const data = deps([], []);
+    await runCardSearch(request, { ...data.dependencies, search: async parameters => {
+        assert.match(parameters.get("q")!, /1999/); assert.match(parameters.get("q")!, /unlimited/); return { itemSummaries: [] };
+    } });
+});
+
+test("hit points are not heavy play; explicit wear is filtered before detail requests", async () => {
+    const healthy = details(0, { title: summary(0).title + " 120 HP" });
+    assert.equal(inspectDetails(healthy, request, at.getTime()).reasons.length, 0);
+    const data = deps([{ ...summary(0), title: healthy.title }, { ...summary(1), title: summary(1).title + " — HP" }, { ...summary(2), title: summary(2).title + " MP to HP" }], [healthy]);
+    const result = await runCardSearch(request, data.dependencies);
+    assert.deepEqual(data.calls, [id(0)]); assert.equal(result.best?.id, id(0));
+});
+
+test("price bounds normalize blanks and decimals and reject invalid ranges", () => {
+    for (const value of [undefined, null, "", "   "]) {
+        const parsed = parseCardSearch({ name: "Mewtwo", minPrice: value, maxPrice: value });
+        assert.equal(parsed.minPrice, null); assert.equal(parsed.maxPrice, null);
+    }
+    for (const [value, expected] of [[0, 0], [1.25, 1.25], [" 12.30 ", 12.3], [".50", 0.5], ["1.", 1]] as const) {
+        assert.equal(parseCardSearch({ name: "Mewtwo", minPrice: value }).minPrice, expected);
+        assert.equal(parseCardSearch({ name: "Mewtwo", maxPrice: value }).maxPrice, expected);
+    }
+    for (const value of [-1, "-0.01", NaN, Infinity, -Infinity, "Infinity", "1e2", "0x10", "$5", "1,000", true, {}, [], 1.001, "1.000", 1e-7, Number.MAX_VALUE, "90071992547410"]) {
+        for (const key of ["minPrice", "maxPrice"])
+            assert.throws(() => parseCardSearch({ name: "Mewtwo", [key]: value }), SearchInputError, `${key}: ${String(value)}`);
+    }
+    assert.throws(() => parseCardSearch({ name: "Mewtwo", minPrice: 10.01, maxPrice: 10 }), /minimum total price/);
+    assert.equal(parseCardSearch({ name: "Mewtwo", minPrice: "10.00", maxPrice: 10 }).minPrice, 10);
+});
+
+test("only maximum item price reaches eBay; total minimum never becomes an item minimum", async () => {
+    for (const bounds of [{ minPrice: 10 }, { maxPrice: 20 }, { minPrice: 10, maxPrice: 20 }, { maxPrice: 0 }]) {
+        const selected = parseCardSearch({ ...input, ...bounds });
+        await runCardSearch(selected, deps([], [], { search: async parameters => {
+            const filter = parameters.get("filter")!;
+            if (selected.maxPrice === null) assert.doesNotMatch(filter, /price:/);
+            else assert.ok(filter.includes(`price:[..${selected.maxPrice.toFixed(2)}],priceCurrency:USD`), filter);
+            assert.doesNotMatch(filter, /price:\[10/);
+            assert.equal(parameters.get("limit"), "200");
+            return { itemSummaries: [] };
+        } }).dependencies);
+    }
+});
+
+test("inclusive total bounds count shipping and choose a winner only within the range", async () => {
+    const selected = parseCardSearch({ ...input, minPrice: 10, maxPrice: 12 });
+    const values = [details(0, { price: 8, shipping: 2 }), details(1, { price: 10, shipping: 2 }),
+        details(2, { price: 8, shipping: 1.99 }), details(3, { price: 10, shipping: 2.01 })];
+    const result = await runCardSearch(selected, deps(values.map((_, index) => summary(index)), values).dependencies);
+    assert.deepEqual(result.verified.map(listing => listing.id), [id(0), id(1)]);
+    assert.equal(result.best?.id, id(0));
+    assert.deepEqual(result.priceRange, { minPrice: 10, maxPrice: 12 });
+    assert.equal(result.priceExcluded, 2);
+    assert.equal(result.excluded, 2);
+    assert.match(result.notice, /item price plus quoted shipping, before tax/);
+});
+
+test("fresh totals rescue stale below-minimum, above-maximum and unknown summary quotes", async () => {
+    const selected = parseCardSearch({ ...input, minPrice: 10, maxPrice: 15 });
+    const items = [summary(0, 1, 0), summary(1, 100, 50), { ...summary(2), shippingOptions: [] }, summary(3, 10, 2)];
+    const values = [details(0, { price: 8, shipping: 2 }), details(1, { price: 12, shipping: 3 }),
+        details(2, { price: 10, shipping: 1 }), details(3, { price: 12, shipping: 4 })];
+    const data = deps(items, values);
+    const result = await runCardSearch(selected, data.dependencies);
+    assert.equal(data.calls.length, 4);
+    assert.deepEqual(result.verified.map(listing => listing.id), [id(0), id(2), id(1)]);
+    assert.equal(result.priceExcluded, 1);
+});
+
+test("budgeted searches omit unknown and wrong-destination totals", async () => {
+    const selected = parseCardSearch({ ...input, maxPrice: 100 });
+    const data = deps([summary(0), summary(1), summary(2)], [details(0, { shipping: null }), details(1, { price: null }), details(2, { shippingDestination: "90210" })]);
+    const result = await runCardSearch(selected, data.dependencies);
+    assert.equal(result.verified.length + result.candidates.length, 0);
+    assert.equal(result.priceExcluded, 3);
+    assert.equal(result.best, null);
+    const unrestricted = await runCardSearch(request, data.dependencies);
+    assert.equal(unrestricted.candidates.length, 3);
+    assert.equal(unrestricted.priceRange, undefined);
+});
+
+test("detail checks prioritize known in-range totals, then unknown quotes, without exceeding twenty", async () => {
+    const items = [...Array.from({ length: 20 }, (_, n) => summary(n, 1, 0)), summary(20, 20, 0), summary(21, 30, 0), { ...summary(22, 25), shippingOptions: [] }];
+    const data = deps(items, [details(20, { price: 18, shipping: 2 }), details(22, { price: 22, shipping: 3 })]);
+    const result = await runCardSearch(parseCardSearch({ ...input, minPrice: 20, maxPrice: 25 }), data.dependencies);
+    assert.equal(result.detailChecks, 20);
+    assert.deepEqual(data.calls, [id(20), id(22), ...Array.from({ length: 18 }, (_, n) => id(n))]);
+    assert.deepEqual(result.verified.map(listing => listing.id), [id(20), id(22)]);
+    assert.equal(result.candidates.length, 0);
+    assert.equal(result.best?.id, id(20));
+    assert.equal(result.priceExcluded, 21);
+});
+
+test("in-range summaries outside the detail cap remain labeled candidates and unknown quotes remain excluded", async () => {
+    const items = [...Array.from({ length: 21 }, (_, n) => summary(n, 20 + n / 10, 0)), { ...summary(21), shippingOptions: [] }];
+    const values = Array.from({ length: 20 }, (_, n) => details(n, { price: 20 + n / 10, shipping: 0 }));
+    const data = deps(items, values);
+    const result = await runCardSearch(parseCardSearch({ ...input, minPrice: 20, maxPrice: 25 }), data.dependencies);
+    assert.equal(result.detailChecks, 20);
+    assert.deepEqual(data.calls, Array.from({ length: 20 }, (_, n) => id(n)));
+    assert.deepEqual(result.candidates.map(listing => listing.id), [id(20)]);
+    assert.match(result.candidates[0].reasons.join(" "), /not been refreshed/);
+    assert.equal(result.priceExcluded, 1);
+});
+
+test("anniversary copies remain candidates and cannot win even inside the price range", async () => {
+    const anniversary = details(0, { title: summary(0).title + " 30th Anniversary", price: 10, shipping: 2 });
+    const result = await runCardSearch(parseCardSearch({ ...input, minPrice: 10, maxPrice: 15 }),
+        deps([{ ...summary(0), title: anniversary.title }], [anniversary]).dependencies);
+    assert.equal(result.best, null);
+    assert.equal(result.verified.length, 0);
+    assert.equal(result.candidates.length, 1);
+    assert.match(result.candidates[0].reasons.join(" "), /special printing/);
+});
+
+test("observed anniversary Charizard with zero seller feedback never wins an exact 1999 Base Set search", async () => {
+    const selected = parseCardSearch({ name: "Charizard", year: 1999, number: "4/102", set: "Base Set", finish: "holo",
+        edition: "unlimited", condition: "near-mint", grader: "raw", minPrice: 20, maxPrice: 40 });
+    const title = "Pokemon 30th Anniversary Charizard 4/102";
+    const copy = details(0, { title, price: 29, shipping: 0,
+        seller: { username: "review-required", feedbackPercentage: 0, feedbackScore: 84 },
+        aspects: { "Card Name": "Charizard", "Card Number": "4/102", Set: "Base Set", "Year Manufactured": "1999",
+            Finish: "Holo", Features: "Unlimited", Language: "English" } });
+    const data = deps([{ ...summary(0, 29, 0), title }], [copy]);
+    const result = await runCardSearch(selected, data.dependencies);
+    assert.equal(result.detailChecks, 1);
+    assert.equal(result.best, null);
+    assert.equal(result.verified.length, 0);
+    assert.equal(result.candidates.length, 1);
+    assert.equal(result.candidates[0].total, 29);
+    assert.match(result.candidates[0].reasons.join(" "), /Seller feedback is below 95%/);
+    assert.match(result.candidates[0].reasons.join(" "), /special printing/);
+});

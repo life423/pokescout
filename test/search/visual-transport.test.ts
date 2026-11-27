@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+// Transport tests have a private cache and mocked network/accounting even when
+// invoked directly instead of through the repository's isolated test runner.
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pokemon-photo-transport-"));
+process.env.POKEMON_FLIPPER_DATA_DIR = directory;
+process.env.POKEMON_FLIPPER_STORAGE = "file";
+process.env.OPENAI_TEXT_MODEL = "gpt-5.4-mini";
+process.env.OPENAI_API_KEY = "offline-photo-transport-fixture";
+const { runVisualStructured, runTextStructured } = await import("../../server/ai/text.ts");
+const { aiSpending } = await import("../../server/ai/spending.ts");
+const { drainSharedWork } = await import("../../server/lib/shared-work.ts");
+const { getAiDispatchSignal } = await import("../../server/ai/usage-context.ts");
+after(async () => { await drainSharedWork(); await fs.rm(directory, { recursive: true, force: true }); });
+
+const image = "data:image/jpeg;base64,/9j/4AAAAAA=";
+const base = { prompt: "Listing title: Mewtwo 10/102", instructions: "Read visible evidence only.", schemaName: "photo_test",
+    schema: { type: "object", additionalProperties: false, properties: { seen: { type: "boolean" } }, required: ["seen"] } };
+const reply = (text = '{"seen":true}') => new Response(JSON.stringify({ status: "completed", model: "gpt-5.4-mini", service_tier: "default",
+    output: [{ type: "message", content: [{ type: "output_text", text }] }], usage: { input_tokens: 100, output_tokens: 20 } }), { headers: { "content-type": "application/json" } });
+const reserve = { ledgerId: "offline", searchId: "offline", attemptId: "offline" };
+
+test("photo transport reserves exact inline payload, settles and reuses identical bytes", async t => {
+    const sent: any[] = [], reserved: any[] = [];
+    let settlements = 0;
+    t.mock.method(aiSpending, "reserve", async body => { reserved.push(body); return reserve; });
+    t.mock.method(aiSpending, "settle", async () => { settlements++; });
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        assert.equal(url, "https://api.openai.com/v1/responses");
+        assert.equal(options.redirect, "error");
+        sent.push(JSON.parse(options.body)); return reply();
+    });
+    const request = { ...base, images: [image] };
+    assert.deepEqual(await runVisualStructured(request), { seen: true });
+    assert.deepEqual(await runVisualStructured(request), { seen: true });
+    assert.equal(sent.length, 1); assert.equal(settlements, 1);
+    assert.deepEqual(sent[0], reserved[0]);
+    assert.equal(sent[0].max_output_tokens, 1600);
+    assert.equal(sent[0].metadata.app_step, "Review listing photos");
+    assert.equal(sent[0].store, false); assert.equal(sent[0].tools, undefined);
+    assert.deepEqual(sent[0].input[0].content[1], { type: "input_image", image_url: image, detail: "high" });
+    await runVisualStructured({ ...request, images: ["data:image/jpeg;base64,/9j/4AAAAAE="] });
+    assert.equal(sent.length, 2, "changed photo bytes require distinct evidence");
+});
+
+test("text transport retains the original request body and cache identity", async t => {
+    let calls = 0;
+    t.mock.method(aiSpending, "reserve", async () => reserve);
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async (_url, options) => {
+        calls++;
+        assert.deepEqual(JSON.parse(options.body), {
+            model: "gpt-5.4-mini", service_tier: "default", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
+            metadata: { app_step: "Interpret card search" }, instructions: base.instructions,
+            input: [{ role: "user", content: [{ type: "input_text", text: base.prompt }] }],
+            text: { format: { type: "json_schema", name: base.schemaName, strict: true, schema: base.schema } },
+        });
+        return reply();
+    });
+    await runTextStructured(base); await runTextStructured(base);
+    assert.equal(calls, 1, "photo and text cache namespaces must not collide");
+});
+
+test("photo transport rejects mutable, empty, excessive and oversized input before accounting", async t => {
+    let calls = 0;
+    t.mock.method(aiSpending, "reserve", async () => { calls++; return reserve; });
+    t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+    for (const images of [[], ["https://i.ebayimg.com/test.jpg"], [image, image, image, image], ["data:image/svg+xml;base64,AAAA"],
+        [`data:image/jpeg;base64,${Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64")}`]])
+        await assert.rejects(runVisualStructured({ ...base, images }), /bounded inline/);
+    assert.equal(calls, 0);
+});
+
+test("a malformed paid photo answer is retained rather than purchased again", async t => {
+    let calls = 0;
+    t.mock.method(aiSpending, "reserve", async () => reserve);
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async () => { calls++; return reply("incomplete JSON"); });
+    const request = { ...base, prompt: "malformed fixture", images: [image] };
+    await assert.rejects(runVisualStructured(request), /incomplete JSON/);
+    assert.equal(await runVisualStructured(request), null);
+    assert.equal(calls, 1);
+});
+
+test("browser cancellation does not stop accepted photo-response settlement and caching", async t => {
+    let accept!: (response: Response) => void, announce!: () => void;
+    const started = new Promise<void>(resolve => { announce = resolve; });
+    let calls = 0, settlements = 0;
+    t.mock.method(aiSpending, "reserve", async () => reserve);
+    t.mock.method(aiSpending, "settle", async () => { assert.equal(getAiDispatchSignal(), undefined); settlements++; });
+    t.mock.method(globalThis, "fetch", async () => { calls++; announce(); return new Promise<Response>(resolve => { accept = resolve; }); });
+    const controller = new AbortController();
+    const request = { ...base, prompt: "cancellation fixture", images: [image] };
+    const pending = runVisualStructured(request, controller.signal);
+    await started; controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    accept(reply());
+    assert.equal((await drainSharedWork()).complete, true);
+    assert.equal(settlements, 1);
+    assert.deepEqual(await runVisualStructured(request), { seen: true });
+    assert.equal(calls, 1);
+});
