@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
+import { dealEvidenceKey } from "../../shared/deals.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
+import type { ListingDetails } from "../../server/ebay/listings.ts";
+import { getProviderContext } from "../../server/lib/provider-context.ts";
+import { getAiUsageContext } from "../../server/ai/usage-context.ts";
+import { StorageUnavailableError } from "../../server/storage/index.ts";
+import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
+
+const at = "2026-11-27T19:00:00.000Z", searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
+const criteria = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo", condition: "any" });
+const id = (index: number) => `v1|${120000000000 + index}|0`;
+function listing(index = 1, price = 100): ListingDetails {
+    return { id: id(index), title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: `https://www.ebay.com/itm/${120000000000 + index}`,
+        images: ["https://i.ebayimg.com/images/g/front/s-l1600.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg"],
+        price, shipping: 0, shippingDestination: "76133", buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
+        seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 1000 }, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [],
+        aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999", Language: "English", Finish: "Holo", Edition: "Unlimited", Graded: "No" } };
+}
+function review(details: ListingDetails, grade = 8): ListingReview {
+    return { listingId: details.id, checkedAt: at, mode: "deep", analysisOutcome: "assessed", verdict: "likely-match", summary: "Exact card supported", printingStatus: "supported",
+        reviewStatus: "complete", eligibleForComparison: true, unresolvedFields: [], sourceFingerprint: listingSourceFingerprint(details), observations: [], warnings: [], remainingQuestions: [],
+        photos: details.images.map((url, index) => ({ index: index + 1, url })), availablePhotoCount: 2, reviewedPhotoCount: 2,
+        photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "Photographed condition only.",
+        conditionAssessment: { condition: grade >= 8 ? "near-mint" : "lightly-played", grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "Clean surfaces",
+            findings: [{ area: "edges", detail: grade >= 8 ? "Little visible edge whitening" : "Visible edge whitening", photoIndices: [2], severity: grade >= 8 ? "minor" : "moderate" }] },
+        refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "76133", checkedAt: at, availability: "ACTIVE" } };
+}
+const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
+const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
+function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], extra: any = {}) {
+    const reviews = new Map(rows.map((row, i) => [row.id, review(row, grades[i] ?? 8)]));
+    const defaults = { ready: async () => {}, destination: () => "76133", now: () => new Date(at),
+        context: async (_search: string, listingId: string) => reviews.has(listingId) ? { criteria, review: reviews.get(listingId)! } : null,
+        details: async (listingId: string) => rows.find(row => row.id === listingId)!, market: async () => [],
+        select: async () => ({ picks: [pick(rows.at(-1)!.id, rows.length === 1 ? "only-reviewed-match" : "quality-for-price", rows.length === 1 ? null : rows[0]!.id)] }) };
+    return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
+}
+
+test("AI can choose the cleaner more expensive offer and gives an auditable condition/price reason", async () => {
+    let prompt: any;
+    const { evaluate, reviews } = fixture(undefined, undefined, { select: async (value: any) => {
+        prompt = JSON.parse(value.prompt);
+        assert.equal(getProviderContext().searchId, searchId); assert.equal(getAiUsageContext().searchId, searchId);
+        return { picks: [pick(id(2), "quality-for-price", id(1)), pick(id(1), "lower-total", id(2))] };
+    } });
+    const result = await evaluate(request());
+    assert.equal(result.status, "complete");
+    assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(2), "best-overall"], [id(1), "good-deal"]]);
+    assert.match(result.recommendations[0]!.reason, /Little visible edge whitening/);
+    assert.match(result.recommendations[0]!.reason, /\$80\.00 more/);
+    assert.match(result.recommendations[1]!.reason, /Visible edge whitening/);
+    assert.equal(result.evidence[0]!.key, dealEvidenceKey(reviews.get(id(1))!));
+    assert.equal(prompt.candidates.length, 2); assert.equal(prompt.candidates[1].total, 180);
+    assert.deepEqual(result.marketComparisons, []); assert.match(result.notice, /not a resale valuation/);
+});
+test("a sole eligible offer still receives a final AI decision without below-market or sales requirements", async () => {
+    let decisions = 0;
+    const { evaluate } = fixture([listing()], [8], { select: async () => { decisions++; return { picks: [pick(id(1), "only-reviewed-match")] }; } });
+    const result = await evaluate(request([id(1)]));
+    assert.equal(decisions, 1); assert.equal(result.recommendations[0]!.listingId, id(1)); assert.match(result.recommendations[0]!.reason, /only fully reviewed/);
+});
+test("saved photo identity survives wrong seller fields through final deal selection", async () => {
+    const row = listing();
+    row.title = "2021 Japanese Charizard Celebrations 4/102 1st Edition Non Holo PSA 9";
+    row.condition = "Graded";
+    row.aspects = { ...row.aspects, "Card Name": "Charizard", "Card Number": "4/102", Set: "Celebrations", Language: "Japanese", Finish: "Non Holo", Edition: "1st Edition", "Professional Grader": "PSA", Grade: "9", "Year Manufactured": "2021" };
+    const f = fixture([row], [8], { select: async (request: any) => {
+        const candidate = JSON.parse(request.prompt).candidates[0];
+        assert.equal(candidate.sellerTitle, row.title);
+        assert.equal(candidate.title, undefined, "An unqualified title must not masquerade as the assessed identity");
+        assert.equal(candidate.resolvedIdentity.find((item: any) => item.field === "name").value, "Mewtwo");
+        assert.equal(candidate.resolvedIdentity.find((item: any) => item.field === "year").source, "catalog");
+        assert.deepEqual(candidate.resolvedIdentity.find((item: any) => item.field === "name").sellerCorrections, ["Seller text differs"]);
+        assert.match(request.instructions, /seller mistake has already been\s+resolved/);
+        assert.match(request.instructions, /Do not reinterpret or penalize/);
+        return { picks: [pick(id(1), "only-reviewed-match")] };
+    } });
+    const saved = f.reviews.get(id(1))!;
+    saved.resolvedIdentity = ([ ["name", "Mewtwo"], ["number", "10/102"], ["set", "Base Set"], ["language", "English"], ["finish", "holo"], ["edition", "unlimited"], ["grader", "raw"], ["year", "1999"] ] as const)
+        .map(([field, value]) => ({ field, value, source: field === "year" ? "catalog" : "photo", photoIndices: [1], evidence: "Readable original front identity", sellerCorrections: ["Seller text differs"] }));
+    saved.observations = [{ field: "name", value: "Charizard", source: "title", photoIndex: null, evidence: row.title, relation: "conflicts", supersededByPhoto: true }];
+    assert.equal((await f.evaluate(request([id(1)]))).recommendations.length, 1);
+    saved.resolvedIdentity.find(value => value.field === "name")!.value = "Charizard";
+    assert.equal((await f.evaluate(request([id(1)]))).recommendations.length, 0, "Actual wrong photographed card must still fail");
+});
+
+test("unresolved or conflicting photo facts cannot be waived by a seller-correction flag", async () => {
+    for (const source of ["photo", "title"] as const) {
+        const f = fixture([listing()], [8], { select: async () => assert.fail("Unresolved identity spent final comparison") });
+        const saved = f.reviews.get(id(1))!;
+        saved.observations = [{ field: "name", value: "Charizard", source, photoIndex: source === "photo" ? 1 : null, evidence: "Different card name", relation: "conflicts", supersededByPhoto: true }];
+        if (source === "photo") saved.resolvedIdentity = [{ field: "name", value: "Mewtwo", source: "photo", photoIndices: [2], evidence: "Other front", sellerCorrections: [] }];
+        assert.equal((await f.evaluate(request([id(1)]))).status, "insufficient-evidence");
+    }
+});
+test("forged client grades/prices, duplicate IDs and arbitrary IDs fail before storage or provider work", async () => {
+    const { evaluate } = fixture(undefined, undefined, { ready: async () => assert.fail("invalid input started work") });
+    for (const value of [{ ...request(), grade: 10 }, { ...request(), prices: [1, 2] }, request([id(1), id(1)]), request(["https://evil.test"]), { ...request(), searchId: "arbitrary" }])
+        await assert.rejects(evaluate(value), /same current search/);
+});
+test("only owner-saved receipts for identical criteria can authorize comparison", async () => {
+    const { evaluate } = fixture(undefined, undefined, { context: async () => ({ criteria: { ...criteria, edition: "first-edition" }, review: review(listing()) }),
+        details: async () => assert.fail("wrong private criteria read details"), select: async () => assert.fail("wrong private criteria spent AI") });
+    const result = await evaluate(request());
+    assert.equal(result.status, "insufficient-evidence"); assert.deepEqual(result.evaluatedListingIds, []);
+});
+test("missing numeric grade, initial-only evidence or unresolved printing cannot be a deal", async () => {
+    for (const edit of [{ mode: "initial" }, { printingStatus: "unresolved" }, { printingStatus: "conflicting" }, { unresolvedFields: ["edition"] },
+        { analysisOutcome: "invalid-response" }, { conditionAssessment: { ...review(listing()).conditionAssessment, grade: null } },
+        { reviewedPhotoCount: 1 }, { photoCoverage: { attempted: 2, failed: 1, omitted: 0, duplicates: 0 } },
+        { photoCoverage: { attempted: 2, failed: 0, omitted: 1, duplicates: 0 } }, { conditionStatus: "not-reviewed" }]) {
+        const f = fixture([listing()], [8], { select: async () => assert.fail("unsupported evidence spent AI") });
+        Object.assign(f.reviews.get(id(1))!, edit);
+        assert.equal((await f.evaluate(request([id(1)]))).status, "insufficient-evidence");
+    }
+});
+test("seller changes, stale terms, different destination, ended offers and changed money reject the receipt", async () => {
+    for (const edit of [{ title: "1999 Mewtwo 10/102 Base Set Unlimited Holo different photo notes" }, { price: 120 }, { shippingDestination: "90210" },
+        { availability: "UNAVAILABLE" }, { seller: { username: "fixture", feedbackPercentage: 90, feedbackScore: 100 } }]) {
+        const f = fixture([listing()], [8], { select: async () => assert.fail("stale receipt spent AI") });
+        Object.assign(f.rows[0]!, edit);
+        assert.equal((await f.evaluate(request([id(1)]))).recommendations.length, 0);
+    }
+    const f = fixture([listing()], [8], { select: async () => assert.fail("expired quote spent AI") });
+    f.reviews.get(id(1))!.refreshedTerms!.checkedAt = "2026-11-27T18:50:00Z";
+    assert.equal((await f.evaluate(request([id(1)]))).recommendations.length, 0);
+});
+test("invalid overall identifiers, citations and fabricated amounts still block the entire decision", async () => {
+    const invalid = [ { picks: [pick(id(99), "quality-for-price", id(1))] },
+        { picks: [pick(id(2), "quality-for-price", id(1), 88)] },
+        { picks: [pick(id(2), "quality-for-price", id(2))] },
+        { picks: [{ ...pick(id(2), "quality-for-price", id(1)), estimatedValue: 600 }] } ];
+    for (const value of invalid) {
+        const { evaluate } = fixture(undefined, undefined, { select: async () => value, market: async () => assert.fail("invalid choice started price research") });
+        await assert.rejects(evaluate(request()), /saved|comparison/);
+    }
+});
+
+test("accepted LP6 overall choice survives an unsupported MP5 cleaner claim while retaining the HP3 lower-total alternative", async () => {
+    const rows = [listing(1, 199.99), listing(2, 92.72), listing(3, 49.99)];
+    let calls = 0;
+    const accepted = { picks: [pick(id(1), "quality-for-price", id(2)), pick(id(2), "cleaner-copy", id(1), 4), pick(id(3), "lower-total", id(1))] };
+    const f = fixture(rows, [6, 5, 3], { select: async () => { calls++; return accepted; } });
+    const best = f.reviews.get(id(1))!, wrongAlternative = f.reviews.get(id(2))!, lower = f.reviews.get(id(3))!;
+    best.conditionAssessment!.condition = "lightly-played";
+    wrongAlternative.conditionAssessment!.condition = "moderately-played";
+    wrongAlternative.conditionAssessment!.findings = Array.from({ length: 5 }, () => ({ area: "back" as const, detail: "Back center has a substantial scuffed patch", photoIndices: [2], severity: "major" as const }));
+    lower.conditionAssessment!.condition = "heavily-played";
+    const before = JSON.stringify(accepted);
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.status, "complete"); assert.equal(calls, 1);
+    assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(1), "best-overall"], [id(3), "good-deal"]]);
+    assert.equal(result.omittedAlternativeCount, 1);
+    assert.match(result.recommendations[1]!.reason, /\$150\.00 less/);
+    assert.equal(JSON.stringify(accepted), before, "Keep accepted model output unchanged");
+    assert.doesNotMatch(result.notice, /omitted|invalid|unsupported alternative/);
+});
+test("cancellation after accepted selection starts no optional market work", async () => {
+    const controller = new AbortController();
+    const { evaluate } = fixture(undefined, undefined, { select: async () => { controller.abort(); return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+        market: async () => assert.fail("stopped search started pricing") });
+    await assert.rejects(evaluate(request(), controller.signal), { name: "AbortError" });
+});
+test("optional market timeout retains the accepted decision and awaits the provider promise settling", async () => {
+    const deadline = new AbortController(), parent = new AbortController();
+    let selected = false, settled = false, marketCalls = 0;
+    const { evaluate } = fixture(undefined, undefined, {
+        select: async () => { selected = true; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+        marketDeadline: (milliseconds: number) => { assert(selected); assert.equal(milliseconds, 15_000); assert.equal(milliseconds, MARKET_CONTEXT_BUDGET_MS); return deadline.signal; },
+        market: async (_criteria: unknown, _review: unknown, signal: AbortSignal) => {
+            marketCalls++; assert.notEqual(signal, parent.signal); assert.equal(signal.aborted, false);
+            deadline.abort(new DOMException("Optional market context timed out", "TimeoutError"));
+            assert.equal(signal.reason, deadline.signal.reason);
+            await new Promise(resolve => setTimeout(resolve, 5)); settled = true;
+            throw signal.reason;
+        },
+    });
+    const result = await evaluate(request(), parent.signal);
+    assert(settled); assert.equal(marketCalls, 1); assert.equal(parent.signal.aborted, false);
+    assert.equal(result.status, "complete"); assert.equal(result.recommendations[0]!.listingId, id(2));
+    assert.deepEqual(result.marketComparisons, []); assert.match(result.notice, /recorded-sale context is unavailable/);
+});
+test("external cancellation during optional market context propagates the original abort reason", async () => {
+    const parent = new AbortController(), reason = new DOMException("User stopped this search", "AbortError");
+    let received: AbortSignal | undefined;
+    const { evaluate } = fixture(undefined, undefined, { market: async (_criteria: unknown, _review: unknown, signal: AbortSignal) => {
+        received = signal; parent.abort(reason); assert.equal(signal.reason, reason);
+        throw new DOMException("Market lookup interrupted", "TimeoutError");
+    } });
+    await assert.rejects(evaluate(request(), parent.signal), error => error === reason);
+    assert(received?.aborted);
+});
+test("optional market deadlines never downgrade storage or accounting failures", async () => {
+    for (const failure of [new StorageUnavailableError("Cannot save accepted market evidence"), new PriceResearchBudgetError("Cannot settle accepted provider usage", "STORAGE")]) {
+        const deadline = new AbortController();
+        const { evaluate } = fixture(undefined, undefined, { marketDeadline: () => deadline.signal,
+            market: async () => { deadline.abort(new DOMException("Optional context timed out", "TimeoutError")); throw failure; } });
+        await assert.rejects(evaluate(request()), error => error === failure);
+    }
+});
+test("detail validation is bounded to four workers and the AI prompt to twelve diverse offers", async () => {
+    let active = 0, peak = 0, compared = 0;
+    const rows = Array.from({ length: 20 }, (_, i) => listing(i + 1, 100 + i * 50));
+    const { evaluate } = fixture(rows, rows.map((_, i) => Math.min(10, 4 + Math.floor(i / 3))), {
+        details: async (listingId: string) => { active++; peak = Math.max(peak, active); await new Promise(resolve => setTimeout(resolve, 1)); active--; return rows.find(row => row.id === listingId)!; },
+        select: async (value: any) => { const c = JSON.parse(value.prompt).candidates; compared = c.length;
+            assert(c.some((row: any) => row.total >= 900)); return { picks: [pick(c.at(-1).listingId, "quality-for-price", c[0].listingId)] }; } });
+    const result = await evaluate(request(rows.map(row => row.id)));
+    assert.equal(peak, 4); assert.equal(compared, 12); assert.equal(result.evaluatedListingIds.length, 12);
+});
+test("a detail failure stops scheduling and waits for already-started validations before returning", async () => {
+    const started: string[] = [], completed: string[] = [], rows = Array.from({ length: 12 }, (_, i) => listing(i + 1, 100 + i));
+    const { evaluate } = fixture(rows, undefined, { details: async (listingId: string) => {
+        started.push(listingId);
+        if (listingId === id(2)) throw new Error("provider accounting stopped");
+        await new Promise(resolve => setTimeout(resolve, 10)); completed.push(listingId); return rows.find(row => row.id === listingId)!;
+    }, select: async () => assert.fail("a provider failure must stop paid selection") });
+    await assert.rejects(evaluate(request(rows.map(row => row.id))), /accounting stopped/);
+    assert.equal(started.length, 4); assert.equal(completed.length, 3);
+});
+
+const sale = (extra: Record<string, unknown> = {}) => ({ id: 1, title: "1999 Mewtwo 10/102 Base Set Unlimited Holo PSA 8", price: 200, currency: "USD",
+    sale_type: "fixed_price", grader: "PSA", grade: "8", grade_qualifier: null, variant: "Holofoil", attribution: "exact", sold_at: "2026-11-25",
+    listing_url: "https://www.ebay.com/itm/120000000001", ...extra });
+test("recorded sales exclude mixed attribution, currencies, premium tiers and unknown accepted prices", () => {
+    const group = { grader: "PSA" as const, grade: "8" };
+    for (const edit of [{ attribution: "shared" }, { currency: "EUR" }, { sale_type: null }, { grade_qualifier: "Pristine" }, { grader: "CGC" },
+        { grade: "9" }, { price: 1e300 }, { sold_at: "2020-01-01" }, { listing_url: "https://evil.test/itm/120000000001" }, { title: "1999 Mewtwo 10/130 Unlimited Holo PSA 8" },
+        { title: "1999 Mewtwo 10/102 Base Set Unlimited Holo CGC 8" }, { title: "1999 Dark Mewtwo 10/102 Base Set Unlimited Holo PSA 8" },
+        { title: "1999 Mewtwo 10/102 1st Edition Holo PSA 8" }]) assert.equal(parseDealSales({ data: [sale(edit)] }, group, criteria, at), null);
+    const parsed = parseDealSales({ data: [sale(), sale({ id: 2, price: 240, sale_type: "best_offer_accepted" })] }, group, criteria, at)!;
+    assert.equal(parsed.median, 220); assert.equal(parsed.sampleSize, 2); assert.equal(parsed.basis, "recorded-sales");
+    assert.match(parsed.note, /not this certified grade/); assert.equal(parsed.condition, null);
+});
+test("optional sales use the supported winner grade and separate raw, PSA and CGC within three bounded requests", async () => {
+    const calls: string[] = [];
+    const rows = await loadDealMarketComparisons(criteria, review(listing(), 8), undefined, {
+        catalog: async () => ({ status: "matched", truncated: false, candidates: [{ catalogId: "pkmnprices-123", provider: "PKMNPrices", name: "Mewtwo", number: "10/102", set: "Base Set",
+            year: null, finishes: ["holo"], edition: "unlimited", sourceUrl: "https://api.pkmnprices.com/v1/cards/123" }] }),
+        get: async (path: string) => { calls.push(path); const q = new URLSearchParams(path.split("?")[1]);
+            return { data: [sale({ grader: q.get("grader"), grade: q.get("grade"), title: `1999 Mewtwo 10/102 Base Set Unlimited Holo ${q.get("grader") ?? ""} ${q.get("grade") ?? ""}` })] }; }, now: () => new Date(at),
+    });
+    assert.equal(calls.length, 3); assert(calls.every(path => path.includes("/cards/123/") && path.includes("limit=8")));
+    assert.deepEqual(rows.map(row => [row.grader, row.grade]), [["raw", null], ["PSA", "8"], ["CGC", "8"]]);
+    assert.match(rows[0]!.label, /condition unverified/);
+});
+test("unresolved finish or edition never triggers catalog or sold research", async () => {
+    const deps: any = { catalog: async () => assert.fail("ambiguous identity started catalog research"), get: async () => assert.fail(), now: () => new Date(at) };
+    assert.deepEqual(await loadDealMarketComparisons({ ...criteria, edition: "any" }, review(listing()), undefined, deps), []);
+    assert.deepEqual(await loadDealMarketComparisons({ ...criteria, finish: "any" }, review(listing()), undefined, deps), []);
+});

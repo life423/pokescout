@@ -3,6 +3,12 @@
 **Approved direction - implementation in progress**
 Saved November 27, 2026. This is the durable product roadmap, not a claim that the planned features are complete. The private main-branch checkpoint before this work is `0def122`. Update implementation status and evidence as each phase lands.
 
+**Latest implemented workflow:** three automatic AI stages—identity, condition, then deal comparison—with listing chat retained and no optional Deep dive or extra review click. This supersedes the earlier optional-review design. The requested live Blastoise acceptance completed before publication; measured results and remaining validation limits are in [CARD_SEARCH.md](CARD_SEARCH.md).
+
+**Latest evidence decision:** readable, agreeing seller photos can resolve incorrect seller identity text. Keep the wanted photographed card even when the title or item specifics have the wrong name, number, set, language, finish, edition, grader or grade. Retain those seller corrections for explanation; do not let the same corrected field disqualify the card again during condition review, refreshed terms, chat or final deal selection. Actual conflicting photos, wrong photographed cards/releases, structural lots/variations/proxies, material damage and unavailable offers remain safeguards. eBay remains authoritative for current item price, destination shipping and availability. Release year requires catalog evidence for the photographed printing; the printed copyright line alone is not the release year.
+
+The user also approved one automatic stronger identity reading for genuinely unresolved visual evidence. It uses all usable full-resolution supplied photos, the same configured model (`gpt-5.4-mini` by default), medium reasoning and a 12,288-output-token ceiling. Ordinary requests use reasoning none. This is a distinct cached analysis task, preserving the original accepted output and accounting, and is not a retry of an established wrong card or reprint. It ran in live Blastoise acceptance, including identifying a reprint left unresolved by the first reading. A different stronger-model default and general accuracy claims require further evaluation.
+
 ## 1. Product direction and current baseline
 
 ### The job to be done
@@ -11,12 +17,12 @@ Find the best current eBay offer for the card the person intended, with enough p
 
 People can describe a card naturally, correct the interpreted identity, choose an edition and condition, and set optional minimum and maximum totals. A clear match should proceed without an unnecessary confirmation click. Catalog artwork is a reference for recognition; it is separate from the seller's actual photos and never promises the offered copy is mint.
 
-### What works now
+### Baseline before the November 27 implementation phases
 
 - PKMNPrices is the preferred configured catalog source, with accepted evidence reused and TCGdex available for fallback or missing metadata.
-- Search retrieves up to 200 eBay summaries, then refreshes up to 20 listing details within the current shared 60-second deadline.
-- Automatic identity reviews work through eligible candidates by quoted total, continue past uncertain results, and stop when remaining checked quotes cannot improve the supported offer.
-- A review currently reads at most three seller photos. This is an analysis limit, not the intended gallery limit.
+- At that baseline, search retrieved up to 200 eBay summaries and attempted up to 20 listing-detail refreshes within a shared 60-second deadline.
+- Automatic identity reviews then worked through candidates by quoted total and stopped when the remaining checked quotes could not improve the supported offer. The current quality-for-money workflow supersedes that early-stop behavior.
+- The earlier review read at most three seller photos. That historical analysis cap was never the intended gallery limit.
 - Invalid accepted AI evidence becomes an unconfirmed, ineligible listing. Provider, storage and accounting failures still stop further work while preserving completed results.
 - The current model is `gpt-5.4-mini`. No stronger model has yet been validated for this workflow.
 
@@ -42,6 +48,8 @@ Reuse already-refreshed listing details and already-downloaded photo bytes withi
 
 The next retrieval contract is two bounded eBay queries, up to 400 unique summaries and 40 detail attempts using four workers, retaining the shared 60-second detail deadline. Report completed details separately from attempts; these ceilings do not promise that every attempt finishes.
 
+The user-authorized speed correction is limited to trusted interactive card-search routes: omit soft account pacing, but retain every per-call reservation, original search attribution, hard daily quota and its 10% reserve. Automation stays paced. A live diagnostic showed the soft policy imposing roughly 17-second spacing after 58 recent requests despite 4,047 spendable calls above the reserve; this is an application pacing issue, not an eBay hard-quota rejection. Server-owned route context controls the exception, not client input. The existing two-query, 40-detail and four-worker bounds remain; post-change live timing still needs verification.
+
 Start independent detail, image and analysis work concurrently within explicit limits. The proposed starting AI-review limit is **four in flight per search and eight globally**. These are initial tunable limits, not promises or an invitation to bypass provider quotas. Measure latency, rate limits, memory and spending before raising them. Preserve fairness across searches and stop scheduling new work when stopped or when the bounded review plan is complete. Do not stop at the cheapest acceptable copy before reviewing higher-priced candidates that could offer meaningfully better condition. Already-accepted work must still settle and save.
 
 ### Progress that explains what is happening
@@ -54,21 +62,25 @@ The initial goal is to reduce redundant requests and time to the first usable re
 
 ### Separate identity from condition
 
-Keep the identity check: exact name, collector number including denominator, set, language, finish, edition and stated slab grade. Add a separate photo-based condition assessment for the actual listing. Examine visible centering, corners, edges, surface wear, scratches, creases and damage; keep seller-stated condition separate from the AI conclusion.
+Use separate AI requests and saved results for identity and condition. First confirm exact name, collector number including denominator, set, language, finish, release, edition and stated slab grade. Then automatically assess the actual copy's condition for promising matching listings. Finally compare supported quality and delivered price. Examine visible centering, corners, edges, surface wear, scratches, creases and damage; keep seller-stated condition separate from the AI conclusion. Reuse unchanged accepted identity evidence during the automatic condition pass; additional views or changed seller evidence can require a renewed identity check. A failed condition request cannot erase a valid saved identity or prior assessment of unchanged evidence.
 
-Use the compact labels **AI condition** and **AI estimated grade**. Show a single estimated grade when the available evidence supports one, with the visible reasons and uncertainty in details. Keep confidence information internal or in expanded evidence; do not put confidence percentages on the default listing card. It is an AI estimate, not a certified PSA grade. If the front, back or relevant detail is missing, obscured or too soft to judge, show “Not enough photo detail” instead of inventing a grade. A generic card back cannot identify the card or establish the front's foil finish.
+Use the compact labels **AI condition** and **AI estimated grade**. Every recommended ungraded copy must have one supported numeric estimate. With useful seller photos, request the best-supported integer estimate, rather than reflexively withholding it because photos cannot establish a professional grade. Show the visible reasons beside their photo evidence. Keep confidence information internal or in expanded evidence; do not put confidence percentages on the default listing card. It is an AI estimate, not a certified PSA or CGC grade. A copy with genuinely unusable evidence remains in other listings and cannot become a recommended deal. The desired 1–2% rejection rate is an evaluation hypothesis, not a quota to enforce by inventing grades. A generic card back cannot identify the card or establish the front's foil finish.
 
 Avoid repeated disclaimer banners. Put one clear explanation in About and keep the local AI labels visible. Put material concerns beside the listing where they affect the decision. Never imply that a photo establishes authenticity, the exact unseen surface, or the copy that will arrive.
 
-### Review automatically; deepen deliberately
+### Three automatic stages
 
-The ordinary search should automatically assess promising listings without requiring a click on every card. The initial analysis may use up to six views spread across the available photos. A complete gallery does not require sending every image to the model on every search.
+The ordinary search performs the required work without a click on every card:
 
-Add an optional **Deep dive** as an explicit user action for a fuller photo and condition workup. The initial contract allows up to 24 usable photos within a 20 MiB raw-image payload limit. Show reviewed versus available image counts; never imply every photo was reviewed when a limit or failed image prevents it. Reuse existing findings rather than pay to repeat them. Deeper matched sales evidence and listing chat come later. Any future credit cost must be shown before starting; chat must answer from saved listing evidence and acknowledge gaps.
+1. **Confirm the card.** Screen identity and printing across up to 40 eligible listings, using up to six representative views per initial reading. This stage does not estimate condition or a numerical raw-card grade. Missing photo proof needs targeted evidence; seller labels cannot silently replace actual front identity. A still-unresolved reading can receive one distinct full-photo, stronger-reasoning escalation automatically. Confirmed photographic conflicts cannot be retried into a desired answer.
+2. **Assess condition.** Automatically review a diverse pool of up to 12 promising copies. Include eight price-band representatives before filling remaining slots with supported quality or seller/photo cues, so neither cheap cards nor expensive claims crowd out the middle. Attempt every distinct supplied photo within the 20 MiB raw-image payload and defensive 100-image ceiling. Require a supported numerical grade and complete coverage for every recommended raw copy.
+3. **Choose the deals.** Refresh current terms and let the final AI comparison select Best overall deal and distinct useful alternatives. The model compares supported quality for the money, not simply the lowest total or a price divided by grade.
+
+Do not show a separate Deep dive control or require a second review action to complete this flow. Show reviewed versus available image counts; never imply every photo was reviewed when a limit or failed image prevents it. Reuse accepted findings rather than pay to repeat identical work. **Ask about this card** stays inside the listing, using its private saved evidence and clickable inline photo citations. Chat explains available evidence; it is not a hidden additional assessment stage. Any future credit cost must be shown before starting; chat must acknowledge gaps.
 
 ### Rank comparable offers
 
-Present up to three reviewed options that make price and visible condition tradeoffs clear when three qualified offers exist: for example, a cheaper copy and a cleaner copy. Do not manufacture three by promoting uncertain identity, unknown delivery or conflicting evidence. Show fewer with an honest coverage explanation when necessary. Explain why each option is useful and why it is ordered there; cheapest alone does not establish the best condition/price choice. Never silently change the user's filters. Full monetary valuation comes later.
+Present up to three useful deals ordered by the final AI comparison of supported quality, delivered price, seller information and photo evidence. The first is **Best overall deal**; further picks are **Good deal**, each with a short concrete “Why this pick.” There is no reserved cheapest-card or highest-grade slot. Do not manufacture three by promoting uncertain identity, missing numeric grade, unknown delivery or conflicting evidence. Explain price differences with computed arithmetic and cite actual saved condition findings. Never silently change the user's filters. A recommendation does not require a below-market price. Exact-printing PSA and CGC recorded sales can provide separate reference context; raw condition valuation and resale economics require their own matched evidence and remain distinct.
 
 Outlier handling must be relative to the exact card, printing, condition and grading category. Do not impose an arbitrary universal $10,000 cutoff. Separate exceptional asking prices, wrong variants and unsupported comps from ordinary offers, and retain the reason. “Any condition” permits differing wear; it does not make wear irrelevant or relax identity checks.
 
@@ -110,9 +122,9 @@ PriceCharting's methodology describes Grade 8 as including PSA or BGS 8 and 8.5.
 
 ### Roadmap after the core experience
 
-1. **Current release:** full gallery, shared listing-analysis cache, bounded parallel work, honest counts, AI condition and one estimated grade when supported, up to three reviewed options, optional Deep dive and measured performance.
+1. **Current implementation pass:** full gallery, shared listing-analysis cache, bounded parallel work, honest counts, three automatic identity/condition/deal stages, mandatory supported numerical grades for recommended raw copies, up to three useful picks, listing chat and measured performance. No optional Deep dive.
 2. **Next:** validate condition quality against representative examples and harden shared listing evidence for multiple users.
-3. **Later:** listing chat, stronger-model comparison where evidence justifies the cost, deeper matched sales research and additional vetted data adapters.
+3. **Later:** stronger-model comparison where evidence justifies the cost, deeper matched sales research and additional vetted data adapters.
 4. **Separate commercial phase:** customer credits, equal cached/live product pricing, permissions for multi-user data reuse and billing operations.
 5. **Separate Flipper phase:** raw purchase value, grading fees and risk, shipping, taxes, marketplace fees, realistic sale outcomes and after-cost profit. Do not mix that estimate into the current-offer definition.
 
@@ -129,6 +141,8 @@ These are sequencing commitments, not claims of completed implementation. Keep f
 - Unknown shipping, wrong editions, stock-photo caveats, unavailable offers, invalid model output and inadequate condition photos produce the correct non-misleading states.
 - Three recommendations appear only when three qualify. Inclusive price bounds and exact card identity remain enforced; outlier logic does not discard legitimate expensive printings by a fixed dollar cap.
 - AI condition/grade labels distinguish estimates from seller facts. Missing evidence never produces a fabricated grade. The existing model is compared against representative evidence before a stronger-model default is considered.
+- The ordinary search completes identity, condition and final deal selection automatically, without an optional Deep dive control or required per-card review click. Listing chat still answers from private saved evidence and opens the cited seller photos.
+- For this delivery, the requested Blastoise search reaches the actual end-to-end result before pushing. Record whether identity, numerical grades, current terms and the final pick were supported, including any partial coverage or unresolved issue.
 
 ### UX, performance and release evidence
 

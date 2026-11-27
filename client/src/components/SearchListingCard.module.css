@@ -2,7 +2,8 @@
 .best { border-color: color-mix(in srgb, var(--success) 65%, var(--border)); }
 .outcome { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); font-size: var(--text-sm); font-weight: 600; border-bottom: 1px solid var(--border); }
 .positive { color: var(--success); background: color-mix(in srgb, var(--success) 8%, var(--surface)); }
-.supported { color: var(--action-text); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.supported { color: var(--success); background: color-mix(in srgb, var(--success) 5%, var(--surface)); }
+.running { color: var(--action-text); background: color-mix(in srgb, var(--tone-running) 6%, var(--surface)); }
 .warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 6%, var(--surface)); }
 .error { color: var(--pass-text); }
 .outcome.error { background: color-mix(in srgb, var(--danger) 7%, var(--surface)); }
@@ -17,11 +18,15 @@
 .info h3 { margin: var(--space-1) 0 0; }
 .titleButton { display: block; width: 100%; min-height: var(--tap); padding: var(--space-1) 0; text-align: left; background: none; color: var(--text); border: 0; font-size: var(--text-md); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; cursor: pointer; }
 .titleButton:hover { color: var(--action-text); text-decoration: underline; text-underline-offset: 4px; }
+.identityCorrection { margin-top: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; }
 .condition { font-size: var(--text-sm); margin-top: var(--space-1); }
+.conditionPending { color: var(--text-muted); font-size: var(--text-sm); margin-top: var(--space-3); }
 .aiCondition { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin: var(--space-3) 0 0; }
 .aiCondition div { display: grid; gap: var(--space-1); }
 .aiCondition dt { color: var(--text-muted); font-size: var(--text-xs); }
 .aiCondition dd { margin: 0; color: var(--grade-text); font-size: var(--text-sm); font-weight: 600; }
+.pickReason { margin-top: var(--space-3); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; }
+.pickReason strong { display: block; color: var(--text); font-size: var(--text-xs); font-weight: 600; margin-bottom: var(--space-1); }
 .seller { color: var(--text-muted); font-size: var(--text-xs); margin-top: var(--space-1); overflow-wrap: anywhere; }
 .questions { color: var(--warning); font-size: var(--text-xs); margin: var(--space-3) 0 0; padding-left: 1rem; line-height: 1.55; }
 .questions li + li { margin-top: var(--space-1); }
@@ -47,12 +52,9 @@ p.questions { padding-left: 0; }
 .details { border-top: 1px solid var(--border); padding: var(--space-5); background: color-mix(in srgb, var(--bg) 40%, var(--surface)); }
 .detailsGrid { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(0, 1.2fr); gap: var(--space-5); align-items: start; }
 .gallery { min-width: 0; }
-.deepDive { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
-.deepButton { min-height: var(--tap); width: 100%; padding: var(--space-2) var(--space-4); border: 1px solid var(--accent); border-radius: var(--radius-control); background: var(--surface); color: var(--action-text); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
-.deepButton:hover:not(:disabled) { background: var(--surface-alt); }
-.deepButton:disabled { color: var(--text-muted); border-color: var(--border-control); opacity: .65; cursor: default; }
-.deepDive p { margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-muted); text-align: center; }
-.sourceLink { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); color: var(--action-text); font-size: var(--text-xs); text-underline-offset: 3px; }
+.reviewNotice { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
+.reviewNotice strong { display: block; color: var(--text); margin-bottom: var(--space-1); font-weight: 600; }
+.sourceLink { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); color: var(--action-text); font-size: var(--text-xs); text-underline-offset: 3px; background: transparent; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .sourceText { display: block; color: var(--text-muted); font-size: var(--text-xs); padding-block: var(--space-2); }
 .caption { font-size: var(--text-xs); color: var(--text-muted); line-height: 1.55; margin-top: var(--space-3); }
 .detailInfo { min-width: 0; }
@@ -63,12 +65,38 @@ p.questions { padding-left: 0; }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .conditionReport { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .conditionReport > p { font-size: var(--text-sm); line-height: 1.6; }
+.conditionReport .expandedGrade { margin-top: var(--space-3); color: var(--grade-text); }
 .conditionReport > ul { list-style: none; padding: 0; display: grid; gap: var(--space-3); margin: var(--space-4) 0 0; }
-.conditionReport li { display: grid; gap: var(--space-1); font-size: var(--text-xs); line-height: 1.6; }
-.conditionReport li > strong { color: var(--text); font-size: var(--text-sm); font-weight: 600; }
-.conditionReport li > span { color: var(--text-muted); }
-.findingSources { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
-.findingSources a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--action-text); text-underline-offset: 3px; }
+.conditionReport li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(76px, 116px); gap: var(--space-3); align-items: start; font-size: var(--text-xs); line-height: 1.6; border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.conditionReport li:not(:has(.findingPhotos)) { grid-template-columns: minmax(0, 1fr); }
+.findingText strong { color: var(--text); font-size: var(--text-sm); font-weight: 600; }
+.findingText p { color: var(--text-muted); margin-top: var(--space-1); }
+.findingEvidence { min-width: 0; }
+.photoUnavailable { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; margin-top: var(--space-1); }
+.findingPhotos { display: flex; align-items: start; gap: var(--space-2); overflow-x: auto; overscroll-behavior-inline: contain; max-width: 100%; padding: 3px; }
+.findingPhotos button { flex: 0 0 72px; display: grid; gap: var(--space-1); padding: var(--space-1); min-height: var(--tap); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--action-text); cursor: pointer; font-size: var(--text-xs); }
+.findingPhotos button:hover { border-color: var(--accent); }
+.findingPhotos .photoFrame { min-height: 72px; border-radius: 5px; font-size: .65rem; }
+.findingPhotos .photoFrame img { height: 72px; }
+.chatDisclosure { margin-top: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
+.chatDisclosure > summary { min-height: var(--tap); padding: var(--space-3); color: var(--action-text); font-size: var(--text-sm); cursor: pointer; }
+.chatBody { padding: 0 var(--space-3) var(--space-3); }
+.chatIntro { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
+.conversation { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.conversation > div { min-width: 0; padding: var(--space-3); border-radius: var(--radius-control); }
+.conversation strong { color: var(--text-muted); font-size: var(--text-xs); font-weight: 600; }
+.conversation p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.6; margin-top: var(--space-1); }
+.userMessage { background: var(--bg); }
+.answerMessage { border: 1px solid var(--border); }
+.conversation .findingPhotos { margin-top: var(--space-2); }
+.chatPending { display: flex; align-items: center; gap: var(--space-2); color: var(--action-text); font-size: var(--text-xs); margin-top: var(--space-3); }
+.questionForm { display: grid; gap: var(--space-2); margin-top: var(--space-4); }
+.questionForm label { font-size: var(--text-xs); color: var(--text-muted); }
+.questionForm textarea { width: 100%; min-height: 76px; padding: var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--text); font: inherit; font-size: var(--text-sm); line-height: 1.5; resize: vertical; }
+.questionForm button { justify-self: end; min-height: var(--tap); min-width: 80px; padding: var(--space-2) var(--space-4); border: 1px solid transparent; border-radius: var(--radius-control); background: var(--accent-strong); color: var(--on-accent); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.questionForm button:hover:not(:disabled) { background: var(--accent-hover); }
+.questionForm button:disabled, .questionForm textarea:disabled { opacity: .6; cursor: default; }
+.questionForm textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .evidenceDisclosure { margin-top: var(--space-4); border-top: 1px solid var(--border); }
 .evidenceDisclosure > summary { min-height: var(--tap); padding: var(--space-3) 0; color: var(--action-text); font-size: var(--text-sm); cursor: pointer; }
 .evidenceIntro { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.6; margin-bottom: var(--space-3); }

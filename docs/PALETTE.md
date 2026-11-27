@@ -1,12 +1,12 @@
-# Pokémon Flipper palette
+# Pokescout palette
 
 The user's purple and lavender identity remains the primary visual language. The values below are defined in `client/src/styles/tokens.css`; components should use those tokens instead of adding one-off colors.
 
 | Role | Color | Token and use |
 | --- | --- | --- |
-| Primary purple | `#7C3AED` | `--accent-strong`: search and other primary app actions |
+| Primary purple | `#7C3AED` | `--accent-strong`: retained brand and app-action color; the current Find a card search action uses semantic green |
 | Lavender | `#A78BFA` | `--accent`: focus rings, selected states, restrained highlights |
-| Green | `#22C55E` | `--success`: supported positive results, the lowest checked total and its eBay link |
+| Green | `#22C55E` | `--success`, `--tone-buy`: search/buy actions and supported recommendations |
 | Amber | `#F59E0B` | `--warning`: review, uncertain matches and changed or stopped searches |
 | Red | `#EF4444` | `--danger`: actual errors and invalid fields |
 | Slate | `#94A3B8` | `--grade`: neutral grading information |
@@ -18,7 +18,13 @@ The user's purple and lavender identity remains the primary visual language. The
 
 Purple actions use white `--on-accent` text. Green filled actions use dark `--on-success` text (`#10281F`), since white text on this green does not meet normal-text contrast. Error copy uses the existing lighter `--pass-text` (`#FCA5A5`) on dark surfaces; red itself marks the border. Lavender links use `--action-text` (`#C4B5FD`). Semantic surface tints are derived with `color-mix` from the same palette.
 
-Every status also has visible text. A green checked match means the lowest current item-plus-shipping total among the checked comparable listings; it is not an authentication, value or profit guarantee. Stopping a search is a neutral review state, not an error.
+The search headline uses neutral off-white text, leaving emphasis to the actual search action. Lavender marks keyboard focus, selected controls, running analysis and secondary links; it does not compete with the green buying/search action. AI condition and estimated-grade information remains neutral/slate, including a high estimated grade. Grade color must not imply a profitable purchase or certification.
+
+Every status also has visible text. A green Best overall deal or Good deal label reflects the final comparison of supported quality and current item-plus-shipping cost within the reviewed sample. It does not mean lowest price, authentication, below-market value or guaranteed profit. Stopping a search is a neutral review state, not an error. The search button switches to the lavender running treatment while work is pending; error and warning colors retain their distinct meanings.
+
+The three automatic stages share one progress hierarchy: confirm identity, assess condition, then choose deals. Do not add a competing Deep dive button or a separate color-coded workflow. Keep **Ask about this card** as a secondary disclosure inside the listing; chat and evidence links use the existing lavender action treatment.
+
+An incorrect seller field resolved by clear photo evidence is a correction, not a persistent amber failure. Show the supported card identity first and retain the original claim in expanded evidence. Amber remains appropriate for unresolved or genuinely conflicting evidence. Stronger automatic identity analysis belongs to the same running progress state; it does not need another button or accent color.
 
 ## Price range controls
 

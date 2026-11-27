@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { baseSetPrintingGate, printingGateForSet, validatePrintingAssessment, PRINTING_SCHEMA } from "../../server/search/listing-printing.ts";
+import { normalizedPhoto, photoEvidenceKey } from "../../shared/listing-evidence.ts";
+import { originalPrinting } from "./printing-fixture.ts";
+
+test("original release is separate from edition and clear region evidence is required", () => {
+    for (const edition of ["unlimited", "any"]) assert.equal(baseSetPrintingGate(originalPrinting(), edition).supported, true);
+    const unreadable = { ...originalPrinting(), observations: originalPrinting().observations.map(item =>
+        item.feature === "anniversary-mark" ? { ...item, value: "unreadable" as const, evidence: "The logo region is behind glare." } : item) };
+    assert.deepEqual(baseSetPrintingGate(unreadable, "any").supported, false);
+    assert.equal(baseSetPrintingGate(unreadable, "any").conflict, false);
+    const noEdition = { ...originalPrinting(), edition: null, observations: originalPrinting().observations.filter(item => !["edition-stamp", "artwork-shadow"].includes(item.feature)) };
+    assert.equal(baseSetPrintingGate(noEdition, "any").supported, false, "Any edition still needs a known printing for value comparison");
+    assert.equal(baseSetPrintingGate(noEdition, "unlimited").supported, false);
+    const copyright = { ...originalPrinting(), observations: originalPrinting().observations.map(item =>
+        item.feature === "copyright-line" ? { ...item, evidence: "1999–2000 Wizards" } : item) };
+    assert.equal(baseSetPrintingGate(copyright, "any").supported, true, "the genuine fourth-print copyright range is not confused with a modern release");
+    const explicitFeatures = { ...originalPrinting(), edition: null };
+    assert.equal(baseSetPrintingGate(explicitFeatures, "unlimited").supported, true);
+    assert.equal(validatePrintingAssessment(explicitFeatures, 1)?.edition, "unlimited", "clear features safely name an omitted edition label");
+    assert.equal(baseSetPrintingGate({ ...originalPrinting(), edition: "shadowless" }, "any").supported, false, "a contradictory AI label needs review");
+});
+
+test("known visual releases reject the reverse wrong-printing request and do not infer unreadable reprint marks", () => {
+    for (const set of ["Celebrations", "Celebrations Classic Collection", "Base Set 2", "Evolutions", "Evolving Skies"])
+        assert.equal(printingGateForSet(originalPrinting(), set, "any")?.conflict, true, set);
+    assert.equal(printingGateForSet(originalPrinting(), "", "any"), null, "a broad name-only search has no requested release to contradict");
+    const reprint = { ...originalPrinting(), release: "celebrations" as const, edition: null,
+        observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "present" as const, evidence: "Yellow Pikachu 25 logo is clearly visible." } : item) };
+    assert.equal(printingGateForSet(reprint, "Celebrations", "any")?.supported, true);
+    assert.equal(printingGateForSet(reprint, "Base Set 2", "any")?.conflict, true);
+    const unreadable = { ...reprint, observations: reprint.observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "unreadable" as const } : item) };
+    assert.equal(printingGateForSet(unreadable, "Celebrations", "any")?.supported, false);
+    assert.equal(printingGateForSet(unreadable, "Celebrations", "any")?.conflict, false);
+});
+
+test("reprint marks override seller identity and a contradictory original release label", () => {
+    for (const feature of ["anniversary-mark", "expansion-symbol"] as const) {
+        const marked = { ...originalPrinting(), observations: originalPrinting().observations.map(item =>
+            item.feature === feature ? { ...item, value: "present" as const, evidence: "A clear incompatible release mark is visible." } : item) };
+        for (const edition of ["any", "unlimited"]) {
+            const result = baseSetPrintingGate(marked, edition);
+            assert.equal(result.conflict, true); assert.equal(result.supported, false);
+        }
+    }
+    for (const release of ["celebrations", "base-set-2", "evolutions"] as const)
+        assert.equal(baseSetPrintingGate({ ...originalPrinting(), release }, "any").conflict, true);
+});
+
+test("clear follow-up regions answer obscured views but contradictory visible features do not pass", () => {
+    const reading = originalPrinting();
+    reading.observations.push({ feature: "anniversary-mark", value: "unreadable", photoIndices: [2], evidence: "Glare hides this region in the tilted view." });
+    assert.equal(baseSetPrintingGate(reading, "unlimited").supported, true);
+    reading.observations.push({ feature: "anniversary-mark", value: "present", photoIndices: [3], evidence: "The 25th anniversary logo is visible." });
+    assert.equal(baseSetPrintingGate(reading, "any").supported, false);
+    assert.equal(baseSetPrintingGate(reading, "any").conflict, true, "a visible incompatible mark cannot be hidden by a second absence claim");
+});
+
+test("edition checks allow a visible first-edition stamp without assuming every card is shadowless", () => {
+    const first = { ...originalPrinting(), edition: "first-edition" as const, observations: originalPrinting().observations.map(item =>
+        item.feature === "edition-stamp" ? { ...item, value: "present" as const, evidence: "First-edition stamp is legible." } : item) };
+    assert.equal(baseSetPrintingGate(first, "first-edition").supported, true);
+    assert.equal(baseSetPrintingGate(first, "unlimited").conflict, true);
+    assert.equal(validatePrintingAssessment(first, 1)?.edition, "first-edition");
+    assert.equal(validatePrintingAssessment({ ...first, observations: [{ ...first.observations[0], photoIndices: [2] }] }, 1), null);
+});
+
+test("v5 requires every visual feature explicitly and normalizes complete readings without filling legacy omissions", () => {
+    const legacy = originalPrinting();
+    const features = Object.fromEntries(legacy.observations.map(({ feature, ...observation }) => [feature, observation]));
+    const input = { release: legacy.release, edition: legacy.edition, confidence: legacy.confidence, features };
+    assert.deepEqual(PRINTING_SCHEMA.properties.features.required, legacy.observations.map(item => item.feature));
+    assert.deepEqual(validatePrintingAssessment(input, 1), legacy);
+    for (const feature of ["anniversary-mark", "expansion-symbol", "artwork-shadow"]) {
+        const missing = structuredClone(input); delete missing.features[feature];
+        assert.equal(validatePrintingAssessment(missing, 1), null, `a missing ${feature} cannot become a complete v5 read`);
+    }
+    const oldPartial = { ...legacy, observations: legacy.observations.filter(item => ["copyright-line", "front-layout", "edition-stamp"].includes(item.feature)) };
+    const parsed = validatePrintingAssessment(oldPartial, 1)!;
+    assert.equal(parsed.observations.length, 3, "accepted legacy evidence is preserved, not padded with imagined features");
+    assert.equal(baseSetPrintingGate(parsed, "unlimited").supported, false);
+});
+
+test("eBay rendition duplicates share only the same case-sensitive image identifier", () => {
+    const supplied = ["https://i.ebayimg.com/images/g/AbC123/s-l225.jpg", "https://i.ebayimg.com/images/g/AbC123/s-l1600.webp?set_id=880000500F",
+        "https://thumbs.ebayimg.com/z/AbC123/$_57.JPG?set_id=2"];
+    assert.equal(new Set(supplied.map(normalizedPhoto)).size, 1);
+    assert.equal(photoEvidenceKey(supplied), photoEvidenceKey([supplied[0]!]));
+    assert.notEqual(normalizedPhoto(supplied[0]!), normalizedPhoto(supplied[0]!.replace("AbC123", "abc123")));
+    assert.notEqual(normalizedPhoto("https://i.ebayimg.com/unknown.jpg?card=1"), normalizedPhoto("https://i.ebayimg.com/unknown.jpg?card=2"));
+    assert.notEqual(normalizedPhoto("https://example.com/images/g/AbC123/s-l225.jpg"), normalizedPhoto(supplied[0]!));
+});

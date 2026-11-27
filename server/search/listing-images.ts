@@ -1,9 +1,15 @@
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
+import { createHash } from "node:crypto";
 
 export const LISTING_PHOTO_LIMIT = 3;
+/** Defensive input ceiling; full review is normally limited by the byte budget. */
+export const FULL_LISTING_PHOTO_LIMIT = 100;
 export const LISTING_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 export interface ListingImage { url: string; dataUrl: string }
+export interface ListingImageBatch extends Array<ListingImage> {
+    audit?: { attempted: number; failed: number; omitted: number; duplicates: { url: string; duplicateOf: string }[] };
+}
 export class ListingImageError extends Error {}
 const sharedImages = createSharedWork();
 const memoryImages = new Map<string, { savedAt: number; bytes: number; image: ListingImage }>();
@@ -31,10 +37,10 @@ function detectedType(bytes: Buffer): string | null {
 /** No redirects, mutable provider URLs or unbounded downloads reach paid AI. */
 export async function loadListingImages(urls: string[], signal?: AbortSignal,
     { fetch: providedFetch, maxImages = LISTING_PHOTO_LIMIT, tolerateFailures = false, maxTotalBytes = 20 * 1024 * 1024, evidenceVersion }:
-    { fetch?: typeof fetch; maxImages?: number; tolerateFailures?: boolean; maxTotalBytes?: number; evidenceVersion?: string } = {}): Promise<ListingImage[]> {
+    { fetch?: typeof fetch; maxImages?: number; tolerateFailures?: boolean; maxTotalBytes?: number; evidenceVersion?: string } = {}): Promise<ListingImageBatch> {
     signal?.throwIfAborted();
     if (evidenceVersion !== undefined && !/^[a-f0-9]{64}$/.test(evidenceVersion) ||
-        ![3, 6, 24].includes(maxImages) || !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 20 * 1024 * 1024 ||
+        !Number.isInteger(maxImages) || maxImages < 1 || maxImages > FULL_LISTING_PHOTO_LIMIT || !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 20 * 1024 * 1024 ||
         !Array.isArray(urls) || !urls.length || urls.length > maxImages)
         throw new ListingImageError("Choose a bounded set of listing photos for review.");
     const safe = urls.map(safeListingImageUrl);
@@ -97,26 +103,34 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
             return image;
         }, overall);
     }
-    const ordered: (ListingImage | null)[] = Array(safe.length).fill(null);
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(3, safe.length) }, async () => {
-        while (next < safe.length) {
-            overall.throwIfAborted();
-            const index = next++;
-            try { ordered[index] = await read(safe[index]!); }
+    const result: ListingImageBatch = [];
+    result.audit = { attempted: 0, failed: 0, omitted: 0, duplicates: [] };
+    const hashes = new Map<string, string>();
+    let total = 0;
+    // Retain at most the payload plus one three-image download batch. Loading
+    // an entire large gallery into an unbounded intermediate array is unnecessary.
+    for (let offset = 0; offset < safe.length; offset += 3) {
+        overall.throwIfAborted();
+        const batch = await Promise.all(safe.slice(offset, offset + 3).map(async url => {
+            result.audit!.attempted++;
+            try { return await read(url!); }
             catch (error) {
                 signal?.throwIfAborted();
                 if (!tolerateFailures || !(error instanceof ListingImageError || error instanceof Error && error.name === "TimeoutError")) throw error;
+                result.audit!.failed++;
+                return null;
             }
+        }));
+        for (const image of batch) {
+            if (!image) continue;
+            const bytes = Buffer.from(image.dataUrl.split(",", 2)[1], "base64");
+            const hash = createHash("sha256").update(bytes).digest("hex"), duplicateOf = hashes.get(hash);
+            if (duplicateOf) { result.audit.duplicates.push({ url: image.url, duplicateOf }); continue; }
+            hashes.set(hash, image.url);
+            if (total + bytes.length > maxTotalBytes) { result.audit.omitted++; continue; }
+            total += bytes.length; result.push(image);
         }
-    }));
+    }
     overall.throwIfAborted();
-    let total = 0;
-    const result = ordered.filter((image): image is ListingImage => {
-        if (!image) return false;
-        const bytes = Buffer.byteLength(image.dataUrl.split(",", 2)[1], "base64");
-        if (total + bytes > maxTotalBytes) return false;
-        total += bytes; return true;
-    });
     return result;
 }

@@ -1,6 +1,7 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
+import { dealCriteriaKey, dealEvidenceKey, supportedQuality, supportedReview, unresolvedRefreshReasons, hasUnresolvedIdentityConflict, type DealEvaluation } from "../../shared/deals.ts";
 
 /** Artwork belongs to the resolved identity, never to subsequently edited fields. */
 export function selectedReference(plan: SearchPlan | null, id: string | null, fields: { name: string; number: string; set: string }) {
@@ -58,29 +59,15 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
 export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean };
 export function applyOfferRefresh(review: ListingReview, refresh: ListingOfferRefresh): ReviewEntry {
     const sameEvidence = review.listingId === refresh.listingId && Boolean(review.sourceFingerprint) && review.sourceFingerprint === refresh.sourceFingerprint;
-    const concerns = !sameEvidence ? ["Seller details changed. Run a new AI review before comparing this offer."] : refresh.reasons;
+    const concerns = !sameEvidence ? ["Seller details changed. Run a new AI review before comparing this offer."] : unresolvedRefreshReasons(review, refresh.reasons);
     return { offerChecked: sameEvidence && refresh.offerAvailable, result: { ...review, refreshedTerms: refresh.refreshedTerms,
         ...(!sameEvidence && { conditionAssessment: undefined, reviewStatus: "insufficient-evidence" as const, photos: [] }),
         eligibleForComparison: review.eligibleForComparison === true && sameEvidence && refresh.offerAvailable,
-        warnings: [...review.warnings, ...concerns], remainingQuestions: [...(review.remainingQuestions ?? []), ...concerns] } };
+        warnings: [...new Set([...review.warnings, ...concerns])], remainingQuestions: [...new Set([...(review.remainingQuestions ?? []), ...concerns])] } };
 }
-const conditionScore = { damaged: 0, "heavily-played": 1, "moderately-played": 2, "lightly-played": 3, "near-mint": 4, mint: 5 };
-function quality(review: ListingReview, criteria: CardSearchRequest | null): number | null {
-    if (criteria?.grader && criteria.grader !== "raw") return Number(criteria.grade) || null;
-    const c = review.conditionAssessment;
-    if (!c?.condition || c.grade !== null && (!Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10) || c.confidence === "low" || !c.coverage.front || !c.coverage.back || !c.coverage.surface) return null;
-    return conditionScore[c.condition] * 11 + (c.grade ?? 0);
-}
-/** Missing precision is not evidence of a lower grade within the same condition tier. */
-function compareQuality(a: ListingReview, b: ListingReview, criteria: CardSearchRequest | null): number | null {
-    if (criteria?.grader && criteria.grader !== "raw") return 0;
-    const left = a.conditionAssessment!, right = b.conditionAssessment!;
-    const tier = conditionScore[left.condition!] - conditionScore[right.condition!];
-    if (tier) return tier;
-    return left.grade === null || right.grade === null ? null : left.grade - right.grade;
-}
-export type Recommendation = { listing: SearchListing; label: "lowest-total" | "cleaner-copy" | "highest-grade" | "reviewed-option" };
-export function rankOffers(result: CardSearchResponse, reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest | null, requireFreshOffer = true) {
+export type Recommendation = { listing: SearchListing; label: "best-overall" | "good-deal"; reason: string };
+export function rankOffers(result: CardSearchResponse, reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest | null,
+    requireFreshOffer = true, evaluation?: DealEvaluation | null) {
     const bound = (value: unknown) => value == null || value === "" ? null : Number(value);
     const minimum = bound(result.priceRange?.minPrice ?? criteria?.minPrice), maximum = bound(result.priceRange?.maxPrice ?? criteria?.maxPrice);
     const within = (total: number | null) => total !== null && Number.isFinite(total) && total > 0 && (minimum === null || total >= minimum) && (maximum === null || total <= maximum);
@@ -89,25 +76,64 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
         const destinationMatches = terms?.shippingDestination === result.shippingDestination;
         return { ...original, ...(terms && { price: terms.price, shipping: destinationMatches ? terms.shipping : null, total: destinationMatches ? terms.total : null, checkedAt: terms.checkedAt }) };
     }).sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
-    const supported = rows.filter(item => {
+    const current = rows.filter(item => {
         const entry = reviews[item.id], review = entry?.result, terms = review?.refreshedTerms;
-        if (!review || review.listingId !== item.id || review.verdict !== "likely-match" || review.eligibleForComparison !== true || review.reviewStatus !== "complete" ||
+        if (!review || review.listingId !== item.id ||
             item.sourceFingerprint && item.sourceFingerprint !== review.sourceFingerprint ||
             (requireFreshOffer && !entry.offerChecked) || !terms || terms.availability !== "ACTIVE" || terms.shippingDestination !== result.shippingDestination ||
             terms.price === null || terms.shipping === null || !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || terms.price <= 0 || terms.shipping < 0 ||
-            !within(terms.total) || Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total! * 100) || quality(review, criteria) === null) return false;
+            !within(terms.total) || Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total! * 100)) return false;
         return true;
     });
-    // Price/condition frontier: a more expensive copy must offer a higher assessed quality.
+    const supported = current.filter(item => supportedReview(reviews[item.id]!.result!, criteria));
+    // The frontier chooses bounded comparison work, not a winning deal. A higher
+    // numerical estimate is an ordinal quality clue, never a dollar multiplier.
     const frontier = supported.filter(item => !supported.some(other => {
-        const comparison = compareQuality(reviews[other.id]!.result!, reviews[item.id]!.result!, criteria);
-        return other.id !== item.id && other.total! <= item.total! && comparison !== null && comparison >= 0 && (other.total! < item.total! || comparison > 0);
+        const comparison = supportedQuality(reviews[other.id]!.result!, criteria)! - supportedQuality(reviews[item.id]!.result!, criteria)!;
+        const otherTrust = other.seller?.feedbackPercentage, itemTrust = item.seller?.feedbackPercentage;
+        const trustComparable = otherTrust === itemTrust || otherTrust !== null && otherTrust !== undefined && itemTrust !== null && itemTrust !== undefined && otherTrust >= itemTrust;
+        return other.id !== item.id && other.total! <= item.total! && comparison >= 0 && trustComparable && (other.total! < item.total! || comparison > 0);
     }));
-    const picks = frontier.length > 3 ? [frontier[0]!, frontier[Math.floor((frontier.length - 1) / 2)]!, frontier.at(-1)!] : frontier;
-    // Same-quality alternatives remain useful when only one quality tier qualifies.
-    for (const item of supported) if (picks.length < 3 && !picks.some(pick => pick.id === item.id)) picks.push(item);
-    const recommendations: Recommendation[] = picks.map((listing, i) => ({ listing, label: i === 0 ? "lowest-total" :
-        (compareQuality(reviews[listing.id]!.result!, reviews[picks[0]!.id]!.result!, criteria) ?? 0) > 0
-            ? i === 2 && reviews[listing.id]!.result!.conditionAssessment!.grade! > Math.max(...picks.slice(0, i).map(pick => reviews[pick.id]!.result!.conditionAssessment?.grade ?? 0)) ? "highest-grade" : "cleaner-copy" : "reviewed-option" }));
-    return { rows, recommendations, best: recommendations[0]?.listing ?? null, candidate: null };
+    const initial = current.filter(item => {
+        const review = reviews[item.id]!.result!;
+        const identified = review.identityStatus === "confirmed" && review.verdict === "likely-match" && ["supported", "not-required"].includes(review.printingStatus ?? "") &&
+            Array.isArray(review.unresolvedFields) && review.unresolvedFields.length === 0;
+        return review.mode === "initial" && review.analysisOutcome === "assessed" && (identified || review.needsFullReview === true) &&
+            review.verdict !== "conflicting-evidence" && review.identityStatus !== "conflicting" && review.printingStatus !== "conflicting" &&
+            !hasUnresolvedIdentityConflict(review);
+    });
+    const eligibleIds = new Set([...supported, ...initial].map(item => item.id));
+    const eligible = current.filter(item => eligibleIds.has(item.id));
+    const priceBands = Array.from({ length: Math.min(8, eligible.length) }, (_, index) =>
+        eligible[Math.round(index * (eligible.length - 1) / Math.max(1, Math.min(8, eligible.length) - 1))]!);
+    // Identity-only screening has no grade yet. Seller quality claims and price
+    // bands choose inspection work; neither becomes a condition conclusion.
+    const claimedQuality = [...initial].sort((a, b) => Number(/mint|clean|pack fresh/i.test(b.title)) - Number(/mint|clean|pack fresh/i.test(a.title)) ||
+        (b.images?.length ?? Number(Boolean(b.image))) - (a.images?.length ?? Number(Boolean(a.image))) ||
+        (b.seller?.feedbackPercentage ?? -1) - (a.seller?.feedbackPercentage ?? -1) ||
+        (b.seller?.feedbackScore ?? -1) - (a.seller?.feedbackScore ?? -1) || a.id.localeCompare(b.id));
+    // Reserve broad inspection coverage before allowing any claim lane to fill
+    // the work budget. Otherwise cheap/high-price extremes can crowd out the middle.
+    const provisional: SearchListing[] = [...priceBands];
+    const byKnownQuality = (a: SearchListing, b: SearchListing) => supportedQuality(reviews[b.id]!.result!, criteria)! - supportedQuality(reviews[a.id]!.result!, criteria)! || a.total! - b.total!;
+    const lanes = [[...frontier].sort(byKnownQuality), claimedQuality, [...supported].sort(byKnownQuality), initial];
+    for (let i = 0; i < current.length && provisional.length < 12; i++) for (const lane of lanes) {
+        const item = lane[i];
+        if (item && provisional.length < 12 && !provisional.some(other => other.id === item.id)) provisional.push(item);
+    }
+    const valid = evaluation?.status === "complete" && evaluation.searchId === result.searchId && evaluation.criteriaKey === dealCriteriaKey(criteria) &&
+        evaluation.shippingDestination === result.shippingDestination && evaluation.evidence.length === evaluation.evaluatedListingIds.length &&
+        evaluation.evidence.every(snapshot => {
+            const review = reviews[snapshot.listingId]?.result;
+            return review && dealEvidenceKey(review) === snapshot.key && supported.some(row => row.id === snapshot.listingId) && supportedReview(review, criteria, true);
+        });
+    const recommendations: Recommendation[] = valid ? evaluation.recommendations.flatMap((pick, index) => {
+        const listing = supported.find(row => row.id === pick.listingId), review = reviews[pick.listingId]?.result;
+        return listing && review && pick.total === listing.total && pick.sourceFingerprint === review.sourceFingerprint &&
+            evaluation.evaluatedListingIds.includes(pick.listingId) && pick.label === (index === 0 ? "best-overall" : "good-deal")
+            ? [{ listing, label: pick.label, reason: pick.reason }] : [];
+    }) : [];
+    // Never partially apply a stale decision or substitute a cheap card for a rejected winner.
+    if (evaluation && recommendations.length !== evaluation.recommendations.length || new Set(recommendations.map(pick => pick.listing.id)).size !== recommendations.length) recommendations.length = 0;
+    return { rows, provisional, recommendations, best: recommendations[0]?.listing ?? null, candidate: null };
 }

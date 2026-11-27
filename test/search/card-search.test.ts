@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectDetails, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, DETAIL_CHECK_LIMIT, DETAIL_CONCURRENCY, DETAIL_WORK_BUDGET_MS, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, DETAIL_CHECK_LIMIT, DETAIL_CONCURRENCY, DETAIL_WORK_BUDGET_MS, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
@@ -8,6 +9,8 @@ import { StorageUnavailableError } from "../../server/storage/config.ts";
 const at = new Date("2026-11-27T16:00:00Z");
 const input = { name: "Eevee", number: "51/64", set: "Jungle", finish: "non-holo", edition: "unlimited", condition: "near-mint", grader: "raw" } as const;
 const request = parseCardSearch(input);
+const resolved = (field: ResolvedListingIdentity["field"], value: string): ResolvedListingIdentity => ({ field, value,
+    source: field === "year" ? "catalog" : "photo", photoIndices: [1], evidence: "Readable photographed identity", sellerCorrections: [] });
 const id = (n: number) => `v1|${120000000000 + n}|0`;
 function summary(n: number, price = 10, shipping = 2): SearchItem {
     return { itemId: id(n), title: "Pokemon Eevee Jungle 51/64 Unlimited Non-Holo NM", buyingOptions: ["FIXED_PRICE"], price: { value: String(price), currency: "USD" },
@@ -37,6 +40,52 @@ function deps(items: SearchItem[], values: ListingDetails[] = [], overrides: Par
     };
     return { dependencies, calls, searches: () => searches };
 }
+
+test("trusted agreeing photos resolve isolated seller identity mistakes without rewriting the listing", () => {
+    const bad = details(0, { title: "2020 Japanese Charizard 4/102 Base Set 1st Edition Reverse Holo PSA 10", condition: "Graded",
+        aspects: { "Card Name": "Charizard", "Card Number": "4/102", Set: "Base Set", Finish: "Reverse Holo", Language: "Japanese", Edition: "1st Edition", "Professional Grader": "PSA", Grade: "10", "Year Manufactured": "2020" } });
+    const wanted = parseCardSearch({ ...input, year: 1999 });
+    const authority = [resolved("name", "Eevee"), resolved("number", "51/64"), resolved("set", "Jungle"), resolved("finish", "non-holo"),
+        resolved("language", "English"), resolved("edition", "unlimited"), resolved("grader", "raw"), resolved("year", "1999")];
+    const original = JSON.stringify(bad);
+    assert.equal(inspectDetails(bad, wanted, at.getTime()).excluded, true);
+    assert.equal(inspectListingPreflight(bad, wanted, at.getTime()).excluded, false);
+    assert.deepEqual(inspectDetailsForReview(bad, wanted, at.getTime(), authority), { excluded: false, reasons: [] });
+    assert.equal(JSON.stringify(bad), original);
+    for (const missing of authority) {
+        assert.equal(inspectDetailsForReview(bad, wanted, at.getTime(), authority.filter(value => value !== missing)).excluded, true, missing.field);
+    }
+});
+
+test("wrong or conflicting photographed identity cannot override the requested card", () => {
+    for (const [field, value] of [["name", "Charizard"], ["number", "51/102"], ["set", "Base Set"], ["language", "Japanese"], ["finish", "holo"], ["edition", "first-edition"], ["grader", "PSA"]] as const)
+        assert.equal(inspectDetailsForReview(details(0), request, at.getTime(), [resolved(field, value)]).excluded, true, field);
+    assert.equal(inspectDetailsForReview(details(0), request, at.getTime(), [resolved("name", "Eevee"), resolved("name", "Charizard")]).excluded, true);
+    const wrongYear = details(0, { aspects: { ...details(0).aspects, "Year Manufactured": "2020" } });
+    const selectedYear = parseCardSearch({ ...input, year: 1999 });
+    assert.equal(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), source: "photo" }]).excluded, true, "Copyright photos cannot invent a release year");
+    assert.equal(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), photoIndices: [] }]).excluded, true);
+});
+
+test("slab label facts supersede wrong seller grader and grade independently", () => {
+    const selected = parseCardSearch({ ...input, grader: "PSA", grade: "8" });
+    const wrong = details(0, { title: summary(0).title + " CGC 10", condition: "Ungraded", aspects: { ...details(0).aspects, Graded: "No", "Professional Grader": "CGC", Grade: "10" } });
+    assert.deepEqual(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grader", "PSA"), resolved("grade", "8")]), { excluded: false, reasons: [] });
+    assert.equal(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grader", "PSA"), resolved("grade", "9")]).excluded, true);
+    assert.equal(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grade", "8")]).excluded, true);
+});
+
+test("photo identity never waives structural offer exclusions, unavailable terms or disclosed damage", () => {
+    const authority = [resolved("name", "Eevee"), resolved("number", "51/64"), resolved("set", "Jungle")];
+    for (const edit of [{ title: summary(0).title + " proxy" }, { title: summary(0).title + " lot of 2" }, { itemGroupType: "VARIATIONS" },
+        { buyingOption: "AUCTION" as const }, { availability: "UNAVAILABLE" as const }, { endTime: "2020-01-01T00:00:00Z" }]) {
+        assert.equal(inspectListingPreflight(details(0, edit), request, at.getTime()).excluded, true);
+        assert.equal(inspectDetailsForReview(details(0, edit), request, at.getTime(), authority).excluded, true);
+    }
+    const damaged = details(0, { cardCondition: "Heavily played", conditionNotes: ["There is a crease on the card"] });
+    assert.equal(inspectListingPreflight(damaged, request, at.getTime()).excluded, false);
+    assert.match(inspectDetailsForReview(damaged, request, at.getTime(), authority).reasons.join(" "), /discloses damage/);
+});
 
 test("two bounded pages deduplicate summaries and refresh at most forty detailed offers", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
@@ -165,8 +214,8 @@ test("Any edition preserves edition contradictions and other matching safeguards
     ];
     const result = await runCardSearch(any, deps(values.map((_, index) => summary(index)), values).dependencies);
     assert.equal(result.best, null); assert.equal(result.verified.length, 0);
-    assert.equal(result.candidates.length, 6); assert.equal(result.excluded, 1);
-    assert.match(result.candidates.find(row => row.id === id(0))!.reasons.join(" "), /disagree about the printing/);
+    assert.equal(result.candidates.length, 7); assert.equal(result.excluded, 0);
+    assert.match(result.candidates.find(row => row.id === id(0))!.reasons.join(" "), /awaits photo review/);
 });
 
 test("selected Unlimited, 1st Edition and Shadowless remain enforced", () => {
@@ -213,8 +262,8 @@ test("Any condition does not waive identity, special-printing, seller or availab
     const result = await runCardSearch(any, deps(values.map((_, index) => summary(index)), values).dependencies);
     assert.equal(result.best, null);
     assert.equal(result.verified.length, 0);
-    assert.equal(result.candidates.length, 5);
-    assert.equal(result.excluded, 1);
+    assert.equal(result.candidates.length, 6);
+    assert.equal(result.excluded, 0);
 });
 
 test("selected Near mint and Lightly played still require seller condition and reject damage cautions", async () => {
@@ -444,14 +493,15 @@ test("holofoil aliases preserve reverse and non-holo distinctions", () => {
     }
 });
 
-test("explicit foreign language summaries are omitted before the bounded detail checks", async () => {
+test("seller language labels reach photo review without becoming supported English matches", async () => {
     const languages = ["Japanese", "JPN", "Korean", "Chinese", "German", "French", "Italian", "Spanish", "Portuguese"];
-    const data = deps([...languages.map((language, index) => ({ ...summary(index), title: summary(index).title + ` ${language}` })), summary(20)]);
+    const items = [...languages.map((language, index) => ({ ...summary(index), title: summary(index).title + ` ${language}` })), summary(20)];
+    const data = deps(items, items.map((item, index) => details(index === languages.length ? 20 : index, { title: item.title })));
     const result = await runCardSearch(request, data.dependencies);
-    assert.deepEqual(data.calls, [id(20)]);
-    assert.equal(result.detailChecks, 1);
-    assert.equal(result.excluded, languages.length);
-    assert.equal(result.candidates.length, 0);
+    assert.equal(data.calls.length, languages.length + 1);
+    assert.equal(result.detailChecks, languages.length + 1);
+    assert.equal(result.excluded, 0);
+    assert.equal(result.candidates.length, languages.length);
     assert.equal(result.best?.id, id(20));
 });
 
@@ -471,19 +521,20 @@ test("plain Charizard discovers relevant ex, V and Radiant cards without choosin
     assert.equal(result.verified.length, 0);
 });
 
-test("specific Charizard names and numbered comparisons retain their form restrictions", async () => {
+test("specific Charizard metadata mismatches stay candidates until photo identity establishes the form", async () => {
     const titles = ["Pokemon Charizard ex 125/197 Holo NM", "Pokemon Charizard V 019/189 NM", "Pokemon Charizard 4/102 Base Set Holo NM"];
     const items = titles.map((title, n) => ({ ...summary(n), title }));
     const values = titles.map((title, n) => details(n, { title, aspects: { "Card Name": ["Charizard ex", "Charizard V", "Charizard"][n], Language: "English", Finish: "Holo", "Card Number": ["125/197", "019/189", "4/102"][n], Set: ["Obsidian Flames", "Darkness Ablaze", "Base Set"][n] } }));
     const broad = await runCardSearch(parseCardSearch({ name: "Charizard ex" }), deps(items, values).dependencies);
-    assert.deepEqual(broad.candidates.map(item => item.id), [id(0)]);
+    assert.deepEqual(broad.candidates.map(item => item.id), [id(0), id(1), id(2)]);
     const exact = deps(items, values, { search: async parameters => {
         assert.equal(parameters.get("sort"), parameters.has("aspect_filter") ? "price" : null);
         return { itemSummaries: items };
     } });
     const result = await runCardSearch(parseCardSearch({ name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" }), exact.dependencies);
     assert.equal(result.searchesCompleted, 2);
-    assert.deepEqual(exact.calls, [id(2)]);
+    assert.equal(exact.calls.length, 3);
+    assert.ok(result.candidates.filter(item => item.id !== id(2)).every(item => item.reasons.includes("Card identity awaits photo review.")));
 });
 
 test("broad Charizard discovery still rejects code-only offers, lots and variations", async () => {
@@ -494,8 +545,8 @@ test("broad Charizard discovery still rejects code-only offers, lots and variati
     items.push({ ...summary(8), title: "Charizard GEM MINT 10", condition: "Graded" });
     const data = deps(items, [details(5, { title: titles[5], aspects: { "Card Name": "Charizard ex", Language: "English" } })]);
     const result = await runCardSearch(parseCardSearch({ name: "charizard" }), data.dependencies);
-    assert.deepEqual(data.calls, [id(5)]);
-    assert.equal(result.candidates.length, 1);
+    assert.deepEqual(data.calls, [id(5), id(8)]);
+    assert.equal(result.candidates.length, 2);
     assert.equal(result.best, null);
 });
 
@@ -514,12 +565,14 @@ test("requested year and edition reach eBay and conflicting seller years are rej
     assert.match(queries[1], /Eevee 51\/64 Jungle/);
 });
 
-test("hit points are not heavy play; explicit wear is filtered before detail requests", async () => {
+test("hit points are not heavy play and seller wear labels cannot preempt actual condition review", async () => {
     const healthy = details(0, { title: summary(0).title + " 120 HP" });
     assert.equal(inspectDetails(healthy, request, at.getTime()).reasons.length, 0);
-    const data = deps([{ ...summary(0), title: healthy.title }, { ...summary(1), title: summary(1).title + " — HP" }, { ...summary(2), title: summary(2).title + " MP to HP" }], [healthy]);
+    const data = deps([{ ...summary(0), title: healthy.title }, { ...summary(1), title: summary(1).title + " — HP" }, { ...summary(2), title: summary(2).title + " MP to HP" }],
+        [healthy, details(1, { title: summary(1).title + " — HP" }), details(2, { title: summary(2).title + " MP to HP" })]);
     const result = await runCardSearch(request, data.dependencies);
-    assert.deepEqual(data.calls, [id(0)]); assert.equal(result.best?.id, id(0));
+    assert.equal(data.calls.length, 3); assert.equal(result.best?.id, id(0));
+    assert.equal(result.candidates.length, 2);
 });
 
 test("price bounds normalize blanks and decimals and reject invalid ranges", () => {
@@ -622,7 +675,7 @@ test("anniversary copies remain candidates and cannot win even inside the price 
     assert.equal(result.best, null);
     assert.equal(result.verified.length, 0);
     assert.equal(result.candidates.length, 1);
-    assert.match(result.candidates[0].reasons.join(" "), /special printing/);
+    assert.match(result.candidates[0].reasons.join(" "), /awaits photo review/);
 });
 
 test("observed anniversary Charizard with zero seller feedback never wins an exact 1999 Base Set search", async () => {
@@ -641,7 +694,7 @@ test("observed anniversary Charizard with zero seller feedback never wins an exa
     assert.equal(result.candidates.length, 1);
     assert.equal(result.candidates[0].total, 29);
     assert.match(result.candidates[0].reasons.join(" "), /Seller feedback is below 95%/);
-    assert.match(result.candidates[0].reasons.join(" "), /special printing/);
+    assert.match(result.candidates[0].reasons.join(" "), /awaits photo review/);
 });
 
 test("complementary retrieval includes higher-price copies and missing-language metadata without inventing union totals", async () => {

@@ -7,7 +7,7 @@
 .gallery button, .gallery a { font: inherit; min-height: 44px; }
 .enlarge { position: absolute; bottom: var(--space-2); left: var(--space-2); right: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface); color: var(--action-text); border: 1px solid var(--border-control); border-radius: var(--radius-control); font-size: var(--text-sm) !important; cursor: pointer; }
 .navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.navigation button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); border: 0; background: transparent; color: var(--action-text); cursor: pointer; font-size: var(--text-sm); padding: var(--space-2); }
+.navigation button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: 44px; border: 0; background: transparent; color: var(--action-text); cursor: pointer; font-size: var(--text-sm); padding: var(--space-2); }
 .count { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .thumbnails { display: flex; gap: var(--space-2); padding: var(--space-1) 3px var(--space-2); overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-color: var(--border-control) transparent; }
 .thumbnails button { position: relative; flex: 0 0 62px; height: 80px; padding: 3px; border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--text); cursor: pointer; }
@@ -29,7 +29,7 @@
 .modalHeader p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: var(--space-1); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; }
 .close { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3); color: var(--text); background: var(--surface-alt); border: 1px solid var(--border-control); border-radius: var(--radius-control); cursor: pointer; }
 .close > span { font-size: 1.5rem; line-height: 1; }
-.viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #08090d; }
+.viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--surface-image); }
 .zoomed { touch-action: none; cursor: grab; }
 .dragging { cursor: grabbing; }
 .zoomCanvas { position: relative; display: grid; place-items: center; }

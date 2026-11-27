@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createListingReviewer, ListingReviewError, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
+import { createListingReviewer as createRealListingReviewer, ListingReviewError, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
+import { originalPrinting } from "./printing-fixture.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -10,6 +11,7 @@ import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { IdentityField } from "../../shared/listing-review.ts";
 
 const at = "2026-11-27T19:00:00.000Z";
+const createListingReviewer: typeof createRealListingReviewer = (overrides = {}) => createRealListingReviewer({ save: async (_search, _criteria, review) => review, ...overrides });
 const criteria = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo" });
 const details: ListingDetails = { id: "v1|120000000001|0", title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: "https://www.ebay.com/itm/120000000001",
     images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg"], price: 25, shipping: 4, shippingDestination: null, buyingOption: "FIXED_PRICE", bids: 0, endTime: null,
@@ -18,7 +20,7 @@ const details: ListingDetails = { id: "v1|120000000001|0", title: "1999 Mewtwo 1
 const photo = (field: IdentityField, value: string) => ({ field, value, source: "photo" as const, photoIndex: 1, evidence: `Readable ${field}: ${value}` });
 const title = (field: IdentityField, value: string, evidence = value) => ({ field, value, source: "title" as const, photoIndex: null, evidence });
 const reading = () => ({ observations: [photo("name", "Mewtwo"), photo("number", "10/102"), photo("language", "English"), title("finish", "holo", "Holo"), title("edition", "unlimited", "Unlimited")], issues: [],
-    unreadableFields: ["set", "year", "grader", "grade"] as IdentityField[] });
+    unreadableFields: ["set", "year", "grader", "grade"] as IdentityField[], printingAssessment: originalPrinting() });
 const photos = [{ index: 1, url: details.images[0]! }];
 
 test("readable missing metadata supports identity without becoming a verified deal", () => {
@@ -28,7 +30,7 @@ test("readable missing metadata supports identity without becoming a verified de
     assert.equal(result.observations.find(row => row.field === "language")?.source, "photo");
     assert.equal(result.eligibleForComparison, true);
     assert.equal(result.warnings.length, 0);
-    assert.deepEqual(result.resolvedQuestions?.map(answer => answer.field), ["language", "finish"]);
+    assert.deepEqual(result.resolvedQuestions?.map(answer => answer.field).sort(), ["finish", "language"]);
     assert.equal(result.resolvedQuestions?.find(answer => answer.field === "language")?.answer, "English");
     assert.equal(result.refreshedTerms?.total, 29);
     assert.match(result.limitations, /cannot authenticate/);
@@ -49,7 +51,7 @@ test("wrong denominator or title/photo/aspect contradictions remain conflicts", 
 test("special printings, low seller feedback, blurry or multiple cards cannot become likely matches", () => {
     for (const issue of ["multiple-cards", "unclear-photos", "special-printing"] as const)
         assert.equal(reconcileListingReading({ ...reading(), issues: [issue] }, details, criteria, photos, at).verdict, "unclear");
-    for (const modified of [{ ...details, title: details.title + " 30th Anniversary" }, { ...details, seller: { username: "fixture", feedbackPercentage: 0, feedbackScore: 0 } }])
+    for (const modified of [{ ...details, title: details.title + " stamped" }, { ...details, seller: { username: "fixture", feedbackPercentage: 0, feedbackScore: 0 } }])
         assert.equal(reconcileListingReading(reading(), modified, criteria, photos, at).verdict, "unclear");
     assert.equal(reconcileListingReading({ observations: [], issues: [] }, details, criteria, photos, at).verdict, "unclear");
     assert.equal(reconcileListingReading(reading(), details, parseCardSearch({ name: "Mewtwo" }), photos, at).verdict, "unclear");
@@ -72,7 +74,7 @@ test("a generic card-back name becomes unconfirmed while real printed-name confl
         let reads = 0;
         const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
             images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => { reads++; return output; } })(input);
-        assert.equal(reads, 1);
+        assert.equal(reads, 2, "unresolved analysis gets one distinct full-photo escalation");
         assert.equal(result.verdict, "unclear"); assert.equal(result.eligibleForComparison, false);
         assert.equal(result.observations.some(row => row.field === "name" && row.relation === "conflicts"), false);
     }
@@ -104,7 +106,7 @@ test("back-only finish evidence becomes unconfirmed while explicit front finish 
     let reads = 0;
     const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
         images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => { reads++; return output; } })(input);
-    assert.equal(reads, 1);
+    assert.equal(reads, 2, "a malformed reading may receive one distinct stronger analysis");
     assert.equal(result.verdict, "unclear"); assert.equal(result.eligibleForComparison, false);
     assert.equal(result.observations.some(row => row.field === "finish" && row.source === "photo"), false);
     const front = withFinish("Front artwork has a clearly matte non-foil surface; the card back is also shown.");
@@ -136,21 +138,21 @@ test("unavailable photos and incompatible refreshed listing do not spend AI", as
     assert.equal(ai, 0); assert.equal(downloads, 1);
 });
 
-test("invalid accepted readings become ineligible results without regeneration or invented photo evidence", async () => {
-    for (const output of [null, { observations: [], issues: [] },
-        { ...reading(), observations: [...reading().observations, photo("name", "Charizard")], unreadableFields: ["name"] }]) {
+test("invalid accepted readings allow one distinct escalation without regenerating accepted work or inventing photo evidence", async () => {
+    for (const output of [null, { observations: [], issues: [] }]) {
         let reads = 0;
+        const schemas: string[] = [];
         const accepted = JSON.stringify(output);
         const result = await createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
             images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }],
-            read: async () => { reads++; return output; },
+            read: async request => { reads++; schemas.push(request.schemaName); return output; },
         })(input);
-        assert.equal(reads, 1);
+        assert.equal(reads, 2); assert.deepEqual(schemas, ["listing_identity_reading_v2", "listing_identity_escalation_v1"]);
         assert.equal(JSON.stringify(output), accepted, "accepted evidence stays unchanged");
         assert.equal(result.verdict, "unclear");
         assert.equal(result.eligibleForComparison, false);
-        assert.match(result.summary, /photo review could not confirm this listing/);
-        assert.ok(result.remainingQuestions?.includes(result.summary));
+        assert.equal(result.analysisOutcome, "invalid-response");
+        assert.match(result.summary, /stronger photo reading could not be validated/);
         assert.ok(result.observations.some(row => row.field === "name" && row.value === "Mewtwo" && row.source === "item-specifics"));
         assert.equal(result.observations.some(row => row.source === "photo" || row.value === "Charizard"), false);
         assert.deepEqual(result.photos, photos);
@@ -233,7 +235,7 @@ test("answered identity questions never dismiss condition, damage, seller or spe
         [{ cardCondition: null }, /condition is not confirmed/],
         [{ conditionNotes: ["The card has a crease"] }, /seller discloses damage/i],
         [{ seller: { username: "fixture", feedbackPercentage: 0, feedbackScore: 0 } }, /below 95/],
-        [{ title: details.title + " 30th Anniversary" }, /special printing/],
+        [{ title: details.title + " stamped" }, /special printing/],
         [{ availability: "UNKNOWN" }, /Availability/],
     ];
     for (const [override, expected] of cases) {
@@ -274,7 +276,7 @@ test("fresh total and captured destination gate comparison eligibility without s
     assert.equal(overlargePrice.eligibleForComparison, false); assert.equal(overlargePrice.refreshedTerms?.price, null);
 });
 
-test("saved live Mewtwo reading accepts Graded No alias and supplies explicit title claims without another AI call", () => {
+test("legacy paid reading retains Graded No and title evidence but cannot skip the new visual release gate", () => {
     const liveDetails = { ...details, condition: "Used", aspects: { ...details.aspects, Graded: "No" },
         title: "Mewtwo 10/102 HOLO Rare Base Set Unlimited Edition Pokemon Card 1999 WOTC USED" };
     const specific = (field: IdentityField, value: string, evidence: string) => ({ field, value, evidence, source: "item-specifics" as const, photoIndex: null });
@@ -283,7 +285,8 @@ test("saved live Mewtwo reading accepts Graded No alias and supplies explicit ti
         photo("finish", "holo"), specific("year", "1999", 'Year Manufactured: "1999"'), specific("name", "Mewtwo", 'Card Name: "Mewtwo"'),
         specific("grader", "ungraded", 'Graded: "No"')], issues: ["stock-photo"] as const, unreadableFields: ["edition", "grade"] };
     const result = reconcileListingReading(validateListingReading(saved, liveDetails, 1), liveDetails, criteria, photos, at);
-    assert.equal(result.verdict, "likely-match"); assert.equal(result.eligibleForComparison, true);
+    assert.equal(result.verdict, "unclear"); assert.equal(result.eligibleForComparison, false);
+    assert.equal(result.printingStatus, "unresolved");
     assert.equal(result.unresolvedFields?.includes("edition"), false);
     assert.ok(result.observations.some(row => row.field === "edition" && row.source === "title" && row.value === "unlimited"));
     assert.ok(result.resolvedQuestions?.some(answer => answer.field === "language" && answer.source === "photo"));
@@ -298,7 +301,9 @@ test("grading citation aliases are restricted to the matching real seller field"
     const specific = (field: IdentityField, value: string, evidence: string) => ({ field, value, evidence, source: "item-specifics" as const, photoIndex: null });
     const source = { ...details, aspects: { ...details.aspects, Autographed: "No", Graded: "Yes", Grade: "9 Mint", "Professional Grader": "Professional Sports Authenticator" } };
     const wrap = (observation: ReturnType<typeof specific>) => ({ observations: [observation], issues: [], unreadableFields: ["name", "number", "set", "language", "finish", "edition", "year", "grader", "grade"].filter(field => field !== observation.field) });
-    for (const bad of [specific("grader", "ungraded", "Autographed: No"), specific("grader", "ungraded", "Graded: Yes"), specific("grade", "10", "Grade: 9 Mint")])
+    const unrelated = validateListingReading(wrap(specific("grader", "ungraded", "Autographed: No")), source, 1);
+    assert.equal(unrelated.observations.length, 0); assert.ok(unrelated.unreadableFields?.includes("grader"));
+    for (const bad of [specific("grader", "ungraded", "Graded: Yes"), specific("grade", "10", "Grade: 9 Mint")])
         assert.throws(() => validateListingReading(wrap(bad), source, 1), /usable evidence/);
     assert.doesNotThrow(() => validateListingReading(wrap(specific("grader", "PSA", "Professional Grader: Professional Sports Authenticator")), source, 1));
     assert.doesNotThrow(() => validateListingReading(wrap(specific("grade", "9", "Grade: 9 Mint")), source, 1));
@@ -338,7 +343,9 @@ test("seller-text reading survives a redundant unreadable flag without losing ph
 
     const forged = structuredClone(saved);
     forged.observations.find(item => item.field === "grader")!.evidence = "Autographed: No";
-    assert.throws(() => validateListingReading(forged, { ...liveDetails, aspects: { ...liveDetails.aspects, Autographed: "No" } }, 3), /usable evidence/);
+    const discarded = validateListingReading(forged, { ...liveDetails, aspects: { ...liveDetails.aspects, Autographed: "No" } }, 3);
+    assert.equal(discarded.observations.some(item => item.field === "grader"), false);
+    assert.ok(discarded.unreadableFields?.includes("grader"));
     assert.throws(() => validateListingReading({ ...saved, unreadableFields: [...saved.unreadableFields, "language"] }, liveDetails, 3), /usable evidence/);
 });
 
@@ -360,6 +367,91 @@ test("unreadable grader absence placeholders do not discard usable paid photo fi
     assert.throws(() => validateListingReading(inventedPositive, details, 1), /usable evidence/);
 });
 
+test("accepted deep-review JSON citations and verified Graded No alias survive without trusting generic-back language", () => {
+    // Regression shape from the retained 206466619145 deep response. Its
+    // numerical estimate remains null; parsing never creates a replacement grade.
+    const source = { ...details, title: "Blastoise 2/102 Holo Rare Base Set Unlimited Pokemon Near Mint", aspects: {
+        "Card Name": "Blastoise", "Card Number": "2/102", Set: "Base Set Unlimited", Language: "English", Finish: "Holo", "Year Manufactured": "1999", Graded: "No",
+    } };
+    const output = { observations: [
+        title("name", "Blastoise", '"Blastoise 2/102 Holo Rare Base Set Unlimited Pokemon Near Mint"'),
+        title("number", "2/102", '"Blastoise 2/102 Holo Rare Base Set Unlimited Pokemon Near Mint"'),
+        title("set", "Base Set Unlimited", '"Base Set Unlimited"'),
+        ...(["language", "finish", "year", "grader"] as const).map((field, index) => ({ field,
+            value: ["English", "holo", "1999", "none"][index]!, source: "item-specifics" as const, photoIndex: null,
+            evidence: ['"Language":"English"', '"Finish":"Holo"', '"Year Manufactured":"1999"', '"Graded":"No"'][index]!,
+        })),
+        photo("name", "Blastoise"), photo("number", "2/102"),
+        { ...photo("language", "English"), evidence: 'Readable English text: "Pokémon Power: Rain Dance" and "Hydro Pump"' },
+        { ...photo("name", "Pokémon"), photoIndex: 2, evidence: "Back shows standard Pokémon card back logo and Poké Ball" },
+        { ...photo("language", "English"), photoIndex: 2, evidence: "Standard English Pokémon back text/logo layout visible" },
+        { field: "grader", value: "none", source: "item-specifics", photoIndex: null, evidence: '"Graded":"No"' },
+    ], issues: [], unreadableFields: ["edition", "grade"] };
+    const retained = JSON.stringify(output);
+    const parsed = validateListingReading(output, source, 2);
+    assert.ok(parsed.observations.some(item => item.field === "grader" && item.value === "raw"));
+    assert.equal(parsed.observations.some(item => item.photoIndex === 2), false);
+    assert.ok(parsed.observations.some(item => item.field === "language" && item.photoIndex === 1));
+    assert.equal(JSON.stringify(output), retained, "canonicalization leaves accepted provider output intact");
+    for (const aspects of [{ ...source.aspects, Graded: "Yes" }, { ...source.aspects, Graded: "Yes", Autographed: "No" }])
+        assert.throws(() => validateListingReading(output, { ...source, aspects }, 2), /usable evidence/);
+    const forged = structuredClone(output);
+    forged.observations.filter(item => item.field === "grader").forEach(item => { item.evidence = '"Autographed":"No"'; });
+    assert.throws(() => validateListingReading(forged, { ...source, aspects: { ...source.aspects, Autographed: "No" } }, 2), /usable evidence/);
+});
+
+test("accepted raw-status absence descriptions are discarded without losing real photo condition or manufacturing proof of raw", () => {
+    // Exact rejected observation text from accepted v4 listing 257872149031.
+    const absent = [
+        { field: "grader" as const, value: "ungraded", source: "item-specifics" as const, photoIndex: null, evidence: "No grader listed; raw card listing." },
+        { field: "grade" as const, value: "ungraded", source: "item-specifics" as const, photoIndex: null, evidence: "No numeric grade or slab label provided." },
+    ];
+    const raw = { ...reading(), observations: [...reading().observations, ...absent], unreadableFields: ["set", "year"] };
+    const before = JSON.stringify(raw);
+    const parsed = validateListingReading(raw, details, 1);
+    assert.equal(JSON.stringify(raw), before);
+    assert.ok(parsed.unreadableFields?.includes("grader")); assert.ok(parsed.unreadableFields?.includes("grade"));
+    assert.equal(parsed.observations.some(item => item.value === "ungraded"), false);
+    assert.equal(reconcileListingReading(parsed, details, criteria, photos, at).eligibleForComparison, true, "actual server Ungraded status establishes raw independently");
+    assert.equal(reconcileListingReading(parsed, { ...details, condition: "Used" }, criteria, photos, at).eligibleForComparison, false,
+        "discarded absence wording cannot supply missing grading status");
+    const forgedPositive = { ...raw, observations: [...reading().observations, { ...absent[0]!, value: "PSA" }] };
+    assert.throws(() => validateListingReading(forgedPositive, details, 1), /usable evidence/);
+});
+
+test("accepted misplaced grading categories do not discard valid printing evidence or invent a slab grade", () => {
+    const source = { ...details, aspects: { ...details.aspects, Autographed: "No", "Card Condition": "Lightly played (Excellent)" } };
+    const saved = { ...reading(), observations: [...reading().observations,
+        { field: "grader", value: "ungraded", source: "item-specifics", photoIndex: null, evidence: 'Autographed: "No"' },
+        { field: "grade", value: "LP", source: "item-specifics", photoIndex: null, evidence: 'Card Condition: "Lightly played (Excellent)"' },
+    ], unreadableFields: ["set", "year"] };
+    const before = JSON.stringify(saved), result = validateListingReading(saved, source, 1);
+    assert.equal(JSON.stringify(saved), before);
+    assert.equal(result.observations.some(item => ["grade", "grader"].includes(item.field)), false);
+    assert.ok(result.unreadableFields?.includes("grade")); assert.ok(result.unreadableFields?.includes("grader"));
+    assert.equal(result.printingAssessment?.release, "original-base-set");
+    assert.ok(result.observations.some(item => item.field === "name" && item.source === "photo"));
+});
+
+test("unsupported back-name and uncertain absent-stamp inferences cannot erase a visible reprint conflict", () => {
+    const saved = { ...reading(), observations: [
+        ...reading().observations.filter(item => item.field !== "edition"),
+        { ...photo("name", "Mewtwo"), photoIndex: 2, evidence: "Pokémon back design visible" },
+        { ...photo("edition", "unlimited"), evidence: "No first-edition stamp visible; card shows unlimited-style Base Set front" },
+        { field: "grader", value: "ungraded", source: "item-specifics", photoIndex: null, evidence: "Card Condition only; no grader listed" },
+        { field: "grade", value: "ungraded", source: "item-specifics", photoIndex: null, evidence: "Card Condition only; no numeric grade listed" },
+    ], unreadableFields: ["edition", "set", "year", "grader", "grade"], printingAssessment: {
+        ...originalPrinting(), release: "other", observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark"
+            ? { ...item, value: "present", evidence: "A yellow Pikachu-head logo with red 2 and 5 is visible." } : item),
+    } };
+    const result = validateListingReading(saved, details, 2);
+    assert.equal(result.observations.some(item => item.photoIndex === 2), false);
+    assert.equal(result.observations.some(item => item.field === "edition"), false);
+    const reconciled = reconcileListingReading(result, details, criteria, [...photos, { index: 2, url: details.images[0]! }], at);
+    assert.equal(reconciled.verdict, "conflicting-evidence"); assert.equal(reconciled.printingStatus, "conflicting");
+    assert.equal(reconciled.eligibleForComparison, false);
+});
+
 test("Base Set printing suffixes match the set while preserving explicit edition evidence", () => {
     const readingWithoutEdition = { ...reading(), observations: reading().observations.filter(item => item.field !== "edition") };
     const unlimitedDetails = { ...details, title: "1999 Mewtwo 10/102 Holo", aspects: { ...details.aspects, Set: "Base Set Unlimited" } };
@@ -371,16 +463,17 @@ test("Base Set printing suffixes match the set while preserving explicit edition
 
     for (const set of ["Base Set Shadowless", "Base Set First Edition", "Base Set 1st Edition"]) {
         const result = reconcileListingReading(readingWithoutEdition, { ...unlimitedDetails, aspects: { ...details.aspects, Set: set } }, criteria, photos, at);
-        assert.equal(result.verdict, "conflicting-evidence", set);
-        assert.equal(result.eligibleForComparison, false, set);
-        assert.ok(result.observations.some(row => row.field === "edition" && row.source === "item-specifics" && row.relation === "conflicts"), set);
+        assert.equal(result.verdict, "likely-match", set);
+        assert.equal(result.eligibleForComparison, true, set);
+        assert.ok(result.observations.some(row => row.field === "edition" && row.source === "item-specifics" && row.supersededByPhoto), set);
     }
     const contradictoryPhoto = { ...readingWithoutEdition, observations: [...readingWithoutEdition.observations, photo("edition", "shadowless")] };
     const conflict = reconcileListingReading(contradictoryPhoto, unlimitedDetails, { ...criteria, edition: "shadowless" }, photos, at);
     assert.equal(conflict.verdict, "conflicting-evidence");
     assert.equal(conflict.eligibleForComparison, false);
     const otherSet = reconcileListingReading(readingWithoutEdition, { ...unlimitedDetails, aspects: { ...details.aspects, Set: "Base Set 2 Unlimited" } }, criteria, photos, at);
-    assert.equal(otherSet.verdict, "conflicting-evidence");
+    assert.equal(otherSet.verdict, "likely-match");
+    assert.ok(otherSet.resolvedIdentity?.find(item => item.field === "set")?.sellerCorrections.length);
 });
 
 test("stock-photo caveat permits seller-offer comparison only with all other checks satisfied", () => {
@@ -413,8 +506,9 @@ test("Any condition keeps unknown-condition and damage cautions without blocking
         { ...worn, title: details.title + " stamped" },
         { ...worn, availability: "UNKNOWN" as const },
         { ...worn, shipping: null },
-        { ...worn, aspects: { ...details.aspects, "Card Number": "10/130" } },
     ]) assert.equal(reconcileListingReading(reading(), blocked, any, photos, at).eligibleForComparison, false);
+    assert.equal(reconcileListingReading(reading(), { ...worn, aspects: { ...details.aspects, "Card Number": "10/130" } }, any, photos, at).eligibleForComparison, true,
+        "the actual printed 10/102 resolves the mistaken seller number");
     assert.equal(reconcileListingReading({ ...reading(), issues: ["multiple-cards"] }, worn, any, photos, at).eligibleForComparison, false);
 });
 
@@ -425,8 +519,9 @@ test("Any edition permits a supported offer while retaining the seller's edition
     assert.ok(result.observations.some(row => row.field === "edition" && row.value === "unlimited" && row.relation === "unrequested"));
     assert.ok(!result.remainingQuestions!.some(question => /Choose the printing/.test(question)));
     const unknown = { ...details, title: details.title.replace("Unlimited ", "") };
-    const withoutEdition = { ...reading(), observations: reading().observations.filter(row => row.field !== "edition") };
-    assert.equal(reconcileListingReading(withoutEdition, unknown, any, photos, at).eligibleForComparison, true);
+    const withoutEdition = { ...reading(), observations: reading().observations.filter(row => row.field !== "edition"),
+        printingAssessment: { ...originalPrinting(), edition: null, observations: originalPrinting().observations.filter(item => !["edition-stamp", "artwork-shadow"].includes(item.feature)) } };
+    assert.equal(reconcileListingReading(withoutEdition, unknown, any, photos, at).eligibleForComparison, false);
     for (const edition of ["unlimited", "first-edition", "shadowless"] as const) {
         assert.equal(reconcileListingReading(withoutEdition, unknown, { ...criteria, edition }, photos, at).eligibleForComparison, false);
     }
@@ -440,10 +535,30 @@ test("Any edition does not dismiss conflicting evidence or seller and delivery c
         { ...details, title: details.title + " stamped" }, { ...details, shipping: null },
         { ...details, availability: "UNKNOWN" as const },
         { ...details, seller: { username: "fixture", feedbackPercentage: 90, feedbackScore: 100 } },
-        { ...details, aspects: { ...details.aspects, "Card Number": "10/130" } },
     ]) assert.equal(reconcileListingReading(reading(), blocked, any, photos, at).eligibleForComparison, false);
+    assert.equal(reconcileListingReading(reading(), { ...details, aspects: { ...details.aspects, "Card Number": "10/130" } }, any, photos, at).eligibleForComparison, true);
     const firstEdition = { ...details, title: details.title.replace("Unlimited", "1st Edition") };
-    const firstReading = { ...reading(), observations: reading().observations.map(row => row.field === "edition" ? title("edition", "first-edition", "1st Edition") : row) };
+    const firstReading = { ...reading(), observations: reading().observations.map(row => row.field === "edition" ? title("edition", "first-edition", "1st Edition") : row),
+        printingAssessment: { ...originalPrinting(), edition: "first-edition" as const, observations: originalPrinting().observations.map(item =>
+            item.feature === "edition-stamp" ? { ...item, value: "present" as const, evidence: "A clear first-edition stamp is visible." } : item) } };
     assert.equal(reconcileListingReading(firstReading, firstEdition, any, photos, at).eligibleForComparison, true);
     assert.equal(reconcileListingReading(firstReading, firstEdition, criteria, photos, at).eligibleForComparison, false);
+});
+
+test("the requested known reprint resolves its generic special-printing flag without clearing unrelated concerns", () => {
+    const target = parseCardSearch({ name: "Charizard", number: "4/102", set: "Celebrations", year: 2021, edition: "any", finish: "holo", condition: "any" });
+    const seller = { ...details, title: "Charizard 4/102 Celebrations Holo 1999", aspects: { "Card Name": "Charizard", "Card Number": "4/102", Set: "Base Set", "Year Manufactured": "1999" } };
+    const observed = { observations: [photo("name", "Charizard"), photo("number", "4/102"), photo("language", "English"), photo("finish", "holo")],
+        issues: ["special-printing"] as const, printingAssessment: { ...originalPrinting(), release: "celebrations" as const, edition: null,
+            observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "present" as const, evidence: "Clearly visible yellow Pikachu 25 logo." } : item) } };
+    const review = reconcileListingReading({ ...observed, issues: [...observed.issues] }, seller, target, photos, at);
+    assert.equal(review.printingStatus, "supported"); assert.equal(review.verdict, "likely-match"); assert.equal(review.eligibleForComparison, true);
+    assert.deepEqual(review.unresolvedFields, []); assert.equal(review.resolvedIdentity?.find(item => item.field === "set")?.value, "Celebrations");
+    assert.equal(review.resolvedIdentity?.find(item => item.field === "year")?.value, "2021");
+    for (const title of [seller.title + " stamped", seller.title + " autograph", seller.title + " proxy"]) {
+        const blocked = reconcileListingReading({ ...observed, issues: [...observed.issues] }, { ...seller, title }, target, photos, at);
+        assert.equal(blocked.eligibleForComparison, false, title);
+    }
+    const wrongRelease = reconcileListingReading({ ...observed, issues: [...observed.issues] }, seller, { ...target, set: "Base Set", year: 1999 }, photos, at);
+    assert.equal(wrongRelease.printingStatus, "conflicting"); assert.equal(wrongRelease.eligibleForComparison, false);
 });

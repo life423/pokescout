@@ -8,6 +8,7 @@ import { paceCurrentBrowse } from "./daily-budget.ts";
 import { reserveBrowseRequest } from "./usage.ts";
 import { requireBrowseSearchId, reserveSearchBrowseRequest } from "./search-budget.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { getProviderContext } from "../lib/provider-context.ts";
 import { configuredShippingZip } from "./shipping-destination.ts";
 export { configuredShippingZip } from "./shipping-destination.ts";
 
@@ -105,8 +106,13 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
     if (zip) headers["X-EBAY-C-ENDUSERCTX"] = `contextualLocation=${encodeURIComponent(`country=US,zip=${zip}`)}`;
 
     if (path.startsWith("/buy/browse/")) {
-        const pressure = await browsePressure();
-        if (pressure) await paceCurrentBrowse(pressure, signal);
+        // Bounded user-initiated card searches should not spread one search
+        // across the remaining day. Automation retains shared soft pacing.
+        // Admission/accounting below is mandatory for both paths.
+        if (getProviderContext().browseMode !== "interactive-card-search") {
+            const pressure = await browsePressure();
+            if (pressure) await paceCurrentBrowse(pressure, signal);
+        }
         await reserveSearchBrowseRequest(() => reserveBrowseRequest(signal), signal);
     }
     signal?.throwIfAborted();

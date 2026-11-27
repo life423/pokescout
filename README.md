@@ -4,9 +4,9 @@ A local Pokémon card app that compares current eBay offers. The current interfa
 
 Describe a card, set an optional price range, and compare item price plus quoted shipping before tax. A confirmed card proceeds directly to search; if several cards fit, selecting one starts the search once its finish is resolved. The selected card shows catalog reference artwork and identity details.
 
-Exact-card searches combine price and relevance queries, refresh a bounded selection of listings, then review promising copies in parallel. Up to three reviewed options explain the price and visible-condition tradeoff. The app does not stop at the first cheap copy before considering cleaner alternatives. A recommendation requires supported identity, usable condition evidence and a fresh destination-specific offer.
+Exact-card searches combine price and relevance queries, refresh a bounded selection of listings, then automatically run three AI stages: identify the photographed card, assess promising copies' condition, and compare quality for the current delivered price. Up to three picks explain their condition and price tradeoffs. No slot is reserved for the cheapest card. Each recommendation requires supported photo identity, usable condition evidence, a numerical AI grade for raw cards and a fresh destination-specific offer.
 
-Open a listing for its complete available seller gallery, enlargement, zoom and pan. The gallery is independent of AI sampling. Initial reviews inspect up to six photos; an optional Deep dive can inspect up to 24 usable photos within the image-payload limit. AI condition and one AI estimated grade appear when the photos support them; insufficient evidence remains unknown. Seller-stated condition stays separate.
+Open a listing for its complete available seller gallery, enlargement, zoom and pan. Initial identity reviews inspect up to six views; unresolved identity gets one stronger analysis using the available full-resolution gallery. Promising copies receive full condition review automatically, within the image-payload bounds. There is no Deep dive button. Clear photo evidence can correct mistaken seller details. Each card also has an Ask about this card chat that explains its saved findings and opens the supporting photos.
 
 “Find a deal” means the best current matching offer found. Below-market valuation and resale profit belong to the separate Flipper workflow. Search coverage and unresolved evidence are shown explicitly.
 
@@ -41,9 +41,9 @@ npm run build
 
 Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials.
 
-For the offline browser fixture, build the client and run `node --import tsx test/manual/card-search-preview.ts`, then open [localhost:3020](http://localhost:3020). Fixture prices and condition estimates are invented and prominently labeled; its example images use public seller-image URLs. It makes no AI or listing API calls. The Mewtwo fixture with Any condition and no price ceiling exercises three reviewed options, galleries and Deep dive. Error, Empty, Slow, Search partial and review/gallery error scenarios are also available.
+For the offline browser fixture, build the client and run `node --import tsx test/manual/card-search-preview.ts`, then open [localhost:3020](http://localhost:3020). Fixture prices and condition estimates are invented and prominently labeled; its example images use public seller-image URLs. It makes no AI or listing API calls. The Blastoise fixture with Any condition and no price ceiling exercises three automatic stages, recommendations, galleries and chat. Mewtwo exercises ambiguous catalog selection. Error, Empty, Slow, Search partial and review/gallery error scenarios are also available.
 
-Customer billing, listing chat, exact-value outlier filtering, monetary valuation and Flipper profit calculations are roadmap work, not implemented features of this search release. Reusing a saved analysis does not record new provider tokens or charge customer credits.
+Customer billing, calibrated value-based outlier filtering, monetary valuation and Flipper profit calculations remain roadmap work. Optional matched recorded-sale context is separate from the condition and current-offer comparison. Reusing saved analysis does not record new provider tokens or charge customer credits.
 
 ## Secrets and local state
 

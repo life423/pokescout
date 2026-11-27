@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
+import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { setKey } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
@@ -141,11 +142,9 @@ function incompatibleWear(title: string, request: Required<CardSearchRequest>) {
     return /\b(?:mp|hp|moderately played|heavily played|damaged|damage|creased|dmg)\b/i.test(words)
         || request.condition === "near-mint" && /\b(?:lp|lightly played|played)\b/i.test(words);
 }
-function summaryEligible(item: SearchItem, request: Required<CardSearchRequest>, now: number) {
+function summaryEligible(item: SearchItem, now: number) {
     return validId(item.itemId) && typeof item.title === "string" && !item.itemGroupType && item.buyingOptions?.includes("FIXED_PRICE") && !item.buyingOptions.includes("AUCTION")
-        && !excludedTitle(item.title) && !foreignLanguageTitle(item.title) && nameMatches(item.title, request)
-        && (request.grader === "raw" ? !/^graded$/i.test(item.condition ?? "") && titleGrades(item.title).length === 0 : !/^ungraded$/i.test(item.condition ?? ""))
-        && !incompatibleWear(item.title, request)
+        && !excludedTitle(item.title)
         && (!item.itemEndDate || Date.parse(item.itemEndDate) > now);
 }
 function aspect(details: ListingDetails, ...names: string[]): string | null {
@@ -204,29 +203,61 @@ function disclosesDamage(value: string) {
 
 /** Seller-stated metadata matching; this does not authenticate the physical card. */
 export function inspectDetails(details: ListingDetails, request: Required<CardSearchRequest>, now: number): { excluded: boolean; reasons: string[] } {
+    return inspectListingEvidence(details, request, now);
+}
+
+/** Candidate discovery cannot decide a photographed identity from seller text. */
+export function inspectListingPreflight(details: ListingDetails, request: Required<CardSearchRequest>, now: number): { excluded: boolean; reasons: string[] } {
+    const checked = inspectListingEvidence(details, request, now, new Map(), true);
+    return checked.excluded ? checked : { ...checked, reasons: [...checked.reasons, "Card identity awaits photo review."] };
+}
+
+/** Only call with server-derived evidence from this unchanged listing version.
+ * Seller corrections do not change the original listing or its fingerprint. */
+export function inspectDetailsForReview(details: ListingDetails, request: Required<CardSearchRequest>, now: number,
+    resolvedIdentity: ResolvedListingIdentity[] = []): { excluded: boolean; reasons: string[] } {
+    const resolved = new Map<IdentityField, string>();
+    for (const identity of resolvedIdentity) {
+        if (!identity.value.trim() || !identity.evidence.trim() || !identity.photoIndices.length || identity.photoIndices.some(index => !Number.isInteger(index) || index < 1) ||
+            identity.source !== (identity.field === "year" ? "catalog" : "photo")) continue;
+        const prior = resolved.get(identity.field);
+        if (prior !== undefined && text(prior) !== text(identity.value)) return { excluded: true, reasons: ["The photo evidence conflicts about the card identity."] };
+        resolved.set(identity.field, identity.value);
+    }
+    return inspectListingEvidence(details, request, now, resolved);
+}
+
+function inspectListingEvidence(details: ListingDetails, request: Required<CardSearchRequest>, now: number,
+    resolved?: Map<IdentityField, string>, preflight = false): { excluded: boolean; reasons: string[] } {
+    const has = (field: IdentityField) => preflight || resolved?.has(field) === true;
+    const identity = (field: IdentityField, ...names: string[]) => resolved?.get(field) ?? aspect(details, ...names);
     const reasons: string[] = [];
     if (details.seller?.feedbackPercentage !== null && details.seller?.feedbackPercentage !== undefined && details.seller.feedbackPercentage < 95)
         reasons.push("Seller feedback is below 95%; review their history before considering this listing.");
     if (!validId(details.id) || details.itemGroupType || details.buyingOption !== "FIXED_PRICE" || details.availability === "UNAVAILABLE" || details.endTime && !(Date.parse(details.endTime) > now)
-        || excludedTitle(details.title) || !nameMatches(details.title, request)) return { excluded: true, reasons: [] };
+        || excludedTitle(details.title) || !has("name") && !nameMatches(details.title, request)) return { excluded: true, reasons: [] };
     if (details.availability !== "ACTIVE") reasons.push("Availability was not confirmed by eBay.");
-    const statedName = aspect(details, "Card Name", "Pokemon Name"), character = aspect(details, "Character");
+    if (preflight) {
+        if (details.conditionNotes.some(disclosesDamage) || disclosesDamage(details.title)) reasons.push("The seller discloses damage; inspect the condition notes and photos.");
+        return { excluded: false, reasons };
+    }
+    const statedName = identity("name", "Card Name", "Pokemon Name"), character = aspect(details, "Character");
     const cardName = statedName ? cardNameWithoutNumber(statedName, request.number) : null;
     if (cardName && normalizedName(cardName) !== normalizedName(request.name)) {
         if (!nameMatches(cardName, request)) return { excluded: true, reasons: [] };
         if (!allowsRelatedForms(request)) reasons.push("The seller’s card name includes extra details that need review.");
     }
     if (!cardName && (!character || normalizedName(character) !== speciesOf(request.name))) reasons.push("The exact card name is not confirmed in item specifics.");
-    const language = aspect(details, "Language");
+    const language = identity("language", "Language");
     if (language && text(language) !== "english") return { excluded: true, reasons: [] };
-    if (foreignLanguageTitle(details.title)) return { excluded: true, reasons: [] };
+    if (!has("language") && foreignLanguageTitle(details.title)) return { excluded: true, reasons: [] };
     if (!language) reasons.push("English language is not confirmed in item specifics.");
     if (request.year) {
-        const statedYear = aspect(details, "Year Manufactured", "Year");
+        const statedYear = identity("year", "Year Manufactured", "Year");
         if (statedYear && /^\d{4}$/.test(statedYear.trim()) && Number(statedYear) !== request.year) return { excluded: true, reasons: [] };
         if (Number(statedYear) !== request.year) reasons.push("The requested year is not confirmed in item specifics.");
     }
-    const cardNumber = aspect(details, "Card Number"), titleNumbers = numberInTitle(details.title);
+    const cardNumber = identity("number", "Card Number"), titleNumbers = has("number") ? [] : numberInTitle(details.title);
     if (request.number) {
         if (cardNumber && compareCardNumbers(cardNumber, request.number) === false) return { excluded: true, reasons: [] };
         if (titleNumbers.length && !titleNumbers.some(number => compareCardNumbers(number, request.number) === true)) return { excluded: true, reasons: [] };
@@ -237,17 +268,17 @@ export function inspectDetails(details: ListingDetails, request: Required<CardSe
         });
         if (!supported) reasons.push("The exact card number is not confirmed.");
     } else reasons.push("Add a card number to compare the same printing.");
-    const cardSet = aspect(details, "Set");
+    const cardSet = identity("set", "Set");
     if (request.set) {
         if (cardSet && normalizedSet(cardSet) !== normalizedSet(request.set)) return { excluded: true, reasons: [] };
         if (!cardSet) reasons.push("The set is not confirmed in item specifics.");
     } else reasons.push("Add the set to compare the same printing.");
-    const declaredFinish = finishOf(aspect(details, "Finish")), titleFinish = finishOf(details.title);
+    const declaredFinish = finishOf(identity("finish", "Finish")), titleFinish = has("finish") ? null : finishOf(details.title);
     if (declaredFinish && titleFinish && declaredFinish !== titleFinish) reasons.push("The title and item specifics disagree about the finish.");
     if (request.finish === "any") reasons.push("Choose a finish to compare the same printing.");
     else if (declaredFinish && declaredFinish !== request.finish) return { excluded: true, reasons: [] };
     else if (!declaredFinish) reasons.push("The finish is not confirmed in item specifics.");
-    const editions = [aspect(details, "Edition"), aspect(details, "Features"), aspect(details, "Set"), details.title].filter((value): value is string => Boolean(value)).map(editionOf).filter((value): value is NonNullable<typeof value> => value !== null);
+    const editions = (has("edition") ? [resolved!.get("edition")] : [aspect(details, "Edition"), aspect(details, "Features"), aspect(details, "Set"), details.title]).filter((value): value is string => Boolean(value)).map(editionOf).filter((value): value is NonNullable<typeof value> => value !== null);
     const editionConflict = new Set(editions).size > 1;
     const declaredEdition = editions[0] ?? null;
     if (editionConflict) reasons.push("The title and item specifics disagree about the printing.");
@@ -258,19 +289,20 @@ export function inspectDetails(details: ListingDetails, request: Required<CardSe
         if (!editionConflict && declaredEdition && declaredEdition !== request.edition) return { excluded: true, reasons: [] };
         if (!declaredEdition && (vintage || request.edition !== "unlimited")) reasons.push("The selected printing is not confirmed.");
     }
-    const gradingCompany = aspect(details, "Professional Grader", "Grading Company"), grade = aspect(details, "Grade");
-    const raw = /\bungraded\b/i.test(details.condition ?? "") || text(aspect(details, "Graded") ?? "") === "no";
-    const gradedTitles = titleGrades(details.title), gradedTitle = gradedTitles.length > 0;
+    const resolvedRaw = has("grader") && /^(?:raw|ungraded)$/i.test(resolved!.get("grader")!);
+    const gradingCompany = resolvedRaw ? null : identity("grader", "Professional Grader", "Grading Company"), grade = resolvedRaw ? null : identity("grade", "Grade");
+    const raw = has("grader") ? resolvedRaw : /\bungraded\b/i.test(details.condition ?? "") || text(aspect(details, "Graded") ?? "") === "no";
+    const gradedTitles = has("grader") && has("grade") ? [] : titleGrades(details.title), gradedTitle = gradedTitles.length > 0 && !resolvedRaw;
     if (request.grader === "raw") {
-        if (gradingCompany || grade || gradedTitle || /^graded$/i.test(details.condition ?? "")) return { excluded: true, reasons: [] };
+        if (gradingCompany || grade || gradedTitle || !has("grader") && /^graded$/i.test(details.condition ?? "")) return { excluded: true, reasons: [] };
         if (!raw) reasons.push("The seller has not confirmed that the card is ungraded.");
         const condition = text(details.cardCondition ?? aspect(details, "Card Condition") ?? "");
         const nearMint = /\bnear mint\b/.test(condition) || condition === "mint";
         const lightlyPlayed = /\blightly played\b/.test(condition) || condition === "excellent";
         if (!condition) reasons.push("The card condition is not confirmed by the seller.");
-        else if (request.condition === "near-mint" && !nearMint || request.condition === "lightly-played" && !lightlyPlayed) return { excluded: true, reasons: [] };
+        else if (!resolved && (request.condition === "near-mint" && !nearMint || request.condition === "lightly-played" && !lightlyPlayed)) return { excluded: true, reasons: [] };
         if (details.conditionNotes.some(disclosesDamage) || disclosesDamage(details.title)) reasons.push("The seller discloses damage; inspect the condition notes and photos.");
-        if (incompatibleWear(details.title, request)) reasons.push("The title and item specifics disagree about wear.");
+        if (!resolved && incompatibleWear(details.title, request)) reasons.push("The title and item specifics disagree about wear.");
     } else {
         if (raw) return { excluded: true, reasons: [] };
         const aliases = { PSA: /\b(?:psa|professional sports authenticator)\b/i, CGC: /\bcgc\b/i, BGS: /\b(?:bgs|beckett)\b/i };
@@ -279,12 +311,13 @@ export function inspectDetails(details: ListingDetails, request: Required<CardSe
         const declaredGrade = grade?.match(/^(\d{1,2}(?:\.5)?)(?:\s|$)/)?.[1];
         if (declaredGrade && Number(declaredGrade) !== Number(request.grade)) return { excluded: true, reasons: [] };
         if (!declaredGrade) reasons.push("The exact grade is not confirmed in item specifics.");
-        if (gradedTitles.some(value => value.grader !== request.grader || value.grade !== Number(request.grade))) reasons.push("The title and item specifics disagree about the slab’s grader or grade.");
+        if (gradedTitles.some(value => !has("grader") && value.grader !== request.grader || !has("grade") && value.grade !== Number(request.grade))) reasons.push("The title and item specifics disagree about the slab’s grader or grade.");
         if (/\b(?:qualifier|altered|authentic only|oc|mc|st|mk|pd)\b/i.test([details.title, grade].join(" "))) reasons.push("The listing may have a grading qualifier; review the label.");
         if (["CGC", "BGS"].includes(request.grader) && /\b(?:pristine|perfect|black label)\b/i.test([details.title, grade, aspect(details, "Grade Description")].join(" "))) reasons.push("This premium grading label needs a separate comparison.");
     }
     const printing = [details.title, aspect(details, "Features"), aspect(details, "Edition"), aspect(details, "Finish")].filter(Boolean).join(" ");
-    if (/\b(?:stamped|staff|prerelease|pokemon center|cosmos|cosmic|cracked ice|master ball|pokeball|poke ball|misprint|autograph|autographed|signed|anniversary|celebrations|reprint|reproduction)\b/i.test(text(printing)) || /^(?:yes|true)$/i.test(aspect(details, "Autographed") ?? "")) reasons.push("This special printing needs a separate comparison.");
+    if (/\b(?:stamped|staff|prerelease|pokemon center|cosmos|cosmic|cracked ice|master ball|pokeball|poke ball|misprint|autograph|autographed|signed)\b/i.test(text(printing)) ||
+        !has("set") && /\b(?:anniversary|celebrations|reprint|reproduction)\b/i.test(text(printing)) || /^(?:yes|true)$/i.test(aspect(details, "Autographed") ?? "")) reasons.push("This special printing needs a separate comparison.");
     return { excluded: false, reasons };
 }
 
@@ -397,7 +430,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     });
     const all = [...unique.values()];
     const eligible = all.filter(item => {
-        return summaryEligible(item, request, at.getTime());
+        return summaryEligible(item, at.getTime());
     }).map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     // Spend the bounded detail checks on likely budget matches first, then
     // unknown quotes, then known out-of-range quotes. These are priorities only:
@@ -430,7 +463,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
                     continue;
                 }
                 detailChecks++;
-                const result = inspectDetails(details, request, dependencies.now().getTime());
+                const strict = inspectDetails(details, request, dependencies.now().getTime());
+                const result = strict.excluded || strict.reasons.some(reason => /disagree|special printing|extra details/.test(reason))
+                    ? inspectListingPreflight(details, request, dependencies.now().getTime()) : strict;
                 if (result.excluded) { excluded++; continue; }
                 const scopedDetails = details.shippingDestination === dependencies.destination() ? details : { ...details, shipping: null };
                 const listing = fromDetails(scopedDetails, dependencies.now().toISOString(), result.reasons, request);
@@ -468,7 +503,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // their closure assignments when narrowing the initial query outcome.
     const finalPartialReason = partialReason as CardSearchResponse["partialReason"];
     const notice = [discovery ? "Showing cards across printings, ordered by item plus quoted shipping. Add a set and card number when you want to compare the same card."
-        : "Comparing the specified card using seller-stated details.",
+        : "Found current offers for the selected card.",
         `Searched ${completedSearches.length} of ${queries.length} planned eBay queries and found ${all.length} unique summaries. Refreshed ${detailChecks} of ${detailAttempts} attempted listing details, with up to ${DETAIL_CHECK_LIMIT} attempts across price and relevance ranges. Results cover a sample of eBay.`,
         !discovery && (!request.number || !request.set) ? "Add card number and set to compare the same printing." : "",
         !discovery && request.finish === "any" ? "Choose a finish for a comparable best match." : "",
@@ -477,7 +512,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         priceExcluded ? `${priceExcluded} ${priceExcluded === 1 ? "listing was" : "listings were"} omitted because the quoted total was unknown or outside your price range.` : "",
         finalPartialReason === "detail-time-limit" ? "Further detail checks stopped at the 60-second time limit. Completed checks are retained; other listings remain unrefreshed candidates." : "",
         finalPartialReason === "provider-unavailable" ? "Some planned retrieval could not complete because eBay or its request allowance was unavailable. Further detail checks stopped if a detail request failed." : "",
-        "Prices include quoted shipping, before tax. Matching uses seller-stated details; inspect the actual card photos before buying."].filter(Boolean).join(" ");
+        "Prices include quoted shipping, before tax. Retrieval uses seller listing data; automatic photo review checks card identity and condition before deal selection."].filter(Boolean).join(" ");
     // The provider query totals overlap; never sum them into a fictional union.
     const totalFound = Math.max(all.length, ...completedSearches.map(response => Number.isSafeInteger(response.total) && response.total! >= 0 ? response.total! : 0));
     return { mode: discovery ? "discovery" : "comparison", searchId: dependencies.searchId(), query, checkedAt, shippingDestination: dependencies.destination(), totalFound,
@@ -511,7 +546,7 @@ export async function getSearchListingDetails(input: unknown, signal?: AbortSign
         const details = await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
         signal?.throwIfAborted();
         if (details.id !== listingId) throw new SearchInputError("The returned listing did not match this offer.");
-        const at = new Date(), inspected = inspectDetails(details, criteria, at.getTime());
+        const at = new Date(), inspected = inspectListingPreflight(details, criteria, at.getTime());
         const scoped = details.shippingDestination === configuredShippingZip() ? details : { ...details, shipping: null };
         const reasons = inspected.excluded ? ["This listing no longer matches the selected card or current offer requirements.", ...inspected.reasons] : inspected.reasons;
         return fromDetails(scoped, at.toISOString(), reasons, criteria);

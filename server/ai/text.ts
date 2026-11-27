@@ -20,6 +20,20 @@ const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing
 interface TextRequest { prompt: string; instructions: string; schema: Record<string, unknown>; schemaName: string }
 interface VisualRequest extends TextRequest { images: string[] }
 
+/** A paid response was saved, but it did not contain a usable assessment.
+ * This is a per-listing evidence failure, never a budget or transport failure. */
+export class StructuredAiResponseError extends Error {}
+
+export function parseStructuredAiResponse(result: any, label: string): unknown {
+    if (result?.status !== "completed" || !Array.isArray(result.output))
+        throw new StructuredAiResponseError(`${label} did not complete.`);
+    const content = result.output.flatMap((item: any) => Array.isArray(item?.content) ? item.content : []);
+    if (content.some((part: any) => part?.type === "refusal")) throw new StructuredAiResponseError(`${label} was refused.`);
+    const output = content.filter((part: any) => part?.type === "output_text").map((part: any) => part.text).join("");
+    try { return JSON.parse(output); }
+    catch { throw new StructuredAiResponseError(`${label} returned incomplete JSON.`); }
+}
+
 // A small Responses transport using the retained spending and durable task
 // claims. No SDK retries, tools, mutable context or background work.
 export async function runTextStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
@@ -56,19 +70,28 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
 export function publicListingAnalysisBody(request: VisualRequest): Record<string, unknown> {
     let prompt: any;
     try { prompt = JSON.parse(request.prompt); } catch { throw new Error("Invalid public listing evidence."); }
-    const keys = ["listingId", "sourceFingerprint", "listingTitle", "itemSpecifics", "sellerCondition", "conditionNotes", "photoOrder", "analysisMode"];
+    const keys = ["listingId", "sourceFingerprint", "listingTitle", "itemSpecifics", "sellerCondition", "conditionNotes", "photoOrder", "analysisMode", "analysisStage", "identityEvidence"];
     if (!prompt || typeof prompt !== "object" || Array.isArray(prompt) || Object.keys(prompt).some(key => !keys.includes(key)) ||
         !/^v1\|\d{9,15}\|0$/.test(prompt.listingId) || !/^[a-f0-9]{64}$/.test(prompt.sourceFingerprint) ||
         typeof prompt.listingTitle !== "string" || prompt.listingTitle.length > 500 ||
-        !["initial", "deep"].includes(prompt.analysisMode) || request.schemaName !== "listing_condition_reading_v3" ||
+        !["initial", "deep"].includes(prompt.analysisMode) || !["identity", "condition", "front-identity", "identity-escalation"].includes(prompt.analysisStage) ||
+        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2"] :
+            [prompt.analysisStage === "condition" ? "listing_condition_assessment_v1" : prompt.analysisStage === "identity-escalation" ? "listing_identity_escalation_v1" : "listing_front_identity_v1"]).includes(request.schemaName) ||
+        prompt.analysisStage === "identity-escalation" && prompt.analysisMode !== "deep" ||
         !prompt.itemSpecifics || typeof prompt.itemSpecifics !== "object" || Array.isArray(prompt.itemSpecifics) ||
         Object.entries(prompt.itemSpecifics).length > 60 || Object.entries(prompt.itemSpecifics).some(([key, value]) => key.length > 100 || typeof value !== "string" || value.length > 300) ||
         typeof prompt.sellerCondition !== "string" || prompt.sellerCondition.length > 300 ||
         !Array.isArray(prompt.conditionNotes) || prompt.conditionNotes.length > 20 || prompt.conditionNotes.some((note: unknown) => typeof note !== "string" || note.length > 300) ||
         !Array.isArray(prompt.photoOrder) || !Array.isArray(request.images) || prompt.photoOrder.length !== request.images.length ||
         prompt.photoOrder.some((index: unknown, n: number) => index !== n + 1)) throw new Error("Invalid public listing evidence.");
+    if (prompt.analysisStage !== "condition" ? Object.hasOwn(prompt, "identityEvidence") :
+        !prompt.identityEvidence || typeof prompt.identityEvidence !== "object" || Array.isArray(prompt.identityEvidence) ||
+        Object.keys(prompt.identityEvidence).length !== 5 || ["name", "number", "set", "release", "edition"].some(key =>
+            !Object.hasOwn(prompt.identityEvidence, key) || prompt.identityEvidence[key] !== null &&
+            (typeof prompt.identityEvidence[key] !== "string" || prompt.identityEvidence[key].length > 100)))
+        throw new Error("Invalid public identity evidence.");
     let imageBytes = 0;
-    if (!request.images.length || request.images.length > (prompt.analysisMode === "deep" ? 24 : 6) || request.images.some(image => {
+    if (!request.images.length || request.images.length > (prompt.analysisStage === "front-identity" ? 3 : prompt.analysisMode === "deep" ? 100 : 6) || request.images.some(image => {
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         if (!match || match[2].length % 4 !== 0) return true;
         const bytes = Buffer.byteLength(match[2], "base64"); imageBytes += bytes;
@@ -77,19 +100,56 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
     // Rebuild in fixed order so incidental object insertion order cannot buy a duplicate analysis.
     const publicPrompt = { listingId: prompt.listingId, sourceFingerprint: prompt.sourceFingerprint, listingTitle: prompt.listingTitle,
         itemSpecifics: Object.fromEntries(Object.entries(prompt.itemSpecifics).sort(([a], [b]) => a.localeCompare(b))),
-        sellerCondition: prompt.sellerCondition, conditionNotes: prompt.conditionNotes, photoOrder: prompt.photoOrder, analysisMode: prompt.analysisMode };
+        sellerCondition: prompt.sellerCondition, conditionNotes: prompt.conditionNotes, photoOrder: prompt.photoOrder, analysisMode: prompt.analysisMode,
+        analysisStage: prompt.analysisStage, ...(prompt.analysisStage === "condition" && { identityEvidence: Object.fromEntries(
+            ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }) };
     return {
         model: TEXT_MODEL, service_tier: "default", ...(TEXT_MODEL === "gpt-5.4-mini" ? {} : { prompt_cache_options: { mode: "explicit", ttl: "30m" } }),
-        store: false, max_output_tokens: prompt.analysisMode === "deep" ? 4800 : 3000, reasoning: { effort: "none" },
-        metadata: { app_step: "Review listing condition" }, instructions: request.instructions,
+        // One distinct escalation uses the full gallery and extra reasoning;
+        // its different request hash preserves both accepted readings and usage.
+        store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : 4200,
+        reasoning: { effort: prompt.analysisStage === "identity-escalation" ? "medium" : "none" },
+        metadata: { app_step: publicListingStep(prompt.analysisStage) }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify(publicPrompt) },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } },
     };
 }
 
+function publicListingStep(stage: string) {
+    return stage === "identity" ? "Confirm listing identity" : stage === "front-identity" ? "Read card name and number"
+        : stage === "identity-escalation" ? "Resolve card identity from full photos" : "Review listing condition";
+}
+
 export async function runPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
-    return runStructured(publicListingAnalysisBody(request), "public-listing-analysis:v1", "Review listing condition", "Listing analysis", signal, publicListingDispatch);
+    const body = publicListingAnalysisBody(request);
+    const stage = JSON.parse(request.prompt).analysisStage;
+    return runStructured(body, "public-listing-analysis:v1", publicListingStep(stage), "Listing analysis", signal, publicListingDispatch);
+}
+
+/** Reuse accepted older identity output without buying its extraction again. */
+export async function readCachedPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<{ output: unknown } | null> {
+    signal?.throwIfAborted();
+    const hash = createHash("sha256").update(JSON.stringify(publicListingAnalysisBody(request))).digest("hex");
+    const saved = await readCache<{ version: number; output: unknown }>(`public-listing-analysis:v1:${hash}`, Infinity);
+    signal?.throwIfAborted();
+    if (saved === null) return null;
+    if (saved.version !== 1 || !Object.hasOwn(saved, "output")) throw new StorageUnavailableError("Saved listing analysis is invalid; it was retained.");
+    return { output: saved.output };
+}
+
+function privateTextBody(request: TextRequest, step: string, maximum: number) {
+    return { model: TEXT_MODEL, service_tier: "default", store: false, max_output_tokens: maximum,
+        reasoning: { effort: "none" }, metadata: { app_step: step }, instructions: request.instructions,
+        input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }] }],
+        text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
+}
+/** Listing conversations are private, never sent through publicListingDispatch. */
+export function runListingChatStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
+    return runStructured(privateTextBody(request, "Ask about a card", 1200), "private-listing-chat:v1", "Ask about a card", "Card answer", signal);
+}
+export function runDealSelectionStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
+    return runStructured(privateTextBody(request, "Compare card offers", 1800), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", signal);
 }
 
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
@@ -131,17 +191,11 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         const result: any = await response.json();
         creditGate.reject(result);
         if (!response.ok) throw new Error(`${label} provider returned HTTP ${response.status}.`);
-        if (result?.status !== "completed" || !Array.isArray(result.output)) throw new Error(`${label} did not complete.`);
-        const content = result.output.flatMap((item: any) => Array.isArray(item?.content) ? item.content : []);
-        if (content.some((part: any) => part?.type === "refusal")) {
-            await writeCache(key, { version: 1, output: null });
-            throw new Error(`${label} was refused.`);
-        }
-        const output = content.filter((part: any) => part?.type === "output_text").map((part: any) => part.text).join("");
         let parsed: unknown;
-        try { parsed = JSON.parse(output); } catch {
+        try { parsed = parseStructuredAiResponse(result, label); } catch (error) {
+            if (!(error instanceof StructuredAiResponseError)) throw error;
             await writeCache(key, { version: 1, output: null });
-            throw new Error(`${label} returned incomplete JSON.`);
+            throw error;
         }
         // Cache before semantic validation: an invalid paid answer must not be bought again.
         await writeCache(key, { version: 1, output: parsed });

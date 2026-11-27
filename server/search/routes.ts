@@ -7,6 +7,9 @@ import { prepareCardSearch } from "./plan.ts";
 import { SearchInterpretationError } from "./interpret.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { reviewListing, ListingReviewError, refreshListingOffer } from "./listing-review.ts";
+import { askListingQuestion } from "./listing-chat.ts";
+import { evaluateCurrentDeals } from "./deal-evaluation.ts";
+import { withProviderContext } from "../lib/provider-context.ts";
 
 // The HTTP deadline must finish even when a dependency does not reject on
 // abort. Accepted provider work may still finish its own durable accounting;
@@ -25,10 +28,30 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
     } finally { signal.removeEventListener("abort", onAbort); }
 }
 
-export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer }: {
+export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals }: {
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
-    details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer } = {}) {
+    details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals } = {}) {
     const router = Router();
+    // This server route owns the interactive scope. Client fields/headers never
+    // select a quota policy; hard daily admission remains in the transport.
+    router.use((_req, _res, next) => withProviderContext({ browseMode: "interactive-card-search" }, next));
+    for (const [route, action] of [["/chat", chat], ["/deals", deals]] as const) router.post(route, async (req, res) => {
+        res.set("Cache-Control", "no-store");
+        const cancelled = new AbortController();
+        const abort = () => { if (!res.writableEnded) cancelled.abort(); };
+        req.once("aborted", abort); res.once("close", abort);
+        const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        try { const result = await waitForRoute<unknown>(signal, () => action(req.body, signal)); if (!res.destroyed) res.json(result); }
+        catch (error) {
+            if (cancelled.signal.aborted || res.destroyed) return;
+            const invalid = error instanceof SearchInputError, guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
+            res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
+                ? "This analysis took too long. Your saved listing review is retained."
+                : invalid ? error.message : guard ? "AI analysis is stopped by the app’s existing spending controls. Your saved results are retained."
+                : budget ? budget.message : route === "/chat" ? "The card answer could not finish. Your review is unchanged. Try again shortly."
+                : "The deal comparison could not finish. Your reviewed listings remain available." });
+        } finally { req.off("aborted", abort); res.off("close", abort); }
+    });
     for (const [route, action] of [["/details", details], ["/refresh", refresh]] as const) router.post(route, async (req, res) => {
         res.set("Cache-Control", "no-store");
         const cancelled = new AbortController();

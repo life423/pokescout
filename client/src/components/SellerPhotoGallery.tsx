@@ -2,13 +2,27 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEve
 import { normalizedPhoto } from "../../../shared/listing-evidence.ts";
 import styles from "./SellerPhotoGallery.module.css";
 
-export function sellerPhotoUrls(images: readonly string[]) {
+type PhotoAlias = { url: string; duplicateOf: string };
+/** Aliases come only from a byte comparison of this exact listing evidence version. */
+export function sellerPhotoIdentity(url: string, duplicates: readonly PhotoAlias[] = []) {
+    const aliases = new Map(duplicates.map(photo => [normalizedPhoto(photo.url), normalizedPhoto(photo.duplicateOf)]));
+    const original = normalizedPhoto(url), visited = new Set<string>();
+    let identity = original;
+    while (aliases.has(identity)) {
+        if (visited.has(identity)) return original;
+        visited.add(identity);
+        identity = aliases.get(identity)!;
+    }
+    return identity;
+}
+
+export function sellerPhotoUrls(images: readonly string[], duplicates: readonly PhotoAlias[] = []) {
     const photos = new Map<string, { url: string; size: number }>();
     for (const value of images) {
         try {
             const url = new URL(value);
             if (url.protocol !== "https:" || url.username || url.password || url.port || !/(^|\.)ebayimg\.com$/.test(url.hostname)) continue;
-            const key = normalizedPhoto(url.href);
+            const key = sellerPhotoIdentity(url.href, duplicates);
             const size = Number(url.pathname.match(/\/s-l(\d+)(?=\.)/)?.[1] ?? 0);
             const previous = photos.get(key);
             if (!previous || size > previous.size) photos.set(key, { url: url.href, size });
@@ -28,9 +42,10 @@ function GalleryImage({ url, alt, eager = false, onReady, style }: { url: string
         onLoad={event => { setLoaded(true); onReady?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); }} onError={() => setFailed(true)} /></>;
 }
 
-interface Props { images: string[]; title: string; loading?: boolean; error?: string; onRetry?: () => void }
+interface Props { images: string[]; title: string; loading?: boolean; error?: string; onRetry?: () => void;
+    openPhoto?: { url: string; requestId: number } | null }
 
-export function SellerPhotoGallery({ images, title, loading = false, error, onRetry }: Props) {
+export function SellerPhotoGallery({ images, title, loading = false, error, onRetry, openPhoto }: Props) {
     const urls = sellerPhotoUrls(images);
     const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
@@ -41,6 +56,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
     const dialog = useRef<HTMLDialogElement>(null);
     const viewport = useRef<HTMLDivElement>(null);
     const opener = useRef<HTMLElement | null>(null);
+    const handledPhotoRequest = useRef<number | null>(null);
     const drag = useRef<{ x: number; y: number; left: number; top: number; id: number } | null>(null);
     const headingId = useId();
     const index = Math.max(0, urls.findIndex(photo => selectedUrl !== null && normalizedPhoto(photo) === normalizedPhoto(selectedUrl)));
@@ -51,6 +67,14 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
     const fitHeight = dimensions ? dimensions.height * fitScale : viewportSize.height;
     const choose = (next: number) => { setSelectedUrl(urls[(next + urls.length) % urls.length] ?? null); setZoom(1); };
     const close = () => setOpen(false);
+    const photoIdentity = urls.map(normalizedPhoto).join("|");
+    useEffect(() => {
+        if (!openPhoto || handledPhotoRequest.current === openPhoto.requestId) return;
+        const requested = urls.find(photo => normalizedPhoto(photo) === normalizedPhoto(openPhoto.url));
+        if (!requested) return;
+        handledPhotoRequest.current = openPhoto.requestId;
+        setSelectedUrl(requested); setZoom(1); setOpen(true);
+    }, [openPhoto, photoIdentity]);
     useEffect(() => {
         if (!open || !dialog.current) return;
         const element = dialog.current;
@@ -93,7 +117,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
         <button type="button" disabled={urls.length < 2} onClick={() => choose(index + 1)} aria-label="Next seller photo"><span>Next</span> →</button>
     </div>;
     return <div className={styles.gallery}>
-        <div className={styles.heading}><h4>Seller photos</h4><span>{urls.length} available</span></div>
+        <div className={styles.heading}><h4>Seller photos</h4></div>
         {url ? <>
             <div className={styles.preview}>
                 <GalleryImage url={url} alt={`Seller photo ${index + 1} of ${urls.length}: ${title}`} onReady={size => setNaturalSize({ url, ...size })} />

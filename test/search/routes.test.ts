@@ -9,6 +9,47 @@ import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 import { AiSpendingError } from "../../server/ai/spending.ts";
+import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
+
+test("only the card-search server route assigns interactive Browse scope across asynchronous nested work", async t => {
+    const modes: unknown[] = [];
+    const action = async () => {
+        await Promise.resolve();
+        await withProviderContext({ searchId: "fixture-scope", listingId: "fixture-listing" }, async () => {
+            await Promise.resolve(); modes.push(getProviderContext().browseMode);
+        });
+        throw new Error("Offline route reached");
+    };
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ search: action, review: action, details: action, refresh: action, deals: action, chat: action, prepare: action }));
+    app.post("/automation", (_req, res) => res.json({ mode: getProviderContext().browseMode ?? null }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const results = await Promise.all(["", "/review", "/details", "/refresh", "/deals", "/chat", "/interpret"].map(route => fetch(`${base}/api/card-search${route}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browseMode: "client-controlled-value" }),
+    })));
+    assert.ok(results.every(response => response.status === 503));
+    assert.deepEqual(modes, Array(7).fill("interactive-card-search"));
+    const outside = await fetch(`${base}/automation`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browseMode: "interactive-card-search" }) });
+    assert.deepEqual(await outside.json(), { mode: null });
+    assert.equal(getProviderContext().browseMode, undefined);
+});
+
+test("card chat and deal selection require same-origin headers and never return cached/private failures", async t => {
+    let calls = 0;
+    const fail = async () => { calls++; throw new Error("secret provider detail"); };
+    const app = express().use("/api", localApi).use(express.json()).use("/api/card-search", cardSearchRoutes({ chat: fail, deals: fail }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
+    for (const route of ["chat", "deals"]) {
+        assert.equal((await fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 403);
+        const reply = await fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: "{}" });
+        assert.equal(reply.status, 503); assert.equal(reply.headers.get("cache-control"), "no-store");
+        assert.doesNotMatch(await reply.text(), /secret provider/);
+    }
+    assert.equal(calls, 2);
+});
 
 test("gallery and offer-refresh endpoints remain local, uncached and independent of AI", async t => {
     let reviews = 0, details = 0, refreshes = 0;

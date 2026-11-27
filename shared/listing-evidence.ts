@@ -4,8 +4,12 @@ export function normalizedPhoto(url: string): string {
     try {
         const parsed = new URL(url);
         if (parsed.hostname === "i.ebayimg.com" || parsed.hostname.endsWith(".ebayimg.com")) {
-            parsed.pathname = parsed.pathname.replace(/\/s-l\d+(?=\.)/g, "/s-l");
-            return parsed.href;
+            // Renditions share the case-sensitive image identifier. Only known
+            // CDN rendition paths may discard extension/query/hostname changes.
+            // Unknown paths keep their full identity (queries can select content).
+            const image = /^\/images\/g\/([^/]+)\/s-l\d+\.(?:jpe?g|png|webp)$/i.exec(parsed.pathname) ??
+                /^\/z\/([^/]+)\/\$_\d+\.(?:jpe?g|png|webp)$/i.exec(parsed.pathname);
+            if (image) return `ebay-image:${image[1]}`;
         }
     } catch { /* Compare malformed URLs literally; never fetch client-supplied URLs. */ }
     return url;

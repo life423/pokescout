@@ -44,9 +44,26 @@ test("unsafe and excessive images fail before downloading", async () => {
 test("expanded reviews retain usable photos after one fails and enforce aggregate payload size", async () => {
     const urls = Array.from({ length: 6 }, (_, index) => photoUrl.replace("/test/", `/test${index}/`));
     const images = await loadListingImages(urls, undefined, { maxImages: 6, tolerateFailures: true, maxTotalBytes: 24,
-        fetch: async url => String(url).includes("test1") ? new Response(null, { status: 404 }) : imageResponse() });
+        fetch: async url => {
+            if (String(url).includes("test1")) return new Response(null, { status: 404 });
+            const bytes = Buffer.from(jpeg); bytes[7] = Number(String(url).match(/test(\d+)/)?.[1]);
+            return imageResponse(bytes);
+        } });
     assert.deepEqual(images.map(image => image.url), [urls[0], urls[2], urls[3]]);
-    await assert.rejects(loadListingImages(urls, undefined, { maxImages: 25, fetch: async () => imageResponse() }));
+    assert.deepEqual(images.audit, { attempted: 6, failed: 1, omitted: 2, duplicates: [] });
+    await assert.rejects(loadListingImages(urls, undefined, { maxImages: 101, fetch: async () => imageResponse() }));
+});
+
+test("full image loading attempts the entire gallery and exact-byte duplicates do not waste payload or count as failures", async () => {
+    const urls = Array.from({ length: 30 }, (_, index) => photoUrl.replace("/test/", `/full${index}/`));
+    const images = await loadListingImages(urls, undefined, { maxImages: 100, tolerateFailures: true,
+        fetch: async url => {
+            const index = Number(String(url).match(/full(\d+)/)?.[1]);
+            const bytes = Buffer.from(jpeg); bytes[7] = index === 29 ? 0 : index;
+            return imageResponse(bytes);
+        } });
+    assert.equal(images.length, 29);
+    assert.deepEqual(images.audit, { attempted: 30, failed: 0, omitted: 0, duplicates: [{ url: urls[29], duplicateOf: urls[0] }] });
 });
 
 test("concurrent photo reads coalesce while a changed public evidence version downloads again", async t => {

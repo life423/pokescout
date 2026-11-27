@@ -27,6 +27,9 @@
     --tone-watch: var(--warning);
     --tone-pass: var(--danger);
     --tone-action: var(--accent);
+    --tone-running: var(--accent);
+    --buy-hover: color-mix(in srgb, var(--success) 88%, var(--bg));
+    --surface-image: #08090d;
     /* The same colors as text on dark surfaces, light enough to read. */
     --grade-text: #d6deea;
     --action-text: #c4b5fd;
