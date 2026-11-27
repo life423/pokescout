@@ -126,12 +126,58 @@ test("metadata omissions and contradictions stay candidates", async () => {
     assert.ok(result.candidates.every(listing => listing.reasons.length));
 });
 
-test("broad name, any finish and ambiguous vintage printing need narrowing", async () => {
-    for (const inputRequest of [parseCardSearch({ name: "Eevee" }), parseCardSearch({ ...input, finish: "any" }), parseCardSearch({ ...input, edition: "any" })]) {
+test("broad name and any finish need narrowing", async () => {
+    for (const inputRequest of [parseCardSearch({ name: "Eevee" }), parseCardSearch({ ...input, finish: "any" })]) {
         const data = deps([summary(0)]);
         const result = await runCardSearch(inputRequest, data.dependencies);
         assert.equal(result.best, null);
         assert.equal(result.candidates.length, 1);
+    }
+});
+
+test("Any edition compares currently available editions and can recommend a single offer", async () => {
+    const any = parseCardSearch({ ...input, edition: "any" });
+    const single = await runCardSearch(any, deps([summary(0)]).dependencies);
+    assert.equal(single.best?.id, id(0));
+    const first = details(1, { price: 5, title: summary(1).title.replace("Unlimited", "1st Edition"), aspects: { ...details(1).aspects, Features: "1st Edition" } });
+    const unknown = details(2, { price: 8, title: summary(2).title.replace("Unlimited ", ""), aspects: { ...details(2).aspects, Features: "" } });
+    const result = await runCardSearch(any, deps([summary(0), { ...summary(1), title: first.title }, { ...summary(2), title: unknown.title }], [details(0), first, unknown]).dependencies);
+    assert.equal(result.verified.length, 3);
+    assert.equal(result.best?.id, id(1)); assert.equal(result.best?.total, 7);
+    assert.match(result.best!.title, /1st Edition/);
+    assert.match(result.notice, /Any edition compares available editions together/);
+    assert.ok(result.verified.every(row => !row.reasons.some(reason => /Choose the printing/.test(reason))));
+});
+
+test("Any edition preserves edition contradictions and other matching safeguards", async () => {
+    const any = parseCardSearch({ ...input, edition: "any" });
+    const values = [
+        details(0, { aspects: { ...details(0).aspects, Features: "1st Edition" } }),
+        details(1, { title: summary(1).title + " stamped" }),
+        details(2, { aspects: { ...details(2).aspects, Language: "" } }),
+        details(3, { availability: "UNKNOWN" }),
+        details(4, { seller: { username: "fixture", feedbackPercentage: 90, feedbackScore: 100 } }),
+        details(5, { shipping: null }),
+        details(6, { aspects: { ...details(6).aspects, "Card Number": "51/82" } }),
+    ];
+    const result = await runCardSearch(any, deps(values.map((_, index) => summary(index)), values).dependencies);
+    assert.equal(result.best, null); assert.equal(result.verified.length, 0);
+    assert.equal(result.candidates.length, 6); assert.equal(result.excluded, 1);
+    assert.match(result.candidates.find(row => row.id === id(0))!.reasons.join(" "), /disagree about the printing/);
+});
+
+test("selected Unlimited, 1st Edition and Shadowless remain enforced", () => {
+    const labels = { unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" } as const;
+    for (const edition of Object.keys(labels) as Array<keyof typeof labels>) {
+        const selected = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", finish: "holo", edition });
+        for (const stated of Object.keys(labels) as Array<keyof typeof labels>) {
+            const listing = details(0, { title: `Pokemon Mewtwo Base Set 10/102 ${labels[stated]} Holo NM`,
+                aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", Finish: "Holo", Language: "English", Edition: labels[stated] } });
+            assert.equal(inspectDetails(listing, selected, at.getTime()).excluded, edition !== stated);
+        }
+        const unknown = details(0, { title: "Pokemon Mewtwo Base Set 10/102 Holo NM",
+            aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", Finish: "Holo", Language: "English" } });
+        assert.match(inspectDetails(unknown, selected, at.getTime()).reasons.join(" "), /selected printing is not confirmed/);
     }
 });
 
@@ -320,6 +366,9 @@ test("owner forms and special printings cannot silently win standard-card compar
 });
 
 test("edition and slab title contradictions require review", () => {
+    const setPrinting = inspectDetails(details(0, { aspects: { ...details(0).aspects, Set: "Jungle (1st Edition)" } }), request, at.getTime());
+    assert.equal(setPrinting.excluded, false);
+    assert.match(setPrinting.reasons.join(" "), /disagree about the printing/);
     const printing = inspectDetails(details(0, { aspects: { ...details(0).aspects, Features: "1st Edition" } }), request, at.getTime());
     assert.equal(printing.excluded, false);
     assert.match(printing.reasons.join(" "), /disagree about the printing/);

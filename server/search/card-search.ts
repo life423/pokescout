@@ -227,13 +227,14 @@ export function inspectDetails(details: ListingDetails, request: Required<CardSe
     if (request.finish === "any") reasons.push("Choose a finish to compare the same printing.");
     else if (declaredFinish && declaredFinish !== request.finish) return { excluded: true, reasons: [] };
     else if (!declaredFinish) reasons.push("The finish is not confirmed in item specifics.");
-    const editions = [aspect(details, "Edition"), aspect(details, "Features"), details.title].filter((value): value is string => Boolean(value)).map(editionOf).filter((value): value is NonNullable<typeof value> => value !== null);
+    const editions = [aspect(details, "Edition"), aspect(details, "Features"), aspect(details, "Set"), details.title].filter((value): value is string => Boolean(value)).map(editionOf).filter((value): value is NonNullable<typeof value> => value !== null);
     const editionConflict = new Set(editions).size > 1;
     const declaredEdition = editions[0] ?? null;
     if (editionConflict) reasons.push("The title and item specifics disagree about the printing.");
     const vintage = /^(?:base set(?: 2)?|jungle|fossil|team rocket|gym heroes|gym challenge|neo genesis|neo discovery|neo revelation|neo destiny)$/.test(normalizedSet(request.set));
-    if (request.edition === "any" && (vintage || declaredEdition && declaredEdition !== "unlimited")) reasons.push("Choose the printing to avoid comparing different editions.");
-    else if (request.edition !== "any") {
+    // Any edition deliberately includes the seller's stated editions. It
+    // does not waive contradictory evidence or an explicitly selected edition.
+    if (request.edition !== "any") {
         if (!editionConflict && declaredEdition && declaredEdition !== request.edition) return { excluded: true, reasons: [] };
         if (!declaredEdition && (vintage || request.edition !== "unlimited")) reasons.push("The selected printing is not confirmed.");
     }
@@ -376,6 +377,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         `Checked one page of up to ${SEARCH_PAGE_SIZE} listings and refreshed at most ${DETAIL_CHECK_LIMIT} candidates. Results cover a sample of eBay.`,
         !discovery && (!request.number || !request.set) ? "Add card number and set to compare the same printing." : "",
         !discovery && request.finish === "any" ? "Choose a finish for a comparable best match." : "",
+        !discovery && request.edition === "any" ? "Any edition compares available editions together; check each listing's stated edition." : "",
         hasPriceRange ? "The price range includes item price plus quoted shipping, before tax." : "",
         priceExcluded ? `${priceExcluded} ${priceExcluded === 1 ? "listing was" : "listings were"} omitted because the quoted total was unknown or outside your price range.` : "",
         partialReason === "detail-time-limit" ? "Further detail checks stopped at the 60-second time limit. Completed checks are retained; other listings remain unrefreshed candidates." : "",

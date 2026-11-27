@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
+import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { setKey } from "../../shared/sets.ts";
 import { canonicalCatalogName, sameCatalogName } from "../identity/catalog-name.ts";
@@ -7,6 +8,8 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { ProviderError, readBoundedText } from "../lib/http.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
+import { resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition, pkmnCachedImage } from "./pkmnprices-catalog.ts";
+import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 
 export interface CatalogQuery {
     name: string;
@@ -14,17 +17,9 @@ export interface CatalogQuery {
     set?: string;
     number?: string;
     finish?: CardSearchRequest["finish"];
+    edition?: CardSearchRequest["edition"];
 }
-export interface CatalogCard {
-    catalogId: string;
-    name: string;
-    number: string;
-    set: string;
-    year: number;
-    finishes: Array<"holo" | "reverse-holo" | "non-holo">;
-    image?: string;
-    sourceUrl: string;
-}
+export type CatalogCard = CatalogChoice;
 export interface CatalogResolution {
     status: "skipped" | "matched" | "ambiguous" | "not-found" | "unavailable";
     candidates: CatalogCard[];
@@ -35,6 +30,8 @@ export interface CatalogDependencies {
     read: (key: string, maxAgeHours: number) => Promise<unknown>;
     write: (key: string, value: CatalogResolution) => Promise<void>;
     fetch: (url: string, signal: AbortSignal) => Promise<unknown>;
+    /** Null keeps an explicitly injected/offline catalog on its chosen provider. */
+    preferred?: ((query: CatalogQuery, signal: AbortSignal) => Promise<CatalogResolution | null>) | null;
 }
 
 const BASE = "https://api.tcgdex.net/v2/en/";
@@ -94,6 +91,19 @@ function cardNumber(card: RecordValue, set: RecordValue): string {
     return /^\d+$/.test(card.localId) && !subset && Number.isInteger(official) && official > 0 && official < 1000
         ? `${Number(card.localId)}/${official}` : card.localId;
 }
+function catalogImage(value: unknown, complete: boolean): string | undefined {
+    if (typeof value !== "string" || value.length > 500) return undefined;
+    try {
+        const url = new URL(value);
+        // TCGdex's documented image base has no extension. Keep reference
+        // images on its asset host and reject query strings/credentials.
+        if (url.protocol !== "https:" || url.hostname !== "assets.tcgdex.net" || url.port || url.username || url.password || url.search || url.hash ||
+            !/^\/en\/[a-z0-9._-]+\/[a-z0-9._-]+\/[a-z0-9._-]+(?:\/(?:low|high)\.webp)?$/i.test(url.pathname)) return undefined;
+        const hasSize = /\/(?:low|high)\.webp$/.test(url.pathname);
+        if (complete !== hasSize) return undefined;
+        return complete ? url.href : `${url.href}/low.webp`;
+    } catch { return undefined; }
+}
 function cachedResult(value: unknown): value is CatalogResolution {
     if (!object(value) || !["matched", "ambiguous", "not-found"].includes(value.status) || typeof value.truncated !== "boolean" || !Array.isArray(value.candidates) || value.candidates.length > MAX_CARDS) return false;
     if (value.status === "matched" && (value.candidates.length !== 1 || value.truncated)) return false;
@@ -102,30 +112,149 @@ function cachedResult(value: unknown): value is CatalogResolution {
         text(card.name) && text(card.number, 40) && text(card.set) && Number.isInteger(card.year) && card.year >= 1996 && card.year <= 2100 &&
         Array.isArray(card.finishes) && card.finishes.every((finish: unknown) => ["holo", "reverse-holo", "non-holo"].includes(String(finish))) &&
         card.sourceUrl === `${BASE}cards/${encodeURIComponent(card.catalogId)}` &&
-        (card.image === undefined || typeof card.image === "string" && card.image.startsWith("https://assets.tcgdex.net/")));
+        (card.image === undefined || catalogImage(card.image, true) === card.image) && validEdition(card));
+}
+function validEdition(card: RecordValue) {
+    return card.edition === undefined || ["unlimited", "first-edition", "shadowless"].includes(card.edition) &&
+        (!catalogEdition(card.set) || catalogEdition(card.set) === card.edition);
+}
+
+function validQuery(query: CatalogQuery) {
+    return text(query.name, 100) && Boolean(canonicalCatalogName(query.name)) && !/[:|*]/.test(query.name) &&
+        (query.set === undefined || text(query.set, 100) && Boolean(setKey(query.set))) &&
+        (query.year === undefined || Number.isInteger(query.year) && query.year >= 1996 && query.year <= 2100) &&
+        (query.number === undefined || text(query.number, 30) && /^[#a-z0-9/ -]+$/i.test(query.number) && normalizeCardNumber(query.number)?.number != null);
+}
+function matchesRequestedNumber(requested: string | undefined, actual: string) {
+    if (!requested) return true;
+    const wanted = normalizeCardNumber(requested), found = normalizeCardNumber(actual);
+    // A list's local ID can identify a candidate to inspect, but the final card
+    // must establish every part of a fraction the user supplied.
+    return compareCardNumbers(requested, actual) === true && (wanted?.total == null || found?.total != null);
+}
+function cachedNumbersMatchQuery(result: CatalogResolution, query: CatalogQuery) {
+    return result.candidates.every(card => matchesRequestedNumber(query.number, card.number));
+}
+function cacheKey(query: CatalogQuery) {
+    return "tcgdex:search-identity:v1:" + createHash("sha256").update(JSON.stringify({
+        name: canonicalCatalogName(query.name), set: query.set ? setKey(query.set) : null, number: query.number?.toUpperCase() ?? null,
+        year: query.year ?? null, finish: query.finish ?? "any",
+    })).digest("hex");
+}
+function primaryCacheResult(value: unknown): value is CatalogResolution {
+    if (!object(value) || !["matched", "ambiguous", "not-found"].includes(value.status) || typeof value.truncated !== "boolean" ||
+        !Array.isArray(value.candidates) || value.candidates.length > MAX_CARDS ||
+        value.status === "matched" && (value.candidates.length !== 1 || value.truncated) || value.status === "not-found" && value.candidates.length) return false;
+    return value.candidates.every((candidate: unknown) => {
+        if (!object(candidate)) return false;
+        if (candidate.provider !== "PKMNPrices") return cachedResult({ status: "matched", candidates: [candidate], truncated: false });
+        const numericId = String(candidate.catalogId).match(/^pkmnprices-([1-9]\d*)$/)?.[1];
+        return Boolean(numericId) && text(candidate.name) && text(candidate.number, 40) && text(candidate.set) &&
+            (candidate.year === null || Number.isInteger(candidate.year) && candidate.year >= 1996 && candidate.year <= 2100 && typeof candidate.metadataSourceUrl === "string") &&
+            Array.isArray(candidate.finishes) && candidate.finishes.every((finish: unknown) => ["holo", "reverse-holo", "non-holo"].includes(String(finish))) &&
+            candidate.sourceUrl === `https://api.pkmnprices.com/v1/cards/${numericId}` &&
+            (candidate.metadataSourceUrl === undefined || typeof candidate.metadataSourceUrl === "string" && /^https:\/\/api\.tcgdex\.net\/v2\/en\/cards\/[a-z0-9._-]+$/i.test(candidate.metadataSourceUrl)) &&
+            (candidate.image === undefined || pkmnCatalogImage(candidate.image) === candidate.image) && validEdition(candidate);
+    });
+}
+function sameCatalogIdentity(first: CatalogChoice, second: CatalogChoice) {
+    const a = normalizeCardNumber(first.number), b = normalizeCardNumber(second.number);
+    return sameCatalogName(first.name, second.name) && setKey(first.set) === setKey(second.set) && compareCardNumbers(first.number, second.number) === true &&
+        a?.total === b?.total && a?.totalPrefix === b?.totalPrefix &&
+        (first.edition ?? catalogEdition(first.set)) === (second.edition ?? catalogEdition(second.set));
+}
+
+/** Cached identity pages cover all editions. Apply the user's printing choice
+ * after cache reuse, so changing the edition never buys the same catalog again. */
+export async function resolveCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
+    const result = await resolveCatalogProviders({ ...query, edition: undefined }, options);
+    let candidates = result.candidates.map(card => {
+        const edition = card.edition ?? catalogEdition(card.set);
+        return edition ? { ...card, edition } : card;
+    }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition);
+    const read = options.read ?? defaults.read;
+    candidates = await Promise.all(candidates.map(async card => {
+        if (card.provider !== "PKMNPrices" || card.image) return card;
+        const numericId = card.catalogId.replace(/^pkmnprices-/, "");
+        const detail = await read(`pkmnprices:/cards/${numericId}?currency=usd`, 24);
+        const image = pkmnCachedImage(card, detail);
+        return image ? { ...card, image } : card;
+    }));
+    const status = candidates.length !== result.candidates.length ? candidates.length === 1 && !result.truncated ? "matched"
+        : candidates.length || result.truncated ? "ambiguous" : "not-found" : result.status;
+    return { ...result, status, candidates };
+}
+
+/** Prefer the configured paid catalog, while reusing existing accepted evidence.
+ * TCGdex supplies release years (not present in PKMNPrices) or missing finishes.
+ * No market value is involved in current-offer ranking.
+ */
+async function resolveCatalogProviders(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
+    const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
+    if (!preferred || !query.year && !query.set && !query.number || !validQuery(query)) return resolveTcgDexCatalog(query, options);
+    const dependencies = { ...defaults, ...options };
+    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v2:");
+    const stored = await dependencies.read(key, 24);
+    if (stored !== null) {
+        if (!primaryCacheResult(stored) || !cachedNumbersMatchQuery(stored, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
+        return stored;
+    }
+    const legacy = await dependencies.read(cacheKey(query), CACHE_HOURS);
+    if (legacy !== null) {
+        if (!cachedResult(legacy) || !cachedNumbersMatchQuery(legacy, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
+        // A known catalog identity is reusable evidence, not a reason to buy it again.
+        if (legacy.candidates.length) return legacy;
+    }
+    await dependencies.ready();
+    const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
+    let primary: CatalogResolution | null = null;
+    try {
+        signal.throwIfAborted();
+        primary = await preferred(query, signal);
+        signal.throwIfAborted();
+        if (primary && (!primaryCacheResult(primary) || !cachedNumbersMatchQuery(primary, query))) throw new ProviderError("The preferred catalog returned invalid card evidence.");
+    } catch (error) {
+        if (error instanceof StorageUnavailableError || error instanceof PriceResearchBudgetError) throw error;
+        if (signal.aborted) return { status: "unavailable", candidates: [], truncated: false };
+        primary = null;
+    }
+    if (primary?.candidates.length && !query.year && primary.candidates.every(card => card.finishes.length || query.finish === "any")) {
+        await dependencies.write(key, primary);
+        return primary;
+    }
+    const fallback = await resolveTcgDexCatalog(query, { ...options, signal, preferred: null });
+    let resolved = fallback;
+    if (primary?.candidates.length && fallback.candidates.length) {
+        const combined = fallback.candidates.flatMap(reference => {
+            const matching = primary!.candidates.filter(card => sameCatalogIdentity(card, reference));
+            return matching.length ? matching.map(card => ({ ...card, year: reference.year,
+                finishes: card.finishes.length ? card.finishes : reference.finishes, metadataSourceUrl: reference.sourceUrl })) : [reference];
+        });
+        const candidates = combined.slice(0, MAX_CARDS);
+        const truncated = primary.truncated || fallback.truncated || combined.length > MAX_CARDS;
+        resolved = { status: candidates.length === 1 && !truncated ? "matched" : "ambiguous", candidates, truncated };
+    } else if (primary?.candidates.length && !query.year && fallback.status === "unavailable") {
+        resolved = { ...primary, status: "ambiguous" };
+    }
+    if (["matched", "ambiguous", "not-found"].includes(resolved.status)) await dependencies.write(key, resolved);
+    return resolved;
 }
 
 /** Resolve identity from catalog evidence only. No AI memory or pricing is used.
  * Public API reference: https://tcgdex.dev/rest/filtering-sorting-pagination
  * At most 2 lists + 8 card details + 8 set details, all within one 20s deadline.
  */
-export async function resolveCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
+async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
     const dependencies = { ...defaults, ...options };
     const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
     if (!query.year && !query.set && !query.number) return empty("skipped");
-    if (!text(query.name, 100) || !canonicalCatalogName(query.name) || /[:|*]/.test(query.name) ||
-        query.set !== undefined && (!text(query.set, 100) || !setKey(query.set)) ||
-        query.year !== undefined && (!Number.isInteger(query.year) || query.year < 1996 || query.year > 2100) ||
-        query.number !== undefined && (!text(query.number, 30) || !/^[#a-z0-9/ -]+$/i.test(query.number) || normalizeCardNumber(query.number)?.number == null)) return empty("not-found");
-    const key = "tcgdex:search-identity:v1:" + createHash("sha256").update(JSON.stringify({
-        name: canonicalCatalogName(query.name), set: query.set ? setKey(query.set) : null, number: query.number?.toUpperCase() ?? null,
-        year: query.year ?? null, finish: query.finish ?? "any",
-    })).digest("hex");
+    if (!validQuery(query)) return empty("not-found");
+    const key = cacheKey(query);
     // Cache/storage errors deliberately escape. An unavailable owner database must
     // never be treated as a cache miss followed by replacement provider work.
     const saved = await dependencies.read(key, CACHE_HOURS);
     if (saved !== null) {
-        if (!cachedResult(saved)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
+        if (!cachedResult(saved) || !cachedNumbersMatchQuery(saved, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
         return saved;
     }
     await dependencies.ready();
@@ -182,8 +311,8 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
                         query.year && query.year !== year || query.set && setKey(query.set) !== setKey(set.name)) return null;
                     const number = cardNumber(card, set);
                     const finishes = finishesOf(card.variants);
-                    if (query.number && compareCardNumbers(query.number, number) !== true || query.finish && query.finish !== "any" && !finishes.includes(query.finish)) return null;
-                    const image = typeof card.image === "string" && card.image.startsWith("https://assets.tcgdex.net/") ? `${card.image}/low.webp` : undefined;
+                    if (!matchesRequestedNumber(query.number, number) || query.finish && query.finish !== "any" && !finishes.includes(query.finish)) return null;
+                    const image = catalogImage(card.image, false);
                     return { catalogId: card.id, name: card.name, number, set: set.name, year, finishes,
                         ...(image && { image }), sourceUrl: `${BASE}cards/${encodeURIComponent(card.id)}` } satisfies CatalogCard;
                 }));

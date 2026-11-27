@@ -67,8 +67,23 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         return r;
     });
     const unreadableFields = value.unreadableFields as IdentityField[];
-    if (FIELDS.some(field => observations.some(item => item.field === field) === unreadableFields.includes(field))) return fail();
-    return { observations, issues: value.issues as Extraction["issues"], unreadableFields };
+    for (const field of FIELDS) {
+        const stated = observations.filter(item => item.field === field);
+        if (!stated.length && !unreadableFields.includes(field)) return fail();
+        // A model can mark a field unreadable in the photos while also quoting
+        // a usable seller claim (for example, Graded: No). Keep the independently
+        // validated text; it does not turn an uncertain photo into evidence.
+        // An overlapping photo observation is still contradictory and rejected.
+        if (unreadableFields.includes(field) && stated.some(item => item.source === "photo")) return fail();
+    }
+    return { observations, issues: value.issues as Extraction["issues"],
+        unreadableFields: unreadableFields.filter(field => !observations.some(item => item.field === field)) };
+}
+
+function explicitBaseSetEdition(value: string): string | null {
+    const match = norm(value).match(/^base(?: set)? (unlimited|shadowless|(?:1st|first) edition)(?: edition)?$/);
+    if (!match) return null;
+    return /^(?:1st|first)/.test(match[1]) ? "first-edition" : match[1];
 }
 
 function normalizedValue(field: IdentityField, value: string): string {
@@ -84,6 +99,9 @@ function normalizedValue(field: IdentityField, value: string): string {
         if (/\bunlimited\b/.test(text)) return "unlimited";
     }
     if (field === "set") {
+        // Sellers often include the printing in the set name. Compare the set
+        // separately; reconciliation retains that explicit edition as evidence.
+        if (explicitBaseSetEdition(value)) return "base set";
         const aliases: Record<string, string> = { base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151",
             "sword shield evolving skies": "evolving skies", "swsh evolving skies": "evolving skies", "swsh07 evolving skies": "evolving skies" };
         return aliases[text] ?? text;
@@ -169,8 +187,13 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         ...(criteria.set && { set: criteria.set }), ...(criteria.year && { year: String(criteria.year) }),
         ...(criteria.finish !== "any" && { finish: criteria.finish }), ...(criteria.edition !== "any" && { edition: criteria.edition }),
         grader: criteria.grader, ...(criteria.grader !== "raw" && { grade: criteria.grade }) };
+    const stated = [...reading.observations, ...sellerReadings(details, criteria), ...titleReadings(details.title)];
+    const setEditions: Reading[] = stated.flatMap(item => {
+        const edition = item.field === "set" ? explicitBaseSetEdition(item.value) : null;
+        return edition ? [{ ...item, field: "edition" as const, value: edition }] : [];
+    });
     const unique = new Map<string, Reading>();
-    for (const item of [...reading.observations, ...sellerReadings(details, criteria), ...titleReadings(details.title)]) unique.set(JSON.stringify([item.field, item.value, item.source, item.photoIndex]), item);
+    for (const item of [...stated, ...setEditions]) unique.set(JSON.stringify([item.field, item.value, item.source, item.photoIndex]), item);
     const observations: IdentityObservation[] = [...unique.values()].map(item => ({ ...item,
         relation: requested[item.field] ? same(item.field, item.value, requested[item.field]!) ? "supports"
             : conflicts(item.field, item.value, requested[item.field]!) ? "conflicts" : "inconclusive" : "unrequested" }));
@@ -270,8 +293,21 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 photoOrder: images.map((_, index) => index + 1) }), instructions: INSTRUCTIONS, schemaName: "listing_identity_reading_v2", schema: LISTING_REVIEW_SCHEMA,
                 images: images.map(image => image.dataUrl) }, signal);
             signal?.throwIfAborted();
-            return reconcileListingReading(validateListingReading(output, details, images.length), details, criteria,
-                images.map((image, index) => ({ index: index + 1, url: image.url })), at, destination);
+            const photos = images.map((image, index) => ({ index: index + 1, url: image.url }));
+            let reading: Extraction;
+            try { reading = validateListingReading(output, details, images.length); }
+            catch (error) {
+                if (!(error instanceof ListingReviewError)) throw error;
+                // The accepted response is already saved and accounted for. An
+                // unusable reading rejects this listing, not the remaining queue;
+                // never regenerate it or swallow upstream provider/storage errors.
+                const result = reconcileListingReading({ observations: [], issues: [] }, details, criteria, photos, at, destination);
+                const reason = "The photo review could not confirm this listing. It is not included in the best-offer comparison.";
+                const remainingQuestions = [...new Set([...result.remainingQuestions!, reason])];
+                return { ...result, verdict: "unclear", summary: reason, eligibleForComparison: false,
+                    remainingQuestions, warnings: remainingQuestions };
+            }
+            return reconcileListingReading(reading, details, criteria, photos, at, destination);
         })));
     };
 }

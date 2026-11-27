@@ -6,20 +6,21 @@ import { StorageUnavailableError } from "../../server/storage/config.ts";
 import type { SearchInterpretation } from "../../shared/search-interpretation.ts";
 
 const interpreted: SearchInterpretation = { input: "1999 Charizard holo", criteria: { name: "Charizard", finish: "holo" }, year: 1999, source: "ai", ambiguous: ["set", "number", "edition"], notes: [] };
-const card = { catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo" as const], sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" };
-test("AI criteria use catalog evidence and preserve edition ambiguity", async () => {
+const card = { catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo" as const], image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" };
+test("one catalog-confirmed card continues directly and preserves Any edition", async () => {
     const prepare = createSearchPlanner({ interpret: async () => interpreted, catalog: async query => {
         assert.equal(query.year, 1999); assert.equal(query.name, "Charizard"); return { status: "matched", candidates: [card], truncated: false };
     } });
     const result = await prepare({ input: interpreted.input });
     assert.equal(result.criteria.number, "4/102"); assert.equal(result.criteria.set, "Base Set");
-    assert.equal(result.criteria.edition, "any"); assert.equal(result.requiresReview, true);
-    assert.match(result.notes.join(" "), /Shadowless/);
+    assert.equal(result.criteria.edition, "any"); assert.equal(result.requiresReview, false);
+    assert.equal(result.choices[0]?.image, card.image);
+    assert.match(result.notes.join(" "), /Any edition compares/);
 });
 test("explicit form fields override AI and invalid fields stop before AI", async () => {
     let calls = 0;
     const prepare = createSearchPlanner({ interpret: async () => { calls++; return interpreted; }, catalog: async query => {
-        assert.equal(query.number, "4/102"); assert.equal(query.finish, "reverse-holo"); return { status: "not-found", candidates: [], truncated: false };
+        assert.equal(query.number, "4/102"); assert.equal(query.finish, "reverse-holo"); assert.equal(query.edition, "shadowless"); return { status: "not-found", candidates: [], truncated: false };
     } });
     await assert.rejects(prepare({ input: interpreted.input, overrides: { grader: "fake" } }), SearchInputError);
     assert.equal(calls, 0);
@@ -30,6 +31,7 @@ test("ambiguous catalog never auto-picks a card; storage failures propagate", as
     const prepare = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => ({ status: "ambiguous", candidates: [card, { ...card, catalogId: "other", set: "Other" }], truncated: true }) });
     const result = await prepare({ input: interpreted.input });
     assert.equal(result.criteria.number, ""); assert.equal(result.criteria.set, ""); assert.equal(result.choices.length, 2);
+    assert.equal(result.requiresReview, true);
     const failed = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => { throw new StorageUnavailableError(); } });
     await assert.rejects(failed({ input: interpreted.input }), StorageUnavailableError);
 });
@@ -46,7 +48,7 @@ test("1999 mewtwo unlimited preserves inclusive total-price overrides through ca
         assert.equal(value, input);
         return { ...interpreted, input, criteria: { name: "Mewtwo", edition: "unlimited" }, year: 1999 };
     }, catalog: async query => {
-        assert.equal(query.name, "Mewtwo"); assert.equal(query.year, 1999);
+        assert.equal(query.name, "Mewtwo"); assert.equal(query.year, 1999); assert.equal(query.edition, "unlimited");
         return { status: "matched", candidates: [{ ...card, catalogId: "base1-10", name: "Mewtwo", number: "10/102" }], truncated: false };
     } });
     const result = await prepare({ input, overrides: { minPrice: "10.00", maxPrice: "75.50" } });
@@ -58,6 +60,46 @@ test("1999 mewtwo unlimited preserves inclusive total-price overrides through ca
     assert.equal(result.criteria.finish, "holo");
     assert.equal(result.criteria.minPrice, 10);
     assert.equal(result.criteria.maxPrice, 75.5);
+    assert.equal(result.requiresReview, false);
+});
+
+test("one displayed catalog candidate still requires a choice when the result is incomplete", async () => {
+    for (const status of ["ambiguous", "not-found", "unavailable", "matched"] as const) {
+        const prepare = createSearchPlanner({ interpret: async () => interpreted,
+            catalog: async () => ({ status, candidates: [card], truncated: true }) });
+        const result = await prepare({ input: interpreted.input });
+        assert.equal(result.requiresReview, true);
+        assert.equal(result.criteria.number, "");
+        assert.equal(result.criteria.set, "");
+    }
+});
+
+test("multiple finishes require resolution unless Any finish was explicitly chosen", async () => {
+    const prepare = createSearchPlanner({ interpret: async () => ({ ...interpreted, criteria: { name: "Charizard" } }),
+        catalog: async () => ({ status: "matched", candidates: [{ ...card, finishes: ["holo", "reverse-holo"] }], truncated: false }) });
+    const unresolved = await prepare({ input: "Charizard 4/102" });
+    assert.equal(unresolved.criteria.finish, "any"); assert.equal(unresolved.requiresReview, true);
+    assert.match(unresolved.notes.join(" "), /Choose a finish/);
+    const any = await prepare({ input: "Charizard 4/102", overrides: { finish: "any" } });
+    assert.equal(any.criteria.finish, "any"); assert.equal(any.requiresReview, false);
+    const selected = await prepare({ input: "Charizard 4/102", overrides: { finish: "reverse-holo", edition: "shadowless", minPrice: 10, maxPrice: 50 } });
+    assert.equal(selected.criteria.finish, "reverse-holo"); assert.equal(selected.requiresReview, false);
+    assert.equal(selected.criteria.edition, "shadowless");
+    assert.equal(selected.criteria.minPrice, 10); assert.equal(selected.criteria.maxPrice, 50);
+});
+
+test("an explicit Any finish override is not silently narrowed by a single-finish catalog card", async () => {
+    const prepare = createSearchPlanner({ interpret: async () => interpreted,
+        catalog: async () => ({ status: "matched", candidates: [card], truncated: false }) });
+    const result = await prepare({ input: interpreted.input, overrides: { finish: "any" } });
+    assert.equal(result.criteria.finish, "any"); assert.equal(result.requiresReview, false);
+});
+
+test("one explicitly labelled catalog printing sets edition unless Any edition was selected", async () => {
+    const prepare = createSearchPlanner({ interpret: async () => interpreted,
+        catalog: async () => ({ status: "matched", candidates: [{ ...card, set: "Base Set (Shadowless)", edition: "shadowless" }], truncated: false }) });
+    assert.equal((await prepare({ input: interpreted.input })).criteria.edition, "shadowless");
+    assert.equal((await prepare({ input: interpreted.input, overrides: { edition: "any" } })).criteria.edition, "any");
 });
 
 test("invalid price overrides stop before AI and blank bounds remain unbounded", async () => {

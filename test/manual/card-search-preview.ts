@@ -17,6 +17,7 @@ app.post("/api/card-search/review", async (req, res) => {
     if (/review slow/i.test(name) || name === "Mewtwo") await new Promise(resolve => setTimeout(resolve, 5_000));
     const conflict = /review conflict/i.test(name);
     const unclear = /review unclear/i.test(name);
+    const conditionUnknown = /review condition/i.test(name);
     const review: ListingReview = {
         listingId: req.body.listingId, checkedAt: new Date().toISOString(),
         verdict: conflict ? "conflicting-evidence" : unclear ? "unclear" : "likely-match",
@@ -24,13 +25,15 @@ app.post("/api/card-search/review", async (req, res) => {
         observations: [
             { field: "name", value: name, source: "photo", photoIndex: 1, evidence: "TEST FIXTURE: readable name at the top of the card.", relation: "supports" },
             { field: "number", value: conflict ? "99/999" : String(req.body.criteria?.number || "10/102"), source: "photo", photoIndex: 1, evidence: "TEST FIXTURE: number printed at the lower right.", relation: conflict ? "conflicts" : "supports" },
+            { field: "number", value: String(req.body.criteria?.number || "10/102"), source: "title", photoIndex: null, evidence: "TEST FIXTURE: the same collector number is also in the title.", relation: "supports" },
+            { field: "language", value: "English", source: "photo", photoIndex: 1, evidence: "TEST FIXTURE: readable English attack text.", relation: "supports" },
             { field: "edition", value: String(req.body.criteria?.edition || "unlimited"), source: "title", photoIndex: null, evidence: "TEST FIXTURE: edition is stated in the title, not established from the photo.", relation: "supports" },
         ],
         warnings: ["TEST FIXTURE: photos cannot establish authenticity or the condition of the actual copy.", "TEST FIXTURE: seller metadata warnings remain unchanged."],
         photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/TEST-FIXTURE/s-l1600.jpg" }],
         limitations: "AI identity assistance only. This does not authenticate the card or confirm its condition.",
-        eligibleForComparison: !conflict && !unclear,
-        remainingQuestions: conflict ? ["The photo number conflicts with your card."] : unclear ? ["The card number is unreadable."] : [],
+        eligibleForComparison: !conflict && !unclear && !conditionUnknown,
+        remainingQuestions: conflict ? ["The photo number conflicts with your card."] : unclear ? ["The card number is unreadable."] : conditionUnknown ? ["The seller has not confirmed the requested near-mint condition."] : [],
         resolvedQuestions: [{ field: "language", question: "English language is not confirmed in item specifics.", answer: "English", source: "photo", photoIndex: 1, evidence: "TEST FIXTURE: English attack text." }],
         refreshedTerms: { price: req.body.listingId === "test-fixture-1" ? 20 : 25, shipping: req.body.listingId === "test-fixture-1" ? 2 : 0, total: req.body.listingId === "test-fixture-1" ? 22 : 25,
             shippingDestination: "12345", checkedAt: new Date().toISOString(), availability: "ACTIVE" },
@@ -42,16 +45,19 @@ app.post("/api/card-search/interpret", async (req, res) => {
     if (input === "AI error") return res.status(503).json({ error: "TEST FIXTURE: AI unavailable. Enter the card fields manually." });
     if (input.startsWith("Slow AI")) await new Promise(resolve => setTimeout(resolve, 5_000));
     if (/mewtwo/i.test(input)) {
-        if (!res.destroyed) res.json({ input, criteria: { name: "Mewtwo", year: 1999, edition: "unlimited", finish: "any", ...req.body.overrides },
-            source: "ai", year: 1999, requiresReview: true, catalogStatus: "ambiguous", choices: [
-                { catalogId: "base1-10", name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, finishes: ["holo"], sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-10" },
+        const exact = req.body.overrides?.number === "10/102" && /^base set$/i.test(req.body.overrides?.set ?? "");
+        const choices = [
+                { catalogId: "base1-10", name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, finishes: ["holo"], image: "https://assets.tcgdex.net/en/base/base1/10/low.webp", provider: "TCGdex", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-10" },
                 { catalogId: "basep-3", name: "Mewtwo", number: "3", set: "Wizards Black Star Promos", year: 1999, finishes: ["non-holo"], sourceUrl: "https://api.tcgdex.net/v2/en/cards/basep-3" },
-            ], notes: ["TEST FIXTURE: choose a card to check selection and budget preservation."] });
+            ];
+        if (!res.destroyed) res.json({ input, criteria: { name: "Mewtwo", year: 1999, edition: "unlimited", finish: exact ? "holo" : "any", ...req.body.overrides },
+            source: "ai", year: 1999, requiresReview: !exact, catalogStatus: exact ? "matched" : "ambiguous", choices: exact ? choices.slice(0, 1) : choices,
+            notes: ["TEST FIXTURE: choose a card to check selection and budget preservation."] });
         return;
     }
     const review = /1999|Slow AI/.test(input);
     if (!res.destroyed) res.json({ input, criteria: review ? { name: "Charizard", year: 1999, number: "4/102", set: "Base Set", finish: "holo", grader: "raw", grade: "", ...req.body.overrides } : { name: input, ...req.body.overrides },
-        source: review ? "ai" : "local", year: review ? 1999 : null, requiresReview: review,
+        source: review ? "ai" : "local", year: review ? 1999 : null, requiresReview: false,
         catalogStatus: review ? "matched" : "skipped", choices: review ? [{ catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo"], sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" }] : [],
         notes: review ? ["TEST FIXTURE: Set and card number checked against the catalog.", "Base Set has different editions. Choose Unlimited, Shadowless or 1st Edition to compare the same printing."] : [] });
 });

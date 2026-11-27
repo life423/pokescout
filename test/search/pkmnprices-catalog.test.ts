@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { pkmnCatalogImage, pkmnCachedImage, resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
+import { getPriceResearchSignal } from "../../server/pricing/research-budget.ts";
+
+const card = (extra: Record<string, unknown> = {}) => ({ id: 10, name: "Mewtwo", number: "10", total_set_number: "102",
+    image_url: "https://images.pkmnprices.com/cards/10.jpg", rarity: "Rare Holo", set: { id: 1, name: "Base Set" }, ...extra });
+const set = { id: 1, name: "Base Set", language: "English", card_count: 102 };
+const page = (rows: unknown[], extra: Record<string, unknown> = {}) => ({ data: rows,
+    pagination: { page: 1, per_page: 8, total: rows.length, total_pages: 1, next_cursor: null, ...extra } });
+const query = { name: "mewtwo", number: "010/102", set: "Base Set", finish: "holo" } as const;
+function fixture(options: { briefs?: unknown[]; detail?: unknown; set?: unknown; pagination?: Record<string, unknown>; onGet?: () => void } = {}) {
+    const calls: URL[] = [];
+    return { calls, get: async (path: string) => {
+        options.onGet?.();
+        const url = new URL(path, "https://api.pkmnprices.com/v1"); calls.push(url);
+        if (url.pathname === "/cards") return page(options.briefs ?? [card()], options.pagination);
+        if (url.pathname === "/sets") return page([options.set ?? set]);
+        if (url.pathname === "/sets/1") return options.set ?? set;
+        if (url.pathname === "/cards/10") return options.detail ?? { ...card(), prices: [{ variant: "Holofoil", market_price: 12 }] };
+        throw Error(`Unexpected fixture request ${url.pathname}`);
+    } };
+}
+
+test("PKMNPrices resolves exact identity and artwork through one accounted scope without inventing a year", async () => {
+    const controller = new AbortController();
+    const scopes = new Set<string>();
+    const f = fixture({ onGet: () => {
+        assert.equal(getPriceResearchSignal(), controller.signal);
+        assert.match(getProviderContext().searchId!, /^[a-f0-9-]{36}$/);
+        scopes.add(getProviderContext().searchId!);
+    } });
+    const result = await resolvePkmnPricesCatalog(query, controller.signal, f);
+    assert.deepEqual(result, { status: "matched", truncated: false, candidates: [{ catalogId: "pkmnprices-10", provider: "PKMNPrices", name: "Mewtwo",
+        set: "Base Set", number: "10/102", year: null, finishes: ["holo"], image: "https://images.pkmnprices.com/cards/10.jpg",
+        sourceUrl: "https://api.pkmnprices.com/v1/cards/10" }] });
+    assert.equal(scopes.size, 1);
+    assert.equal(f.calls.length, 3);
+    assert.equal(f.calls[0]!.searchParams.get("number"), "10");
+    assert.equal(f.calls[0]!.searchParams.get("total_set_number"), "102");
+    assert.equal(f.calls[0]!.searchParams.get("language"), "English");
+    assert.equal(f.calls[0]!.searchParams.get("per_page"), "8");
+    assert.equal(f.calls[2]!.searchParams.get("currency"), "usd");
+});
+
+test("an inherited search scope is preserved for catalog accounting", async () => {
+    const searchId = "11111111-1111-4111-8111-111111111111";
+    const f = fixture({ onGet: () => assert.equal(getProviderContext().searchId, searchId) });
+    await withProviderContext({ searchId }, () => resolvePkmnPricesCatalog(query, undefined, f));
+});
+
+test("year-only queries use a year-capable catalog before any paid broad-name work", async () => {
+    const f = fixture();
+    assert.equal(await resolvePkmnPricesCatalog({ name: "Mewtwo", year: 1999 }, undefined, f), null);
+    assert.equal(f.calls.length, 0);
+    assert.equal((await resolvePkmnPricesCatalog({ ...query, year: 1999 }, undefined, f))?.candidates[0]?.year, null);
+});
+
+test("wrong denominators, owner forms, reprints and missing fractions cannot pass as exact cards", async () => {
+    for (const incorrect of [card({ total_set_number: "130" }), card({ total_set_number: null }), card({ name: "Rocket's Mewtwo" }),
+        card({ stamp: "30th Anniversary" }), card({ set: { id: 1, name: "Celebrations" } })]) {
+        const f = fixture({ briefs: [incorrect] });
+        assert.equal((await resolvePkmnPricesCatalog(query, undefined, f))?.status, "not-found");
+        assert.equal(f.calls.length, 1);
+    }
+});
+
+test("the catalog verifies the set language and does not trust ignored search filters", async () => {
+    const f = fixture({ set: { ...set, language: "Japanese" } });
+    assert.equal((await resolvePkmnPricesCatalog(query, undefined, f))?.status, "not-found");
+    assert.equal(f.calls.length, 2);
+});
+
+test("finish comes from explicit detail variants, never rarity or edition labels", async () => {
+    const missing = fixture({ detail: { ...card(), prices: [{ variant: "Unlimited" }, { variant: "1st Edition" }] } });
+    assert.deepEqual((await resolvePkmnPricesCatalog(query, undefined, missing))?.candidates[0]?.finishes, []);
+    const different = fixture({ detail: { ...card(), prices: [{ variant: "Normal" }, { variant: "Reverse Holofoil" }] } });
+    assert.equal((await resolvePkmnPricesCatalog(query, undefined, different))?.status, "not-found");
+    const any = fixture({ detail: { ...card(), prices: [{ variant: "Normal" }, { variant: "Reverse Holofoil" }, { variant: "Holofoil" }] } });
+    assert.deepEqual((await resolvePkmnPricesCatalog({ ...query, finish: "any" }, undefined, any))?.candidates[0]?.finishes, ["non-holo", "reverse-holo", "holo"]);
+    const combined = fixture({ detail: { ...card(), prices: [{ variant: "1st Edition Holofoil" }, { variant: "Unlimited Holofoil" }] } });
+    assert.deepEqual((await resolvePkmnPricesCatalog(query, undefined, combined))?.candidates[0]?.finishes, ["holo"]);
+});
+
+test("equivalent leading-zero fractions agree, while conflicting detail identity fails closed", async () => {
+    const normalized = fixture({ detail: { ...card({ number: "010", total_set_number: "010/102" }), prices: [{ variant: "Holofoil" }] } });
+    assert.equal((await resolvePkmnPricesCatalog(query, undefined, normalized))?.status, "matched");
+    for (const altered of [{ number: "11" }, { total_set_number: "130" }, { stamp: "Anniversary" }]) {
+        const f = fixture({ detail: { ...card(altered), prices: [{ variant: "Holofoil" }] } });
+        await assert.rejects(resolvePkmnPricesCatalog(query, undefined, f), /conflicting card details/);
+    }
+});
+
+test("set-only queries narrow by set ID and avoid redundant set detail requests", async () => {
+    const f = fixture();
+    const result = await resolvePkmnPricesCatalog({ name: "Mewtwo", set: "Base Set", finish: "holo" }, undefined, f);
+    assert.equal(result?.status, "matched");
+    assert.deepEqual(f.calls.map(url => url.pathname), ["/sets", "/cards", "/cards/10"]);
+    assert.equal(f.calls[0]!.searchParams.get("name"), "base set");
+    assert.equal(f.calls[1]!.searchParams.get("set_id"), "1");
+});
+
+test("partial provider pages stay ambiguous and never trigger pagination or duplicate detail calls", async () => {
+    const f = fixture({ briefs: [card(), card()], pagination: { total: 100, total_pages: 13, next_cursor: "next" } });
+    const result = await resolvePkmnPricesCatalog(query, undefined, f);
+    assert.equal(result?.status, "ambiguous"); assert.equal(result?.truncated, true);
+    assert.equal(result?.candidates.length, 1); assert.equal(f.calls.length, 3);
+    const oversized = fixture({ briefs: Array.from({ length: 9 }, () => card()) });
+    await assert.rejects(resolvePkmnPricesCatalog(query, undefined, oversized), /invalid pagination/);
+    assert.equal(oversized.calls.length, 1);
+});
+
+test("cancellation after an accepted response prevents any further provider work", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    await assert.rejects(resolvePkmnPricesCatalog(query, controller.signal, { get: async () => {
+        calls++; controller.abort(); return page([card()]);
+    } }), { name: "AbortError" });
+    assert.equal(calls, 1);
+});
+
+test("reference artwork is limited to the documented image CDN", () => {
+    assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/10.jpg"), "https://images.pkmnprices.com/cards/10.jpg");
+    assert.equal(pkmnCatalogImage("https://images.pkmnprices.com/cards/800fb58f375d90e8.webp"), "https://images.pkmnprices.com/cards/800fb58f375d90e8.webp");
+    for (const url of ["https://evil.test/cards/10.jpg", "https://images.pkmnprices.com.evil.test/cards/10.jpg", "http://images.pkmnprices.com/cards/10.jpg",
+        "https://images.pkmnprices.com:8443/cards/10.jpg", "https://user:pass@images.pkmnprices.com/cards/10.jpg", "https://images.pkmnprices.com/cards/10.jpg?secret=x",
+        "https://images.pkmnprices.com/cards/10.jpg#hash", "https://images.pkmnprices.com/cards/%2F10.jpg"]) assert.equal(pkmnCatalogImage(url), undefined);
+});
+
+test("explicit editions exclude conflicting catalog printings before detail work", async () => {
+    const shadowless = { id: 1, name: "Base Set (Shadowless)" };
+    const excluded = fixture({ briefs: [card({ set: shadowless })] });
+    assert.equal((await resolvePkmnPricesCatalog({ ...query, edition: "unlimited" }, undefined, excluded))?.status, "not-found");
+    assert.equal(excluded.calls.length, 1);
+    const allowed = fixture({ briefs: [card({ set: shadowless })], set: { ...set, ...shadowless },
+        detail: { ...card({ set: shadowless }), prices: [{ variant: "Unlimited Holofoil" }] } });
+    assert.equal((await resolvePkmnPricesCatalog({ ...query, edition: "shadowless" }, undefined, allowed))?.candidates[0]?.edition, "shadowless");
+});
+
+test("cached artwork identity checks preserve set edition as well as full collector number", async () => {
+    const result = await resolvePkmnPricesCatalog(query, undefined, fixture());
+    const selected = result!.candidates[0]!;
+    assert.equal(pkmnCachedImage(selected, card()), selected.image);
+    assert.equal(pkmnCachedImage(selected, card({ set: { id: 1, name: "Base Set (Shadowless)" } })), undefined);
+    assert.equal(pkmnCachedImage(selected, card({ total_set_number: "130" })), undefined);
+});

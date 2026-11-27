@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { SearchListing } from "../../../shared/card-search.ts";
-import type { IdentityField, ListingReview } from "../../../shared/listing-review.ts";
+import type { IdentityField, IdentityObservation, ListingReview } from "../../../shared/listing-review.ts";
 import styles from "./SearchListingCard.module.css";
 
 export type ReviewState = { result?: ListingReview; error?: string; stopped?: boolean };
@@ -11,12 +11,36 @@ interface Props {
     discovery?: boolean;
     review?: ReviewControls;
     recommendation?: "best-supported" | "lowest-candidate" | null;
+    onRefineSearch?: (field: "edition" | "finish") => void;
 }
 
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const time = (value: string) => new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const labels: Record<IdentityField, string> = { name: "Card name", number: "Card number", set: "Set", language: "Language", finish: "Finish", edition: "Edition", year: "Year", grader: "Grader", grade: "Grade" };
-const headings: Record<ListingReview["verdict"], string> = { "likely-match": "Identity supported by AI", "conflicting-evidence": "Conflicting evidence", unclear: "Some details remain uncertain" };
+const labels: Record<IdentityField, string> = { name: "Card name", number: "Card number", set: "Set", language: "Language", finish: "Finish", edition: "Edition", year: "Year", grader: "Grading", grade: "Grade" };
+const missingFields: Record<string, IdentityField> = {
+    "The exact card name is not confirmed in item specifics.": "name",
+    "English language is not confirmed in item specifics.": "language",
+    "The requested year is not confirmed in item specifics.": "year",
+    "The exact card number is not confirmed.": "number",
+    "The set is not confirmed in item specifics.": "set",
+    "The finish is not confirmed in item specifics.": "finish",
+    "The selected printing is not confirmed.": "edition",
+    "The seller has not confirmed that the card is ungraded.": "grader",
+    "The grading company is not confirmed in item specifics.": "grader",
+    "The exact grade is not confirmed in item specifics.": "grade",
+};
+const editionQuestion = "Choose the printing to avoid comparing different editions.";
+const finishQuestion = "Choose a finish to compare the same printing.";
+const conciseQuestions: Record<string, string> = {
+    [editionQuestion]: "Choose an edition in the search options to compare the same printing.",
+    [finishQuestion]: "Choose a finish in the search options to compare the same printing.",
+    "A photo may be a stock image; it does not establish the actual copy for sale.": "Possible stock photo; the pictured copy may differ from the card for sale.",
+    "The photos may show more than one card; they do not establish which copy is for sale.": "The photos may show multiple cards; the copy for sale is unclear.",
+    "Some photos are too unclear to establish the printing.": "The photos are too unclear to confirm the printing.",
+    "The card condition is not confirmed by the seller.": "The seller has not specified the card’s condition.",
+    "Delivery cost is not confirmed for your destination.": "Shipping cost needs confirmation.",
+    "No usable seller photos were available. Open the listing to inspect the available evidence.": "Photos could not be checked. Inspect the seller’s photos on eBay.",
+};
 function safeUrl(value: string | null, photo = false) {
     if (!value) return null;
     try {
@@ -25,10 +49,40 @@ function safeUrl(value: string | null, photo = false) {
             (photo ? /(^|\.)ebayimg\.com$/.test(url.hostname) : /(^|\.)ebay\.com$/.test(url.hostname)) ? url.href : null;
     } catch { return null; }
 }
-function sourceLabel(source: "photo" | "title" | "item-specifics", photoIndex: number | null, concise = false) {
-    return source === "photo" ? `AI read in photo ${photoIndex ?? "—"}` : source === "title" ? concise ? "Stated in title" : "Listing title" : "Seller item specifics";
+function sourceLabel(source: IdentityObservation["source"], photoIndex: number | null) {
+    return source === "photo" ? `Photo ${photoIndex ?? "—"}` : source === "title" ? "Listing title" : "Seller details";
 }
-
+function valueLabel(field: IdentityField, value: string) {
+    const normalized = value.trim().toLowerCase();
+    if (field === "grader") return /^(raw|ungraded)$/.test(normalized) ? "Ungraded" : value.toUpperCase();
+    if (field === "finish") return ({ holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as Record<string, string>)[normalized] ?? value;
+    if (field === "edition") return ({ "first-edition": "1st Edition", "1st edition": "1st Edition", unlimited: "Unlimited", shadowless: "Shadowless" } as Record<string, string>)[normalized] ?? value;
+    return value;
+}
+function groupEvidence(observations: IdentityObservation[]) {
+    const groups = new Map<string, { field: IdentityField; value: string; sources: IdentityObservation[] }>();
+    for (const observation of observations) {
+        const value = valueLabel(observation.field, observation.value);
+        const key = `${observation.field}:${value.trim().toLowerCase().replace(/\s+/g, " ")}`;
+        const group = groups.get(key) ?? { field: observation.field, value, sources: [] };
+        if (!group.sources.some(source => source.source === observation.source && source.photoIndex === observation.photoIndex && source.evidence === observation.evidence && source.relation === observation.relation)) group.sources.push(observation);
+        groups.set(key, group);
+    }
+    return [...groups.values()];
+}
+function summarizeQuestions(questions: string[]) {
+    const missing = new Set<IdentityField>();
+    const other: string[] = [];
+    for (const question of questions) {
+        if (missingFields[question]) { missing.add(missingFields[question]); continue; }
+        const fields = /^Still unclear: ([a-z, ]+)\.$/.exec(question)?.[1]?.split(", ");
+        if (fields?.length && fields.every(field => Object.hasOwn(labels, field))) {
+            fields.forEach(field => missing.add(field as IdentityField)); continue;
+        }
+        other.push(conciseQuestions[question] ?? question);
+    }
+    return [...new Set([...other, ...(missing.size ? [`Still to confirm: ${[...missing].map(field => labels[field].toLowerCase()).join(", ")}.`] : [])])];
+}
 function Photo({ url, alt, className }: { url: string | null; alt: string; className?: string }) {
     const [failed, setFailed] = useState(false);
     useEffect(() => setFailed(false), [url]);
@@ -37,44 +91,63 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
         : <span>Photo unavailable</span>}</div>;
 }
 
-export function SearchListingCard({ listing, best = false, discovery = false, review, recommendation = null }: Props) {
+export function SearchListingCard({ listing, best = false, discovery = false, review, recommendation = null, onRefineSearch }: Props) {
     const [expanded, setExpanded] = useState(false);
     const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
     const panelId = useId();
     const titleId = useId();
     const report = review?.state?.result;
     const conflict = report?.verdict === "conflicting-evidence";
-    const unresolved = report && (report.verdict !== "likely-match" || report.eligibleForComparison === false);
-    const showBest = best && !unresolved;
-    const showSupported = recommendation === "best-supported" && report?.eligibleForComparison === true && !conflict;
-    const showCandidate = recommendation === "lowest-candidate";
-    const href = safeUrl(listing.url);
-    const thumbnail = safeUrl(listing.image, true);
+    const eligible = report ? report.eligibleForComparison === true && !conflict : listing.match === "verified";
     const resolved = report?.resolvedQuestions ?? [];
     const answered = new Set(resolved.map(item => item.question));
     const remaining = report?.remainingQuestions ?? [...listing.reasons.filter(reason => !answered.has(reason)), ...(report?.warnings ?? [])];
     const questions = [...new Set(remaining)];
+    const refine = questions.includes(editionQuestion) ? "edition" : questions.includes(finishQuestion) ? "finish" : null;
+    const evidence = groupEvidence(report?.observations ?? []);
+    const conflicts = evidence.filter(group => group.sources.some(source => source.relation === "conflicts"))
+        .map(group => `${labels[group.field]} differs from your search: ${group.value}.`);
+    const cautions = summarizeQuestions([...conflicts, ...questions]);
+    const showBest = eligible && (best || recommendation === "best-supported") && !review?.loading && !review?.state?.error && !review?.state?.stopped;
+    const outcome = review?.loading ? { label: "Checking title and photos…", tone: "neutral" }
+        : review?.state?.error ? { label: "Photo review unavailable", tone: "warning" }
+            : review?.state?.stopped ? { label: "Review stopped", tone: "neutral" }
+                : conflict ? { label: "Conflicting card details", tone: "error" }
+                    : showBest ? { label: "Lowest total among checked matches", tone: "positive" }
+                        : eligible ? { label: "Matches the selected card", tone: "supported" }
+                            : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "warning" }
+                                : report ? { label: report.verdict === "likely-match" ? "Card identified; offer details need checking" : "Card details need confirmation", tone: "warning" }
+                                    : recommendation === "lowest-candidate" ? { label: "Lowest-priced candidate", tone: "warning" }
+                                        : null;
+    const href = safeUrl(listing.url);
+    const thumbnail = safeUrl(listing.image, true);
     const photos = report?.photos.length ? report.photos.flatMap(photo => {
         const url = safeUrl(photo.url, true); return url ? [{ ...photo, url }] : [];
     }) : thumbnail ? [{ index: 1, url: thumbnail }] : [];
     const selected = photos.find(photo => photo.url === selectedUrl) ?? photos[0];
     const seller = listing.seller;
+    const detailsRead = [...new Set(resolved.map(answer => `${labels[answer.field]}: ${answer.answer}`))];
     const toggle = () => setExpanded(value => !value);
-    return <article className={`${styles.card} ${showBest ? styles.best : ""} ${showSupported ? styles.supported : ""}`} aria-labelledby={titleId}>
-        {showBest && <div className={styles.bestLabel}><span aria-hidden="true">✓</span> Lowest total among checked matches</div>}
-        {!showBest && showSupported && <div className={styles.supportedLabel}>Lowest total among AI-supported matches</div>}
-        {!showBest && !showSupported && showCandidate && <div className={styles.candidateLabel}>Lowest-priced candidate · match still needs review</div>}
+    return <article className={`${styles.card} ${showBest ? styles.best : ""}`} aria-labelledby={titleId}>
+        {outcome && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
+            {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest ? <span aria-hidden="true">✓</span> : null}
+            <span>{outcome.label}</span>
+        </div>}
         <div className={styles.body}>
             <button type="button" className={styles.photoButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`View photos and details for ${listing.title}`}>
                 <Photo url={thumbnail} alt="" />
             </button>
             <div className={styles.info}>
-                <p className={styles.kind}>{conflict ? "CONFLICTING EVIDENCE" : showSupported ? "AI-SUPPORTED MATCH" : listing.match === "verified" && !unresolved ? "MATCHING LISTING" : discovery ? "BROWSE LISTING" : "CANDIDATE"} · BUY IT NOW</p>
+                <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>
                 <h3 id={titleId}><button type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{listing.title}</button></h3>
                 <p className={styles.condition}>{listing.condition || "Condition not specified"}</p>
                 {seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` (${seller.feedbackScore.toLocaleString()})` : ""}</p>}
-                {resolved.length > 0 && <ul className={styles.answers} aria-label="Questions answered by listing evidence">{resolved.map((answer, index) => <li key={`${answer.field}-${index}`}><strong>{labels[answer.field]}: {answer.answer}</strong><span>{sourceLabel(answer.source, answer.photoIndex, true)}</span></li>)}</ul>}
-                {questions.length > 0 && <ul className={styles.questions}>{questions.slice(0, 3).map(question => <li key={question}>{question}</li>)}{questions.length > 3 && <li>{questions.length - 3} more questions in listing details.</li>}</ul>}
+                {detailsRead.length > 0 && <p className={styles.detailsRead} aria-label="Details read in the listing">{detailsRead.join(" · ")}</p>}
+                {cautions.length > 0 && <ul className={`${styles.questions} ${conflict ? styles.conflictQuestions : ""}`}>{cautions.map(question => <li key={question}>{question}</li>)}</ul>}
+                {refine && onRefineSearch && <button type="button" className={styles.refineButton} onClick={() => onRefineSearch(refine)}>Choose {refine} <span aria-hidden="true">↑</span></button>}
+                {report && !eligible && !cautions.length && <p className={styles.questions}>{report.photos.length ? "Some required card or offer details could not be confirmed. Check the evidence below." : "No usable photos were checked. Open eBay to inspect the card."}</p>}
+                {review?.state?.error && !review.loading && <p className={styles.error} role="alert">{review.state.error}</p>}
+                {review?.state?.stopped && !review.loading && <p className={styles.caption}>The search result is retained. You can run the photo review again.</p>}
             </div>
             <div className={styles.price}>
                 <span className={styles.totalLabel}>Item + shipping</span>
@@ -86,50 +159,49 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
         </div>
         <div className={styles.actions}>
             <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>{expanded ? "Hide listing details" : "View listing details"}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button>
-            {review && <div className={styles.reviewAction}>
-                {review.loading ? <><p className={styles.progress} role="status"><span className={styles.spinner} aria-hidden="true" />Checking title and up to 3 photos of this listing…</p><button type="button" className={styles.textButton} onClick={review.onStop}>Stop review</button></>
-                    : report ? <p className={styles.reviewStatus} role="status">{headings[report.verdict]} · {report.photos.length ? "AI review complete" : "Listing check complete"}</p>
-                        : <button type="button" className={styles.textButton} disabled={review.disabled} onClick={review.onReview}>Check title & photos</button>}
-            </div>}
+            {review && (review.loading ? <button type="button" className={styles.textButton} onClick={review.onStop}>Stop review</button>
+                : !report && <button type="button" className={styles.textButton} disabled={review.disabled} onClick={review.onReview}>{review.state?.error || review.state?.stopped ? "Retry photo review" : "Check title & photos"}</button>)}
         </div>
-        {review?.state?.error && !review.loading && <p className={styles.error} role="alert">{review.state.error}</p>}
-        {review?.state?.stopped && !review.loading && <p className={styles.stopped} role="status">Review stopped. Prices are unchanged.</p>}
         {expanded && <section id={panelId} className={styles.details} aria-label={`Listing details for ${listing.title}`}>
             <div className={styles.detailsGrid}>
                 <div className={styles.gallery}>
                     <Photo className={styles.largePhoto} url={selected?.url ?? null} alt={`Seller photo ${selected?.index ?? 1} for ${listing.title}`} />
                     {selected && <a className={styles.sourceLink} href={selected.url} target="_blank" rel="noopener noreferrer">Open seller photo {selected.index} <span aria-hidden="true">↗</span></a>}
                     {photos.length > 1 && <div className={styles.thumbnails} aria-label="Seller photos">{photos.map(photo => <button type="button" key={photo.url} aria-pressed={photo.url === selected?.url} aria-label={`Show seller photo ${photo.index}`} onClick={() => setSelectedUrl(photo.url)}><Photo url={photo.url} alt="" /><span>Photo {photo.index}</span></button>)}</div>}
-                    <p className={styles.caption}>{report?.photos.length ? `${report.photos.length} seller ${report.photos.length === 1 ? "photo was" : "photos were"} inspected in this AI review. Open eBay for the full listing.` : report ? "Search-result photo. This review did not inspect usable photos; open eBay to check the current listing." : "Seller photo from eBay. Open eBay for the full photo gallery."}</p>
+                    <p className={styles.caption}>{report?.photos.length ? `${report.photos.length} ${report.photos.length === 1 ? "photo" : "photos"} checked. Open eBay for the full gallery.` : report ? "Search-result photo; this review did not inspect usable photos." : "Seller photo from eBay. Open eBay for the full gallery."}</p>
                 </div>
                 <div className={styles.detailInfo}>
-                    <h4>Listing details</h4>
+                    <h4>About this listing</h4>
                     <dl className={styles.facts}>
                         <div><dt>Seller-stated condition</dt><dd>{listing.condition || "Not specified"}</dd></div>
                         <div><dt>Seller</dt><dd>{seller?.username || "Not specified"}</dd></div>
                         <div><dt>Positive feedback</dt><dd>{seller?.feedbackPercentage == null ? "Not provided" : `${seller.feedbackPercentage}%${seller.feedbackScore == null ? "" : ` (${seller.feedbackScore.toLocaleString()} feedback)`}`}</dd></div>
                         <div><dt>Price checked</dt><dd>{time(listing.checkedAt)}</dd></div>
-                        {report && <div><dt>AI review completed</dt><dd>{time(report.checkedAt)}</dd></div>}
+                        {report && <div><dt>Evidence checked</dt><dd>{time(report.checkedAt)}</dd></div>}
                     </dl>
-                    {report ? <section className={styles.evidence} aria-label="AI listing review">
-                        <h4>{headings[report.verdict]}</h4>
-                        <p className={styles.summary}>{report.summary}</p>
-                        {report.observations.length > 0 && <details className={styles.evidenceDisclosure} open>
-                            <summary>Evidence and remaining questions</summary>
-                            <ul>{report.observations.map((observation, index) => {
-                                const photoUrl = observation.source === "photo" ? photos.find(photo => photo.index === observation.photoIndex)?.url : null;
-                                return <li key={`${observation.field}-${observation.source}-${index}`}>
-                                    <strong>{labels[observation.field]}: {observation.value}</strong>
-                                    <span className={observation.relation === "conflicts" ? styles.conflict : styles.relation}>{observation.relation === "conflicts" ? "Conflicts with your search" : observation.relation === "supports" ? "Supports your search" : observation.relation === "inconclusive" ? "Incomplete detail" : "Observed detail"}</span>
-                                    <p>{observation.evidence}</p>
-                                    {photoUrl ? <a className={styles.sourceLink} href={photoUrl} target="_blank" rel="noopener noreferrer">Photo {observation.photoIndex} ↗</a> : <span className={styles.sourceText}>{sourceLabel(observation.source, observation.photoIndex)}</span>}
-                                </li>;
-                            })}</ul>
-                        </details>}
-                        {questions.length > 0 && <div className={styles.remaining}><h5>Still needs review</h5><ul>{questions.map(question => <li key={question}>{question}</li>)}</ul></div>}
-                        <p className={styles.limitations}>{report.limitations}</p>
-                    </section> : <p className={styles.caption}>{review?.loading ? "The AI review will appear here as soon as it finishes." : "The title and photos have not been reviewed by AI yet."}</p>}
-                    {listing.reasons.length > 0 && <details className={styles.originalReasons}><summary>Original seller-data gaps</summary><ul>{listing.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul></details>}
+                    {report && <p className={styles.caption}>The check helps identify the card. It does not authenticate it or grade its condition.</p>}
+                    {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>
+                        <summary>How this match was checked</summary>
+                        {report ? <>
+                            <p className={styles.evidenceIntro}>{report.photos.length ? "The title, seller details and available photos were compared with your search. Use source links to inspect the evidence." : "No usable photos were inspected. The available listing details are shown below."}</p>
+                            {evidence.length > 0 && <ul className={styles.evidenceGroups}>{evidence.map(group => <li key={`${group.field}-${group.value}`}>
+                                <div className={styles.evidenceHeading}><strong>{labels[group.field]}</strong><span>{group.value}</span></div>
+                                {group.sources.some(source => source.relation === "conflicts") ? <p className={styles.conflict}>Different from your search</p>
+                                    : group.sources.some(source => source.relation === "inconclusive") && !group.sources.some(source => source.relation === "supports") ? <p className={styles.caption}>Not enough to confirm this detail</p> : null}
+                                <ul className={styles.evidenceSources}>{group.sources.map((observation, index) => {
+                                    const photoUrl = observation.source === "photo" ? photos.find(photo => photo.index === observation.photoIndex)?.url : null;
+                                    return <li key={index}>
+                                        {photoUrl ? <a className={styles.sourceLink} href={photoUrl} target="_blank" rel="noopener noreferrer">{sourceLabel(observation.source, observation.photoIndex)} <span aria-hidden="true">↗</span></a>
+                                            : <span className={styles.sourceText}>{sourceLabel(observation.source, observation.photoIndex)}</span>}
+                                        <p>{observation.evidence}</p>
+                                    </li>;
+                                })}</ul>
+                            </li>)}</ul>}
+                            {questions.length > 0 && <div className={styles.originalReasons}><h5>Remaining checks and cautions</h5><ul>{questions.map(question => <li key={question}>{question}</li>)}</ul></div>}
+                            <p className={styles.caption}>{report.limitations}</p>
+                        </> : <p className={styles.evidenceIntro}>{review?.loading ? "The photo check is in progress." : "The title and photos have not been reviewed by AI."}</p>}
+                        {listing.reasons.length > 0 && <div className={styles.originalReasons}><h5>Original seller-data gaps</h5><ul>{listing.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul></div>}
+                    </details>}
                 </div>
             </div>
         </section>}

@@ -1,0 +1,163 @@
+import { randomUUID } from "node:crypto";
+import type { CatalogQuery, CatalogResolution } from "./catalog.ts";
+import type { CatalogChoice } from "../../shared/search-plan.ts";
+import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
+import { setKey } from "../../shared/sets.ts";
+import { sameCatalogName } from "../identity/catalog-name.ts";
+import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
+import { withPriceResearchSignal } from "../pricing/research-budget.ts";
+import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
+import { ProviderError } from "../lib/http.ts";
+
+const MAX_CARDS = 8;
+type RecordValue = Record<string, any>;
+const object = (value: unknown): value is RecordValue => value !== null && typeof value === "object" && !Array.isArray(value);
+const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+const text = (value: unknown, length = 160): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= length;
+const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
+export interface PkmnCatalogDependencies { get: (path: string) => Promise<unknown> }
+
+/** Provider-documented reference CDN only; never an arbitrary remote image. */
+export function pkmnCatalogImage(value: unknown): string | undefined {
+    if (!text(value, 500)) return undefined;
+    try {
+        const url = new URL(value);
+        return url.protocol === "https:" && url.hostname === "images.pkmnprices.com" && !url.port && !url.username && !url.password && !url.search && !url.hash &&
+            /^\/cards\/(?:\d+|[a-f0-9]{16})\.(?:jpg|jpeg|png|webp)$/i.test(url.pathname) ? url.href : undefined;
+    } catch { return undefined; }
+}
+function page(value: unknown, limit = MAX_CARDS) {
+    if (!object(value) || !Array.isArray(value.data) || value.data.length > limit || !object(value.pagination) ||
+        !Number.isSafeInteger(value.pagination.total) || value.pagination.total < 0 || !Number.isSafeInteger(value.pagination.total_pages) || value.pagination.total_pages < 0)
+        throw new ProviderError("The card catalog returned invalid pagination.");
+    return { rows: value.data as unknown[], truncated: value.pagination.total > value.data.length || value.pagination.total_pages > 1 || Boolean(value.pagination.next_cursor) };
+}
+function card(value: unknown): value is RecordValue {
+    return object(value) && id(value.id) && text(value.name) && text(value.number, 40) && object(value.set) && id(value.set.id) && text(value.set.name);
+}
+function collectorNumber(value: RecordValue): string | null {
+    const local = String(value.number).trim();
+    if (!/^[#a-z0-9/ -]+$/i.test(local) || local.split("/").length > 2 || normalizeCardNumber(local)?.number == null) return null;
+    const total = value.total_set_number;
+    if (total == null || total === "") return local;
+    if (!text(total, 40) || !/^[a-z0-9/ -]+$/i.test(total) || total.split("/").length > 2) return null;
+    // The provider currently returns a denominator; tolerate its documented
+    // full-fraction representation only when the numerator agrees.
+    const fraction = total.includes("/") ? total : `${local.split("/")[0]}/${total}`;
+    const parsed = normalizeCardNumber(fraction);
+    if (parsed?.total == null || compareCardNumbers(local, fraction) !== true) return null;
+    return fraction;
+}
+function sameNumber(expected: string, found: string) {
+    const wanted = normalizeCardNumber(expected), actual = normalizeCardNumber(found);
+    return compareCardNumbers(expected, found) === true && (wanted?.total == null || actual?.total != null);
+}
+export function catalogEdition(setName: string): CatalogChoice["edition"] {
+    if (/\b(?:1st|first)[ -]+edition\b/i.test(setName)) return "first-edition";
+    if (/\bshadowless\b/i.test(setName)) return "shadowless";
+    if (/\bunlimited\b/i.test(setName)) return "unlimited";
+    return undefined;
+}
+/** Reuse an accepted detail response to restore artwork after an image validator
+ * update. This is cache-only evidence; it never makes a provider request. */
+export function pkmnCachedImage(candidate: CatalogChoice, value: unknown): string | undefined {
+    if (candidate.provider !== "PKMNPrices" || !card(value) || candidate.catalogId !== `pkmnprices-${value.id}` ||
+        !sameCatalogName(candidate.name, value.name) || setKey(candidate.set) !== setKey(value.set.name) ||
+        catalogEdition(candidate.set) !== catalogEdition(value.set.name)) return undefined;
+    const number = collectorNumber(value);
+    return number && sameNumber(candidate.number, number) && sameNumber(number, candidate.number) ? pkmnCatalogImage(value.image_url) : undefined;
+}
+function finishes(value: RecordValue): CatalogChoice["finishes"] {
+    if (!Array.isArray(value.prices)) return [];
+    const answer = new Set<CatalogChoice["finishes"][number]>();
+    for (const price of value.prices) {
+        if (!object(price) || typeof price.variant !== "string") continue;
+        const variant = price.variant.trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ")
+            .replace(/^(?:(?:1st|first) edition|unlimited) (?=holo|reverse|normal|non )/, "");
+        if (["holo", "holofoil", "holo foil"].includes(variant)) answer.add("holo");
+        else if (["reverse holo", "reverse holofoil", "reverse holo foil"].includes(variant)) answer.add("reverse-holo");
+        else if (["normal", "non holo", "non holofoil", "non foil"].includes(variant)) answer.add("non-holo");
+        // Edition-only names such as Unlimited do not establish foil finish.
+    }
+    return [...answer];
+}
+function specialPrinting(value: RecordValue) {
+    return ["pattern", "stamp", "distribution", "placement", "stamp_number"].some(key => value[key] != null && value[key] !== "") ||
+        /\b(?:anniversary|celebrations|reprint|reproduction|staff|prerelease|stamped|cosmos|cosmic|cracked ice|master ball|poke ?ball|jumbo|pocket)\b/i.test(`${value.name} ${value.set.name}`);
+}
+
+/** Search metadata only. Prices establish available finish labels, never a deal verdict.
+ * Official contract: https://www.pkmnprices.com/docs/cards and /openapi.json.
+ * All calls go through the existing cached, accounted transport under one scope.
+ */
+export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: AbortSignal,
+    dependencies: PkmnCatalogDependencies = { get: pkmnPricesGet }): Promise<CatalogResolution | null> {
+    // PKMNPrices does not expose a release-year field or year search. Avoid a
+    // paid broad name page that cannot answer this query; TCGdex can resolve it.
+    if (query.year && !query.set && !query.number) return null;
+    const searchId = getProviderContext().searchId ?? randomUUID();
+    return withProviderContext({ searchId }, () => withPriceResearchSignal(signal, async () => {
+        signal?.throwIfAborted();
+        const get = async (path: string) => {
+            signal?.throwIfAborted();
+            const value = await dependencies.get(path);
+            signal?.throwIfAborted();
+            return value;
+        };
+        let truncated = false;
+        let setIds: number[] | undefined;
+        const setDetails = new Map<number, RecordValue>();
+        // A full card fraction targets the small candidate set without paying
+        // for a separate set search. Set-only searches need a targeted set ID.
+        if (query.set && !query.number) {
+            const sets = page(await get("/sets?" + new URLSearchParams({ name: setKey(query.set), language: "English", per_page: String(MAX_CARDS), page: "1" })));
+            truncated ||= sets.truncated;
+            setIds = [...new Set(sets.rows.filter(value => object(value) && id(value.id) && text(value.name) && value.language === "English" && setKey(value.name) === setKey(query.set!))
+                .map(value => { const set = value as RecordValue; setDetails.set(set.id, set); return set.id as number; }))];
+            if (!setIds.length) return empty(truncated ? "ambiguous" : "not-found", truncated);
+        }
+        const candidates: CatalogChoice[] = [];
+        const buckets = setIds ?? [undefined];
+        const perPage = Math.max(1, Math.floor(MAX_CARDS / buckets.length));
+        for (const setId of buckets) {
+            const params = new URLSearchParams({ name: query.name, language: "English", per_page: String(perPage), page: "1" });
+            if (setId) params.set("set_id", String(setId));
+            if (query.number) {
+                const parts = query.number.trim().replace(/^#/, "").split("/");
+                params.set("number", parts[0]!.replace(/^0+(?=\d)/, ""));
+                if (parts[1]) params.set("total_set_number", parts[1].replace(/^0+(?=\d)/, ""));
+            }
+            const listed = page(await get("/cards?" + params), perPage);
+            truncated ||= listed.truncated;
+            for (const brief of listed.rows) {
+                if (!card(brief)) throw new ProviderError("The card catalog returned invalid card identity.");
+                if (!sameCatalogName(brief.name, query.name) || query.set && setKey(brief.set.name) !== setKey(query.set) || specialPrinting(brief)) continue;
+                const edition = catalogEdition(brief.set.name);
+                if (query.edition && query.edition !== "any" && edition && edition !== query.edition) continue;
+                const number = collectorNumber(brief);
+                if (!number || query.number && !sameNumber(query.number, number)) continue;
+                if (candidates.some(value => value.catalogId === `pkmnprices-${brief.id}`)) continue;
+                let set = setDetails.get(brief.set.id);
+                if (!set) {
+                    const fetched = await get(`/sets/${brief.set.id}`);
+                    if (!object(fetched) || fetched.id !== brief.set.id || !text(fetched.name) || typeof fetched.language !== "string")
+                        throw new ProviderError("The card catalog returned invalid set identity.");
+                    set = fetched; setDetails.set(brief.set.id, set);
+                }
+                if (set.language !== "English" || setKey(set.name) !== setKey(brief.set.name) || catalogEdition(set.name) !== edition) continue;
+                const detailed = await get(`/cards/${brief.id}?currency=usd`);
+                const detailNumber = card(detailed) ? collectorNumber(detailed) : null;
+                if (!card(detailed) || detailed.id !== brief.id || detailed.set.id !== brief.set.id || !sameCatalogName(detailed.name, brief.name) ||
+                    setKey(detailed.set.name) !== setKey(brief.set.name) || catalogEdition(detailed.set.name) !== edition ||
+                    !detailNumber || !sameNumber(number, detailNumber) || !sameNumber(detailNumber, number) || specialPrinting(detailed))
+                    throw new ProviderError("The card catalog returned conflicting card details.");
+                const knownFinishes = finishes(detailed);
+                if (query.finish && query.finish !== "any" && knownFinishes.length && !knownFinishes.includes(query.finish)) continue;
+                const image = pkmnCatalogImage(detailed.image_url ?? brief.image_url);
+                candidates.push({ catalogId: `pkmnprices-${brief.id}`, provider: "PKMNPrices", name: detailed.name, set: set.name, number,
+                    year: null, finishes: knownFinishes, ...(edition && { edition }), ...(image && { image }), sourceUrl: `https://api.pkmnprices.com/v1/cards/${brief.id}` });
+            }
+        }
+        return { status: candidates.length === 1 && !truncated ? "matched" : candidates.length || truncated ? "ambiguous" : "not-found", candidates, truncated };
+    }));
+}

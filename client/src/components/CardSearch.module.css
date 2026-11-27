@@ -105,6 +105,22 @@
 .selectionHeader .eyebrow { color: var(--accent); }
 .selectionHeader h3 { margin-bottom: 0; }
 .selectionHeader > button { flex-shrink: 0; }
+.referenceCard { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.referenceInfo { min-width: 0; }
+.referenceArtwork { margin: 0; }
+.referenceArtwork > div { width: 100%; aspect-ratio: 245 / 337; display: grid; place-items: center; border-radius: var(--radius-control); background: var(--bg); overflow: hidden; }
+.referenceArtwork img { display: block; width: 100%; height: auto; }
+.referenceArtwork span { padding: var(--space-2); color: var(--text-muted); font-size: var(--text-xs); text-align: center; }
+.referenceArtwork figcaption { margin-top: var(--space-2); color: var(--text-muted); font-size: .65rem; text-align: center; }
+.referenceFacts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); margin: var(--space-4) 0; }
+.referenceFacts > div { min-width: 0; }
+.referenceFacts dt { color: var(--text-muted); font-size: var(--text-xs); }
+.referenceFacts dd { margin: var(--space-1) 0 0; color: var(--text); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.referenceCriteria { color: var(--text); font-size: var(--text-sm); }
+.referenceCriteria > span { color: var(--text-muted); margin-right: var(--space-2); }
+.referenceCaption, .confirmPlan > p { color: var(--text-muted); font-size: var(--text-xs); margin-top: var(--space-2); }
+@media (max-width: 60rem) { .referenceFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 40rem) { .referenceCard { grid-template-columns: 76px minmax(0, 1fr); gap: var(--space-3); }.referenceCard .selectionHeader { flex-wrap: wrap; gap: 0; }.referenceFacts { margin: var(--space-3) 0; }.referenceCriteria, .referenceCaption { font-size: var(--text-xs); }.referenceArtwork figcaption { font-size: .6rem; } }
 .planNotes summary, .searchCoverage summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; color: var(--action-text); font-size: var(--text-sm); }
 .planNotes summary::before, .searchCoverage summary::before { content: "+"; padding-right: var(--space-2); }
 .planNotes[open] summary::before, .searchCoverage[open] summary::before { content: "−"; }

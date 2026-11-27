@@ -5,8 +5,16 @@ export interface CatalogChoice {
     name: string;
     number: string;
     set: string;
-    year: number;
+    /** A missing release year stays unknown rather than copying the search text. */
+    year: number | null;
     finishes: Array<"holo" | "reverse-holo" | "non-holo">;
+    /** Explicit catalog printing label; absent means the catalog does not establish it. */
+    edition?: "unlimited" | "first-edition" | "shadowless";
+    /** Catalog reference artwork, not a photo or condition assessment of an offer. */
+    image?: string;
+    provider?: "PKMNPrices" | "TCGdex";
+    /** Additional catalog evidence used to resolve a missing year or finish. */
+    metadataSourceUrl?: string;
     sourceUrl: string;
 }
 
