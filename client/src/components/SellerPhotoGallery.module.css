@@ -1,0 +1,56 @@
+.gallery { min-width: 0; }
+.heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.heading h4 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+.heading > span, .count, .status, .hint { color: var(--text-muted); font-size: var(--text-xs); }
+.preview { position: relative; display: grid; place-items: center; height: clamp(260px, 35vw, 440px); border-radius: var(--radius-control); overflow: hidden; background: var(--bg); padding: var(--space-3) var(--space-3) 56px; }
+.preview > img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.gallery button, .gallery a { font: inherit; min-height: 44px; }
+.enlarge { position: absolute; bottom: var(--space-2); left: var(--space-2); right: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface); color: var(--action-text); border: 1px solid var(--border-control); border-radius: var(--radius-control); font-size: var(--text-sm) !important; cursor: pointer; }
+.navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.navigation button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); border: 0; background: transparent; color: var(--action-text); cursor: pointer; font-size: var(--text-sm); padding: var(--space-2); }
+.count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.thumbnails { display: flex; gap: var(--space-2); padding: var(--space-1) 3px var(--space-2); overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-color: var(--border-control) transparent; }
+.thumbnails button { position: relative; flex: 0 0 62px; height: 80px; padding: 3px; border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--text); cursor: pointer; }
+.thumbnails button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+.thumbnails img { width: 100%; height: 100%; object-fit: contain; }
+.thumbnails span { position: absolute; bottom: 3px; right: 3px; min-width: 18px; padding: 1px 3px; border-radius: 4px; background: var(--bg); font-size: var(--text-xs); }
+.imageLoading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-muted); font-size: var(--text-xs); pointer-events: none; }
+.imageError, .empty { min-height: 160px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-3); color: var(--text-muted); font-size: var(--text-sm); text-align: center; padding: var(--space-4); }
+.imageError button, .loadError button { border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--action-text); padding: var(--space-2) var(--space-4); cursor: pointer; }
+.status, .loadError { margin-top: var(--space-3); line-height: 1.5; }
+.loadError { color: var(--warning); font-size: var(--text-xs); }
+.loadError button { margin-top: var(--space-2); }
+.lightbox { width: min(1200px, calc(100vw - 40px)); height: min(940px, calc(100dvh - 40px)); max-width: none; max-height: none; padding: 0; margin: auto; border: 1px solid var(--border-control); border-radius: var(--radius-card); background: var(--bg); color: var(--text); box-shadow: var(--lift); overflow: hidden; }
+.lightbox::backdrop { background: rgb(0 0 0 / .86); }
+.modalLayout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.modalHeader { display: flex; align-items: start; justify-content: space-between; gap: var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--border); }
+.modalHeader > div { min-width: 0; }
+.modalHeader h4 { font-size: var(--text-md); margin: 0; }
+.modalHeader p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: var(--space-1); color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; }
+.close { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3); color: var(--text); background: var(--surface-alt); border: 1px solid var(--border-control); border-radius: var(--radius-control); cursor: pointer; }
+.close > span { font-size: 1.5rem; line-height: 1; }
+.viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: #08090d; }
+.zoomed { touch-action: none; cursor: grab; }
+.dragging { cursor: grabbing; }
+.zoomCanvas { position: relative; display: grid; place-items: center; }
+.zoomCanvas > img { display: block; max-width: none; max-height: none; object-fit: contain; user-select: none; pointer-events: none; }
+.modalToolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); border-top: 1px solid var(--border); padding: var(--space-2) var(--space-4) 0; }
+.modalToolbar .navigation { gap: var(--space-3); }
+.zoomControls { display: flex; align-items: center; gap: var(--space-1); }
+.zoomControls button { min-width: 44px; border: 1px solid var(--border-control); border-radius: var(--radius-control); color: var(--text); background: var(--surface); cursor: pointer; padding: 0 var(--space-2); font-size: var(--text-sm); }
+.modalToolbar > a { display: inline-flex; align-items: center; color: var(--action-text); font-size: var(--text-sm); }
+.hint { margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); line-height: 1.4; }
+.gallery button:hover:not(:disabled) { background-color: var(--surface-alt); }
+.gallery button:disabled { opacity: .45; cursor: default; }
+.gallery button:focus-visible, .gallery a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+@media (max-width: 40rem) {
+    .lightbox { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+    .modalHeader { padding: max(var(--space-3), env(safe-area-inset-top)) var(--space-3) var(--space-3); }
+    .modalToolbar { padding-inline: var(--space-3); gap: var(--space-1) var(--space-2); }
+    .modalToolbar .navigation { flex: 1; }
+    .modalToolbar .navigation button > span { display: none; }
+    .modalToolbar > a { width: 100%; justify-content: center; min-height: 44px; }
+    .hint { padding: 0 var(--space-3) max(var(--space-3), env(safe-area-inset-bottom)); }
+    .preview { height: 320px; }
+}

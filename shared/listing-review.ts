@@ -1,7 +1,19 @@
 import type { CardSearchRequest } from "./card-search.ts";
 
 export type IdentityField = "name" | "number" | "set" | "language" | "finish" | "edition" | "year" | "grader" | "grade";
-export interface ListingReviewRequest { listingId: string; searchId: string; criteria: CardSearchRequest }
+export type ListingReviewMode = "initial" | "deep";
+export interface ListingReviewRequest { listingId: string; searchId: string; criteria: CardSearchRequest; mode?: ListingReviewMode }
+export type AiCardCondition = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
+export interface ConditionAssessment {
+    condition: AiCardCondition | null;
+    /** A photo-based estimate, separate from a certified slab grade. */
+    grade: number | null;
+    summary: string;
+    confidence: "high" | "medium" | "low";
+    coverage: { front: boolean; back: boolean; surface: boolean };
+    findings: { area: "front" | "back" | "corners" | "edges" | "surface" | "centering"; detail: string;
+        photoIndices: number[]; severity: "none-visible" | "minor" | "moderate" | "major" | "unassessable" }[];
+}
 export interface IdentityObservation {
     field: IdentityField;
     value: string;
@@ -28,6 +40,11 @@ export interface ListingReview {
     warnings: string[];
     photos: { index: number; url: string }[];
     limitations: string;
+    mode?: ListingReviewMode;
+    reviewStatus?: "complete" | "insufficient-evidence";
+    conditionAssessment?: ConditionAssessment;
+    availablePhotoCount?: number;
+    sourceFingerprint?: string;
     resolvedQuestions?: ResolvedListingQuestion[];
     remainingQuestions?: string[];
     unresolvedFields?: IdentityField[];
@@ -42,4 +59,12 @@ export interface ListingReview {
         checkedAt: string;
         availability: "ACTIVE" | "UNAVAILABLE" | "UNKNOWN";
     };
+}
+
+export interface ListingOfferRefresh {
+    listingId: string;
+    sourceFingerprint: string;
+    offerAvailable: boolean;
+    refreshedTerms: NonNullable<ListingReview["refreshedTerms"]>;
+    reasons: string[];
 }

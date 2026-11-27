@@ -81,6 +81,21 @@ test("a generic card-back name becomes unconfirmed while real printed-name confl
     assert.ok(conflict.observations.some(row => row.field === "name" && row.value === "Charizard" && row.relation === "conflicts"));
 });
 
+test("the common Pokémon back logo is discarded without erasing independent front identity", () => {
+    const logo = { ...photo("name", "Pokémon"), photoIndex: 2, evidence: 'Card back shows printed "Pokémon" logo' };
+    const saved = { ...reading(), observations: [...reading().observations, logo], issues: ["multiple-cards"] };
+    const before = JSON.stringify(saved);
+    const valid = validateListingReading(saved, details, 2);
+    assert.equal(valid.observations.some(item => item.value === "Pokémon"), false);
+    assert.ok(valid.observations.some(item => item.field === "name" && item.value === "Mewtwo"));
+    const result = reconcileListingReading(valid, details, criteria, [...photos, { index: 2, url: details.images[0]! }], at);
+    assert.equal(result.verdict, "unclear", "the genuine multiple-card concern remains unresolved");
+    assert.equal(result.observations.some(item => item.relation === "conflicts"), false);
+    assert.equal(JSON.stringify(saved), before, "accepted output is retained unchanged");
+    const onlyLogo = validateListingReading({ ...saved, observations: saved.observations.filter(item => item.field !== "name" || item === logo) }, details, 2);
+    assert.ok(onlyLogo.unreadableFields?.includes("name"));
+});
+
 test("back-only finish evidence becomes unconfirmed while explicit front finish evidence remains usable", async () => {
     const withFinish = (evidence: string) => ({ ...reading(), observations: reading().observations.map(row => row.field === "finish"
         ? { ...photo("finish", "non-holo"), evidence } : row) });
@@ -173,14 +188,14 @@ test("cancellation prevents later AI work and storage failure never becomes a re
     await assert.rejects(broken(input), /storage offline/);
 });
 
-test("a listing with many images selects at most three distinct photos and empty photos cost nothing", async () => {
+test("a listing with many images selects up to six distinct photos and empty photos cost nothing", async () => {
     let downloads = 0, ai = 0;
     const many = [details.images[0]!, details.images[0]!.replace("1600", "500"), ...[2, 3, 4, 5].map(n => `https://i.ebayimg.com/images/g/fixture${n}/s-l1600.jpg`)];
     const dependencies = { ready: async () => {}, now: () => new Date(at),
-        images: async (urls: string[]) => { downloads++; assert.equal(urls.length, 3); assert.ok(urls[1]!.includes("fixture2")); return urls.map(url => ({ url, dataUrl: "fixture" })); },
+        images: async (urls: string[]) => { downloads++; assert.equal(urls.length, 5); assert.ok(urls[1]!.includes("fixture2")); return urls.map(url => ({ url, dataUrl: "fixture" })); },
         read: async () => { ai++; return reading(); } };
     const result = await createListingReviewer({ ...dependencies, details: async () => ({ ...details, images: many }) })(input);
-    assert.equal(result.photos.length, 3); assert.equal(result.verdict, "likely-match");
+    assert.equal(result.photos.length, 5); assert.equal(result.verdict, "likely-match");
     const empty = await createListingReviewer({ ...dependencies, details: async () => ({ ...details, images: [] }) })(input);
     assert.equal(empty.verdict, "unclear"); assert.equal(downloads, 1); assert.equal(ai, 1);
 });
@@ -325,6 +340,24 @@ test("seller-text reading survives a redundant unreadable flag without losing ph
     forged.observations.find(item => item.field === "grader")!.evidence = "Autographed: No";
     assert.throws(() => validateListingReading(forged, { ...liveDetails, aspects: { ...liveDetails.aspects, Autographed: "No" } }, 3), /usable evidence/);
     assert.throws(() => validateListingReading({ ...saved, unreadableFields: [...saved.unreadableFields, "language"] }, liveDetails, 3), /usable evidence/);
+});
+
+test("unreadable grader absence placeholders do not discard usable paid photo findings", () => {
+    const absent = (field: "grader" | "grade") => ({ field, value: "none", source: "item-specifics" as const, photoIndex: null,
+        evidence: field === "grader" ? "No grading company or slab label provided." : "No visible certified grade listed." });
+    const saved = { ...reading(), observations: [...reading().observations, absent("grader"), absent("grade")] };
+    const original = JSON.stringify(saved);
+    const valid = validateListingReading(saved, details, 1);
+    assert.deepEqual(valid.unreadableFields, ["set", "year", "grader", "grade"]);
+    assert.equal(valid.observations.some(item => item.value === "none"), false);
+    assert.equal(JSON.stringify(saved), original);
+    assert.equal(reconcileListingReading(valid, details, criteria, photos, at).verdict, "likely-match", "real seller Ungraded evidence remains usable");
+    const noSellerGrade = { ...details, condition: "Used" };
+    const unsupported = reconcileListingReading(valid, noSellerGrade, criteria, photos, at);
+    assert.equal(unsupported.eligibleForComparison, false, "discarded absence never establishes ungraded status");
+    assert.ok(unsupported.unresolvedFields?.includes("grader"));
+    const inventedPositive = { ...saved, observations: [...reading().observations, { ...absent("grader"), value: "PSA" }] };
+    assert.throws(() => validateListingReading(inventedPositive, details, 1), /usable evidence/);
 });
 
 test("Base Set printing suffixes match the set while preserving explicit edition evidence", () => {

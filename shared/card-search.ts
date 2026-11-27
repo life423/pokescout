@@ -20,6 +20,13 @@ export interface SearchListing {
     title: string;
     url: string;
     image: string | null;
+    /** Every distinct seller image supplied by eBay, independent of AI sampling. */
+    images?: string[];
+    /** Legacy saved rows may omit these fields; a summary is never a refreshed offer. */
+    detailStatus?: "summary" | "refreshed" | "timed-out" | "unavailable";
+    detailsCheckedAt?: string | null;
+    /** Public seller evidence version; excludes price, destination and user criteria. */
+    sourceFingerprint?: string;
     price: number | null;
     shipping: number | null;
     total: number | null;
@@ -38,7 +45,13 @@ export interface CardSearchResponse {
     shippingDestination: string | null;
     totalFound: number;
     searched: number;
+    /** Completed same-listing detail responses, including subsequently excluded copies. */
     detailChecks: number;
+    detailAttempts?: number;
+    searchesCompleted?: number;
+    searchesAttempted?: number;
+    /** Measured server phase time; includes provider admission and storage waits. */
+    timings?: { summariesMs: number; detailsMs: number; totalMs: number };
     excluded: number;
     verified: SearchListing[];
     candidates: SearchListing[];

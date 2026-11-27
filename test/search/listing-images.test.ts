@@ -41,6 +41,29 @@ test("unsafe and excessive images fail before downloading", async () => {
     assert.equal(calls, 0);
 });
 
+test("expanded reviews retain usable photos after one fails and enforce aggregate payload size", async () => {
+    const urls = Array.from({ length: 6 }, (_, index) => photoUrl.replace("/test/", `/test${index}/`));
+    const images = await loadListingImages(urls, undefined, { maxImages: 6, tolerateFailures: true, maxTotalBytes: 24,
+        fetch: async url => String(url).includes("test1") ? new Response(null, { status: 404 }) : imageResponse() });
+    assert.deepEqual(images.map(image => image.url), [urls[0], urls[2], urls[3]]);
+    await assert.rejects(loadListingImages(urls, undefined, { maxImages: 25, fetch: async () => imageResponse() }));
+});
+
+test("concurrent photo reads coalesce while a changed public evidence version downloads again", async t => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    let calls = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    globalThis.fetch = async () => { calls++; await gate; return imageResponse(); };
+    const url = photoUrl.replace("/test/", "/shared-fixture/");
+    const options = { evidenceVersion: "a".repeat(64) };
+    const first = loadListingImages([url], undefined, options), second = loadListingImages([url], undefined, options);
+    await new Promise(resolve => setImmediate(resolve)); assert.equal(calls, 1);
+    release(); const [a, b] = await Promise.all([first, second]); assert.deepEqual(a, b);
+    await loadListingImages([url], undefined, options); assert.equal(calls, 1);
+    await loadListingImages([url], undefined, { evidenceVersion: "b".repeat(64) }); assert.equal(calls, 2);
+});
+
 test("image loader rejects content type mismatch, redirect failure, empty and oversized bodies", async () => {
     for (const response of [imageResponse(jpeg, "image/png"), imageResponse(jpeg, "text/html"), imageResponse(Buffer.alloc(0)),
         imageResponse(jpeg, "image/jpeg", { "content-length": String(LISTING_PHOTO_MAX_BYTES + 1) }), new Response(null, { status: 302 })])

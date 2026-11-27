@@ -4,7 +4,9 @@ A local Pokémon card app that compares current eBay offers. The current interfa
 
 Describe a card, set an optional price range, and compare item price plus quoted shipping before tax. A confirmed card proceeds directly to search; if several cards fit, selecting one starts the search once its finish is resolved. The selected card shows catalog reference artwork and identity details.
 
-After eBay listings arrive, the app automatically reviews titles and seller photos starting with the lowest quoted total. It continues past uncertain matches and stops when the remaining quotes exceed a valid reviewed offer, within the refreshed 20-listing pool. Each review can read up to three seller photos; this is not a three-card search limit.
+Exact-card searches combine price and relevance queries, refresh a bounded selection of listings, then review promising copies in parallel. Up to three reviewed options explain the price and visible-condition tradeoff. The app does not stop at the first cheap copy before considering cleaner alternatives. A recommendation requires supported identity, usable condition evidence and a fresh destination-specific offer.
+
+Open a listing for its complete available seller gallery, enlargement, zoom and pan. The gallery is independent of AI sampling. Initial reviews inspect up to six photos; an optional Deep dive can inspect up to 24 usable photos within the image-payload limit. AI condition and one AI estimated grade appear when the photos support them; insufficient evidence remains unknown. Seller-stated condition stays separate.
 
 “Find a deal” means the best current matching offer found. Below-market valuation and resale profit belong to the separate Flipper workflow. Search coverage and unresolved evidence are shown explicitly.
 
@@ -39,8 +41,12 @@ npm run build
 
 Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials.
 
+For the offline browser fixture, build the client and run `node --import tsx test/manual/card-search-preview.ts`, then open [localhost:3020](http://localhost:3020). Fixture prices and condition estimates are invented and prominently labeled; its example images use public seller-image URLs. It makes no AI or listing API calls. The Mewtwo fixture with Any condition and no price ceiling exercises three reviewed options, galleries and Deep dive. Error, Empty, Slow, Search partial and review/gallery error scenarios are also available.
+
+Customer billing, listing chat, exact-value outlier filtering, monetary valuation and Flipper profit calculations are roadmap work, not implemented features of this search release. Reusing a saved analysis does not record new provider tokens or charge customer credits.
+
 ## Secrets and local state
 
 Real `.env` files, data, caches, credentials, build outputs and local handoff notes are ignored. Only the blank `.env.example` is versioned. Keep provider keys on the server; do not put them into browser code or commit history.
 
-See [search behavior](docs/CARD_SEARCH.md) and the [UI palette](docs/PALETTE.md).
+See [search behavior and verification](docs/CARD_SEARCH.md), the [approved product plan](docs/PRODUCT_PLAN.md), and the [UI palette](docs/PALETTE.md).

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectDetails, parseCardSearch, runCardSearch, SearchInputError, SEARCH_PAGE_SIZE, DETAIL_CHECK_LIMIT, DETAIL_WORK_BUDGET_MS, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { inspectDetails, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, DETAIL_CHECK_LIMIT, DETAIL_CONCURRENCY, DETAIL_WORK_BUDGET_MS, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
+import { StorageUnavailableError } from "../../server/storage/config.ts";
 
 const at = new Date("2026-11-27T16:00:00Z");
 const input = { name: "Eevee", number: "51/64", set: "Jungle", finish: "non-holo", edition: "unlimited", condition: "near-mint", grader: "raw" } as const;
@@ -37,21 +38,23 @@ function deps(items: SearchItem[], values: ListingDetails[] = [], overrides: Par
     return { dependencies, calls, searches: () => searches };
 }
 
-test("one 200-summary page refreshes at most twenty details and ranks current delivered totals", async () => {
+test("two bounded pages deduplicate summaries and refresh at most forty detailed offers", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
-    assert.equal(DETAIL_CHECK_LIMIT, 20);
+    assert.equal(DETAIL_CHECK_LIMIT, 40);
     const data = deps(Array.from({ length: 205 }, (_, n) => summary(n, n + 1)), [details(0, { price: 20 }), details(1, { price: 2, shipping: 1 })]);
     const result = await runCardSearch(request, data.dependencies);
-    assert.equal(data.searches(), 1);
-    assert.equal(data.calls.length, 20);
+    assert.equal(data.searches(), 2);
+    assert.equal(data.calls.length, 40);
     assert.equal(result.searched, 200);
-    assert.equal(result.detailChecks, 20);
+    assert.equal(result.detailChecks, 40);
+    assert.equal(result.detailAttempts, 40);
     assert.equal(result.totalFound, 900);
-    assert.equal(result.candidates.length, 180);
+    assert.equal(result.candidates.length, 160);
     assert.equal(result.best?.id, id(1));
     assert.equal(result.best?.total, 3);
     assert.match(result.notice, /sample of eBay/);
-    assert.match(result.notice, /one page of up to 200 listings and refreshed at most 20/);
+    assert.match(result.notice, /2 of 2 planned eBay queries/);
+    assert.match(result.notice, /Refreshed 40 of 40 attempted/);
 });
 
 test("expanded sampling considers affordable matching copies beyond the old fifty-row boundary", async () => {
@@ -61,9 +64,9 @@ test("expanded sampling considers affordable matching copies beyond the old fift
     items[200] = summary(200, 1, 0);
     const data = deps(items, [details(150, { price: 9, shipping: 1 })]);
     const result = await runCardSearch(request, data.dependencies);
-    assert.equal(data.searches(), 1);
+    assert.equal(data.searches(), 2);
     assert.equal(result.searched, 200);
-    assert.equal(data.calls.length, 20);
+    assert.equal(data.calls.length, 40);
     assert.equal(data.calls[0], id(150));
     assert.equal(result.best?.id, id(150));
     assert.ok(!data.calls.includes(id(200)));
@@ -272,11 +275,15 @@ test("ended, changed and missing items are excluded after refresh", async () => 
 
 test("a provider failure stops additional detail spending and never promotes unrefreshed summaries", async () => {
     let calls = 0;
-    const data = deps([summary(0), summary(1), summary(2)], [], { details: async () => { calls++; throw new Error("upstream"); } });
+    const data = deps(Array.from({ length: 10 }, (_, n) => summary(n)), [], { details: async () => { calls++; throw new Error("upstream"); } });
     const result = await runCardSearch(request, data.dependencies);
-    assert.equal(calls, 1);
+    assert.equal(calls, DETAIL_CONCURRENCY);
+    assert.equal(result.detailAttempts, DETAIL_CONCURRENCY);
+    assert.equal(result.detailChecks, 0);
     assert.equal(result.best, null);
-    assert.equal(result.candidates.length, 3);
+    assert.equal(result.candidates.length, 10);
+    assert.equal(result.candidates.filter(item => item.detailStatus === "unavailable").length, 4);
+    assert.equal(result.candidates.filter(item => item.detailStatus === "summary").length, 6);
     assert.equal(result.partialReason, "provider-unavailable");
     assert.match(result.notice, /Further detail checks stopped/);
 });
@@ -285,31 +292,37 @@ test("detail deadline returns completed offers even when an in-flight dependency
     assert.equal(DETAIL_WORK_BUDGET_MS, 60_000);
     const deadline = new AbortController();
     const calls: string[] = [];
-    let finishSlow: ((value: ListingDetails) => void) | undefined;
-    const data = deps([summary(0), summary(1), summary(2)], [], {
+    const pending = new Map<string, (value: ListingDetails) => void>();
+    const data = deps(Array.from({ length: 8 }, (_, n) => summary(n)), [], {
         detailDeadline: milliseconds => { assert.equal(milliseconds, 60_000); return deadline.signal; },
         details: async (selected, signal) => {
             calls.push(selected);
             assert.equal(signal, deadline.signal);
-            if (selected === id(0)) return details(0);
-            const pending = new Promise<ListingDetails>(resolve => { finishSlow = resolve; });
-            deadline.abort(new DOMException("Detail time limit", "TimeoutError"));
-            return pending;
+            return new Promise<ListingDetails>(resolve => { pending.set(selected, resolve); });
         },
     });
-    const result = await runCardSearch(request, data.dependencies);
-    assert.deepEqual(calls, [id(0), id(1)]);
+    const work = runCardSearch(request, data.dependencies);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 4);
+    pending.get(id(0))!(details(0));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 5);
+    deadline.abort(new DOMException("Detail time limit", "TimeoutError"));
+    const result = await work;
     assert.equal(result.partialReason, "detail-time-limit");
     assert.equal(result.best?.id, id(0));
     assert.equal(result.verified.length, 1);
-    assert.equal(result.candidates.length, 2);
-    assert.match(result.candidates[0]!.reasons.join(" "), /could not be checked before the search time limit/);
-    assert.match(result.candidates[1]!.reasons.join(" "), /have not been refreshed/);
+    assert.equal(result.detailChecks, 1);
+    assert.equal(result.detailAttempts, 5);
+    assert.equal(result.candidates.length, 7);
+    assert.equal(result.candidates.filter(item => item.detailStatus === "timed-out").length, 4);
+    assert.equal(result.candidates.filter(item => item.detailStatus === "summary").length, 3);
+    assert.ok(result.candidates.every(item => item.detailsCheckedAt === null));
     assert.match(result.notice, /60-second time limit/);
-    finishSlow!(details(1, { price: 1 }));
+    pending.get(id(1))!(details(1, { price: 1 }));
     await Promise.resolve();
     assert.equal(result.best?.id, id(0), "A late response cannot change the returned recommendation");
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 5);
 });
 
 test("an exhausted detail budget dispatches nothing, and user cancellation still rejects", async () => {
@@ -465,10 +478,11 @@ test("specific Charizard names and numbered comparisons retain their form restri
     const broad = await runCardSearch(parseCardSearch({ name: "Charizard ex" }), deps(items, values).dependencies);
     assert.deepEqual(broad.candidates.map(item => item.id), [id(0)]);
     const exact = deps(items, values, { search: async parameters => {
-        assert.equal(parameters.get("sort"), "price");
+        assert.equal(parameters.get("sort"), parameters.has("aspect_filter") ? "price" : null);
         return { itemSummaries: items };
     } });
-    await runCardSearch(parseCardSearch({ name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" }), exact.dependencies);
+    const result = await runCardSearch(parseCardSearch({ name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" }), exact.dependencies);
+    assert.equal(result.searchesCompleted, 2);
     assert.deepEqual(exact.calls, [id(2)]);
 });
 
@@ -490,9 +504,14 @@ test("requested year and edition reach eBay and conflicting seller years are rej
     const item = details(0, { aspects: { ...details(0).aspects, "Year Manufactured": "2020" } });
     assert.equal(inspectDetails(item, request, Date.now()).excluded, true);
     const data = deps([], []);
-    await runCardSearch(request, { ...data.dependencies, search: async parameters => {
-        assert.match(parameters.get("q")!, /1999/); assert.match(parameters.get("q")!, /unlimited/); return { itemSummaries: [] };
+    const queries: string[] = [];
+    const result = await runCardSearch(request, { ...data.dependencies, search: async parameters => {
+        queries.push(parameters.get("q")!); return { itemSummaries: [] };
     } });
+    assert.equal(result.searchesCompleted, 2);
+    assert.match(queries[0], /1999/); assert.match(queries[0], /unlimited/);
+    assert.doesNotMatch(queries[1], /1999|unlimited/);
+    assert.match(queries[1], /Eevee 51\/64 Jungle/);
 });
 
 test("hit points are not heavy play; explicit wear is filtered before detail requests", async () => {
@@ -571,12 +590,13 @@ test("budgeted searches omit unknown and wrong-destination totals", async () => 
     assert.equal(unrestricted.priceRange, undefined);
 });
 
-test("detail checks prioritize known in-range totals, then unknown quotes, without exceeding twenty", async () => {
+test("detail checks prioritize known in-range totals, then unknown quotes before stale out-of-range quotes", async () => {
     const items = [...Array.from({ length: 20 }, (_, n) => summary(n, 1, 0)), summary(20, 20, 0), summary(21, 30, 0), { ...summary(22, 25), shippingOptions: [] }];
     const data = deps(items, [details(20, { price: 18, shipping: 2 }), details(22, { price: 22, shipping: 3 })]);
     const result = await runCardSearch(parseCardSearch({ ...input, minPrice: 20, maxPrice: 25 }), data.dependencies);
-    assert.equal(result.detailChecks, 20);
-    assert.deepEqual(data.calls, [id(20), id(22), ...Array.from({ length: 18 }, (_, n) => id(n))]);
+    assert.equal(result.detailChecks, 23);
+    assert.deepEqual(data.calls.slice(0, 2), [id(20), id(22)]);
+    assert.equal(new Set(data.calls).size, 23);
     assert.deepEqual(result.verified.map(listing => listing.id), [id(20), id(22)]);
     assert.equal(result.candidates.length, 0);
     assert.equal(result.best?.id, id(20));
@@ -584,14 +604,14 @@ test("detail checks prioritize known in-range totals, then unknown quotes, witho
 });
 
 test("in-range summaries outside the detail cap remain labeled candidates and unknown quotes remain excluded", async () => {
-    const items = [...Array.from({ length: 21 }, (_, n) => summary(n, 20 + n / 10, 0)), { ...summary(21), shippingOptions: [] }];
-    const values = Array.from({ length: 20 }, (_, n) => details(n, { price: 20 + n / 10, shipping: 0 }));
+    const items = [...Array.from({ length: 45 }, (_, n) => summary(n, 20 + n / 10, 0)), { ...summary(45), shippingOptions: [] }];
+    const values = Array.from({ length: 45 }, (_, n) => details(n, { price: 20 + n / 10, shipping: 0 }));
     const data = deps(items, values);
     const result = await runCardSearch(parseCardSearch({ ...input, minPrice: 20, maxPrice: 25 }), data.dependencies);
-    assert.equal(result.detailChecks, 20);
-    assert.deepEqual(data.calls, Array.from({ length: 20 }, (_, n) => id(n)));
-    assert.deepEqual(result.candidates.map(listing => listing.id), [id(20)]);
-    assert.match(result.candidates[0].reasons.join(" "), /not been refreshed/);
+    assert.equal(result.detailChecks, 40);
+    assert.equal(new Set(data.calls).size, 40);
+    assert.equal(result.candidates.length, 5);
+    assert.ok(result.candidates.every(listing => !data.calls.includes(listing.id) && listing.detailStatus === "summary"));
     assert.equal(result.priceExcluded, 1);
 });
 
@@ -622,4 +642,123 @@ test("observed anniversary Charizard with zero seller feedback never wins an exa
     assert.equal(result.candidates[0].total, 29);
     assert.match(result.candidates[0].reasons.join(" "), /Seller feedback is below 95%/);
     assert.match(result.candidates[0].reasons.join(" "), /special printing/);
+});
+
+test("complementary retrieval includes higher-price copies and missing-language metadata without inventing union totals", async () => {
+    const cheap = Array.from({ length: 200 }, (_, n) => summary(n, 10 + n / 10, 0));
+    const relevant = Array.from({ length: 200 }, (_, n) => summary(200 + n, 200 + n * 100, 0));
+    const queries: URLSearchParams[] = [], refreshed: string[] = [];
+    const result = await runCardSearch(request, deps([], [], {
+        search: async parameters => {
+            queries.push(parameters);
+            if (parameters.has("sort")) {
+                assert.equal(parameters.get("sort"), "price");
+                assert.match(parameters.get("aspect_filter")!, /English/);
+                return { itemSummaries: cheap, total: 500 };
+            }
+            assert.equal(parameters.get("aspect_filter"), null, "Missing seller language metadata must remain discoverable");
+            return { itemSummaries: relevant, total: 800 };
+        },
+        details: async selected => {
+            refreshed.push(selected);
+            const n = Number(selected.split("|")[1]) - 120000000000;
+            return details(n, { price: n < 200 ? 10 + n / 10 : 200 + (n - 200) * 100, shipping: 0,
+                aspects: { ...details(n).aspects, Language: n >= 200 ? "" : "English" } });
+        },
+    }).dependencies);
+    assert.equal(queries.length, 2);
+    assert.equal(result.searched, 400);
+    assert.equal(result.totalFound, 800, "Overlapping query totals cannot be added together");
+    assert.equal(result.detailAttempts, 40);
+    assert.equal(result.detailChecks, 40);
+    assert.ok(refreshed.includes(id(0)), "Include low delivered prices");
+    assert.ok(refreshed.includes(id(200)), "Include the relevance page early");
+    assert.ok(refreshed.includes(id(399)), "No arbitrary price ceiling excludes an expensive potential cleaner copy");
+    const expensive = result.candidates.find(item => item.id === id(399));
+    assert.equal(expensive?.detailStatus, "refreshed");
+    assert.match(expensive!.reasons.join(" "), /language is not confirmed/);
+});
+
+test("one failed search query preserves completed retrieval and still refreshes its listings", async () => {
+    const result = await runCardSearch(request, deps([], [], { search: async parameters => {
+        if (!parameters.has("sort")) throw new Error("secondary unavailable");
+        return { itemSummaries: [summary(0)], total: 1 };
+    } }).dependencies);
+    assert.equal(result.searchesAttempted, 2);
+    assert.equal(result.searchesCompleted, 1);
+    assert.equal(result.detailChecks, 1);
+    assert.equal(result.verified[0]?.detailStatus, "refreshed");
+    assert.equal(result.partialReason, "provider-unavailable");
+});
+
+test("a search accounting/storage failure preserves summaries but never starts replacement detail work", async () => {
+    const data = deps([], [], { search: async parameters => {
+        if (!parameters.has("sort")) throw new StorageUnavailableError();
+        return { itemSummaries: [summary(0)], total: 1 };
+    } });
+    const result = await runCardSearch(request, data.dependencies);
+    assert.equal(data.calls.length, 0);
+    assert.equal(result.detailAttempts, 0);
+    assert.equal(result.detailChecks, 0);
+    assert.equal(result.candidates[0].detailStatus, "summary");
+    assert.equal(result.partialReason, "provider-unavailable");
+});
+
+test("four detail workers preserve out-of-order results and never exceed the concurrency limit", async () => {
+    let active = 0, peak = 0;
+    const pending = new Map<string, () => void>();
+    const resultPromise = runCardSearch(request, deps(Array.from({ length: 9 }, (_, n) => summary(n)), [], {
+        details: selected => new Promise<ListingDetails>(resolve => {
+            active++; peak = Math.max(peak, active);
+            pending.set(selected, () => { active--; pending.delete(selected); resolve(details(Number(selected.split("|")[1]) - 120000000000)); });
+        }),
+    }).dependencies);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(active, 4);
+    for (let pass = 0; pass < 9 && pending.size; pass++) {
+        const finish = [...pending.values()].at(-1)!; finish();
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    const result = await resultPromise;
+    assert.equal(peak, 4);
+    assert.equal(active, 0);
+    assert.equal(result.detailChecks, 9);
+    assert.equal(result.detailAttempts, 9);
+    assert.equal(new Set(result.verified.map(item => item.id)).size, 9);
+    assert.ok(result.verified.every(item => item.detailsCheckedAt === at.toISOString()));
+    assert.ok(result.timings!.totalMs >= result.timings!.summariesMs);
+});
+
+test("fresh details expose the full seller gallery, preserve order, and select only supplied higher-resolution URLs", async () => {
+    const frontSmall = "https://i.ebayimg.com/images/g/front/s-l225.jpg", frontLarge = "https://i.ebayimg.com/images/g/front/s-l1600.jpg";
+    const remaining = Array.from({ length: 7 }, (_, n) => `https://i.ebayimg.com/images/g/view${n}/s-l1600.jpg`);
+    const images = [frontSmall, ...remaining, frontLarge, remaining[2], "http://i.ebayimg.com/a.jpg", "https://example.com/card.jpg", "https://user:secret@i.ebayimg.com/photo.jpg", "https://i.ebayimg.com:8443/a.jpg"];
+    const result = await runCardSearch(request, deps([summary(0)], [details(0, { images })]).dependencies);
+    const listing = result.verified[0]!;
+    assert.deepEqual(listing.images, [frontLarge, ...remaining]);
+    assert.equal(listing.image, frontLarge);
+    assert.equal(listing.images!.length, 8, "Gallery must not inherit the AI image limit");
+    assert.equal(listing.detailStatus, "refreshed");
+    assert.equal(listing.detailsCheckedAt, at.toISOString());
+    assert.match(listing.sourceFingerprint!, /^[a-f0-9]{64}$/);
+    assert.ok(!listing.reasons.some(reason => /not been refreshed/.test(reason)));
+});
+
+test("summary-only photos remain explicitly unrefreshed and never gain a details timestamp", async () => {
+    const expired = new AbortController(); expired.abort();
+    const item = summary(0);
+    const result = await runCardSearch(request, deps([item], [], { detailDeadline: () => expired.signal }).dependencies);
+    assert.equal(result.detailAttempts, 0);
+    assert.equal(result.detailChecks, 0);
+    assert.equal(result.candidates[0].detailStatus, "summary");
+    assert.equal(result.candidates[0].detailsCheckedAt, null);
+    assert.deepEqual(result.candidates[0].images, [item.image!.imageUrl]);
+    assert.equal(result.candidates[0].sourceFingerprint, undefined);
+});
+
+test("on-demand gallery rejects invalid IDs, untrusted fields and invalid search criteria before provider work", async () => {
+    const valid = { listingId: id(0), searchId: "657a7832-dbad-4af6-ae37-4db39da888ae", criteria: input };
+    for (const value of [null, [], { ...valid, listingId: "https://example.com" }, { ...valid, searchId: "" },
+        { ...valid, url: "https://example.com" }, { ...valid, forceFresh: true }, { ...valid, criteria: { name: "" } }])
+        await assert.rejects(getSearchListingDetails(value), SearchInputError);
 });

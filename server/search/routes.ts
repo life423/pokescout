@@ -2,11 +2,11 @@ import { Router } from "express";
 import { EbayAuthenticationError } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
-import { searchCards, SearchInputError } from "./card-search.ts";
+import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
 import { SearchInterpretationError } from "./interpret.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
-import { reviewListing, ListingReviewError } from "./listing-review.ts";
+import { reviewListing, ListingReviewError, refreshListingOffer } from "./listing-review.ts";
 
 // The HTTP deadline must finish even when a dependency does not reject on
 // abort. Accepted provider work may still finish its own durable accounting;
@@ -25,8 +25,25 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
     } finally { signal.removeEventListener("abort", onAbort); }
 }
 
-export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing }: { shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing } = {}) {
+export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer }: {
+    shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
+    details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer } = {}) {
     const router = Router();
+    for (const [route, action] of [["/details", details], ["/refresh", refresh]] as const) router.post(route, async (req, res) => {
+        res.set("Cache-Control", "no-store");
+        const cancelled = new AbortController();
+        const abort = () => { if (!res.writableEnded) cancelled.abort(); };
+        req.once("aborted", abort); res.once("close", abort);
+        const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        try { const result = await waitForRoute<unknown>(signal, () => action(req.body, signal)); if (!res.destroyed) res.json(result); }
+        catch (error) {
+            if (cancelled.signal.aborted || res.destroyed) return;
+            const invalid = error instanceof SearchInputError, budget = ebayBudgetFailure(error);
+            res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
+                ? "The listing check took too long. Your saved results are retained."
+                : invalid ? error.message : budget ? budget.message : "The current listing details could not be loaded. Try again shortly." });
+        } finally { req.off("aborted", abort); res.off("close", abort); }
+    });
     router.post("/review", async (req, res) => {
         res.set("Cache-Control", "no-store");
         const cancelled = new AbortController();

@@ -3,21 +3,30 @@ import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../..
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { setKey } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
+import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayGet, EbayError, configuredShippingZip } from "../ebay/api.ts";
 import { getListingDetails, quotedShipping, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
+import { createLimiter } from "../lib/concurrency.ts";
+import { listingSourceFingerprint } from "./listing-source.ts";
+import { storageFailure } from "../lib/storage-failure.ts";
+import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 
-// One maximum-size Browse page improves coverage without unbounded pagination.
-// Every fresh detail request still goes through the existing daily-reserve guard.
+// Bounded complementary pages preserve higher-quality copies beyond cheap results.
+// Every fresh request still goes through the existing daily-reserve guard.
 export const SEARCH_PAGE_SIZE = 200;
-export const DETAIL_CHECK_LIMIT = 20;
+export const SEARCH_QUERY_LIMIT = 2;
+export const DETAIL_CHECK_LIMIT = 40;
+export const DETAIL_CONCURRENCY = 4;
 export const DETAIL_WORK_BUDGET_MS = 60_000;
+const limitDetails = createLimiter(DETAIL_CONCURRENCY);
 
 interface Amount { value: string; currency: string }
 export interface SearchItem {
     itemId: string; title: string; itemGroupType?: string; buyingOptions?: string[];
     price?: Amount; image?: { imageUrl: string }; condition?: string;
+    additionalImages?: { imageUrl: string }[];
     shippingOptions?: { shippingCost?: Amount; shippingCostType?: string; shipToLocationUsedForEstimate?: { country?: string; postalCode?: string } }[];
     seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number };
     itemEndDate?: string;
@@ -49,9 +58,20 @@ const validId = (id: string) => /^v1\|\d{9,15}\|0$/.test(id);
 const amount = (value: Amount | undefined) => value?.currency === "USD" && typeof value.value === "string" && value.value.trim() && Number.isFinite(Number(value.value)) && Number(value.value) >= 0 ? money(Number(value.value)) : null;
 const safeImage = (url: string | undefined): string | null => {
     if (!url) return null;
-    try { const parsed = new URL(url); return parsed.protocol === "https:" && (parsed.hostname === "i.ebayimg.com" || parsed.hostname.endsWith(".ebayimg.com")) ? parsed.href : null; }
+    try { const parsed = new URL(url); return parsed.protocol === "https:" && !parsed.username && !parsed.password && !parsed.port && (parsed.hostname === "i.ebayimg.com" || parsed.hostname.endsWith(".ebayimg.com")) ? parsed.href : null; }
     catch { return null; }
 };
+/** Keep seller order and the largest actual URL supplied for an equivalent photo. */
+function sellerImages(values: readonly string[]): string[] {
+    const photos = new Map<string, string>();
+    const size = (url: string) => Number(new URL(url).pathname.match(/\/s-l(\d+)(?=\.)/)?.[1] ?? 0);
+    for (const value of values) {
+        const url = safeImage(value); if (!url) continue;
+        const key = normalizedPhoto(url), old = photos.get(key);
+        if (!old || size(url) > size(old)) photos.set(key, url);
+    }
+    return [...photos.values()];
+}
 const safePrice = (value: number | null) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? money(value) : null;
 
 export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
@@ -270,18 +290,55 @@ export function inspectDetails(details: ListingDetails, request: Required<CardSe
 
 function fromSummary(item: SearchItem, checkedAt: string, quoteShipping: SearchDependencies["quoteShipping"]): SearchListing {
     const price = amount(item.price), shipping = safePrice(quoteShipping(item));
-    return { id: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, image: safeImage(item.image?.imageUrl),
+    const images = sellerImages([item.image?.imageUrl, ...(item.additionalImages ?? []).map(image => image.imageUrl)].filter((url): url is string => Boolean(url)));
+    return { id: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, image: images[0] ?? null, images,
         price, shipping, total: price !== null && shipping !== null ? money(price + shipping) : null, condition: item.condition ?? null,
         seller: item.seller ? { username: item.seller.username ?? null, feedbackPercentage: Number.isFinite(Number(item.seller.feedbackPercentage)) ? Number(item.seller.feedbackPercentage) : null, feedbackScore: item.seller.feedbackScore ?? null } : null,
-        checkedAt, match: "candidate", reasons: ["Listing details have not been refreshed."] };
+        checkedAt, detailStatus: "summary", detailsCheckedAt: null, match: "candidate", reasons: ["Listing details have not been refreshed."] };
 }
 function fromDetails(details: ListingDetails, checkedAt: string, reasons: string[], request: Required<CardSearchRequest>): SearchListing {
     const price = safePrice(details.price), shipping = safePrice(details.shipping);
     if (price === null || price <= 0) reasons.push("A usable Buy It Now price is missing.");
     if (shipping === null) reasons.push("Delivery cost is not confirmed for your destination.");
-    return { id: details.id, title: details.title, url: `https://www.ebay.com/itm/${details.id.split("|")[1]}`, image: safeImage(details.images[0]), price, shipping,
+    const images = sellerImages(details.images), detailsCheckedAt = details.retrievedAt ?? checkedAt;
+    return { id: details.id, title: details.title, url: `https://www.ebay.com/itm/${details.id.split("|")[1]}`, image: images[0] ?? null, images, price, shipping,
         total: price !== null && shipping !== null ? money(price + shipping) : null, condition: details.cardCondition ?? details.condition,
-        seller: details.seller, checkedAt: details.retrievedAt ?? checkedAt, match: reasons.some(reason => blocksOfferComparison(reason, request)) ? "candidate" : "verified", reasons };
+        seller: details.seller, checkedAt: detailsCheckedAt, detailsCheckedAt, detailStatus: "refreshed", sourceFingerprint: listingSourceFingerprint(details),
+        match: reasons.some(reason => blocksOfferComparison(reason, request)) ? "candidate" : "verified", reasons };
+}
+
+/** Discovery priorities are not condition judgments. Higher prices and seller
+ * quality claims only earn a review slot; AI must inspect the actual copy. */
+function diverseDetailQueue(items: SearchListing[], relevance: Map<string, number>, priority: (listing: SearchListing) => number): SearchListing[] {
+    const result: SearchListing[] = [], seen = new Set<string>();
+    const cheap = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity) || (a.price ?? Infinity) - (b.price ?? Infinity);
+    const qualityCue = (item: SearchListing) => Number(/\b(?:mint|nm|pack fresh|clean|excellent)\b/i.test(item.title + " " + item.condition)) * 2 + Number(Boolean(item.image));
+    for (const band of [...new Set(items.map(priority))].sort((a, b) => a - b)) {
+        const group = items.filter(item => priority(item) === band), byPrice = [...group].sort(cheap);
+        // Visit different price ranges early instead of treating cheap worn
+        // copies as proof that a cleaner, more expensive copy cannot be useful.
+        const spread = [.5, .75, .25, 1, .1, .9, .4, .6, .2, .8].flatMap(fraction => {
+            const item = byPrice[Math.min(byPrice.length - 1, Math.floor(byPrice.length * fraction))]; return item ? [item] : [];
+        });
+        const lanes = [byPrice,
+            [...group].sort((a, b) => (relevance.get(a.id) ?? Infinity) - (relevance.get(b.id) ?? Infinity)),
+            [...group].sort((a, b) => qualityCue(b) - qualityCue(a) || cheap(a, b)),
+            [...spread, ...byPrice]];
+        const positions = lanes.map(() => 0);
+        while (result.length < DETAIL_CHECK_LIMIT) {
+            let added = false;
+            for (let lane = 0; lane < lanes.length && result.length < DETAIL_CHECK_LIMIT; lane++) {
+                let item: SearchListing | undefined;
+                while ((item = lanes[lane][positions[lane]++])) {
+                    if (seen.has(item.id)) continue;
+                    seen.add(item.id); result.push(item); added = true; break;
+                }
+            }
+            if (!added) break;
+        }
+        if (result.length >= DETAIL_CHECK_LIMIT) break;
+    }
+    return result;
 }
 
 // Storage or shared work may settle after cancellation. Do not let it hold up
@@ -298,6 +355,7 @@ function waitForDetails(work: () => Promise<ListingDetails>, signal: AbortSignal
 }
 
 export async function runCardSearch(request: Required<CardSearchRequest>, dependencies: SearchDependencies, signal?: AbortSignal): Promise<CardSearchResponse> {
+    const started = performance.now();
     signal?.throwIfAborted();
     const discovery = isDiscovery(request);
     const query = [request.name, request.year || "", request.number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), request.edition === "any" ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
@@ -313,55 +371,89 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Cheapest-first broad searches are flooded by digital codes and pick-list
     // variants. Discover relevant cards first; price-sort only a specified card.
     if (!discovery) parameters.set("sort", "price");
-    const response = await dependencies.search(parameters, signal);
+    const queries = [parameters];
+    if (!discovery) {
+        const relaxed = new URLSearchParams(parameters);
+        relaxed.set("q", `pokemon ${[request.name, request.number, request.set, request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ")}`);
+        relaxed.delete("sort");
+        // Sellers may omit Language and printing metadata. Keep those listings
+        // discoverable; known wrong-language evidence is still excluded later.
+        relaxed.delete("aspect_filter");
+        queries.push(relaxed);
+    }
+    const responses = await Promise.allSettled(queries.map(queryParameters => dependencies.search(queryParameters, signal)));
     signal?.throwIfAborted();
+    const completedSearches = responses.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+    if (!completedSearches.length) throw (responses[0] as PromiseRejectedResult).reason;
+    const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
-    const all = (response.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE);
-    const seen = new Set<string>();
+    const unique = new Map<string, SearchItem>(), relevance = new Map<string, number>();
+    responses.forEach((result, queryIndex) => {
+        if (result.status !== "fulfilled") return;
+        (result.value.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE).forEach((item, index) => {
+            if (!unique.has(item.itemId)) unique.set(item.itemId, item);
+            if (queryIndex === queries.length - 1) relevance.set(item.itemId, index);
+        });
+    });
+    const all = [...unique.values()];
     const eligible = all.filter(item => {
-        if (seen.has(item.itemId)) return false;
-        seen.add(item.itemId);
         return summaryEligible(item, request, at.getTime());
     }).map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     // Spend the bounded detail checks on likely budget matches first, then
     // unknown quotes, then known out-of-range quotes. These are priorities only:
     // a stale quote never excludes a listing before its available fresh check.
     const pricePriority = (listing: SearchListing) => totalWithinRange(listing.total) ? 0 : listing.total === null ? 1 : 2;
-    eligible.sort((a, b) => (hasPriceRange ? pricePriority(a) - pricePriority(b) : 0)
-        || (a.total ?? Infinity) - (b.total ?? Infinity) || (a.price ?? Infinity) - (b.price ?? Infinity));
+    const queue = diverseDetailQueue(eligible, relevance, listing => hasPriceRange ? pricePriority(listing) : 0);
     const verified: SearchListing[] = [], candidates: SearchListing[] = [];
-    let detailChecks = 0, excluded = all.length - eligible.length;
-    let partialReason: CardSearchResponse["partialReason"];
+    let detailChecks = 0, detailAttempts = 0, excluded = all.length - eligible.length, cursor = 0;
+    let partialReason: CardSearchResponse["partialReason"] = completedSearches.length < queries.length ? "provider-unavailable" : undefined;
+    // A partial provider page can remain useful, but a ledger/storage failure
+    // is never permission to start a fresh detail phase from the other page.
+    let stopDetails = responses.some(result => result.status === "rejected" && (storageFailure(result.reason) || ebayBudgetFailure(result.reason)));
+    const attempted = new Set<string>();
+    const detailsStarted = performance.now();
     const deadline = (dependencies.detailDeadline ?? AbortSignal.timeout)(DETAIL_WORK_BUDGET_MS);
     const detailSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    for (const candidate of eligible) {
-        signal?.throwIfAborted();
-        if (!partialReason && detailChecks < DETAIL_CHECK_LIMIT && deadline.aborted) partialReason = "detail-time-limit";
-        if (detailChecks >= DETAIL_CHECK_LIMIT || partialReason) { candidates.push(candidate); continue; }
-        detailChecks++;
-        try {
-            const details = await waitForDetails(() => dependencies.details(candidate.id, detailSignal), detailSignal);
-            detailSignal.throwIfAborted();
-            if (details.id !== candidate.id) { excluded++; continue; }
-            const result = inspectDetails(details, request, dependencies.now().getTime());
-            if (result.excluded) { excluded++; continue; }
-            const scopedDetails = details.shippingDestination === dependencies.destination() ? details : { ...details, shipping: null };
-            const listing = fromDetails(scopedDetails, checkedAt, result.reasons, request);
-            (listing.match === "verified" ? verified : candidates).push(listing);
-        } catch (error) {
+    const worker = async () => {
+        while (cursor < queue.length && !stopDetails) {
             signal?.throwIfAborted();
             if (deadline.aborted) {
-                partialReason = "detail-time-limit";
-                candidates.push({ ...candidate, reasons: ["Current listing details could not be checked before the search time limit."] });
-                continue;
+                partialReason = "detail-time-limit"; stopDetails = true; break;
             }
-            if (error instanceof EbayError && [404, 410].includes(error.status)) { excluded++; continue; }
-            partialReason = "provider-unavailable";
-            candidates.push({ ...candidate, reasons: ["Current listing details could not be checked. Try again later."] });
+            const candidate = queue[cursor++];
+            detailAttempts++; attempted.add(candidate.id);
+            try {
+                const details = await waitForDetails(() => dependencies.details(candidate.id, detailSignal), detailSignal);
+                detailSignal.throwIfAborted();
+                if (details.id !== candidate.id) {
+                    excluded++;
+                    continue;
+                }
+                detailChecks++;
+                const result = inspectDetails(details, request, dependencies.now().getTime());
+                if (result.excluded) { excluded++; continue; }
+                const scopedDetails = details.shippingDestination === dependencies.destination() ? details : { ...details, shipping: null };
+                const listing = fromDetails(scopedDetails, dependencies.now().toISOString(), result.reasons, request);
+                (listing.match === "verified" ? verified : candidates).push(listing);
+            } catch (error) {
+                signal?.throwIfAborted();
+                if (deadline.aborted) {
+                    partialReason = "detail-time-limit"; stopDetails = true;
+                    candidates.push({ ...candidate, detailStatus: "timed-out", reasons: ["Current listing details could not be checked before the search time limit."] });
+                    continue;
+                }
+                if (error instanceof EbayError && [404, 410].includes(error.status)) { excluded++; continue; }
+                partialReason = "provider-unavailable"; stopDetails = true;
+                candidates.push({ ...candidate, detailStatus: "unavailable", reasons: ["Current listing details could not be checked. Try again later."] });
+            }
         }
-    }
-    verified.sort((a, b) => a.total! - b.total!);
-    candidates.sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
+    };
+    await Promise.all(Array.from({ length: Math.min(DETAIL_CONCURRENCY, queue.length) }, worker));
+    signal?.throwIfAborted();
+    for (const candidate of eligible) if (!attempted.has(candidate.id)) candidates.push(candidate);
+    const byTotal = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity) || a.id.localeCompare(b.id);
+    verified.sort(byTotal);
+    candidates.sort(byTotal);
     let priceExcluded = 0;
     const keepPrice = (listing: SearchListing) => {
         const within = !hasPriceRange || totalWithinRange(listing.total);
@@ -372,20 +464,27 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // estimate or missing summary quote must not discard an eligible fresh total.
     const pricedVerified = verified.filter(keepPrice), pricedCandidates = candidates.filter(keepPrice);
     excluded += priceExcluded;
+    // The awaited workers can set either reason; TypeScript does not follow
+    // their closure assignments when narrowing the initial query outcome.
+    const finalPartialReason = partialReason as CardSearchResponse["partialReason"];
     const notice = [discovery ? "Showing cards across printings, ordered by item plus quoted shipping. Add a set and card number when you want to compare the same card."
         : "Comparing the specified card using seller-stated details.",
-        `Checked one page of up to ${SEARCH_PAGE_SIZE} listings and refreshed at most ${DETAIL_CHECK_LIMIT} candidates. Results cover a sample of eBay.`,
+        `Searched ${completedSearches.length} of ${queries.length} planned eBay queries and found ${all.length} unique summaries. Refreshed ${detailChecks} of ${detailAttempts} attempted listing details, with up to ${DETAIL_CHECK_LIMIT} attempts across price and relevance ranges. Results cover a sample of eBay.`,
         !discovery && (!request.number || !request.set) ? "Add card number and set to compare the same printing." : "",
         !discovery && request.finish === "any" ? "Choose a finish for a comparable best match." : "",
         !discovery && request.edition === "any" ? "Any edition compares available editions together; check each listing's stated edition." : "",
         hasPriceRange ? "The price range includes item price plus quoted shipping, before tax." : "",
         priceExcluded ? `${priceExcluded} ${priceExcluded === 1 ? "listing was" : "listings were"} omitted because the quoted total was unknown or outside your price range.` : "",
-        partialReason === "detail-time-limit" ? "Further detail checks stopped at the 60-second time limit. Completed checks are retained; other listings remain unrefreshed candidates." : "",
-        partialReason === "provider-unavailable" ? "Further detail checks stopped because eBay or its request allowance was unavailable." : "",
+        finalPartialReason === "detail-time-limit" ? "Further detail checks stopped at the 60-second time limit. Completed checks are retained; other listings remain unrefreshed candidates." : "",
+        finalPartialReason === "provider-unavailable" ? "Some planned retrieval could not complete because eBay or its request allowance was unavailable. Further detail checks stopped if a detail request failed." : "",
         "Prices include quoted shipping, before tax. Matching uses seller-stated details; inspect the actual card photos before buying."].filter(Boolean).join(" ");
-    return { mode: discovery ? "discovery" : "comparison", searchId: dependencies.searchId(), query, checkedAt, shippingDestination: dependencies.destination(), totalFound: Number.isSafeInteger(response.total) && response.total! >= 0 ? response.total! : all.length,
-        searched: all.length, detailChecks, excluded, verified: pricedVerified, candidates: pricedCandidates, best: discovery ? null : pricedVerified[0] ?? null, notice,
-        ...(partialReason && { partialReason }),
+    // The provider query totals overlap; never sum them into a fictional union.
+    const totalFound = Math.max(all.length, ...completedSearches.map(response => Number.isSafeInteger(response.total) && response.total! >= 0 ? response.total! : 0));
+    return { mode: discovery ? "discovery" : "comparison", searchId: dependencies.searchId(), query, checkedAt, shippingDestination: dependencies.destination(), totalFound,
+        searched: all.length, detailChecks, detailAttempts, searchesCompleted: completedSearches.length, searchesAttempted: queries.length,
+        timings: { summariesMs, detailsMs: Math.round(performance.now() - detailsStarted), totalMs: Math.round(performance.now() - started) },
+        excluded, verified: pricedVerified, candidates: pricedCandidates, best: discovery ? null : pricedVerified[0] ?? null, notice,
+        ...(finalPartialReason && { partialReason: finalPartialReason }),
         ...(hasPriceRange && { priceRange: { minPrice: request.minPrice ?? null, maxPrice: request.maxPrice ?? null }, priceExcluded }) };
 }
 
@@ -393,7 +492,28 @@ export function searchCards(input: unknown, signal?: AbortSignal): Promise<CardS
     const request = parseCardSearch(input), searchId = randomUUID();
     return withShippingDestination(() => withProviderContext({ searchId }, () => runCardSearch(request, {
         search: (parameters, abort) => ebayGet(`/buy/browse/v1/item_summary/search?${parameters}`, { signal: abort }),
-        details: (id, abort) => getListingDetails(id, { maxAgeHours: 0, signal: abort }),
+        details: (id, abort) => limitDetails(() => { abort?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: 0, signal: abort }); }),
         destination: configuredShippingZip, now: () => new Date(), searchId: () => searchId, quoteShipping: quotedShipping,
     }, signal)));
+}
+
+/** Opening any row can load its full gallery without starting an AI analysis. */
+export async function getSearchListingDetails(input: unknown, signal?: AbortSignal): Promise<SearchListing> {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Choose a listing from a current card search.");
+    const body = input as Record<string, unknown>;
+    if (Object.keys(body).some(key => !["listingId", "searchId", "criteria"].includes(key)) || typeof body.listingId !== "string" || !validId(body.listingId) ||
+        typeof body.searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.searchId))
+        throw new SearchInputError("Choose a listing from a current card search.");
+    const criteria = parseCardSearch(body.criteria), listingId = body.listingId, searchId = body.searchId;
+    signal?.throwIfAborted();
+    return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => limitDetails(async () => {
+        signal?.throwIfAborted();
+        const details = await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
+        signal?.throwIfAborted();
+        if (details.id !== listingId) throw new SearchInputError("The returned listing did not match this offer.");
+        const at = new Date(), inspected = inspectDetails(details, criteria, at.getTime());
+        const scoped = details.shippingDestination === configuredShippingZip() ? details : { ...details, shipping: null };
+        const reasons = inspected.excluded ? ["This listing no longer matches the selected card or current offer requirements.", ...inspected.reasons] : inspected.reasons;
+        return fromDetails(scoped, at.toISOString(), reasons, criteria);
+    })));
 }

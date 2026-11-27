@@ -1,16 +1,19 @@
 import { useEffect, useId, useState } from "react";
 import type { SearchListing } from "../../../shared/card-search.ts";
 import type { IdentityField, IdentityObservation, ListingReview } from "../../../shared/listing-review.ts";
+import { normalizedPhoto } from "../../../shared/listing-evidence.ts";
+import { SellerPhotoGallery, sellerPhotoUrls } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 
 export type ReviewState = { result?: ListingReview; error?: string; stopped?: boolean };
-export type ReviewControls = { state?: ReviewState; loading: boolean; disabled: boolean; onReview: () => void; onStop: () => void };
+export type ReviewControls = { state?: ReviewState; loading: boolean; disabled: boolean; onReview: () => void; onStop: () => void;
+    onDeepReview?: () => void; onLoadDetails?: () => void; detailsLoading?: boolean; detailsError?: string; loadingMode?: "initial" | "deep" };
 interface Props {
     listing: SearchListing;
     best?: boolean;
     discovery?: boolean;
     review?: ReviewControls;
-    recommendation?: "best-supported" | "lowest-candidate" | null;
+    recommendation?: "lowest-total" | "cleaner-copy" | "highest-grade" | "reviewed-option" | "best-supported" | "lowest-candidate" | null;
     onRefineSearch?: (field: "edition" | "finish") => void;
 }
 
@@ -74,6 +77,7 @@ function summarizeQuestions(questions: string[]) {
     const missing = new Set<IdentityField>();
     const other: string[] = [];
     for (const question of questions) {
+        if (question === "Listing details have not been refreshed.") continue;
         if (missingFields[question]) { missing.add(missingFields[question]); continue; }
         const fields = /^Still unclear: ([a-z, ]+)\.$/.exec(question)?.[1]?.split(", ");
         if (fields?.length && fields.every(field => Object.hasOwn(labels, field))) {
@@ -93,10 +97,10 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
 
 export function SearchListingCard({ listing, best = false, discovery = false, review, recommendation = null, onRefineSearch }: Props) {
     const [expanded, setExpanded] = useState(false);
-    const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
     const panelId = useId();
     const titleId = useId();
     const report = review?.state?.result;
+    const assessment = report?.conditionAssessment;
     const conflict = report?.verdict === "conflicting-evidence";
     const eligible = report ? report.eligibleForComparison === true && !conflict : listing.match === "verified";
     const resolved = report?.resolvedQuestions ?? [];
@@ -108,26 +112,27 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
     const conflicts = evidence.filter(group => group.sources.some(source => source.relation === "conflicts"))
         .map(group => `${labels[group.field]} differs from your search: ${group.value}.`);
     const cautions = summarizeQuestions([...conflicts, ...questions]);
-    const showBest = eligible && (best || recommendation === "best-supported") && !review?.loading && !review?.state?.error && !review?.state?.stopped;
-    const outcome = review?.loading ? { label: "Checking title and photos…", tone: "neutral" }
+    const recommendationLabels = { "lowest-total": "Lowest reviewed total", "cleaner-copy": "Cleaner copy", "highest-grade": "Highest AI estimated grade", "reviewed-option": "Reviewed option", "best-supported": "Lowest total among checked matches" };
+    const recommendationLabel = recommendation && recommendation !== "lowest-candidate" ? recommendationLabels[recommendation] : best ? "Lowest total among checked matches" : null;
+    const showBest = Boolean(report && eligible && recommendationLabel && !review?.loading && !review?.state?.error && !review?.state?.stopped);
+    const outcome = review?.loading ? { label: review.loadingMode === "deep" ? "Inspecting more photos…" : "Checking title and photos…", tone: "neutral" }
         : review?.state?.error ? { label: "Photo review unavailable", tone: "warning" }
             : review?.state?.stopped ? { label: "Review stopped", tone: "neutral" }
                 : conflict ? { label: "Conflicting card details", tone: "error" }
-                    : showBest ? { label: "Lowest total among checked matches", tone: "positive" }
+                    : showBest ? { label: recommendationLabel!, tone: "positive" }
                         : eligible ? { label: "Matches the selected card", tone: "supported" }
                             : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "warning" }
                                 : report ? { label: report.verdict === "likely-match" ? "Card identified; offer details need checking" : "Card details need confirmation", tone: "warning" }
-                                    : recommendation === "lowest-candidate" ? { label: "Lowest-priced candidate", tone: "warning" }
-                                        : null;
+                                    : null;
     const href = safeUrl(listing.url);
     const thumbnail = safeUrl(listing.image, true);
-    const photos = report?.photos.length ? report.photos.flatMap(photo => {
+    const checkedPhotos = report?.photos.flatMap(photo => {
         const url = safeUrl(photo.url, true); return url ? [{ ...photo, url }] : [];
-    }) : thumbnail ? [{ index: 1, url: thumbnail }] : [];
-    const selected = photos.find(photo => photo.url === selectedUrl) ?? photos[0];
+    }) ?? [];
+    const photos = sellerPhotoUrls([...(listing.images ?? []), ...checkedPhotos.map(photo => photo.url), ...(thumbnail ? [thumbnail] : [])]);
     const seller = listing.seller;
-    const detailsRead = [...new Set(resolved.map(answer => `${labels[answer.field]}: ${answer.answer}`))];
-    const toggle = () => setExpanded(value => !value);
+    const toggle = () => { if (!expanded) review?.onLoadDetails?.(); setExpanded(value => !value); };
+    const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Not enough photo detail";
     return <article className={`${styles.card} ${showBest ? styles.best : ""}`} aria-labelledby={titleId}>
         {outcome && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest ? <span aria-hidden="true">✓</span> : null}
@@ -141,8 +146,11 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
                 <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>
                 <h3 id={titleId}><button type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{listing.title}</button></h3>
                 <p className={styles.condition}>{listing.condition || "Condition not specified"}</p>
+                {assessment && <dl className={styles.aiCondition}>
+                    <div><dt>AI condition</dt><dd>{conditionLabel}</dd></div>
+                    <div><dt>AI estimated grade</dt><dd>{assessment.grade === null ? "Not enough photo detail" : `${assessment.grade}/10`}</dd></div>
+                </dl>}
                 {seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` (${seller.feedbackScore.toLocaleString()})` : ""}</p>}
-                {detailsRead.length > 0 && <p className={styles.detailsRead} aria-label="Details read in the listing">{detailsRead.join(" · ")}</p>}
                 {cautions.length > 0 && <ul className={`${styles.questions} ${conflict ? styles.conflictQuestions : ""}`}>{cautions.map(question => <li key={question}>{question}</li>)}</ul>}
                 {refine && onRefineSearch && <button type="button" className={styles.refineButton} onClick={() => onRefineSearch(refine)}>Choose {refine} <span aria-hidden="true">↑</span></button>}
                 {report && !eligible && !cautions.length && <p className={styles.questions}>{report.photos.length ? "Some required card or offer details could not be confirmed. Check the evidence below." : "No usable photos were checked. Open eBay to inspect the card."}</p>}
@@ -165,10 +173,12 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
         {expanded && <section id={panelId} className={styles.details} aria-label={`Listing details for ${listing.title}`}>
             <div className={styles.detailsGrid}>
                 <div className={styles.gallery}>
-                    <Photo className={styles.largePhoto} url={selected?.url ?? null} alt={`Seller photo ${selected?.index ?? 1} for ${listing.title}`} />
-                    {selected && <a className={styles.sourceLink} href={selected.url} target="_blank" rel="noopener noreferrer">Open seller photo {selected.index} <span aria-hidden="true">↗</span></a>}
-                    {photos.length > 1 && <div className={styles.thumbnails} aria-label="Seller photos">{photos.map(photo => <button type="button" key={photo.url} aria-pressed={photo.url === selected?.url} aria-label={`Show seller photo ${photo.index}`} onClick={() => setSelectedUrl(photo.url)}><Photo url={photo.url} alt="" /><span>Photo {photo.index}</span></button>)}</div>}
-                    <p className={styles.caption}>{report?.photos.length ? `${report.photos.length} ${report.photos.length === 1 ? "photo" : "photos"} checked. Open eBay for the full gallery.` : report ? "Search-result photo; this review did not inspect usable photos." : "Seller photo from eBay. Open eBay for the full gallery."}</p>
+                    <SellerPhotoGallery images={photos} title={listing.title} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} />
+                    {report && <p className={styles.caption}>{checkedPhotos.length} of {Math.max(report.availablePhotoCount ?? photos.length, photos.length)} seller photos inspected{report.mode === "deep" ? " in the deep dive" : " by AI"}.</p>}
+                    {review?.onDeepReview && <div className={styles.deepDive}>
+                        <button type="button" className={styles.deepButton} onClick={review.onDeepReview} disabled={review.disabled || review.loading || review.detailsLoading || !photos.length}>{review.loading && review.loadingMode === "deep" ? "Deep dive in progress…" : report?.mode === "deep" ? "Run deep dive again" : "Deep dive"}</button>
+                        <p>Inspect more photos and explain condition.</p>
+                    </div>}
                 </div>
                 <div className={styles.detailInfo}>
                     <h4>About this listing</h4>
@@ -179,7 +189,16 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
                         <div><dt>Price checked</dt><dd>{time(listing.checkedAt)}</dd></div>
                         {report && <div><dt>Evidence checked</dt><dd>{time(report.checkedAt)}</dd></div>}
                     </dl>
-                    {report && <p className={styles.caption}>The check helps identify the card. It does not authenticate it or grade its condition.</p>}
+                    {assessment && <section className={styles.conditionReport} aria-label="AI condition findings">
+                        <h4>AI condition</h4><p>{assessment.summary}</p>
+                        {assessment.findings.length > 0 && <ul>{assessment.findings.map((finding, index) => <li key={`${finding.area}-${index}`}><strong>{finding.area[0].toUpperCase() + finding.area.slice(1)}</strong><span>{finding.detail}</span>
+                            {finding.photoIndices.length > 0 && <span className={styles.findingSources}>{finding.photoIndices.map(photoIndex => {
+                                const photoUrl = checkedPhotos.find(photo => photo.index === photoIndex)?.url;
+                                const galleryIndex = photoUrl ? photos.findIndex(photo => normalizedPhoto(photo) === normalizedPhoto(photoUrl)) + 1 : 0;
+                                return photoUrl ? <a key={photoIndex} href={photoUrl} target="_blank" rel="noopener noreferrer">Photo {galleryIndex || photoIndex} ↗</a> : null;
+                            })}</span>}
+                        </li>)}</ul>}
+                    </section>}
                     {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>
                         <summary>How this match was checked</summary>
                         {report ? <>
@@ -189,18 +208,17 @@ export function SearchListingCard({ listing, best = false, discovery = false, re
                                 {group.sources.some(source => source.relation === "conflicts") ? <p className={styles.conflict}>Different from your search</p>
                                     : group.sources.some(source => source.relation === "inconclusive") && !group.sources.some(source => source.relation === "supports") ? <p className={styles.caption}>Not enough to confirm this detail</p> : null}
                                 <ul className={styles.evidenceSources}>{group.sources.map((observation, index) => {
-                                    const photoUrl = observation.source === "photo" ? photos.find(photo => photo.index === observation.photoIndex)?.url : null;
+                                    const photoUrl = observation.source === "photo" ? checkedPhotos.find(photo => photo.index === observation.photoIndex)?.url : null;
+                                    const galleryIndex = photoUrl ? photos.findIndex(photo => normalizedPhoto(photo) === normalizedPhoto(photoUrl)) + 1 : 0;
                                     return <li key={index}>
-                                        {photoUrl ? <a className={styles.sourceLink} href={photoUrl} target="_blank" rel="noopener noreferrer">{sourceLabel(observation.source, observation.photoIndex)} <span aria-hidden="true">↗</span></a>
+                                        {photoUrl ? <a className={styles.sourceLink} href={photoUrl} target="_blank" rel="noopener noreferrer">{sourceLabel(observation.source, galleryIndex || observation.photoIndex)} <span aria-hidden="true">↗</span></a>
                                             : <span className={styles.sourceText}>{sourceLabel(observation.source, observation.photoIndex)}</span>}
                                         <p>{observation.evidence}</p>
                                     </li>;
                                 })}</ul>
                             </li>)}</ul>}
                             {questions.length > 0 && <div className={styles.originalReasons}><h5>Remaining checks and cautions</h5><ul>{questions.map(question => <li key={question}>{question}</li>)}</ul></div>}
-                            <p className={styles.caption}>{report.limitations}</p>
                         </> : <p className={styles.evidenceIntro}>{review?.loading ? "The photo check is in progress." : "The title and photos have not been reviewed by AI."}</p>}
-                        {listing.reasons.length > 0 && <div className={styles.originalReasons}><h5>Original seller-data gaps</h5><ul>{listing.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul></div>}
                     </details>}
                 </div>
             </div>

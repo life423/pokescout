@@ -1,9 +1,15 @@
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { createSharedWork } from "../lib/shared-work.ts";
 
 export const LISTING_PHOTO_LIMIT = 3;
 export const LISTING_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 export interface ListingImage { url: string; dataUrl: string }
 export class ListingImageError extends Error {}
+const sharedImages = createSharedWork();
+const memoryImages = new Map<string, { savedAt: number; bytes: number; image: ListingImage }>();
+let memoryBytes = 0;
+const MAX_MEMORY_BYTES = 64 * 1024 * 1024;
+const IMAGE_MAX_AGE_MS = 5 * 60_000;
 
 /** Only seller photos from eBay's public image CDN can enter this loader. */
 export function safeListingImageUrl(value: string): string | null {
@@ -24,18 +30,20 @@ function detectedType(bytes: Buffer): string | null {
 
 /** No redirects, mutable provider URLs or unbounded downloads reach paid AI. */
 export async function loadListingImages(urls: string[], signal?: AbortSignal,
-    { fetch: request = (...args) => globalThis.fetch(...args) }: { fetch?: typeof fetch } = {}): Promise<ListingImage[]> {
+    { fetch: providedFetch, maxImages = LISTING_PHOTO_LIMIT, tolerateFailures = false, maxTotalBytes = 20 * 1024 * 1024, evidenceVersion }:
+    { fetch?: typeof fetch; maxImages?: number; tolerateFailures?: boolean; maxTotalBytes?: number; evidenceVersion?: string } = {}): Promise<ListingImage[]> {
     signal?.throwIfAborted();
-    if (!Array.isArray(urls) || !urls.length || urls.length > LISTING_PHOTO_LIMIT)
-        throw new ListingImageError("Choose one to three listing photos for review.");
+    if (evidenceVersion !== undefined && !/^[a-f0-9]{64}$/.test(evidenceVersion) ||
+        ![3, 6, 24].includes(maxImages) || !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 20 * 1024 * 1024 ||
+        !Array.isArray(urls) || !urls.length || urls.length > maxImages)
+        throw new ListingImageError("Choose a bounded set of listing photos for review.");
     const safe = urls.map(safeListingImageUrl);
     if (safe.some(url => url === null)) throw new ListingImageError("A listing photo is not hosted on the supported eBay image service.");
-    const result: ListingImage[] = [];
-    const overall = AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
-    for (const url of safe as string[]) {
-        overall.throwIfAborted();
+    const request = providedFetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
+    const overall = AbortSignal.any([AbortSignal.timeout(maxImages > 6 ? 60_000 : 30_000), ...(signal ? [signal] : [])]);
+    async function download(url: string, waiting: AbortSignal): Promise<ListingImage> {
         requireLiveProvider("EBAY");
-        const active = AbortSignal.any([overall, AbortSignal.timeout(12_000)]);
+        const active = AbortSignal.any([waiting, AbortSignal.timeout(12_000)]);
         let response: Response;
         try { response = await request(url, { method: "GET", redirect: "error", signal: active, headers: { Accept: "image/jpeg,image/png,image/webp" } }); }
         catch (cause) { active.throwIfAborted(); throw new ListingImageError("A listing photo could not be downloaded.", { cause }); }
@@ -68,8 +76,47 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
         }
         const image = Buffer.concat(chunks, bytes);
         if (detectedType(image) !== mime) throw new ListingImageError("A listing photo does not contain a supported image.");
-        result.push({ url, dataUrl: `data:${mime};base64,${image.toString("base64")}` });
+        return { url, dataUrl: `data:${mime};base64,${image.toString("base64")}` };
     }
+    async function read(url: string): Promise<ListingImage> {
+        overall.throwIfAborted();
+        // Test/custom transports do not enter shared production memory.
+        if (providedFetch) return download(url, overall);
+        const cacheKey = `${evidenceVersion ?? "image"}:${url}`;
+        return sharedImages(cacheKey, async active => {
+            const saved = memoryImages.get(cacheKey);
+            if (saved && Date.now() - saved.savedAt < IMAGE_MAX_AGE_MS) return saved.image;
+            if (saved) { memoryImages.delete(cacheKey); memoryBytes -= saved.bytes; }
+            const image = await download(url, active);
+            const bytes = Buffer.byteLength(image.dataUrl);
+            while (memoryBytes + bytes > MAX_MEMORY_BYTES && memoryImages.size) {
+                const key = memoryImages.keys().next().value!;
+                memoryBytes -= memoryImages.get(key)!.bytes; memoryImages.delete(key);
+            }
+            memoryImages.set(cacheKey, { savedAt: Date.now(), bytes, image }); memoryBytes += bytes;
+            return image;
+        }, overall);
+    }
+    const ordered: (ListingImage | null)[] = Array(safe.length).fill(null);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(3, safe.length) }, async () => {
+        while (next < safe.length) {
+            overall.throwIfAborted();
+            const index = next++;
+            try { ordered[index] = await read(safe[index]!); }
+            catch (error) {
+                signal?.throwIfAborted();
+                if (!tolerateFailures || !(error instanceof ListingImageError || error instanceof Error && error.name === "TimeoutError")) throw error;
+            }
+        }
+    }));
     overall.throwIfAborted();
+    let total = 0;
+    const result = ordered.filter((image): image is ListingImage => {
+        if (!image) return false;
+        const bytes = Buffer.byteLength(image.dataUrl.split(",", 2)[1], "base64");
+        if (total + bytes > maxTotalBytes) return false;
+        total += bytes; return true;
+    });
     return result;
 }

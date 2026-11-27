@@ -4,13 +4,62 @@ import express from "express";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ListingOfferRefresh, ListingReview } from "../../shared/listing-review.ts";
+
+// Public photos previously observed in the local acceptance check. They are
+// illustration-only: all identities, condition estimates and prices below are
+// invented TEST FIXTURES, never a valuation of these pictured cards.
+const publicPhotos = [
+    "https://i.ebayimg.com/images/g/FacAAeSwQXxq-8Ir/s-l1600.jpg",
+    "https://i.ebayimg.com/images/g/N78AAeSwKpJq-8Ir/s-l1600.jpg",
+    "https://i.ebayimg.com/images/g/e4gAAeSwziRq-8Ir/s-l1600.jpg",
+];
+const failedPhoto = "https://unavailable-offline-fixture.ebayimg.com/photo.jpg";
+const fingerprint = (id: string) => `offline-test-photos-v2:${id}`;
+const fixtureSpecs = [
+    { price: 20, shipping: 2, condition: "lightly-played", grade: 6, label: "cheaper copy" },
+    { price: 29, shipping: 0, condition: "near-mint", grade: 8, label: "cleaner copy" },
+    { price: 48, shipping: 0, condition: "mint", grade: 9, label: "highest photo grade" },
+    { price: 10, shipping: null, condition: "moderately-played", grade: 4, label: "unquoted shipping" },
+] satisfies { price: number; shipping: number | null; condition: ConditionAssessment["condition"]; grade: number; label: string }[];
+const fixtureIndex = (id: string) => Math.max(0, Math.min(fixtureSpecs.length - 1, Number(id.split("-").at(-1)) - 1 || 0));
+function fixtureListing(id: number, query: string, full = false): SearchListing {
+    const spec = fixtureSpecs[id - 1] ?? fixtureSpecs[0];
+    const checkedAt = new Date().toISOString();
+    const images = full ? [...publicPhotos, failedPhoto] : publicPhotos.slice(0, 1);
+    return { id: `test-fixture-${id}`, title: `TEST FIXTURE ${id} - ${query} - ${spec.label}; not an offer`,
+        url: "https://www.ebay.com/itm/000000000000", image: images[0] ?? null, images,
+        price: spec.price, shipping: spec.shipping, total: spec.shipping === null ? null : spec.price + spec.shipping,
+        condition: `TEST FIXTURE - seller-stated ${spec.condition}`, seller: { username: "TEST-FIXTURE-SELLER", feedbackPercentage: 99.8, feedbackScore: 100 },
+        checkedAt, detailsCheckedAt: full ? checkedAt : null, detailStatus: full ? "refreshed" : "summary",
+        sourceFingerprint: fingerprint(`test-fixture-${id}`), match: "candidate",
+        reasons: spec.shipping === null ? [...(!full ? ["Listing details have not been refreshed."] : []), "TEST FIXTURE: shipping is unknown and cannot rank as free."] : ["English language is not confirmed in item specifics."] };
+}
+function fixtureTerms(id: string): NonNullable<ListingReview["refreshedTerms"]> {
+    const spec = fixtureSpecs[fixtureIndex(id)];
+    return { price: spec.price, shipping: spec.shipping, total: spec.shipping === null ? null : spec.price + spec.shipping,
+        shippingDestination: "12345", checkedAt: new Date().toISOString(), availability: "ACTIVE" };
+}
 
 const app = express();
 const dist = path.resolve(import.meta.dirname, "../../client/dist");
 app.use(express.json({ limit: "4kb" }));
 app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 app.get("/api/shipping-destination", (_req, res) => res.json({ zip: "12345" }));
+app.post("/api/card-search/details", async (req, res) => {
+    const name = String(req.body.criteria?.name ?? "Mewtwo");
+    if (/gallery error/i.test(name)) return res.status(503).json({ error: "TEST FIXTURE: gallery unavailable. Retry loading photos to test recovery." });
+    await new Promise(resolve => setTimeout(resolve, /gallery slow/i.test(name) ? 5_000 : 650));
+    if (!res.destroyed) res.json(fixtureListing(fixtureIndex(String(req.body.listingId)) + 1, name, true));
+});
+app.post("/api/card-search/refresh", async (req, res) => {
+    const name = String(req.body.criteria?.name ?? "");
+    if (/refresh error/i.test(name)) return res.status(503).json({ error: "TEST FIXTURE: current offer refresh failed; review evidence is retained." });
+    const listingId = String(req.body.listingId);
+    const result: ListingOfferRefresh = { listingId, sourceFingerprint: fingerprint(listingId), offerAvailable: true,
+        refreshedTerms: fixtureTerms(listingId), reasons: [] };
+    res.json(result);
+});
 app.post("/api/card-search/review", async (req, res) => {
     const name = String(req.body.criteria?.name ?? "");
     if (/review error/i.test(name)) return res.status(503).json({ error: "TEST FIXTURE: AI photo review is unavailable. The listing and price are unchanged." });
@@ -18,6 +67,12 @@ app.post("/api/card-search/review", async (req, res) => {
     const conflict = /review conflict/i.test(name);
     const unclear = /review unclear/i.test(name);
     const conditionUnknown = /review condition/i.test(name);
+    const deep = req.body.mode === "deep";
+    if (deep && !/review slow/i.test(name) && name !== "Mewtwo") await new Promise(resolve => setTimeout(resolve, 2_000));
+    const spec = fixtureSpecs[fixtureIndex(String(req.body.listingId))];
+    const inspected = deep ? publicPhotos : publicPhotos.slice(0, 6);
+    const requestedCondition = String(req.body.criteria?.condition ?? "any");
+    const conditionMismatch = requestedCondition === "near-mint" && spec.grade < 7;
     const review: ListingReview = {
         listingId: req.body.listingId, checkedAt: new Date().toISOString(),
         verdict: conflict ? "conflicting-evidence" : unclear ? "unclear" : "likely-match",
@@ -29,14 +84,19 @@ app.post("/api/card-search/review", async (req, res) => {
             { field: "language", value: "English", source: "photo", photoIndex: 1, evidence: "TEST FIXTURE: readable English attack text.", relation: "supports" },
             { field: "edition", value: String(req.body.criteria?.edition || "unlimited"), source: "title", photoIndex: null, evidence: "TEST FIXTURE: edition is stated in the title, not established from the photo.", relation: "supports" },
         ],
-        warnings: ["TEST FIXTURE: photos cannot establish authenticity or the condition of the actual copy.", "TEST FIXTURE: seller metadata warnings remain unchanged."],
-        photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/TEST-FIXTURE/s-l1600.jpg" }],
-        limitations: "AI identity assistance only. This does not authenticate the card or confirm its condition.",
-        eligibleForComparison: !conflict && !unclear && !conditionUnknown,
-        remainingQuestions: conflict ? ["The photo number conflicts with your card."] : unclear ? ["The card number is unreadable."] : conditionUnknown ? ["The seller has not confirmed the requested near-mint condition."] : [],
+        warnings: [], photos: inspected.map((url, index) => ({ index: index + 1, url })),
+        limitations: "TEST FIXTURE: all condition estimates are invented for UI testing.",
+        mode: deep ? "deep" : "initial", reviewStatus: conditionUnknown ? "insufficient-evidence" : "complete",
+        availablePhotoCount: publicPhotos.length + 1, sourceFingerprint: fingerprint(String(req.body.listingId)),
+        conditionAssessment: { condition: conditionUnknown ? null : spec.condition, grade: conditionUnknown ? null : spec.grade,
+            summary: `TEST FIXTURE: ${conditionUnknown ? "The available photo detail is insufficient for a condition estimate." : deep ? "Expanded photo inspection retained the estimate and added edge and surface findings." : "A representative photo inspection supports this illustrative condition estimate."}`,
+            confidence: conditionUnknown ? "low" : "medium", coverage: { front: true, back: !conditionUnknown, surface: !conditionUnknown },
+            findings: [{ area: "corners", detail: `TEST FIXTURE: ${spec.grade < 7 ? "Visible corner wear." : "Little visible corner wear."}`, photoIndices: [1], severity: spec.grade < 7 ? "moderate" : "minor" },
+                ...(deep ? [{ area: "surface" as const, detail: "TEST FIXTURE: the expanded inspection found no additional visible surface defect.", photoIndices: [3], severity: "none-visible" as const }] : [])] },
+        eligibleForComparison: !conflict && !unclear && !conditionUnknown && !conditionMismatch && spec.shipping !== null,
+        remainingQuestions: conflict ? ["The photo number conflicts with your card."] : unclear ? ["The card number is unreadable."] : conditionUnknown ? ["The seller has not confirmed the requested near-mint condition."] : conditionMismatch ? ["TEST FIXTURE: visible wear does not meet the selected near-mint condition."] : spec.shipping === null ? ["Shipping cost needs confirmation."] : [],
         resolvedQuestions: [{ field: "language", question: "English language is not confirmed in item specifics.", answer: "English", source: "photo", photoIndex: 1, evidence: "TEST FIXTURE: English attack text." }],
-        refreshedTerms: { price: req.body.listingId === "test-fixture-1" ? 20 : 25, shipping: req.body.listingId === "test-fixture-1" ? 2 : 0, total: req.body.listingId === "test-fixture-1" ? 22 : 25,
-            shippingDestination: "12345", checkedAt: new Date().toISOString(), availability: "ACTIVE" },
+        refreshedTerms: fixtureTerms(String(req.body.listingId)),
     };
     if (!res.destroyed) res.json(review);
 });
@@ -69,16 +129,6 @@ app.post("/api/card-search", async (req, res) => {
     }
     if (query.toLowerCase() === "slow" || query === "Mewtwo") await new Promise(resolve => setTimeout(resolve, 5_000));
     const checkedAt = new Date().toISOString();
-    const listing = (id: number, price: number, shipping: number | null): SearchListing => ({
-        id: `test-fixture-${id}`,
-        title: `TEST FIXTURE ${id} — ${query} · offline layout test, not an offer`,
-        url: "https://www.ebay.com/itm/000000000000",
-        image: "https://i.ebayimg.com/images/g/TEST-FIXTURE/s-l1600.jpg", price, shipping, total: shipping === null ? null : price + shipping,
-        condition: "TEST FIXTURE — seller-stated near mint",
-        seller: { username: "TEST-FIXTURE-SELLER", feedbackPercentage: 99.8, feedbackScore: 100 },
-        checkedAt, match: shipping === null ? "candidate" : "verified",
-        reasons: shipping === null ? ["TEST FIXTURE: shipping is unknown and cannot rank as free."] : [],
-    });
     const empty = query.toLowerCase() === "empty";
     // Enter Search partial with number/set/finish to exercise the exact-search
     // completion path without waiting for a real provider deadline.
@@ -87,13 +137,14 @@ app.post("/api/card-search", async (req, res) => {
     const minPrice = bound(req.body.minPrice), maxPrice = bound(req.body.maxPrice);
     const hasBudget = minPrice !== null || maxPrice !== null;
     const within = (row: SearchListing) => !hasBudget || row.total !== null && (minPrice === null || row.total >= minPrice) && (maxPrice === null || row.total <= maxPrice);
-    const offers = empty ? [] : [listing(1, 20, 2), listing(2, 25, 0)].map(item => ({ ...item, match: "candidate" as const, reasons: ["English language is not confirmed in item specifics."] })).filter(within);
-    const verified: SearchListing[] = partial ? [listing(1, 20, 2)].filter(within) : [];
+    const offers = empty ? [] : [1, 2, 3].map(id => fixtureListing(id, query, true)).filter(within);
+    const verified: SearchListing[] = partial ? [{ ...fixtureListing(1, query, true), match: "verified" as const, reasons: [] }].filter(within) : [];
     const result: CardSearchResponse = {
-        searchId: "offline-test-fixture", query: `TEST FIXTURE: ${query}`, checkedAt,
-        shippingDestination: "12345", totalFound: empty ? 0 : partial ? 450 : 3, searched: empty ? 0 : partial ? 50 : 3,
-        detailChecks: empty ? 0 : partial ? 1 : 3, excluded: 0, verified,
-        candidates: empty || partial ? [] : [...offers, ...[listing(3, 10, null)].filter(within)], best: null,
+        searchId: "offline-test-fixture", query: `TEST FIXTURE: ${query}`, checkedAt, mode: req.body.number && req.body.set ? "comparison" : "discovery",
+        shippingDestination: "12345", totalFound: empty ? 0 : partial ? 450 : 4, searched: empty ? 0 : partial ? 400 : 4,
+        detailChecks: empty ? 0 : partial ? 1 : 3, detailAttempts: empty ? 0 : partial ? 4 : 3, searchesCompleted: 2, searchesAttempted: 2,
+        timings: { summariesMs: 180, detailsMs: partial ? 60_000 : 520, totalMs: partial ? 60_180 : 700 }, excluded: 0, verified,
+        candidates: empty || partial ? [] : [...offers, ...[fixtureListing(4, query)].filter(within)], best: null,
         ...(partial && { mode: "comparison" as const, partialReason: "detail-time-limit" as const }),
         ...(hasBudget && { priceRange: { minPrice, maxPrice } }),
         notice: "TEST FIXTURE ONLY. These invented prices exercise the interface. No real eBay listings were queried. Do not follow the placeholder listing links.",

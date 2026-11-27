@@ -22,7 +22,7 @@ function parse(value: string): any {
 // Public observations are reusable. Search intent, destination-specific terms
 // and unfamiliar namespaces stay owner-scoped until explicitly classified.
 export function cacheScope(key: string, owner = localOwner()) {
-    const publicKey = /^(pkmnprices:|pokemonpricetracker:|photo-find:|photo-match:|title-reading:|comp-check:|shadowless-check:|sold-condition:|active-comp-photo:|active-comps:|bounded-assessment:|ebay:item:)/.test(key);
+    const publicKey = /^(pkmnprices:|pokemonpricetracker:|photo-find:|photo-match:|title-reading:|comp-check:|shadowless-check:|sold-condition:|active-comp-photo:|active-comps:|bounded-assessment:|ebay:item:)/.test(key) || /^public-listing-analysis:v1:[a-f0-9]{64}$/.test(key);
     return publicKey && !key.includes(":ship-to:") ? "public" : `owner:${owner}`;
 }
 function cacheRow(entry: CacheEntry) {
