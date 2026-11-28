@@ -202,14 +202,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const showBest = Boolean(report && eligible && !conditionPending && recommendationLabel && !review?.loading);
     const outcome = review?.loading ? { label: review.loadingMode === "initial" ? "Identifying the card…" : "Assessing condition…", tone: "running" }
         : excluded ? { label: "Excluded from your deals", tone: "neutral" }
-                    : showBest ? { label: recommendationLabel!, tone: "positive" }
-                        : !report && review?.state?.error ? { label: "Assessment unavailable", tone: "error" }
+                    : showBest ? { label: recommendationLabel!, tone: recommendation === "best-overall" ? "positive" : "supported" }
+                        : !report && review?.state?.error ? { label: "Not checked yet", tone: "neutral" }
                             : !report && review?.state?.stopped ? { label: "Assessment stopped", tone: "neutral" }
                         : eligible ? null
-                            : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "warning" }
+                            : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "running" }
                                 : screenedOut ? { label: "Outside your condition filter", tone: "neutral" }
                                 : conditionPending && identityConfirmed ? null
-                                : report ? { label: report.verdict === "likely-match" ? "Listing details need checking" : "Card details need confirmation", tone: "warning" }
+                                : report ? { label: report.verdict === "likely-match" ? "Listing details need checking" : "Card details need confirmation", tone: "neutral" }
                                     : null;
     const href = safeUrl(listing.url);
     const thumbnail = safeUrl(listing.image, true);
@@ -240,7 +240,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const seller = listing.seller;
     const toggle = () => { if (!expanded) { setDetailsVisited(true); review?.onLoadDetails?.(); } setExpanded(value => !value); };
     const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Assessment unavailable";
-    return <article className={`${styles.card} ${showBest ? styles.best : ""}`} aria-labelledby={titleId}>
+    const topPick = showBest && recommendation === "best-overall";
+    return <article className={`${styles.card} ${topPick ? styles.best : ""}`} aria-labelledby={titleId}>
         {outcome && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest ? <span aria-hidden="true">✓</span> : null}
             <span>{outcome.label}</span>
@@ -277,7 +278,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 <strong className={styles.total}>{listing.total === null ? "Total unknown" : money(listing.total)}</strong>
                 <span className={styles.breakdown}>{money(listing.price)} + {listing.shipping === 0 ? "free shipping" : listing.shipping === null ? "shipping unquoted" : `${money(listing.shipping)} shipping`}</span>
                 <span className={styles.tax}>Before tax</span>
-                {href && <a className={showBest ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>}
+                {href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>}
             </div>
         </div>
         <div className={styles.actions}>

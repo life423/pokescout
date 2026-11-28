@@ -35,6 +35,11 @@
     --action-text: #c4b5fd;
     --pass-text: #fca5a5;
 
+    /* Where the eye goes: green marks the one deal to buy and the one main action;
+       lavender marks a next step the user should take; every other control is quiet. */
+    --quiet-action: var(--text-muted);
+    --quiet-action-hover: var(--text);
+
     --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
     /* A consistent type scale and four-pixel spacing rhythm. */
