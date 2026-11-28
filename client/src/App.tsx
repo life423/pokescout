@@ -9,9 +9,9 @@ export function App({ ebayReturnNotice }: { ebayReturnNotice?: string }) {
     const [view, setView] = useState<"search" | "auctions">(ebayReturnNotice ? "auctions" : "search");
     return <div className={styles.shell}>
         <header className={styles.header}><div className={styles.brand}>
-            <img className={styles.logo} src="/pokeball.png" alt="" width={44} height={44} />
-            <div><h1 className={styles.title}>Pokescout</h1><p className={styles.tagline}>A better way to find your next card</p></div>
-        </div><nav className={styles.nav} aria-label="Workspace"><button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button><button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Auction tools</button><button type="button" className={styles.menuButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button></nav></header>
+            <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="none" stroke="#5eead4" strokeWidth="2" /><path d="M1.5 14h25" stroke="#5eead4" strokeWidth="2" /><circle cx="14" cy="14" r="4" fill="var(--bg)" stroke="#a78bfa" strokeWidth="2" /></svg>
+            <h1 className={styles.title}>Pokescout</h1>
+        </div><nav className={styles.nav} aria-label="Workspace"><button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button><button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Auction tools</button><button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button></nav></header>
         <main className={styles.main}>
             <div hidden={view !== "search"}><CardSearch onShippingSettings={() => setSettingsOpen(true)} /></div>
             {view === "auctions" && <AuctionSniper returnNotice={ebayReturnNotice} />}

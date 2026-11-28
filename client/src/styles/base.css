@@ -6,8 +6,11 @@
 
 html {
     -webkit-text-size-adjust: 100%;
-    scrollbar-gutter: stable;
 }
+
+/* No visible scrollbars anywhere; scrolling still works by wheel, touch and keys. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
 
 body {
     margin: 0;
