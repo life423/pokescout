@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import styles from "./CardSearch.module.css";
+import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { rankOffers, selectedReference, interpretationText, excludedReview, type ReviewEntry } from "../search-workflow";
 import { runDealWorkflow, applyListingSnapshot, type PrintingGroup, type WorkflowStatus } from "../deal-workflow.ts";
@@ -34,7 +35,7 @@ const time = (value: string) => new Date(value).toLocaleString([], { month: "sho
 const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => range.minPrice === null ? `Up to ${money(range.maxPrice)}`
     : range.maxPrice === null ? `${money(range.minPrice)} and up` : `${money(range.minPrice)}–${money(range.maxPrice)}`;
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
-function CatalogArtwork({ card }: { card: CatalogChoice }) {
+function CatalogArtwork({ card, edition }: { card: CatalogChoice; edition: string }) {
     const [failed, setFailed] = useState(false);
     useEffect(() => setFailed(false), [card.catalogId, card.image]);
     let image: string | null = null;
@@ -44,7 +45,7 @@ function CatalogArtwork({ card }: { card: CatalogChoice }) {
     } catch { /* Missing catalog artwork has a stable placeholder. */ }
     return <figure className={styles.referenceArtwork}>
         <div>{image && !failed ? <img src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>Reference image unavailable</span>}</div>
-        <figcaption>Catalog artwork. Seller photos show the actual copy.</figcaption>
+        <figcaption>{edition === "any" ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>
     </figure>;
 }
 
@@ -52,6 +53,9 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const [form, setForm] = useState(initial);
     type OptionKey = "card" | "condition" | "price" | "printing" | "finish" | "edition";
     const [openOption, setOpenOption] = useState<OptionKey | null>(null);
+    // The option chips light up once, left to right, when the page opens.
+    const [waking, setWaking] = useState(true);
+    useEffect(() => { const timer = window.setTimeout(() => setWaking(false), 1800); return () => window.clearTimeout(timer); }, []);
     const lastOption = useRef<OptionKey>("card");
     if (openOption) lastOption.current = openOption;
     const shownOption = openOption ?? lastOption.current;
@@ -89,6 +93,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const controller = useRef<AbortController | null>(null);
     const searchField = useRef<HTMLInputElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
+    const searchBar = useRef<HTMLDivElement>(null);
+    useSearchOrbit(searchBar, busy, phase);
     const maxPriceField = useRef<HTMLInputElement>(null);
     const resultsHeading = useRef<HTMLHeadingElement>(null);
     const knownZip = useRef<string | null | undefined>(undefined);
@@ -403,7 +409,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         { key: "card", label: "Card", value: form.grader === "raw" ? "Ungraded" : `${form.grader} ${form.grade}` },
         ...(form.grader === "raw" ? [{ key: "condition" as const, label: "Condition", value: ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any" } as Record<string, string>)[form.condition] ?? form.condition }] : []),
         { key: "price", label: "Price", value: priceValue },
-        { key: "printing", label: "Printing", value: [form.set, form.number].filter(Boolean).join(" ") || "Any" },
+        { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any" },
         { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish },
         { key: "edition", label: "Edition", value: form.edition === "any" ? "Any" : editionLabel },
     ];
@@ -413,12 +419,12 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             <p className={styles.description}>Every copy on eBay, checked photo by photo, ranked by condition for the price you'd actually pay.</p>
         </div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
-            <div className={styles.searchRow}>
+            <div ref={searchBar} className={styles.searchRow}><span className={styles.orbitGlow} aria-hidden="true" />
                 <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
                 <button className={styles.searchButton} disabled={busy} type="submit">{busy ? phase === "understanding" ? "Finding your card…" : phase === "reviewing" ? "Confirming cards…" : phase === "assessing" ? "Assessing condition…" : phase === "refreshing" ? "Confirming prices…" : phase === "comparing" ? "Choosing deals…" : "Searching eBay…" : "Find deals"}</button>
             </div>
-            <div className={styles.chips}>
-                {optionChips.map(chip => <button key={chip.key} type="button" className={styles.chip} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
+            <div className={styles.chips} data-wake={waking ? "" : undefined}>
+                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
                     <span className={styles.chipLabel}>{chip.label}</span>{chip.value}<svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
                 </button>)}
                 <span className={styles.chipsEnd}>
@@ -468,7 +474,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             </div></div>
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
-            <CatalogArtwork card={selectedCard} />
+            <CatalogArtwork card={selectedCard} edition={form.edition} />
             <div className={styles.yourCardInfo}>
                 <p className={styles.matched}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>Matched in the card catalog</p>
                 <h3 id="your-card-name" ref={planHeading} tabIndex={-1}>{selectedCard.name}</h3>
