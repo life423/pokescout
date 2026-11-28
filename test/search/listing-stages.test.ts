@@ -108,23 +108,19 @@ test("fresh identity stops after one clear wrong-card photo without grading or e
 });
 
 
-test("receipt citations map to full gallery and changed image bytes require new identity evidence", async () => {
+test("changed image bytes require new identity evidence", async () => {
     const many = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/remap${i}/s-l1600.jpg`) };
     let revision = "first", calls = 0;
     const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => many,
-        cachedRead: async request => revision === "first" && request.images.length === 6 && JSON.parse(request.prompt).analysisStage === "identity"
-            ? { output: { ...identity(), observations: identity().observations.map(item => item.field === "number" ? { ...item, photoIndex: 6 } : item) } } : null,
         images: async urls => urls.map(url => ({ url, dataUrl: `${revision}:${url}` })), read: async request => {
             if (JSON.parse(request.prompt).analysisStage === "condition") return { conditionAssessment: condition(), identityConcerns: [] };
             calls++; return identity();
         } });
     await reviewer(input);
-    const full = await reviewer({ ...input, mode: "deep" });
-    assert.equal(full.observations.find(item => item.field === "number" && item.source === "photo")?.photoIndex, 9);
-    assert.equal(calls, 0, "accepted six-photo identity hydrates its receipt without replacement AI");
+    const first = calls;
     revision = "changed";
     await reviewer(input);
-    assert.equal(calls, 1, "same CDN URL with changed bytes is not unchanged evidence");
+    assert.equal(calls, first + 1, "same CDN URL with changed bytes is not unchanged evidence");
 });
 
 
@@ -153,10 +149,10 @@ test("failed initial sampled photos try only untouched seller views before concl
         return downloads.length === 1 ? [] : urls.map(url => ({ url, dataUrl: "fixture" }));
     }, read: async () => identity() });
     const report = await reviewer(input);
-    assert.equal(downloads.length, 2); assert.equal(downloads[0]!.length, 6); assert.equal(downloads[1]!.length, 3);
+    assert.equal(downloads.length, 2); assert.equal(downloads[0]!.length, 1); assert.equal(downloads[1]!.length, 8);
     assert.equal(downloads[1]!.some(url => downloads[0]!.includes(url)), false);
-    assert.equal(report.identityStatus, "confirmed"); assert.equal(report.photoCoverage?.failed, 6);
-    assert.equal(report.photoCoverage?.attempted, 7); assert.equal(report.reviewedPhotoCount, 1); assert.equal(report.photoCoverage?.omitted, 2);
+    assert.equal(report.identityStatus, "confirmed"); assert.equal(report.photoCoverage?.failed, 1);
+    assert.equal(report.photoCoverage?.attempted, 2); assert.equal(report.reviewedPhotoCount, 1); assert.equal(report.photoCoverage?.omitted, 7);
 });
 
 
@@ -222,7 +218,7 @@ test("known seller feedback or availability failures stop before buying identity
 });
 
 
-test("legacy cache reads are read-only and an unreadable cache cannot authorize replacement analysis", async () => {
+test("saved public analysis reads are read-only", async () => {
     const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 0]).toString("base64")}`;
     const request = { prompt: JSON.stringify({ listingId: details.id, sourceFingerprint: "a".repeat(64), listingTitle: details.title, itemSpecifics: {},
         sellerCondition: "Ungraded", conditionNotes: [], photoOrder: [1], analysisStage: "identity", analysisMode: "initial" }),
@@ -231,9 +227,6 @@ test("legacy cache reads are read-only and an unreadable cache cannot authorize 
     const hash = createHash("sha256").update(JSON.stringify(publicListingAnalysisBody(request))).digest("hex");
     await writeCache(`public-listing-analysis:v1:${hash}`, { version: 1, output: identity() });
     assert.deepEqual((await readCachedPublicListingAnalysis(request))?.output, identity());
-    let calls = 0;
-    const reviewer = createListingReviewer({ ...base, cachedRead: async () => { throw new Error("cache unavailable"); }, read: async () => { calls++; return identity(); } });
-    await assert.rejects(reviewer(input), /cache unavailable/); assert.equal(calls, 0);
 });
 
 

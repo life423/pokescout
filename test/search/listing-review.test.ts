@@ -209,7 +209,7 @@ test("a fresh listing starts with one identity photo and empty photos cost nothi
     let downloads = 0, ai = 0;
     const many = [details.images[0]!, details.images[0]!.replace("1600", "500"), ...[2, 3, 4, 5].map(n => `https://i.ebayimg.com/images/g/fixture${n}/s-l1600.jpg`)];
     const dependencies = { ready: async () => {}, now: () => new Date(at),
-        images: async (urls: string[]) => { downloads++; assert.equal(urls.length, 5); assert.ok(urls[1]!.includes("fixture2")); return urls.map(url => ({ url, dataUrl: "fixture" })); },
+        images: async (urls: string[]) => { downloads++; assert.equal(urls.length, 1, "triage downloads only the lead photo"); return urls.map(url => ({ url, dataUrl: "fixture" })); },
         read: async () => { ai++; return reading(); } };
     const result = await createListingReviewer({ ...dependencies, details: async () => ({ ...details, images: many }) })(input);
     assert.equal(result.photos.length, 1); assert.equal(result.verdict, "likely-match");
