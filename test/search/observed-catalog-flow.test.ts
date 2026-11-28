@@ -51,7 +51,10 @@ test("name-only intent reaches listing photos and keeps original and Celebration
     const planner = createSearchPlanner({ interpret: createSearchInterpreter({ interpret: async () => {
         interpreted++;
         return { name: observed.name, number: null, set: null, year: null, finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [] };
-    } }), catalog: query => resolveCatalog(query, { preferred: null, read: async () => { throw Error("A name alone must proceed to listing photos without catalog work"); } }) });
+    } }), catalog: query => resolveCatalog(query, { preferred: null, ready: async () => {}, read: async () => null, write: async () => {},
+        // Original and Celebrations printings share this name: a name alone stays unresolved and buys no card details.
+        fetch: async address => { assert.equal(new URL(address).pathname, "/v2/en/cards", "A broad name must not fetch card details");
+            return [{ id: "neo3-66", name: observed.name, localId: "66" }, { id: "cel25c-66", name: observed.name, localId: "66" }]; } }) });
     const plan = await planner({ input: "shining magikarp", overrides: { condition: "any", maxPrice: "" } });
     assert.equal(interpreted, 1); assert.equal(plan.requiresReview, false);
     assert.equal(plan.criteria.number, ""); assert.equal(plan.criteria.set, "");

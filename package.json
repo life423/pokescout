@@ -11,9 +11,6 @@
     "test": "node scripts/test.mjs",
     "build": "vite build --config client/vite.config.js",
     "typecheck": "tsc -p . && tsc -p client",
-    "pricecharting:guide": "tsx scripts/pricecharting-guide.ts",
-    "pokeprice:movers": "tsx scripts/pokeprice-movers.ts",
-    "pricecharting:movers": "tsx scripts/pricecharting-movers.ts",
     "data:migrate": "node --import tsx scripts/migrate-local-data.mjs"
   },
   "keywords": [],
