@@ -88,7 +88,7 @@ test("corrupt or mismatched task evidence fails closed and a new dispatched fail
     await fs.unlink(file);
     await assert.rejects(createSqlAiDispatch(options(directory))(body, async before => { await before(); throw new Error("Network outcome unknown"); }));
     assert.equal((await createFileTaskRepository(directory).readTask(key))?.state, "UNKNOWN");
-    await assert.rejects(createSqlAiDispatch(options(directory))(body, async () => { assert.fail("Unknown outcome must stay held after restart"); }), { code: "AI_EVIDENCE_HELD" });
+    await assert.rejects(createSqlAiDispatch(options(directory))(body, async () => { assert.fail("Unknown outcome must stay held after restart"); }), { code: "AI_EVIDENCE_HELD", scope: "listing" });
 }));
 
 test("default file-mode dispatch works with deliberately invalid SQL configuration and reuses its saved answer", async () => fixture(async directory => {

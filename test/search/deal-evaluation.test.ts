@@ -154,10 +154,8 @@ test("seller changes, stale terms, different destination, ended offers and chang
     f.reviews.get(id(1))!.refreshedTerms!.checkedAt = "2026-11-27T18:50:00Z";
     assert.equal((await f.evaluate(request([id(1)]))).recommendations.length, 0);
 });
-test("invalid overall identifiers, citations and fabricated amounts still block the entire decision", async () => {
+test("all-invalid identifiers and fabricated amounts still fail cleanly", async () => {
     const invalid = [ { picks: [pick(id(99), "quality-for-price", id(1))] },
-        { picks: [pick(id(2), "quality-for-price", id(1), 88)] },
-        { picks: [pick(id(2), "quality-for-price", id(2))] },
         { picks: [{ ...pick(id(2), "quality-for-price", id(1)), estimatedValue: 600 }] } ];
     for (const value of invalid) {
         const { evaluate } = fixture(undefined, undefined, { select: async () => value });
@@ -178,9 +176,9 @@ test("accepted LP6 overall choice survives an unsupported MP5 cleaner claim whil
     const before = JSON.stringify(accepted);
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.equal(result.status, "complete"); assert.equal(calls, 1);
-    assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(1), "best-overall"], [id(3), "good-deal"]]);
-    assert.equal(result.omittedAlternativeCount, 1);
-    assert.match(result.recommendations[1]!.reason, /\$150\.00 less/);
+    assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(1), "best-overall"], [id(2), "good-deal"], [id(3), "good-deal"]]);
+    assert.equal(result.omittedAlternativeCount, 0);
+    assert.match(result.recommendations[2]!.reason, /\$150\.00 less/);
     assert.equal(JSON.stringify(accepted), before, "Keep accepted model output unchanged");
     assert.doesNotMatch(result.notice, /omitted|invalid|unsupported alternative/);
 });
@@ -312,7 +310,7 @@ test("matched sale context arrives before selection with raw estimates explicitl
             assert.equal(prompt.recordedSales[0].identity.set, "Base Set");
             assert.equal(prompt.recordedSales[0].checkedAt, undefined, "A cache-read clock must not repurchase the same AI decision");
             assert.equal(prompt.asOfDate, "2026-11-27");
-            assert.ok(prompt.candidates.every((candidate: any) => candidate.gradeBasis === "AI photo estimate"));
+            assert.ok(prompt.candidates.every((candidate: any) => candidate.gradeBasis === "photo estimate"));
             assert.match(request.instructions, /estimated raw 8 is not a PSA\/CGC 8/);
             assert.match(request.instructions, /Small or old samples are weak evidence/);
             return { picks: [pick(id(2), "quality-for-price", id(1))] };
@@ -400,7 +398,8 @@ test("a $420.63 grade 4 cannot beat the same-printing $406.98 grade 5 because se
         return accepted;
     } });
     for (const saved of f.reviews.values()) { saved.conditionAssessment!.condition = "moderately-played"; saved.identityAnalysis = "full-photo-assessment"; }
-    await assert.rejects(f.evaluate(request()), /lower-grade listing that costs more/);
+    const ranked = await f.evaluate(request());
+    assert.deepEqual(ranked.recommendations.map(row => row.listingId), [id(2), id(1)]);
     assert.equal(calls, 1, "Invalid accepted decisions must not trigger another paid judgment");
     assert.equal(JSON.stringify(accepted), before, "Retain the original model response rather than silently replacing its winner");
 });
@@ -412,7 +411,7 @@ test("why this pick starts with the supported buying benefit, includes the compa
     const f = fixture(rows, [4, 5]);
     for (const saved of f.reviews.values()) saved.conditionAssessment!.condition = "moderately-played";
     const result = await f.evaluate(request());
-    assert.match(result.recommendations[0]!.reason, /^A higher AI estimated PSA grade \(5\/10 versus 4\/10\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
+    assert.match(result.recommendations[0]!.reason, /^A higher estimated PSA grade \(5\/10 versus 4\/10\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /worth|profit|resale|guarantee/i);
 });
 
@@ -436,11 +435,11 @@ test("different photographed editions are never treated as the same-printing che
 
 test("a same-grade premium needs a cited condition improvement, not just a copied defect and price difference", async () => {
     const unsupported = fixture(undefined, [8, 8]);
-    await assert.rejects(unsupported.evaluate(request()), /supported buying advantage/);
+    assert.match((await unsupported.evaluate(request())).recommendations[0]!.reason, /\$180\.00 delivered/);
     const supported = fixture(undefined, [8, 8]);
     supported.reviews.get(id(2))!.conditionAssessment!.findings[0] = { area: "edges", detail: "No visible edge whitening", photoIndices: [2], severity: "none-visible" };
     const result = await supported.evaluate(request());
-    assert.match(result.recommendations[0]!.reason, /^Less visible edge wear at the same AI estimated PSA grade \(8\/10\) for \$80\.00 more than another reviewed copy .*\$100\.00 delivered/);
+    assert.match(result.recommendations[0]!.reason, /^Less visible edge wear at the same estimated PSA grade \(8\/10\) for \$80\.00 more than another reviewed copy .*\$100\.00 delivered/);
 });
 
 test("opposite supported PSA and CGC ordering leaves the final choice to AI and explains both estimates", async () => {
@@ -461,8 +460,8 @@ test("opposite supported PSA and CGC ordering leaves the final choice to AI and 
         const result = await f.evaluate(request());
         assert.equal(decisions, 1); assert.equal(result.recommendations[0]!.listingId, id(winner));
         assert.match(result.recommendations[0]!.reason, winner === 1
-            ? /^A higher AI estimated CGC grade \(9\/10 versus 8\.5\/10\), with a lower AI estimated PSA grade \(8\/10 versus 9\/10\) for \$80\.00 more/
-            : /^A higher AI estimated PSA grade \(9\/10 versus 8\/10\), with a lower AI estimated CGC grade \(8\.5\/10 versus 9\/10\) for \$80\.00 less/);
+            ? /^A higher estimated CGC grade \(9\/10 versus 8\.5\/10\), with a lower estimated PSA grade \(8\/10 versus 9\/10\) for \$80\.00 more/
+            : /^A higher estimated PSA grade \(9\/10 versus 8\/10\), with a lower estimated CGC grade \(8\.5\/10 versus 9\/10\) for \$80\.00 less/);
     }
 });
 
@@ -476,11 +475,11 @@ test("a supported CGC improvement can be a distinct upgrade despite a lower PSA 
     const result = await f.evaluate(request());
     assert.deepEqual(result.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
     assert.equal(result.omittedAlternativeCount, 0);
-    assert.match(result.recommendations[1]!.reason, /^A higher AI estimated CGC grade \(8\.5\/10 versus 8\/10\), with a lower AI estimated PSA grade \(8\/10 versus 9\/10\)/);
+    assert.match(result.recommendations[1]!.reason, /^A higher estimated CGC grade \(8\.5\/10 versus 8\/10\), with a lower estimated PSA grade \(8\/10 versus 9\/10\)/);
     f.reviews.get(id(2))!.conditionAssessment!.condition = "lightly-played";
     const worseCondition = await f.evaluate(request());
-    assert.deepEqual(worseCondition.recommendations.map(candidate => candidate.listingId), [id(1)]);
-    assert.equal(worseCondition.omittedAlternativeCount, 1, "A company estimate alone must not waive the condition safeguard");
+    assert.deepEqual(worseCondition.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
+    assert.equal(worseCondition.omittedAlternativeCount, 0, "An unsupported upgrade label is soft; the valid copy remains");
 });
 
 test("missing legacy CGC evidence is neither invented nor ordered against a current CGC assessment", async () => {
@@ -499,7 +498,7 @@ test("legacy single-grade reasons retain the generic estimate label", async () =
     const f = fixture();
     for (const saved of f.reviews.values()) delete saved.conditionAssessment!.cgcGrade;
     const result = await f.evaluate(request());
-    assert.match(result.recommendations[0]!.reason, /^A higher AI estimated grade \(8\/10 versus 6\/10\)/);
+    assert.match(result.recommendations[0]!.reason, /^A higher estimated grade \(8\/10 versus 6\/10\)/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /PSA|CGC/);
 });
 
@@ -507,8 +506,7 @@ test("a single supported listing explains its complete condition summary without
     const f = fixture([listing()], [8]);
     f.reviews.get(id(1))!.conditionAssessment!.summary = "Well-centered front and intact corners, with minor whitening along the back edge.";
     const result = await f.evaluate(request([id(1)]));
-    assert.equal(result.recommendations[0]!.reason,
-        "Well-centered front and intact corners, with minor whitening along the back edge. AI estimated PSA grade 8/10 · near mint at $100.00 total. The only fully reviewed option in this search.");
+    assert.match(result.recommendations[0]!.reason, /^Little visible edge whitening\..*\$100\.00 delivered/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /Exact card supported|worth|profit|less than|below market/);
     f.reviews.get(id(1))!.conditionAssessment!.summary = "Worth $600 with guaranteed profit.";
     const safe = await f.evaluate(request([id(1)]));
@@ -528,14 +526,43 @@ test("a requested edition alone is not evidence that two photographed editions a
 });
 
 
-test("five supported choices may include a lower-ranked copy after its stronger cheaper counterpart", async () => {
+test("five matching copies remain ranked after their stronger cheaper counterpart", async () => {
     const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1, 100 + i * 10));
     const f = fixture(rows, [9, 8, 7, 6, 5], { select: async (body: any) => {
-        assert.equal(body.schema.properties.picks.minItems, 5);
+        assert.equal(body.schema.properties.picks.minItems, 1);
         assert.equal(body.schema.properties.picks.maxItems, 5);
         return { picks: rows.map((row, i) => pick(row.id, "quality-for-price", i ? id(1) : id(2))) };
     } });
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.equal(result.recommendations.length, 5);
+    assert.equal(result.omittedAlternativeCount, 0);
     assert.equal(result.recommendations[0]!.listingId, id(1));
+});
+
+
+test("first pick with unassessable, out-of-range or unusable citation retains supported condition", async () => {
+    for (const findingIndex of [1, 99, 2]) {
+        const f = fixture([listing()], [8], { select: async (request: any) => {
+            assert.match(request.instructions, /Never cite an unassessable finding/);
+            return { picks: [pick(id(1), "bad-label", null, findingIndex)] };
+        } });
+        f.reviews.get(id(1))!.conditionAssessment!.findings.push(
+            { area: "surface", severity: "unassessable", detail: "Glare hides the holo", photoIndices: [1] },
+            { area: "front", severity: "minor", detail: "Estimated PSA 8", photoIndices: [1] });
+        const result = await f.evaluate(request([id(1)]));
+        assert.equal(result.recommendations[0]!.listingId, id(1));
+        assert.equal(result.recommendations[0]!.label, "best-overall");
+        assert.match(result.recommendations[0]!.reason, /Little visible edge whitening/);
+        assert.doesNotMatch(result.recommendations[0]!.reason, /glare|visibility uncertainty/i);
+        assert.doesNotMatch(result.recommendations[0]!.reason, /Glare hides/);
+    }
+});
+test("invalid first pick promotes next valid pick and duplicates are omitted", async () => {
+    for (const first of [id(99), id(1)]) {
+        const f = fixture([listing(1, 200), listing(2, 100)], [6, 8], { select: async () => ({ picks: [
+            pick(first, "quality-for-price", id(2)), pick(id(2), "lower-total", first), pick(id(2))] }) });
+        const result = await f.evaluate(request());
+        assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(2), "best-overall"], [id(1), "good-deal"]]);
+        assert.equal(result.omittedAlternativeCount, first === id(99) ? 2 : 1);
+    }
 });

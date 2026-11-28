@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { EbayAuthenticationError } from "../ebay/api.ts";
+import { EbayError, EbayAuthenticationError } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
@@ -47,10 +47,14 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         try { const result = await waitForRoute<unknown>(signal, () => action(req.body, signal)); if (!res.destroyed) res.json(result); }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
+            if (route === "/deals") console.error("Deal comparison failed", {
+                name: error instanceof Error ? error.constructor.name : "UnknownError",
+                message: error instanceof Error ? error.message : "Unknown comparison error",
+            });
             const invalid = error instanceof SearchInputError, guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
             res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
                 ? "This analysis took too long. Your saved listing review is retained."
-                : invalid ? error.message : guard ? "AI analysis is stopped by the app’s existing spending controls. Your saved results are retained."
+                : invalid ? error.message : guard ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
                 : budget ? budget.message : route === "/chat" ? "The card answer could not finish. Your review is unchanged. Try again shortly."
                 : "The deal comparison could not finish. Your reviewed listings remain available." });
         } finally { req.off("aborted", abort); res.off("close", abort); }
@@ -86,7 +90,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
                 mode: req.body?.mode, category: error instanceof Error ? error.name : "UnknownError", timeout: signal.aborted });
             res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
                 ? "This photo review took too long. Your search results are unchanged."
-                : invalid ? error.message : guard ? "Photo review is stopped by the app’s existing AI spending controls. Your search results are unchanged."
+                : invalid ? error.message : guard ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
                 : budget ? budget.message : error instanceof ListingReviewError ? error.message
                 : error instanceof StorageUnavailableError ? "Saved evidence could not be read safely. Completed reviews are retained."
                 : "This listing could not be reviewed. Other listings can continue.",
@@ -106,7 +110,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             const invalid = error instanceof SearchInputError;
             const message = signal.aborted ? "Understanding this search took too long. Your details are preserved; try again."
                 : invalid ? error.message
-                : guard ? "AI search is stopped by the app’s existing spending controls. Your search details are preserved."
+                : guard ? "Search is paused by the app’s spending controls. Your search details are preserved."
                 : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
                 : error instanceof SearchInterpretationError ? error.message
                 : "The card description could not be understood right now. Try a card name, with the other details in the fields below.";
@@ -119,11 +123,13 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const abort = () => { if (!res.writableEnded) cancelled.abort(); };
         req.once("aborted", abort);
         res.once("close", abort);
-        const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        const timeout = AbortSignal.timeout(120_000);
+        const signal = AbortSignal.any([cancelled.signal, timeout, ...(shutdownSignal ? [shutdownSignal] : [])]);
         const streaming = req.accepts(["application/x-ndjson", "application/json"]) === "application/x-ndjson" && req.get("Accept")?.includes("application/x-ndjson");
         const emit = async (value: unknown) => {
             signal.throwIfAborted();
-            res.set("Content-Type", "application/x-ndjson");
+            // Headers go out with the first batch; setting them again throws.
+            if (!res.headersSent) res.set("Content-Type", "application/x-ndjson");
             res.write(`${JSON.stringify(value)}\n`);
         };
         try {
@@ -134,9 +140,13 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             }
         }
         catch (error) {
+            console.error("Listing retrieval failed", { name: error instanceof Error ? error.name : "UnknownError",
+                message: error instanceof Error ? error.message : "Unknown search error", timeout: timeout.aborted });
+            const reason = timeout.aborted ? "timeout" : error instanceof StorageUnavailableError ? "storage"
+                : ebayBudgetFailure(error) ? "ebay-budget" : error instanceof EbayError || error instanceof EbayAuthenticationError ? "ebay-page-failed" : "unknown";
             if (cancelled.signal.aborted || res.destroyed) return;
             if (res.headersSent) {
-                res.write(`${JSON.stringify({ type: "error", error: "Listing retrieval could not finish. Earlier listings are retained." })}\n`);
+                res.write(`${JSON.stringify({ type: "error", reason, error: "Listing retrieval could not finish. Earlier listings are retained." })}\n`);
                 res.end(); return;
             }
             if (signal.aborted) { res.status(504).json({ error: "This search took too long. Try a more specific card name and number." }); return; }

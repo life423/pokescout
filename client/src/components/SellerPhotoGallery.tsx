@@ -73,7 +73,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
         const requested = urls.find(photo => normalizedPhoto(photo) === normalizedPhoto(openPhoto.url));
         if (!requested) return;
         handledPhotoRequest.current = openPhoto.requestId;
-        setSelectedUrl(requested); setZoom(1); setOpen(true);
+        setSelectedUrl(requested); setZoom(1);
     }, [openPhoto, photoIdentity]);
     useEffect(() => {
         if (!open || !dialog.current) return;
@@ -121,7 +121,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
         {url ? <>
             <div className={styles.preview}>
                 <GalleryImage url={url} alt={`Seller photo ${index + 1} of ${urls.length}: ${title}`} onReady={size => setNaturalSize({ url, ...size })} />
-                <button type="button" className={styles.enlarge} onClick={() => { setZoom(1); setOpen(true); }} aria-label={`Enlarge seller photo ${index + 1}`}>Enlarge photo ↗</button>
+                <button type="button" className={styles.enlarge} onClick={() => { setZoom(1); setOpen(true); }} aria-label={`Enlarge seller photo ${index + 1}`}><span className={styles.enlargeLabel}>Enlarge photo</span></button>
             </div>
             {controls()}
             {urls.length > 1 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={photo === url} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>

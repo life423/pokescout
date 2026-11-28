@@ -34,10 +34,13 @@ function fixtures(overrides: Partial<CatalogDependencies> = {}, cards = [brief()
     return { deps, calls, cache, ready: () => ready };
 }
 
-test("a name-only search bypasses catalog storage and network", async () => {
-    const f = fixtures({ read: async () => { throw Error("must not read"); } });
-    assert.deepEqual(await resolveCatalog({ name: "charizard", finish: "holo" }, f.deps), { status: "skipped", candidates: [], truncated: false });
-    assert.equal(f.ready(), 0); assert.equal(f.calls.length, 0);
+test("a name with exactly one printing resolves; a broad name stays unresolved", async () => {
+    const single = fixtures();
+    const found = await resolveCatalog({ name: "charizard", finish: "holo" }, single.deps);
+    assert.equal(found.status, "matched"); assert.equal(found.candidates[0]!.number, "4/102");
+    const broad = fixtures({}, [brief(), brief("base2-4", "Charizard", "4")], [set(), set("base2", "Base Set 2", 2000, 130)]);
+    assert.deepEqual(await resolveCatalog({ name: "charizard", finish: "holo" }, broad.deps), { status: "skipped", candidates: [], truncated: false });
+    assert.ok(!broad.calls.some(url => url.pathname.startsWith("/v2/en/cards/")), "a broad name buys no card details");
 });
 
 test("1999 Charizard holo gets catalog-backed number and set, then reuses saved evidence", async () => {

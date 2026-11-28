@@ -18,7 +18,7 @@ export async function* searchBatches(response: Response, signal: AbortSignal): A
                 const event = JSON.parse(line);
                 if (event.type === "error") {
                     if (!last) throw new Error(event.error);
-                    yield { ...last, partialReason: "provider-unavailable" }; complete = true; return;
+                    yield { ...last, partialReason: ["ebay-page-failed", "ebay-budget", "timeout", "storage", "unknown"].includes(event.reason) ? event.reason : "unknown" }; complete = true; return;
                 }
                 if (!["batch", "complete"].includes(event.type) || !event.data?.searchId || !Array.isArray(event.data.candidates)) throw new Error("Invalid listing response.");
                 if (last && last.searchId !== event.data.searchId) throw new Error("The listing response changed searches.");
@@ -27,7 +27,7 @@ export async function* searchBatches(response: Response, signal: AbortSignal): A
             }
             if (next.done) break;
         }
-        if (!complete && last) yield { ...last, partialReason: "provider-unavailable" };
+        if (!complete && last) yield { ...last, partialReason: "stream-ended-early" };
         else if (!complete) throw new Error("Listing retrieval ended before returning results.");
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }

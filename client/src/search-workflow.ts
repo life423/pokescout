@@ -29,7 +29,7 @@ export function reviewCandidates(result: CardSearchResponse, _criteria?: { condi
 }
 
 export class ListingReviewFailure extends Error {
-    constructor(public listingId: string, cause: unknown) { super(cause instanceof Error ? cause.message : "AI review could not finish.", { cause }); }
+    constructor(public listingId: string, cause: unknown) { super(cause instanceof Error ? cause.message : "The photo check could not finish.", { cause }); }
 }
 /** Stop assigning on failure; settle all in-flight work before surfacing the error. */
 export async function autoReviewListings(items: SearchListing[], review: (item: SearchListing) => Promise<ListingReview>,
@@ -46,7 +46,7 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
             try {
                 const value = await review(item);
                 if (signal.aborted) break;
-                if (value.listingId !== item.id) throw new Error("AI returned a different listing.");
+                if (value.listingId !== item.id) throw new Error("The photo check returned a different listing.");
                 onResult(item, value, ++completed);
             } catch (cause) {
                 if (signal.aborted) break;
@@ -82,7 +82,7 @@ export function mergeListingSnapshot(original: SearchListing, snapshot: SearchLi
 
 export function applyOfferRefresh(review: ListingReview, refresh: ListingOfferRefresh): ReviewEntry {
     const sameEvidence = review.listingId === refresh.listingId && Boolean(review.sourceFingerprint) && review.sourceFingerprint === refresh.sourceFingerprint;
-    const concerns = !sameEvidence ? ["Seller details changed. Run a new AI review before comparing this offer."] : unresolvedRefreshReasons(review, refresh.reasons);
+    const concerns = !sameEvidence ? ["Seller details changed. Check this listing again before comparing this offer."] : unresolvedRefreshReasons(review, refresh.reasons);
     return { offerChecked: sameEvidence && refresh.offerAvailable, result: { ...review, refreshedTerms: refresh.refreshedTerms,
         ...(!sameEvidence && { conditionAssessment: undefined, reviewStatus: "insufficient-evidence" as const, photos: [] }),
         eligibleForComparison: review.eligibleForComparison === true && sameEvidence && refresh.offerAvailable,

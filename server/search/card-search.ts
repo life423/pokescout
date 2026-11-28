@@ -5,6 +5,8 @@ import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-numbe
 import { setKey } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
+import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
+import { StorageUnavailableError } from "../storage/config.ts";
 import { ebayGet, configuredShippingZip } from "../ebay/api.ts";
 import { getListingDetails, quotedShipping, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -221,6 +223,11 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
         || excludedTitle(details.title) || !has("name") && !nameMatches(details.title, request)) return { excluded: true, reasons: [] };
     if (details.availability !== "ACTIVE") reasons.push("Availability was not confirmed by eBay.");
     if (preflight) {
+        const saysRaw = /\bungraded\b/i.test(details.condition ?? "") || text(aspect(details, "Graded") ?? "") === "no";
+        const saysGraded = /^graded$/i.test(details.condition ?? "") || text(aspect(details, "Graded") ?? "") === "yes" ||
+            Boolean(aspect(details, "Professional Grader", "Grading Company") || aspect(details, "Grade") || titleGrades(details.title).length);
+        if (request.grader === "raw" && saysGraded && !saysRaw) return { excluded: true, reasons: [] };
+        if (saysRaw && saysGraded) reasons.push("Seller grading details disagree; photos must establish the holder status.");
         if (details.conditionNotes.some(disclosesDamage) || disclosesDamage(details.title)) reasons.push("The seller discloses damage; inspect the condition notes and photos.");
         return { excluded: false, reasons };
     }
@@ -337,6 +344,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     if (request.maxPrice != null) parameters.set("filter", `${parameters.get("filter")},price:[..${request.maxPrice.toFixed(2)}],priceCurrency:USD`);
     const unique = new Map<string, SearchItem>();
     let pages = 0, attempts = 0, totalFound = 0, partial = false;
+    let partialReason: CardSearchResponse["partialReason"];
     const searchId = dependencies.searchId();
     const snapshot = (): CardSearchResponse => {
     const summariesMs = Math.round(performance.now() - started);
@@ -357,7 +365,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
 
     return { mode: discovery ? "discovery" : "comparison", searchId, query, checkedAt, shippingDestination: dependencies.destination(), totalFound: Math.max(all.length, totalFound),
         searched: all.length, detailChecks: 0, detailAttempts: 0, searchesCompleted: pages, searchesAttempted: attempts,
-        ...(partial && { partialReason: "provider-unavailable" as const }),
+        ...(partial && { partialReason }),
         timings: { summariesMs, detailsMs: 0, totalMs: Math.round(performance.now() - started) },
         excluded: all.length - candidates.length, verified: [], candidates, best: null, notice,
         identityCandidateIds: identityCandidateIds(candidates, candidates.map(listing => listing.id)),
@@ -373,7 +381,10 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         catch (error) {
             signal?.throwIfAborted();
             if (!pages) throw error;
+            console.error("Listing page failed", { name: error instanceof Error ? error.name : "UnknownError",
+                message: error instanceof Error ? error.message : "Unknown page error", timeout: false });
             partial = true;
+            partialReason = error instanceof StorageUnavailableError ? "storage" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
             break;
         }
         signal?.throwIfAborted();

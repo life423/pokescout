@@ -600,3 +600,22 @@ test("a generic blurry-photo warning cannot veto otherwise established identity"
     const unresolved = reconcileListingReading({ observations: [], issues: ["unclear-photos"] }, details, criteria, photos, at);
     assert.equal(unresolved.eligibleForComparison, false);
 });
+
+
+test("photographed raw holder overrides contradictory PSA metadata and retains the discrepancy", () => {
+    const source = { ...details, aspects: { ...details.aspects, "Professional Grader": "PSA", Grade: "8" } };
+    const observed = { ...reading(), unreadableFields: ["set", "year", "grade"] as IdentityField[], observations: [...reading().observations,
+        { ...photo("grader", "raw"), evidence: "Raw card inside an ordinary top loader, without a certified slab." }] };
+    const result = reconcileListingReading(validateListingReading(observed, source, 1), source, criteria, photos, at);
+    assert.equal(result.eligibleForComparison, true);
+    assert.ok(result.resolvedIdentity?.find(item => item.field === "grader")?.sellerCorrections.some(note => note.includes("PSA")));
+    assert.ok(result.observations.some(item => item.field === "grader" && item.source === "item-specifics" && item.supersededByPhoto));
+});
+
+test("a photographed slab overrides Ungraded metadata and cannot qualify for raw", () => {
+    const observed = { ...reading(), unreadableFields: ["set", "year"] as IdentityField[], observations: [...reading().observations,
+        photo("grader", "PSA"), photo("grade", "8")] };
+    const result = reconcileListingReading(validateListingReading(observed, details, 1), details, criteria, photos, at);
+    assert.equal(result.eligibleForComparison, false);
+    assert.equal(result.verdict, "conflicting-evidence");
+});

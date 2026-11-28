@@ -28,7 +28,7 @@ const ISSUES = ["multiple-cards", "unclear-photos", "special-printing", "stock-p
 type Reading = Omit<IdentityObservation, "relation">;
 export interface Extraction { observations: Reading[]; issues: typeof ISSUES[number][]; unreadableFields?: IdentityField[]; conditionAssessment?: ConditionAssessment; printingAssessment?: PrintingAssessment }
 export class ListingReviewError extends Error {}
-const LIMITATIONS = "AI condition and grade are estimates from the inspected seller photos. They cannot authenticate the card or establish unseen details.";
+const LIMITATIONS = "Condition and grade are estimates from the inspected seller photos. They cannot authenticate the card or establish unseen details.";
 export const LISTING_REVIEW_SCHEMA = {
     type: "object", additionalProperties: false, required: ["observations", "issues", "unreadableFields", "printingAssessment"], properties: {
         observations: { type: "array", items: { type: "object", additionalProperties: false,
@@ -85,13 +85,14 @@ const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, in
 const FULL_ASSESSMENT_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS.replace("This stage identifies the card and printing only. Do not assess condition or produce an estimated grade. Output only the identity schema.", "Put the independent identity reading in identityReading, separate from the condition assessment.")}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}
 This is the authoritative full-gallery assessment. Examine every supplied distinct seller view. Independently identify the actual photographed card; no requested target or earlier AI conclusion is supplied. Read clearer full-resolution views to correct incomplete or mistaken first impressions. Do not merge uncertain guesses into clear photographic evidence. Retain seller identity mistakes as separate seller observations. Report identityConcerns only for concrete contradictory photos of different cards/releases or copies, or a substitute stock image; cite actual photoIndices and short evidence. Otherwise use an empty array.
 In conditionAssessment inspect the actual front, back, corners, edges, surface and centering. Distinguish scratches and card wear from glare, sleeves, holders and blur. Use six concise findings when these areas are assessable (maximum eighteen), each with actual photoIndices, severity and detail at most 220 characters. Include front and back findings explicitly. Coverage is true only for a useful view of that area. Seller adjectives and asking price are not condition evidence. ${DUAL_GRADE_CONDITION_INSTRUCTIONS}
+Always inspect and report the photographed holder status in identityReading.observations as field grader, source photo, with a real photoIndex and visible evidence. A loose raw card or a raw card in a sleeve or ordinary top loader has value raw; explicitly describe which holder is visible. Sleeves and top loaders are not certified slabs. For a certified slab use the readable grading company as the grader value and describe the slab. If a slab is clearly visible but its company is unreadable, use value certified slab, never raw. Only when no supplied view establishes holder status put grader in unreadableFields; never invent a photo observation. Photographic holder evidence overrides contradictory seller grading metadata, which remains a separate seller observation. This holder observation is required for raw cards as well as slabs and supersedes the general label-only instruction for raw status.
 For a visibly certified slab, read the actual company and label grade in identityReading and leave both raw photo-estimate grades null. If the photos do not establish one actual copy, leave condition and both estimates null. Keep summary at most 320 characters. Never claim authenticity, certification, value or guaranteed grade. Output only the full assessment schema.`;
 
 const norm = (value: string) => value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const contains = (full: string, part: string) => (` ${norm(full)} `).includes(` ${norm(part)} `);
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const short = (value: unknown, max: number): value is string => typeof value === "string" && Boolean(value.trim()) && value.length <= max && !/[\u0000-\u001f]/.test(value);
-const fail = (): never => { throw new ListingReviewError("The AI review did not provide usable evidence. The original search results are unchanged."); };
+const fail = (): never => { throw new ListingReviewError("The photo check did not provide usable evidence. The original search results are unchanged."); };
 
 export function validateFrontIdentity(value: unknown, photoCount: number): Reading[] {
     if (!object(value) || Object.keys(value).length !== 2 || !Object.hasOwn(value, "name") || !Object.hasOwn(value, "number")) return fail();
@@ -613,7 +614,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const dependencies: Dependencies = { ready: async () => {
         await assertSqlStorageReady();
         const status = await aiSpending.summary();
-        if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo reviews are stopped by the existing AI spending controls.");
+        if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
     }, details: (id, signal) => limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: 5 / 60, signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
         cachedRead: overrides.read && !overrides.cachedRead ? async () => null : readCachedPublicListingAnalysis,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
@@ -767,7 +768,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (!images.length) {
                 const result = reconcileListingReading({ observations: [], issues: [] }, details, criteria, [], at, destination);
                 const remainingQuestions = [...result.remainingQuestions!, "No usable seller photos were available. Open the listing to inspect the available evidence."];
-                return finish({ ...result, summary: "No usable seller photos were available. No AI review was run.", remainingQuestions, warnings: remainingQuestions, eligibleForComparison: false }, unknownCondition("Assessment unavailable: no seller images could be loaded. Retry the image downloads."), "no-usable-photos", mode === "deep" ? "condition" : "identity");
+                return finish({ ...result, summary: "No usable seller photos were available. No photo check was run.", remainingQuestions, warnings: remainingQuestions, eligibleForComparison: false }, unknownCondition("Assessment unavailable: no seller images could be loaded. Retry the image downloads."), "no-usable-photos", mode === "deep" ? "condition" : "identity");
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
             const aspects = Object.fromEntries(Object.entries(details.aspects).slice(0, 60).map(([key, value]) => [key.slice(0, 100), value.slice(0, 300)]));

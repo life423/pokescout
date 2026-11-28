@@ -1,12 +1,13 @@
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedQuality, supportedReview, unresolvedRefreshReasons,
+import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedReview, unresolvedRefreshReasons,
     type DealEvaluation, type DealRecommendation, type MarketComparison, type MarketSale } from "../../shared/deals.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { MIN_SELLER_FEEDBACK, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
+import { withSavedProviderEvidence } from "../lib/saved-provider-evidence.ts";
 import { runDealSelectionStructured } from "../ai/text.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getListingDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -84,6 +85,20 @@ with the same grade and condition, its cited finding must show less wear in the 
 Return supplied IDs, reason codes and citation indices.
 Order is your final decision, not price order. No prose, prices or grades in output.`;
 
+const CITATION_INSTRUCTIONS = "\nNever cite an unassessable finding. Cite an assessable visible feature; if none is available use null and rely on the assessed condition summary. Ordinary glare is not a defect and should not be mentioned in the buying explanation. Return the five best matching listings, or all matching listings when fewer than five exist. A weaker or more expensive matching offer is still eligible: rank it below its stronger cheaper counterpart instead of excluding it.";
+// Revalidate already-paid decisions under the new rules before buying a new prompt version.
+export async function selectDealsWithSavedEvidence(request: SelectionRequest, signal?: AbortSignal) {
+    let cacheMiss = false;
+    try {
+        return await withSavedProviderEvidence(() => { cacheMiss = true; }, () =>
+            runDealSelectionStructured({ ...request, instructions: INSTRUCTIONS, schema: { ...request.schema, properties: { ...(request.schema.properties as any), picks: { ...(request.schema.properties as any).picks, minItems: (request.schema.properties as any).picks.maxItems } } } }, signal));
+    } catch (error) {
+        if (!cacheMiss) throw error;
+        signal?.throwIfAborted();
+        return runDealSelectionStructured(request, signal);
+    }
+}
+
 function input(value: unknown) {
     if (!object(value) || Object.keys(value).some(key => !["searchId", "criteria", "listingIds"].includes(key)) ||
         typeof value.searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.searchId) ||
@@ -111,7 +126,7 @@ function qualityLabel(candidate: Candidate, criteria: CardSearchRequest): string
     return criteria.grader && criteria.grader !== "raw" ? `${criteria.grader} ${criteria.grade}` :
         `${rawGradeLabel(candidate)} ${candidate.review.conditionAssessment!.grade}/10 · ${candidate.review.conditionAssessment!.condition!.replace(/-/g, " ")}`;
 }
-const rawGradeLabel = (candidate: Candidate) => Object.hasOwn(candidate.review.conditionAssessment ?? {}, "cgcGrade") ? "AI estimated PSA grade" : "AI estimated grade";
+const rawGradeLabel = (candidate: Candidate) => Object.hasOwn(candidate.review.conditionAssessment ?? {}, "cgcGrade") ? "estimated PSA grade" : "estimated grade";
 const cgcGradeOf = (candidate: Candidate): number | null => {
     const grade = candidate.review.conditionAssessment?.cgcGrade;
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
@@ -156,11 +171,11 @@ function buyingAdvantage(candidate: Candidate, comparison: Candidate, criteria: 
     const reference = `another reviewed copy (${qualityLabel(comparison, criteria)}, ${dollars(otherTotal)} delivered)`;
     const gradeLabel = raw ? rawGradeLabel(candidate) : `${criteria.grader} grade`;
     const gradeTradeoff = cgc !== null && otherCgc !== null && cgc < otherCgc
-        ? `, with a lower AI estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)` : "";
+        ? `, with a lower estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)` : "";
     const cgcTradeoff = grade < otherGrade ? `, with a lower ${gradeLabel} (${grade}/10 versus ${otherGrade}/10)` : "";
     const quality = grade > otherGrade ? `A higher ${gradeLabel} (${grade}/10 versus ${otherGrade}/10)${gradeTradeoff}`
-        : higherCgc ? `A higher AI estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)${cgcTradeoff}` : higherCondition
-        ? `A higher AI condition assessment (${condition.replace(/-/g, " ")} versus ${otherCondition!.replace(/-/g, " ")})`
+        : higherCgc ? `A higher estimated CGC grade (${cgc}/10 versus ${otherCgc}/10)${cgcTradeoff}` : higherCondition
+        ? `A better assessed condition (${condition.replace(/-/g, " ")} versus ${otherCondition!.replace(/-/g, " ")})`
         : lessWear ? `${finding!.area === "centering" ? "Better supported centering" : `Less visible ${{ edges: "edge", corners: "corner", front: "front", back: "back", surface: "surface" }[finding!.area]} wear`} at the same ${gradeLabel} (${grade}/10)`
         : grade === otherGrade && sameCondition ? `The same ${gradeLabel} (${grade}/10)` : null;
     const improvement = grade > otherGrade || higherCgc || higherCondition || lessWear;
@@ -174,80 +189,73 @@ function usableConditionText(value: string | undefined): string | null {
     const detail = value?.trim().replace(/[.!?]+$/, "");
     return detail && detail.length <= 400 && !/\$|\b(?:usd|worth|profit|guarantee|guaranteed|resale|psa|cgc|bgs)\b/i.test(detail) ? detail : null;
 }
-function citedCondition(candidate: Candidate, criteria: CardSearchRequest, index: unknown): string {
-    if (criteria.grader && criteria.grader !== "raw") {
-        if (index !== null) throw new DealEvaluationError("The saved comparison cited a raw finding for a slab.");
-        return `The label supports ${criteria.grader} ${criteria.grade}`;
-    }
-    const assessment = candidate.review.conditionAssessment!, findings = assessment.findings;
-    if (findings.length ? !Number.isInteger(index) || Number(index) < 0 || Number(index) >= findings.length : index !== null)
-        throw new DealEvaluationError("The saved comparison cited an unavailable condition finding.");
-    const finding = index === null ? null : findings[Number(index)];
-    const detail = usableConditionText(finding?.detail ?? assessment.summary);
-    if (!detail || finding?.severity === "unassessable")
-        throw new DealEvaluationError("The saved comparison did not cite usable visible-condition evidence.");
-    return detail;
+function citedCondition(candidate: Candidate, criteria: CardSearchRequest, index: unknown): { text: string; index: number | null } {
+    if (criteria.grader && criteria.grader !== "raw") return { text: `The label supports ${criteria.grader} ${criteria.grade}`, index: null };
+    const assessment = candidate.review.conditionAssessment!;
+    const usable = assessment.findings.map((finding, index) => ({ finding, index, text: usableConditionText(finding.detail) }))
+        .filter(row => row.finding.severity !== "unassessable" && row.text);
+    // Prefer a valid requested citation. Otherwise use the best-supported finding
+    // (most cited photos, stable source order), never the most flattering severity.
+    const selected = usable.find(row => row.index === index) ?? usable.sort((a, b) => b.finding.photoIndices.length - a.finding.photoIndices.length)[0];
+    return { text: selected?.text ?? usableConditionText(assessment.summary) ?? `Assessed condition: ${assessment.condition!.replace(/-/g, " ")}`,
+        index: selected?.index ?? null };
 }
 function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number } {
     if (!object(value) || Object.keys(value).some(key => key !== "picks") || !Array.isArray(value.picks) || value.picks.length < 1 || value.picks.length > 5)
         throw new DealEvaluationError("The offer comparison could not support a final choice. Its saved response was retained.");
-    const seen = new Set<string>();
-    let best: Candidate | undefined;
-    const validatePick = (pick: unknown, index: number): DealRecommendation => {
-        if (!object(pick) || Object.keys(pick).some(key => !["listingId", "reasonCode", "findingIndex", "comparisonListingId"].includes(key)) ||
-            typeof pick.listingId !== "string" || seen.has(pick.listingId) || !REASONS.includes(pick.reasonCode))
-            throw new DealEvaluationError("The saved offer comparison contains an unsupported choice.");
-        const candidate = candidates.find(row => row.details.id === pick.listingId);
-        if (!candidate) throw new DealEvaluationError("The saved offer comparison named an unreviewed listing.");
-        if (strongerLowerPricedCopy(candidate, candidates.filter(row => !seen.has(row.details.id)), criteria))
-            throw new DealEvaluationError("The saved comparison chose a lower-grade listing that costs more than a supported comparable copy.");
-        const total = candidate.review.refreshedTerms!.total!, quality = supportedQuality(candidate.review, criteria)!;
-        const comparison = candidates.find(row => row.details.id === pick.comparisonListingId);
-        if (candidates.length === 1 ? pick.comparisonListingId !== null : !comparison || comparison.details.id === candidate.details.id || index > 0 && pick.reasonCode !== "quality-for-price" && comparison.details.id !== best?.details.id)
-            throw new DealEvaluationError("The saved comparison cited an unavailable offer tradeoff.");
-        const visible = citedCondition(candidate, criteria, pick.findingIndex);
-        let reason: string;
-        if (index === 0) {
-            if (pick.reasonCode !== (candidates.length === 1 ? "only-reviewed-match" : "quality-for-price"))
-                throw new DealEvaluationError("The saved comparison did not identify a supported overall choice.");
-            best = candidate;
-            const summary = criteria.grader === "raw" ? usableConditionText(candidate.review.conditionAssessment?.summary) ?? visible : visible;
-            reason = candidates.length === 1 ? `${summary}. ${qualityLabel(candidate, criteria)} at ${dollars(total)} total. The only fully reviewed option in this search.` : "";
-        } else {
-            const cgc = cgcGradeOf(candidate), bestCgc = cgcGradeOf(best!);
-            const cgcUpgrade = criteria.grader === "raw" && cgc !== null && bestCgc !== null && cgc > bestCgc &&
-                conditionOrder[candidate.review.conditionAssessment!.condition!] >= conditionOrder[best!.review.conditionAssessment!.condition!];
-            if (pick.reasonCode === "quality-for-price")
-                reason = `${usableConditionText(candidate.review.conditionAssessment?.summary) ?? visible}. ${qualityLabel(candidate, criteria)} at ${dollars(total)} delivered.`;
-            else if (pick.reasonCode === "cleaner-copy" && (quality > supportedQuality(best!.review, criteria)! || cgcUpgrade))
-                reason = "";
-            else if (pick.reasonCode === "lower-total" && total < best!.review.refreshedTerms!.total!)
-                reason = "";
-            else throw new DealEvaluationError("The saved comparison did not establish a distinct useful alternative.");
+    const seen = new Set<string>(), picks: DealRecommendation[] = [];
+    let lastFailure: DealEvaluationError | undefined;
+    for (const pick of value.picks) {
+        try {
+            if (!object(pick) || Object.keys(pick).some(key => !["listingId", "reasonCode", "findingIndex", "comparisonListingId"].includes(key)) || typeof pick.listingId !== "string" || seen.has(pick.listingId))
+                throw new DealEvaluationError("The saved offer comparison contains an unsupported choice.");
+            const candidate = candidates.find(row => row.details.id === pick.listingId);
+            if (!candidate) throw new DealEvaluationError("The saved offer comparison named an unreviewed listing.");
+            const total = candidate.review.refreshedTerms!.total!;
+            const visible = citedCondition(candidate, criteria, pick.findingIndex);
+            let reason = `${visible.text}. ${qualityLabel(candidate, criteria)} at ${dollars(total)} delivered.`;
+            if (candidates.length === 1) reason += " The only fully reviewed option in this search.";
+            const comparison = candidates.find(row => row.details.id === pick.comparisonListingId && row.details.id !== candidate.details.id);
+            if (comparison && (!picks.length || pick.reasonCode !== "quality-for-price")) {
+                try { reason = `${buyingAdvantage(candidate, comparison, criteria, visible.index)} ${visible.text}.`; }
+                catch (error) { if (!(error instanceof DealEvaluationError)) throw error; /* Unsupported explanation is not an invalid card. */ }
+            }
+            const assessment = candidate.review.conditionAssessment;
+            if (assessment?.confidence === "low") reason += " Assessment confidence is low.";
+            seen.add(candidate.details.id);
+            picks.push({ listingId: candidate.details.id, label: picks.length ? "good-deal" : "best-overall", reason,
+                sourceFingerprint: candidate.review.sourceFingerprint!, total });
+        } catch (error) {
+            if (!(error instanceof DealEvaluationError)) throw error;
+            lastFailure = error;
         }
-        if (comparison && !(index > 0 && pick.reasonCode === "quality-for-price")) {
-            reason = `${buyingAdvantage(candidate, comparison, criteria, pick.findingIndex)} ${visible}.`;
-        }
-        seen.add(pick.listingId);
-        return { listingId: candidate.details.id, label: index === 0 ? "best-overall" : "good-deal", reason, sourceFingerprint: candidate.review.sourceFingerprint!, total };
+    }
+    if (!picks.length) throw lastFailure ?? new DealEvaluationError("The saved comparison contains no supported picks.");
+    const omittedAlternatives = value.picks.length - picks.length;
+    // Preserve the model's relative choices, filling a short cached response from
+    // assessed matches. A stronger cheaper copy must precede its weaker peer,
+    // but that peer is still a valid lower-ranked purchase.
+    const selected = new Map(picks.map(pick => [pick.listingId, pick]));
+    const remaining = candidates.filter(row => !selected.has(row.details.id)).sort((a, b) =>
+        gradeOf(b, criteria) - gradeOf(a, criteria) || a.review.refreshedTerms!.total! - b.review.refreshedTerms!.total! || a.details.id.localeCompare(b.details.id));
+    const ordered: DealRecommendation[] = [], placed = new Set<string>();
+    const place = (candidate: Candidate) => {
+        if (placed.has(candidate.details.id)) return;
+        const stronger = strongerLowerPricedCopy(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria);
+        if (stronger) place(stronger);
+        placed.add(candidate.details.id);
+        const total = candidate.review.refreshedTerms!.total!;
+        ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
+            reason: `${citedCondition(candidate, criteria, null).text}. ${qualityLabel(candidate, criteria)} at ${dollars(total)} delivered.`,
+            sourceFingerprint: candidate.review.sourceFingerprint!, total });
     };
-    let omittedAlternatives = 0;
-    const picks = value.picks.flatMap((pick: unknown, index: number) => {
-        try { return [validatePick(pick, index)]; }
-        catch (error) {
-            // The final AI's valid overall choice stands independently of an
-            // unsupported optional label/citation. Omit that alternative; do
-            // not relabel it, reorder the winner or buy another comparison.
-            if (index === 0 || !(error instanceof DealEvaluationError)) throw error;
-            omittedAlternatives++; return [];
-        }
-    });
-    return { picks, omittedAlternatives };
+    for (const candidate of [...picks.map(pick => candidates.find(row => row.details.id === pick.listingId)!), ...remaining]) place(candidate);
+    return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives };
 }
 
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: runDealSelectionStructured,
+        details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: selectDealsWithSavedEvidence,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
@@ -307,8 +315,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             signal?.throwIfAborted();
             const targetCount = Math.min(5, candidates.length);
             const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
-                picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: targetCount, maxItems: targetCount } } };
-            const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS,
+                picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
+            const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
                 prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
                     recordedSales: result.marketComparisons.map(({ sales, checkedAt: _checkedAt, ...comparison }) => ({ ...comparison,
                         sales: sales.map(sale => ({ price: sale.price, soldAt: sale.soldAt, saleType: sale.saleType })) })),
@@ -317,7 +325,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, candidates, criteria)?.details.id ?? null,
                         resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
                         total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
-                        gradeBasis: criteria.grader === "raw" ? "AI photo estimate" : "certified label",
+                        gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
                         condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
                             confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
                             ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
@@ -331,7 +339,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             result.recommendations = selected.picks;
             result.omittedAlternativeCount = selected.omittedAlternatives;
             result.status = "complete";
-            result.notice = "AI compared the supported condition and current total of these reviewed offers. This is a relative buying choice within the search sample, not a resale valuation.";
+            result.notice = "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation.";
             if (marketUnavailable) result.notice += " Some matched recorded-sale context is unavailable for this search.";
             signal?.throwIfAborted();
             return result;
@@ -390,7 +398,7 @@ export function parseDealSales(value: unknown, group: SaleGroup, criteria: Requi
         grader: group.grader, grade: group.grade, condition: null, gradeQualifier: null, currency: "USD", median: Math.round(median * 100) / 100,
         sampleSize: sales.length, periodDays: 90, checkedAt, sales,
         note: group.grader === "raw" ? "Recorded sale prices; shipping and condition are not verified. These do not appraise the offered copy." :
-            "Certified cards only, excluding named premium tiers. A raw AI estimate is not this certified grade or a prediction of resale value. Shipping is not established by these prices." };
+            "Certified cards only, excluding named premium tiers. A raw photo estimate is not this certified grade or a prediction of resale value. Shipping is not established by these prices." };
 }
 
 function photographedEdition(review: ListingReview): Exclude<CardSearchRequest["edition"], "any" | undefined> | null {

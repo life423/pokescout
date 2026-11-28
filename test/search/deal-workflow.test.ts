@@ -100,8 +100,8 @@ test("multiple printings pause further condition work; selection preserves early
     const outcome = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal, { selected, seed: first.reviews });
     assert.equal(outcome.status, "complete"); assert.equal(outcome.criteria.set, "Neo Revelation");
     assert.equal(f.actualIdentityReadings(), 2);
-    assert.deepEqual(f.calls.filter(call => call.stage === "screen").map(call => call.id), f.rows.map(row => row.id));
-    assert.equal(f.calls.filter(call => call.stage === "deep").length, 0, "A two-photo full assessment needs no second condition request");
+    assert.deepEqual(f.calls.filter(call => call.stage === "deep").map(call => call.id), f.rows.map(row => row.id));
+    assert.equal(f.calls.filter(call => call.stage === "screen").length, 0, "Phase 2 is one full assessment request");
     assert.deepEqual(outcome.evaluation?.evaluatedListingIds, selected.listingIds);
 });
 
@@ -126,7 +126,7 @@ test("a failed condition stage retains identity and retry resumes without anothe
     const f = harness();
     const review = f.services.review;
     let fail = true;
-    f.services.review = async (...args) => { if (fail && args[2] === "screen") throw Error("Condition provider unavailable"); return review(...args); };
+    f.services.review = async (...args) => { if (fail && args[2] === "deep") throw Error("Condition provider unavailable"); return review(...args); };
     const stopped = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal);
     assert.equal(stopped.status, "partial"); assert.match(stopped.note, /retained/);
     assert.equal(Object.keys(stopped.reviews).length, 1); assert.equal(stopped.reviews[f.rows[0]!.id]?.result?.identityStatus, "confirmed");
@@ -177,7 +177,7 @@ test("plausible triage advances to closer assessment and a wrong card found ther
     assert.equal(outcome.status, "complete");
     assert.deepEqual(outcome.evaluation?.evaluatedListingIds, [f.rows[1]!.id]);
     assert.equal(outcome.reviews[f.rows[0]!.id]!.result!.identityStatus, "conflicting");
-    assert.equal(f.calls.filter(call => call.stage === "screen").length, 2);
+    assert.equal(f.calls.filter(call => call.stage === "deep").length, 2);
 });
 
 test("a broad plausible triage without a catalog card gets closer identification before printing selection", async () => {
@@ -300,47 +300,43 @@ test("all 200 eligible identities reach condition and comparison without stage q
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");
     assert.equal(f.calls.filter(call => call.stage === "initial").length, 200);
-    assert.equal(f.calls.filter(call => call.stage === "screen").length, 200);
-    assert.equal(f.calls.filter(call => call.stage === "deep").length, 0, "Complete two-view assessments must not be bought again");
+    assert.equal(f.calls.filter(call => call.stage === "deep").length, 200, "One full assessment per listing");
+    assert.equal(f.calls.filter(call => call.stage === "screen").length, 0);
     assert.equal(outcome.evaluation?.evaluatedListingIds.length, 200);
     assert.equal(f.calls.filter(call => call.stage === "compare").length, 1);
 });
 
-test("a failed full condition pass preserves its screen and resume does not repeat screening", async () => {
+test("a failed full assessment keeps identity and resume sends one full assessment without a new identity reading", async () => {
     const f = harness(), review = f.services.review;
-    let fullFails = true;
+    let fullFails = true, fullAttempts = 0;
     f.services.review = async (...args) => {
+        if (args[2] === "deep") fullAttempts++;
         if (args[2] === "deep" && fullFails) throw Error("Full condition temporarily unavailable");
-        const value = await review(...args);
-        return args[2] === "screen" ? { ...value, mode: "screen", conditionStatus: "screened", eligibleForComparison: false,
-            conditionAssessment: { ...value.conditionAssessment!, grade: null },
-            conditionScreening: { decision: "continue", reason: "Additional surface views remain", photoIndices: [1], inspectedPhotoIndices: [1, 2] } } : value;
+        return review(...args);
     };
     const stopped = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(stopped.status, "partial");
-    assert.equal(stopped.reviews[f.rows[0]!.id]!.result!.mode, "screen");
-    assert.equal(stopped.reviews[f.rows[0]!.id]!.result!.conditionAssessment!.grade, null);
+    assert.equal(stopped.reviews[f.rows[0]!.id]!.result?.identityStatus ?? "confirmed", "confirmed");
+    assert.equal(f.calls.filter(call => call.stage === "compare").length, 0);
     fullFails = false;
     const resumed = await runDealWorkflow(f.data, stopped.criteria, f.services, f.events, new AbortController().signal, { seed: stopped.reviews });
     assert.equal(resumed.status, "complete");
-    assert.equal(f.calls.filter(call => call.stage === "screen").length, 1);
-    assert.equal(f.calls.filter(call => call.stage === "deep").length, 1);
+    assert.equal(f.actualIdentityReadings(), 1);
+    assert.equal(f.calls.filter(call => call.stage === "screen").length, 0);
+    assert.equal(fullAttempts, 2, "one failed attempt, one successful retry");
 });
 
-test("concrete condition exclusions stop work while unknown screen coverage receives the full pass", async () => {
+test("a full assessment outside the requested condition is excluded while the other copy is compared", async () => {
     const f = harness([card(), card()]), review = f.services.review;
     f.services.review = async (...args) => {
         const value = await review(...args);
-        if (args[2] !== "screen") return value;
-        const outside = args[0].id === f.rows[0]!.id;
-        return { ...value, mode: "screen", conditionStatus: "screened", eligibleForComparison: false,
-            conditionAssessment: { ...value.conditionAssessment!, grade: null },
-            conditionScreening: { decision: outside ? "outside-requested-condition" : "continue", reason: outside ? "Visible crease" : "Back not in first views",
-                photoIndices: outside ? [1] : [], inspectedPhotoIndices: [1, 2] } };
+        if (args[2] !== "deep" || args[0].id !== f.rows[0]!.id) return value;
+        return { ...value, eligibleForComparison: false, conditionAssessment: { ...value.conditionAssessment!, condition: "moderately-played" as const, grade: 4, cgcGrade: 4 },
+            conditionScreening: { decision: "outside-requested-condition" as const, reason: "Visible crease", photoIndices: [1], inspectedPhotoIndices: [1, 2] } };
     };
     const outcome = await runDealWorkflow(f.data, { ...exact(card()), condition: "near-mint" }, f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");
-    assert.deepEqual(f.calls.filter(call => call.stage === "deep").map(call => call.id), [f.rows[1]!.id]);
+    assert.deepEqual(f.calls.filter(call => call.stage === "deep").map(call => call.id).sort(), f.rows.map(row => row.id).sort());
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
@@ -406,12 +402,12 @@ test("a stopped summary-based search resumes accepted identity without another p
     const outcome = await runDealWorkflow(summaries, exact(card()), f.services, f.events, new AbortController().signal, { seed: { [f.rows[0]!.id]: { result: complete } } });
     assert.equal(outcome.status, "complete");
     assert.equal(f.calls.filter(call => call.stage === "initial").length, 0);
-    assert.ok(f.calls.some(call => call.stage === "screen"), "condition still runs automatically");
+    assert.ok(f.calls.some(call => call.stage === "deep"), "condition still runs automatically");
 });
 
 
 test("one failed listing does not prevent other completed copies reaching comparison", async () => {
-    for (const stage of ["initial", "screen", "refresh"]) {
+    for (const stage of ["initial", "deep", "refresh"]) {
         const f = harness([card(), card(), card(), card(), card(), card()]);
         const review = f.services.review, refresh = f.services.refresh;
         f.services.review = async (...args) => {
@@ -441,7 +437,7 @@ test("condition assessment overlaps remaining identification and later page arri
         active++; peak = Math.max(peak, active);
         try {
             if (args[2] === "initial" && args[0].id !== f.rows[0]!.id) await waiting;
-            if (args[2] === "screen") { conditionStarted = true; release(); }
+            if (args[2] === "deep") { conditionStarted = true; release(); }
             return await original(...args);
         } finally { active--; }
     };
@@ -450,7 +446,7 @@ test("condition assessment overlaps remaining identification and later page arri
     assert.equal(result.status, "complete");
     assert.ok(peak <= 4); assert.ok(conditionStarted);
     assert.equal(f.calls.filter(call => call.stage === "initial").length, 8);
-    assert.equal(f.calls.filter(call => call.stage === "screen").length, 8);
+    assert.equal(f.calls.filter(call => call.stage === "deep").length, 8);
     assert.equal(result.evaluation?.evaluatedListingIds.length, 8);
 });
 

@@ -101,7 +101,7 @@ export function createSearchInterpreter({ interpret = (text: string, signal?: Ab
             signal?.throwIfAborted();
             if (error instanceof SearchInterpretationError) throw error;
             const spending = aiSpendingFailure(error);
-            throw new SearchInterpretationError(spending?.message ?? "AI search interpretation is unavailable. Try again shortly; your search details are preserved.",
+            throw new SearchInterpretationError(spending?.message ?? "Search interpretation is unavailable. Try again shortly; your search details are preserved.",
                 spending?.code ?? "INTERPRETATION_UNAVAILABLE", 503, { cause: error });
         }
     };

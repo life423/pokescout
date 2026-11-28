@@ -23,3 +23,5 @@ coverage/
 *.pfx
 LOCAL_*.md
 secrets/
+node_modules
+output/restart-log.txt

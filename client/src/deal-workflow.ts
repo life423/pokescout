@@ -108,20 +108,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         });
         if (!pending.length) return;
         if (!quiet) events.phase("assessing", pending.length);
-        let conditionCompleted = 0;
         await autoReviewListings(pending, async listing => {
             attemptedConditions.add(JSON.stringify([listing.id, criteria]));
-            const saved = reviews[listing.id]?.result;
-            const screen = trackAssessmentOutcome(saved?.mode === "screen" ? saved : await services.review(listing, criteria, "screen", signal));
-            signal.throwIfAborted();
-            reviews[listing.id] = { result: screen };
-            events.reviewed(listing.id, reviews[listing.id]!, conditionCompleted);
-            if (unusableAssessments.has(listing.id) || screen.mode === "deep" || screen.conditionScreening?.decision === "outside-requested-condition" ||
-                screen.identityStatus === "conflicting" || screen.verdict === "conflicting-evidence") return screen;
-            events.started(listing.id);
+            // Phase 2 is one full-gallery assessment. The server still accepts the
+            // legacy "screen" mode, but answers it with this same request.
             return trackAssessmentOutcome(await services.review(listing, criteria, "deep", signal));
         }, (listing, report, completed) => {
-            conditionCompleted = completed;
             reviews[listing.id] = { result: report };
             events.reviewed(listing.id, reviews[listing.id]!, completed);
         }, listing => events.started(listing.id), signal, failed);
@@ -166,7 +158,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         const report = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
                             ? saved : await services.review(listing, criteria, "initial", signal);
                         signal.throwIfAborted();
-                        if (report.listingId !== listing.id) throw new Error("AI returned a different listing.");
+                        if (report.listingId !== listing.id) throw new Error("The photo check returned a different listing.");
                         trackAssessmentOutcome(report); reviews[listing.id] = { result: report };
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);

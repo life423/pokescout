@@ -250,9 +250,10 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
 async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
     const dependencies = { ...defaults, ...options };
     const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
-    // Broad descriptions are resolved from photographed listing identities.
-    // Avoid purchasing an arbitrary catalog page before that evidence exists.
-    if (!query.year && !query.set && !query.number) return empty("skipped");
+    // A name alone is looked up once (TCGdex is free). Exactly one printing
+    // becomes the selected card; broad names stay unresolved and are settled
+    // from the photographed listings instead of a forced catalog choice.
+    const nameOnly = !query.year && !query.set && !query.number;
     if (!validQuery(query)) return empty("not-found");
     const key = cacheKey(query);
     // Cache/storage errors deliberately escape. An unavailable owner database must
@@ -295,6 +296,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
             const matching = briefs.slice(0, CARD_PAGE).filter(card => text(card.localId, 30) && sameCatalogName(card.name, query.name) &&
                 (!query.number || compareCardNumbers(query.number, card.localId) === true));
             truncated ||= matching.length > MAX_CARDS;
+            if (nameOnly && (matching.length !== 1 || truncated)) return empty("skipped");
             const setDetails = new Map<string, Promise<RecordValue>>();
             const resolveSet = (id: string) => {
                 if (!setDetails.has(id)) setDetails.set(id, dependencies.fetch(`${BASE}sets/${encodeURIComponent(id)}`, signal).then(value => {

@@ -176,3 +176,18 @@ test("all search routes finish their response when aborted work ignores cancella
         await work;
     });
 });
+
+test("a streamed search with several batches finishes with a complete event", async t => {
+    const batch = (searched: number) => ({ searchId: "offline", query: "Eevee", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: searched,
+        searched, detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, notice: "Offline fixture" });
+    const app = express().use("/api", localApi).use(express.json()).use("/api/card-search", cardSearchRoutes({ search: (async (_input: unknown, _signal?: AbortSignal, onBatch?: (value: unknown) => Promise<void>) => {
+        await onBatch?.(batch(200)); await onBatch?.(batch(400));
+        return batch(400);
+    }) as any }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const reply = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`, { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1", Accept: "application/x-ndjson" }, body: JSON.stringify({ name: "Eevee" }) });
+    const events = (await reply.text()).trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(events.map(event => event.type), ["batch", "batch", "complete"]);
+});

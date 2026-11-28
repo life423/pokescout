@@ -87,7 +87,7 @@ test("a failed later page retains earlier listings and reports actual attempted 
     const result = await runCardSearch(request, f.dependencies);
     assert.equal(result.searched, 200);
     assert.equal(result.searchesAttempted, 2); assert.equal(result.searchesCompleted, 1);
-    assert.equal(result.partialReason, "provider-unavailable");
+    assert.equal(result.partialReason, "ebay-page-failed");
     assert.match(result.notice, /earlier listings were retained/);
 });
 
@@ -208,7 +208,7 @@ test("trusted agreeing photos resolve isolated seller identity mistakes without 
         resolved("language", "English"), resolved("edition", "unlimited"), resolved("grader", "raw"), resolved("year", "1999")];
     const original = JSON.stringify(bad);
     assert.equal(inspectDetails(bad, wanted, at.getTime()).excluded, true);
-    assert.equal(inspectListingPreflight(bad, wanted, at.getTime()).excluded, false);
+    assert.equal(inspectListingPreflight(bad, wanted, at.getTime()).excluded, true);
     assert.deepEqual(inspectDetailsForReview(bad, wanted, at.getTime(), authority), { excluded: false, reasons: [] });
     assert.equal(JSON.stringify(bad), original);
     for (const missing of authority) {
@@ -397,4 +397,12 @@ test("on-demand gallery rejects invalid IDs, untrusted fields and invalid search
     for (const value of [null, [], { ...valid, listingId: "https://example.com" }, { ...valid, searchId: "" },
         { ...valid, url: "https://example.com" }, { ...valid, forceFresh: true }, { ...valid, criteria: { name: "" } }])
         await assert.rejects(getSearchListingDetails(value), SearchInputError);
+});
+
+
+test("raw preflight reviews contradictory grading claims but excludes consistent slabs", () => {
+    const claims = { ...details(0).aspects, "Professional Grader": "PSA", Grade: "8" };
+    assert.equal(inspectListingPreflight(details(0, { aspects: claims }), request, at.getTime()).excluded, false);
+    assert.equal(inspectListingPreflight(details(0, { condition: "Used", title: summary(0).title + " PSA 8", aspects: { ...details(0).aspects, Graded: "No" } }), request, at.getTime()).excluded, false);
+    assert.equal(inspectListingPreflight(details(0, { condition: "Graded", aspects: claims }), request, at.getTime()).excluded, true);
 });

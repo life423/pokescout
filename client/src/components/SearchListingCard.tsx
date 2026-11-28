@@ -234,7 +234,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             else missing = true;
         }
         return sources.size || missing ? <div className={styles.findingEvidence}>{sources.size > 0 && <div className={styles.findingPhotos} aria-label={`Photo evidence for ${context}`}>{[...sources.values()].map(photo => <button key={photo.url} type="button" onClick={() => openEvidencePhoto(photo.url)} aria-label={`Open seller photo ${photo.index} supporting ${context}`}>
-            <Photo url={photo.url} alt="" /><span>Photo {photo.index}</span>
+            <span>Photo {photo.index}</span>
         </button>)}</div>}{missing && <p className={styles.photoUnavailable}>A referenced photo is no longer in this gallery.</p>}</div> : null;
     };
     const seller = listing.seller;
@@ -263,7 +263,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {assessment && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
                     ? `Assessment unavailable — processing failed. ${assessment.summary}`
                     : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
-                    : `Assessment confidence: ${assessment.confidence}.${assessment.findings.some(finding => finding.severity === "unassessable") ? " " + assessment.findings.filter(finding => finding.severity === "unassessable").map(finding => finding.detail).join(" ") : ""}`}</p>}
+                    : `Assessment confidence: ${assessment.confidence}.`}</p>}
                 {showBest && whyThisPick && <p className={styles.pickReason}><strong>Why this pick</strong>{whyThisPick}</p>}
                 {seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` (${seller.feedbackScore.toLocaleString()})` : ""}</p>}
                 {cautions.length > 0 && <ul className={`${styles.questions} ${conflict ? styles.conflictQuestions : ""}`}>{cautions.map(question => <li key={question}>{question}</li>)}</ul>}
@@ -285,6 +285,12 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             {review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>}
         </div>
         {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
+            <header className={styles.detailHeader}>
+                <div><span className={styles.totalLabel}>Item + shipping · before tax</span><strong className={styles.total}>{listing.total === null ? "Total unknown" : money(listing.total)}</strong><p className={styles.breakdown}>{money(listing.price)} + {listing.shipping === null ? "shipping unknown" : listing.shipping === 0 ? "free shipping" : `${money(listing.shipping)} shipping`}</p><p>{conditionLabel}</p></div>
+                {assessment && <dl className={styles.gradeStats}><div><dt>PSA-style estimate</dt><dd>{assessment.grade ?? "—"}<small>/10</small></dd></div><div><dt>CGC-style estimate</dt><dd>{assessment.cgcGrade ?? "—"}<small>/10</small></dd></div></dl>}
+                <div className={styles.detailSeller}><span>{seller?.username || "eBay seller"}</span>{seller?.feedbackPercentage != null && <span>{seller.feedbackPercentage}% positive</span>}{href && <a href={href} target="_blank" rel="noopener noreferrer">View on eBay ↗</a>}</div>
+                <p className={styles.checkedLine}>{!report || time(report.checkedAt) === time(listing.checkedAt) ? `Checked ${time(listing.checkedAt)}` : `Price checked ${time(listing.checkedAt)} · Evidence checked ${time(report.checkedAt)}`}</p>
+            </header>
             <div className={`${styles.detailsGrid} ${!assessment ? styles.compactDetails : ""}`}>
                 <div className={styles.gallery}>
                     <SellerPhotoGallery images={photos} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} />
@@ -293,29 +299,20 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {report && !review?.loading && review?.state?.stopped && <p className={styles.reviewNotice} role="status">The latest assessment was stopped. Your saved assessment is still shown.</p>}
                 </div>
                 <div className={styles.detailInfo}>
-                    <h4>Listing details</h4>
-                    <dl className={styles.facts}>
-                        {photographedCard && <>
-                            <div><dt>Identified in photos</dt><dd>{photoIdentification || photographedCard}</dd></div>
-                            <div><dt>Seller listed</dt><dd>{listing.title}</dd></div>
-                        </>}
-                        <div><dt>Price checked</dt><dd>{time(listing.checkedAt)}</dd></div>
-                        {report && <div><dt>Evidence checked</dt><dd>{time(report.checkedAt)}</dd></div>}
-                    </dl>
                     {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
-                        <h4>Condition</h4><p>{assessment.summary}</p>
-                        {hasCompanyEstimates ? <dl className={styles.aiCondition} aria-label="Estimated grades">
-                            {assessment.grade !== null && <div><dt>Estimated PSA grade</dt><dd>{assessment.grade}/10</dd></div>}
-                            {assessment.cgcGrade != null && <div><dt>Estimated CGC grade</dt><dd>{assessment.cgcGrade}/10</dd></div>}
-                        </dl> : assessment.grade !== null && <p className={styles.expandedGrade}>With the available seller photos, estimated grade: <strong>{assessment.grade}/10</strong></p>}
-                        {assessment.findings.length > 0 && <ul>{assessment.findings.map((finding, index) => <li key={`${finding.area}-${index}`}><div className={styles.findingText}><strong>{finding.area[0].toUpperCase() + finding.area.slice(1)}</strong><p>{finding.detail}</p></div>
+                        <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>{assessment.findings.some(finding => finding.severity === "none-visible") && <p className={styles.caption}>No issues seen: {[...new Set(assessment.findings.filter(finding => finding.severity === "none-visible").map(finding => finding.area))].join(", ")}.</p>}
+                        {assessment.findings.length > 0 && <ul>{assessment.findings.filter(finding => finding.severity !== "none-visible" && (finding.severity !== "unassessable" || ["front", "back"].includes(finding.area) && !assessment.findings.some(other => other.area === finding.area && other.severity !== "unassessable"))).map((finding, index) => <li key={`${finding.area}-${index}`}><div className={styles.findingText}><strong>{finding.area[0].toUpperCase() + finding.area.slice(1)}</strong><p>{finding.severity === "unassessable" ? `The ${finding.area} could not be seen clearly in any photo.` : finding.detail.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).join(" ")}</p></div>
                             {evidencePhotos(finding.photoIndices, `${finding.area} finding`)}
                         </li>)}</ul>}
                     </section>}
+                </div>
+            </div>
+            <div className={styles.detailBottom}>
                     {onAsk && <CardQuestions onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
                         resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} />}
                     {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>
                         <summary>Card details and sources</summary>
+                        {photographedCard && <p>Identified in photos: {photoIdentification || photographedCard}. Seller listed: {listing.title}.</p>}
                         {report ? <>
                             <p className={styles.evidenceIntro}>{report.photos.length ? "The title, seller details and available photos were compared with your search. Use source links to inspect the evidence." : "No usable photos were inspected. The available listing details are shown below."}</p>
                             {evidence.length > 0 && <ul className={styles.evidenceGroups}>{evidence.map(group => <li key={`${group.field}-${group.value}`}>
@@ -334,9 +331,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                                 })}</ul></details>
                             </li>)}</ul>}
                             {questions.length > 0 && <div className={styles.originalReasons}><h5>Remaining checks and cautions</h5><ul>{questions.map(question => <li key={question}>{question}</li>)}</ul></div>}
-                        </> : <p className={styles.evidenceIntro}>{review?.loading ? "The photo check is in progress." : "The title and photos have not been reviewed by AI."}</p>}
+                        </> : <p className={styles.evidenceIntro}>{review?.loading ? "The photo check is in progress." : "The title and photos have not been checked yet."}</p>}
                     </details>}
-                </div>
             </div>
         </section>}
     </article>;

@@ -21,6 +21,24 @@ const secondaryServer = PORT === 3017 ? http.createServer(app) : null;
 const shutdown = new AbortController();
 const isProduction = process.env.NODE_ENV === "production";
 app.use("/api", localApi);
+// Development runner (npm run search:dev): restart for server code changes
+// only once no API request has been active for a while, so a running search
+// is never cut off mid-review. Browser-only changes reload through Vite.
+let activeApiRequests = 0, lastApiActivity = Date.now();
+app.use("/api", (_req, res, next) => {
+    activeApiRequests++; lastApiActivity = Date.now();
+    res.once("close", () => { activeApiRequests--; lastApiActivity = Date.now(); });
+    next();
+});
+process.on("message", message => {
+    if (!message || typeof message !== "object" || (message as { type?: unknown }).type !== "restart-when-idle") return;
+    const idleMs = 10_000;
+    const check = () => {
+        if (activeApiRequests === 0 && Date.now() - lastApiActivity >= idleMs) void stopServer();
+        else setTimeout(check, 1_000);
+    };
+    check();
+});
 app.use("/api", (_req, res, next) => {
     if (shutdown.signal.aborted) { res.status(503).json({ error: "The app is shutting down." }); return; }
     next();
