@@ -262,7 +262,7 @@ test("recorded sales exclude mixed attribution, currencies, premium tiers and un
     assert.equal(parsed.median, 220); assert.equal(parsed.sampleSize, 2); assert.equal(parsed.basis, "recorded-sales");
     assert.match(parsed.note, /not this certified grade/); assert.equal(parsed.condition, null);
 });
-test("optional sales cover each assessed grade with one catalog lookup and no duplicate raw or certified requests", async () => {
+test("a raw search fetches raw sales once per printing with one catalog lookup", async () => {
     const calls: string[] = [];
     let catalogCalls = 0;
     const rows = await loadDealMarketComparisons(criteria, [review(listing(), 8), review(listing(2), 9), review(listing(3), 8)], undefined, {
@@ -271,8 +271,8 @@ test("optional sales cover each assessed grade with one catalog lookup and no du
         get: async (path: string) => { calls.push(path); const q = new URLSearchParams(path.split("?")[1]);
             return { data: [sale({ grader: q.get("grader"), grade: q.get("grade"), title: `1999 Mewtwo 10/102 Base Set Unlimited Holo ${q.get("grader") ?? ""} ${q.get("grade") ?? ""}` })] }; }, now: () => new Date(at),
     });
-    assert.equal(catalogCalls, 1); assert.equal(calls.length, 5); assert(calls.every(path => path.includes("/cards/123/") && path.includes("limit=8")));
-    assert.deepEqual(rows.map(row => [row.grader, row.grade]), [["raw", null], ["PSA", "8"], ["CGC", "8"], ["PSA", "9"], ["CGC", "9"]]);
+    assert.equal(catalogCalls, 1); assert.equal(calls.length, 1); assert(calls.every(path => path.includes("/cards/123/") && path.includes("limit=8")));
+    assert.deepEqual(rows.map(row => [row.grader, row.grade]), [["raw", null]]);
     assert.ok(rows.every(row => row.applicability === "reference-only" && row.identity.edition === "unlimited" && row.attribution === "exact"));
     assert.match(rows[0]!.label, /condition unverified/);
 });
@@ -282,19 +282,16 @@ test("unresolved finish or edition never triggers catalog or sold research", asy
     assert.deepEqual(await loadDealMarketComparisons({ ...criteria, finish: "any" }, [review(listing())], undefined, deps), []);
 });
 
-test("raw PSA and CGC context uses each estimate and never invents a missing CGC grade", async () => {
-    for (const cgcGrade of [8.5, undefined]) {
-        const assessment = review(listing(), 8), calls: string[] = [];
-        assessment.conditionAssessment!.cgcGrade = cgcGrade;
-        await loadDealMarketComparisons(criteria, [assessment], undefined, {
-            catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); return soldPage(path); }, now: () => new Date(at),
-        });
-        const groups = calls.map(path => { const q = new URLSearchParams(path.split("?")[1]); return [q.get("grader"), q.get("grade")]; });
-        assert.deepEqual(groups, [[null, null], ["PSA", "8"], ...(cgcGrade ? [["CGC", "8.5"]] : [])]);
-    }
+test("a raw search never pulls graded sales for its photo estimates", async () => {
+    const assessment = review(listing(), 8), calls: string[] = [];
+    assessment.conditionAssessment!.cgcGrade = 8.5;
+    await loadDealMarketComparisons(criteria, [assessment], undefined, {
+        catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); return soldPage(path); }, now: () => new Date(at),
+    });
+    assert.deepEqual(calls.map(path => new URLSearchParams(path.split("?")[1]).get("grader")), [null]);
 });
 
-test("matched sale context arrives before selection with raw estimates explicitly separated from certified values", async () => {
+test("recent sales are returned for display but never sent to the deal picker", async () => {
     const order: string[] = [], context = parseDealSales({ data: [sale()] }, { grader: "PSA", grade: "8" }, criteria, at)!;
     const f = fixture(undefined, undefined, {
         market: async (_criteria: unknown, reviews: ListingReview[]) => {
@@ -303,16 +300,9 @@ test("matched sale context arrives before selection with raw estimates explicitl
         select: async (request: any) => {
             order.push("select"); const prompt = JSON.parse(request.prompt);
             assert.deepEqual(order, ["market", "select"]);
-            assert.equal(prompt.recordedSales[0].applicability, "reference-only");
-            assert.equal(prompt.recordedSales[0].attribution, "exact");
-            assert.equal(prompt.recordedSales[0].sampleSize, 1);
-            assert.equal(prompt.recordedSales[0].sales[0].soldAt, "2026-11-25");
-            assert.equal(prompt.recordedSales[0].identity.set, "Base Set");
-            assert.equal(prompt.recordedSales[0].checkedAt, undefined, "A cache-read clock must not repurchase the same AI decision");
+            assert.equal(prompt.recordedSales, undefined, "sales are context for the buyer, not ranking input");
             assert.equal(prompt.asOfDate, "2026-11-27");
             assert.ok(prompt.candidates.every((candidate: any) => candidate.gradeBasis === "photo estimate"));
-            assert.match(request.instructions, /estimated raw 8 is not a PSA\/CGC 8/);
-            assert.match(request.instructions, /Small or old samples are weak evidence/);
             return { picks: [pick(id(2), "quality-for-price", id(1))] };
         },
     });
@@ -326,7 +316,7 @@ test("unavailable optional price data still permits the one current-listing comp
     const f = fixture(undefined, undefined, {
         market: async () => { throw new Error("Price provider unavailable"); },
         select: async (request: any) => {
-            compared++; assert.deepEqual(JSON.parse(request.prompt).recordedSales, []);
+            compared++; assert.equal(JSON.parse(request.prompt).recordedSales, undefined);
             return { picks: [pick(id(2), "quality-for-price", id(1))] };
         },
     });
@@ -364,16 +354,16 @@ test("an unrestricted edition uses accepted photographed editions and researches
         catalog: async (query: any) => { catalogCalls.push(query.edition); return catalogCard(query.edition, query.edition === "unlimited" ? 123 : 124); },
         get: async (path: string) => { calls.push(path); return soldPage(path, path.includes("/124/") ? "1st Edition" : "Unlimited"); }, now: () => new Date(at),
     });
-    assert.deepEqual(catalogCalls, ["unlimited", "first-edition"]); assert.equal(calls.length, 6); assert.equal(values.length, 6);
+    assert.deepEqual(catalogCalls, ["unlimited", "first-edition"]); assert.equal(calls.length, 2); assert.equal(values.length, 2);
     assert.deepEqual([...new Set(values.map(value => value.identity.edition))], ["unlimited", "first-edition"]);
 });
 
-test("one missing sold group retains other accepted context; a deadline stops scheduling after accepted work settles", async () => {
+test("a failed sold request leaves no context; a deadline stops scheduling after accepted work settles", async () => {
     const calls: string[] = [];
     const values = await loadDealMarketComparisons(criteria, [review(listing())], undefined, {
-        catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); if (path.includes("grader=PSA")) throw Error("No PSA access"); return soldPage(path); }, now: () => new Date(at),
+        catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); throw Error("Sales unavailable"); }, now: () => new Date(at),
     });
-    assert.equal(calls.length, 3); assert.deepEqual(values.map(value => value.grader), ["raw", "CGC"]);
+    assert.equal(calls.length, 1); assert.deepEqual(values, []);
     const deadline = new AbortController(); let settled = false, requests = 0;
     const partial = await loadDealMarketComparisons(criteria, [review(listing())], deadline.signal, {
         catalog: async () => catalogCard(), get: async (path: string) => { requests++; deadline.abort(new DOMException("Context deadline", "TimeoutError"));

@@ -7,7 +7,6 @@ import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-numbe
 import { MIN_SELLER_FEEDBACK, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
-import { withSavedProviderEvidence } from "../lib/saved-provider-evidence.ts";
 import { runDealSelectionStructured } from "../ai/text.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getListingDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -70,13 +69,6 @@ The internal cleaner-copy code requires a supported condition/grade improvement 
 Never invent eligibility or repeat a listing to fill five slots.
 A more expensive copy with a higher supported condition grade can be best overall. Prefer modest premiums for visible quality, but a very large premium
 needs a meaningful condition advantage. Do not invent monetary thresholds or outside market knowledge. Compare supplied evidence.
-Matched recordedSales, when available, were checked against exact printing, edition, finish, company and grade. They are optional
-context, never a requirement for a good deal. Read sampleSize, sale dates, attribution, applicability and the limitations for each group.
-Small or old samples are weak evidence. Recorded sale amounts do not include verified destination shipping or the condition of a raw copy.
-Only applicability=certified-grade can inform comparisons of that exact certified company/grade and printing. Never mix PSA and CGC,
-different grades, editions or premium tiers. applicability=reference-only is background only: an estimated raw 8 is not a PSA/CGC 8,
-and the ungraded sample has unverified condition. Neither establishes what a raw copy is worth or warrants paying a grading premium.
-Do not prune candidates because market context is missing, and do not turn a median into a guaranteed value, discount or resale claim.
 For each raw pick cite one concrete relevant condition finding by its zero-based findingIndex. Prefer the visible feature that
 explains its value or its wear tradeoff. Null is allowed only if there are no condition findings, or for a certified slab.
 comparisonListingId must identify a DIFFERENT supplied candidate that makes the price/quality tradeoff meaningful (for alternatives,
@@ -86,19 +78,6 @@ Return supplied IDs, reason codes and citation indices.
 Order is your final decision, not price order. No prose, prices or grades in output.`;
 
 const CITATION_INSTRUCTIONS = "\nNever cite an unassessable finding. Cite an assessable visible feature; if none is available use null and rely on the assessed condition summary. Ordinary glare is not a defect and should not be mentioned in the buying explanation. Return the five best matching listings, or all matching listings when fewer than five exist. A weaker or more expensive matching offer is still eligible: rank it below its stronger cheaper counterpart instead of excluding it.";
-// Revalidate already-paid decisions under the new rules before buying a new prompt version.
-export async function selectDealsWithSavedEvidence(request: SelectionRequest, signal?: AbortSignal) {
-    let cacheMiss = false;
-    try {
-        return await withSavedProviderEvidence(() => { cacheMiss = true; }, () =>
-            runDealSelectionStructured({ ...request, instructions: INSTRUCTIONS, schema: { ...request.schema, properties: { ...(request.schema.properties as any), picks: { ...(request.schema.properties as any).picks, minItems: (request.schema.properties as any).picks.maxItems } } } }, signal));
-    } catch (error) {
-        if (!cacheMiss) throw error;
-        signal?.throwIfAborted();
-        return runDealSelectionStructured(request, signal);
-    }
-}
-
 function input(value: unknown) {
     if (!object(value) || Object.keys(value).some(key => !["searchId", "criteria", "listingIds"].includes(key)) ||
         typeof value.searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.searchId) ||
@@ -255,7 +234,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
 
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: selectDealsWithSavedEvidence,
+        details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: runDealSelectionStructured,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
@@ -318,8 +297,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
             const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
                 prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
-                    recordedSales: result.marketComparisons.map(({ sales, checkedAt: _checkedAt, ...comparison }) => ({ ...comparison,
-                        sales: sales.map(sale => ({ price: sale.price, soldAt: sale.soldAt, saleType: sale.saleType })) })),
                     candidates: candidates.map(({ details, review }) => ({ listingId: details.id, sellerTitle: details.title.slice(0, 500),
                         winnerEligible: !strongerLowerPricedCopy({ details, review }, candidates, criteria),
                         strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, candidates, criteria)?.details.id ?? null,
@@ -434,10 +411,9 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
             const key = JSON.stringify([exact.name.toLowerCase(), normalizeCardNumber(exact.number), setKey(exact.set), exact.edition, exact.finish, exact.year]);
             let plan = printings.get(key);
             if (!plan) { plan = { criteria: exact, groups: new Map() }; printings.set(key, plan); }
-            const cgc = review.conditionAssessment?.cgcGrade;
-            const groups: SaleGroup[] = criteria.grader === "raw" ? [{ grader: "raw", grade: null }, { grader: "PSA", grade: String(grade) },
-                ...(typeof cgc === "number" && cgc >= 1 && cgc <= 10 && Number.isInteger(cgc * 2) ? [{ grader: "CGC" as const, grade: String(cgc) }] : [])] :
-                [{ grader: criteria.grader, grade: criteria.grade }];
+            // Sales are shown as context only, never sent to the deal picker: raw
+            // searches get raw sales, slab searches the exact company and grade.
+            const groups: SaleGroup[] = criteria.grader === "raw" ? [{ grader: "raw", grade: null }] : [{ grader: criteria.grader, grade: criteria.grade }];
             for (const group of groups) plan.groups.set(`${group.grader}:${group.grade}`, group);
         }
         const results: MarketComparison[] = [];
