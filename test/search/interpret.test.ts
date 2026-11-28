@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSearchInterpreter, validateInterpretation, SearchInterpretationError } from "../../server/search/interpret.ts";
-import { verifiedCacheOptions } from "../../server/ai/input-preflight.ts";
 import { getAiUsageContext, withAiUsageContext, getAiDispatchSignal, withAiDispatchSignal, withAcceptedAiResponse } from "../../server/ai/usage-context.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createAiSpendingGuard, aiInputHash } from "../../server/ai/spending.ts";
+import { createAiSpendingGuard, estimateRequestUsd, reportedUsd } from "../../server/ai/spending.ts";
 
 const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard", set: null, number: null, year: null,
     finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [], ...changes });
@@ -120,37 +119,6 @@ test("interpretation inherits original search attribution", async () => {
     const plan = createSearchInterpreter({ interpret: async () => { assert.equal(getAiUsageContext().searchId, id); return reading({ year: 1999 }); } });
     await withAiUsageContext({ searchId: id }, () => plan("1999 Charizard"));
 });
-test("verified current model omits unsupported cache parameters while legacy validation remains", () => {
-    assert.equal(verifiedCacheOptions({ model: "gpt-5.4-mini" }), true);
-    assert.equal(verifiedCacheOptions({ model: "gpt-5.4-mini", prompt_cache_options: { mode: "explicit", ttl: "30m" } }), false);
-    assert.equal(verifiedCacheOptions({ model: "gpt-5.6-luna", prompt_cache_options: { mode: "explicit", ttl: "30m" } }), true);
-});
-
-test("mini reservations settle current usage and preserve ledger across guard recreation", async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "card-intent-budget-"));
-    try {
-        const options = { directory, preflight: async (body: unknown) => ({ inputHash: aiInputHash(body), inputTokens: 100 }) };
-        const guard = createAiSpendingGuard(options);
-        await guard.configure({ paused: false, perSearchCapUsd: 0.01 });
-        const searchId = "aa415852-6ef5-4a28-b191-e390f363547e";
-        const body = { model: "gpt-5.4-mini", service_tier: "default", max_output_tokens: 900, input: "Charizard" };
-        const reservation = await guard.reserve(body, { searchId });
-        const before = await guard.summary(searchId);
-        assert.equal(before.attempts, 1);
-        assert.equal(before.heldUsd, 0.004125);
-        await guard.settle(reservation, { model: "gpt-5.4-mini", service_tier: "default", usage: {
-            input_tokens: 100, output_tokens: 20, input_tokens_details: { cached_tokens: 0 },
-        } });
-        const after = await createAiSpendingGuard(options).summary(searchId);
-        assert.equal(after.attempts, 1);
-        assert.equal(after.unsettledAttempts, 0);
-        assert.equal(after.committedUsd, 0.000165);
-        assert.equal(after.capUsd, 0.01);
-        await assert.rejects(guard.reserve({ ...body, max_output_tokens: 10000 }, { searchId }), { code: "AI_BUDGET" });
-        assert.equal((await guard.summary(searchId)).attempts, 1);
-    } finally { await fs.rm(directory, { recursive: true, force: true }); }
-});
-
 test("accepted response accounting survives browser cancellation without enabling another dispatch", async () => {
     const controller = new AbortController();
     const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
@@ -171,27 +139,30 @@ test("accepted response accounting survives browser cancellation without enablin
     }));
 });
 
-test("mini alias settles only its verified response snapshot", async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "card-intent-snapshot-"));
+test("one spending guard: pause, per-search cap, cautious estimate, then the reported cost", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "spending-guard-"));
     try {
-        const guard = createAiSpendingGuard({ directory, preflight: async (body: unknown) => ({ inputHash: aiInputHash(body), inputTokens: 431 }) });
+        const guard = createAiSpendingGuard({ directory });
+        const searchId = "aa415852-6ef5-4a28-b191-e390f363547e";
+        const body = { model: "gpt-5.4-mini", service_tier: "default", max_output_tokens: 900, input: "Charizard" };
+        await assert.rejects(guard.reserve(body, { searchId }), { code: "AI_PAUSED" }, "no control file means paused");
         await guard.configure({ paused: false, perSearchCapUsd: 0.01 });
-        const body = { model: "gpt-5.4-mini", service_tier: "default", max_output_tokens: 900, input: "1999 Charizard holo" };
-        const knownId = "e7839131-4e74-494a-8173-bfe4ac9c3bd2";
-        const unknownId = "e7839131-4e74-494a-8173-bfe4ac9c3bd3";
-        const receipt = { model: "gpt-5.4-mini-2026-03-17", service_tier: "default", usage: {
-            input_tokens: 431, output_tokens: 55, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
-        } };
-        await guard.settle(await guard.reserve(body, { searchId: knownId }), receipt);
-        const known = await guard.summary(knownId);
-        assert.equal(known.unsettledAttempts, 0);
-        assert.equal(known.committedUsd, 0.00057075);
-        const reservation = await guard.reserve(body, { searchId: unknownId });
-        const before = await guard.summary(unknownId);
-        await guard.settle(reservation, { ...receipt, model: "gpt-5.4-mini-2026-03-18" });
-        const unknown = await guard.summary(unknownId);
-        assert.equal(unknown.unsettledAttempts, 1);
-        assert.equal(unknown.committedUsd, before.committedUsd);
-        assert.equal(unknown.heldUsd, before.heldUsd);
+        const estimate = estimateRequestUsd(body);
+        assert.ok(estimate > 0.004 && estimate < 0.01, "output tokens dominate a short request");
+        const reservation = await guard.reserve(body, { searchId });
+        assert.equal((await guard.summary(searchId)).heldUsd, estimate);
+        await guard.settle(reservation, { usage: { input_tokens: 100, output_tokens: 20, input_tokens_details: { cached_tokens: 0 } } });
+        const after = await createAiSpendingGuard({ directory }).summary(searchId);
+        assert.equal(after.heldUsd, 0); assert.equal(after.settledUsd, 0.000165); assert.equal(after.unsettledAttempts, 0);
+        await assert.rejects(guard.reserve({ ...body, max_output_tokens: 10000 }, { searchId }), { code: "AI_BUDGET" });
+        await guard.configure({ paused: true, perSearchCapUsd: null, pauseReason: "Paused by me" });
+        await assert.rejects(guard.reserve(body, { searchId }), /Paused by me/);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("photos raise the estimate, incomplete receipts keep it, and an unknown model is refused", () => {
+    const image = { model: "gpt-5.4-mini", max_output_tokens: 100, input: [{ role: "user", content: [{ type: "input_image", image_url: "data:image/jpeg;base64,AAAA" }] }] };
+    assert.ok(estimateRequestUsd(image) > estimateRequestUsd({ ...image, input: "x" }) + 0.002);
+    assert.equal(reportedUsd("gpt-5.4-mini", { usage: { input_tokens: 10 } }), null);
+    assert.throws(() => estimateRequestUsd({ model: "unknown-model", max_output_tokens: 10 }), { code: "AI_INPUT_PREFLIGHT" });
 });

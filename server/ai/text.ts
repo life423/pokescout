@@ -170,7 +170,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         creditGate.check();
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);
-        let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> = null;
+        let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
             reservation = await aiSpending.reserve(body, getBudgetContext());
             active.throwIfAborted();
