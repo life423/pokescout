@@ -8,7 +8,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { ProviderError, readBoundedText } from "../lib/http.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
-import { resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition, pkmnCachedImage } from "./pkmnprices-catalog.ts";
+import { resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition } from "./pkmnprices-catalog.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 
 export interface CatalogQuery {
@@ -169,18 +169,10 @@ function sameCatalogIdentity(first: CatalogChoice, second: CatalogChoice) {
  * after cache reuse, so changing the edition never buys the same catalog again. */
 export async function resolveCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
     const result = await resolveCatalogProviders({ ...query, edition: undefined }, options);
-    let candidates = result.candidates.map(card => {
+    const candidates = result.candidates.map(card => {
         const edition = card.edition ?? catalogEdition(card.set);
         return edition ? { ...card, edition } : card;
     }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition);
-    const read = options.read ?? defaults.read;
-    candidates = await Promise.all(candidates.map(async card => {
-        if (card.provider !== "PKMNPrices" || card.image) return card;
-        const numericId = card.catalogId.replace(/^pkmnprices-/, "");
-        const detail = await read(`pkmnprices:/cards/${numericId}?currency=usd`, 24);
-        const image = pkmnCachedImage(card, detail);
-        return image ? { ...card, image } : card;
-    }));
     const status = candidates.length !== result.candidates.length ? candidates.length === 1 && !result.truncated ? "matched"
         : candidates.length || result.truncated ? "ambiguous" : "not-found" : result.status;
     return { ...result, status, candidates };

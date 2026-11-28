@@ -69,15 +69,6 @@ export function catalogEdition(setName: string): CatalogChoice["edition"] {
     if (/\bunlimited\b/i.test(setName)) return "unlimited";
     return undefined;
 }
-/** Reuse an accepted detail response to restore artwork after an image validator
- * update. This is cache-only evidence; it never makes a provider request. */
-export function pkmnCachedImage(candidate: CatalogChoice, value: unknown): string | undefined {
-    if (candidate.provider !== "PKMNPrices" || !card(value) || candidate.catalogId !== `pkmnprices-${value.id}` ||
-        !sameCatalogName(candidate.name, printedCatalogName(value)) || setKey(candidate.set) !== setKey(value.set.name) ||
-        catalogEdition(candidate.set) !== catalogEdition(value.set.name)) return undefined;
-    const number = collectorNumber(value);
-    return number && sameNumber(candidate.number, number) && sameNumber(number, candidate.number) ? pkmnCatalogImage(value.image_url) : undefined;
-}
 function finishes(value: RecordValue): CatalogChoice["finishes"] {
     if (!Array.isArray(value.prices)) return [];
     const answer = new Set<CatalogChoice["finishes"][number]>();

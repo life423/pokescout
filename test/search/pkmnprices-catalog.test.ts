@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pkmnCatalogImage, pkmnCachedImage, resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getPriceResearchSignal } from "../../server/pricing/research-budget.ts";
 
@@ -131,7 +131,6 @@ test("a verified collector-number suffix preserves both Aquapolis Ampharos print
         { name: "Ampharos", number: "001/147", finishes: ["non-holo", "reverse-holo"] },
     ]);
     assert.equal(paths.length, 4);
-    assert.equal(pkmnCachedImage(result!.candidates[0]!, holo), holo.image_url);
 });
 
 test("collector suffix normalization cannot erase wrong numbers, owners or printed forms", async () => {
@@ -181,10 +180,3 @@ test("explicit editions exclude conflicting catalog printings before detail work
     assert.equal((await resolvePkmnPricesCatalog({ ...query, edition: "shadowless" }, undefined, allowed))?.candidates[0]?.edition, "shadowless");
 });
 
-test("cached artwork identity checks preserve set edition as well as full collector number", async () => {
-    const result = await resolvePkmnPricesCatalog(query, undefined, fixture());
-    const selected = result!.candidates[0]!;
-    assert.equal(pkmnCachedImage(selected, card()), selected.image);
-    assert.equal(pkmnCachedImage(selected, card({ set: { id: 1, name: "Base Set (Shadowless)" } })), undefined);
-    assert.equal(pkmnCachedImage(selected, card({ total_set_number: "130" })), undefined);
-});

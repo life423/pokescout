@@ -300,7 +300,7 @@ test("invalid preferred number evidence is discarded before the fallback result 
     assert.ok([...f.cache.values()].every(value => value.candidates.length === 0));
 });
 
-test("edition filtering and artwork hydration reuse accepted neutral cache without repurchasing or rewriting it", async () => {
+test("edition filtering reuses the saved catalog answer without repurchasing or rewriting it", async () => {
     let preferredCalls = 0;
     const primary = pkmnResult();
     delete primary.candidates[0]!.image;
@@ -310,21 +310,12 @@ test("edition filtering and artwork hydration reuse accepted neutral cache witho
     const query = { name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" } as const;
     assert.equal((await resolveCatalog(query, f.deps)).candidates.length, 2);
     const snapshot = structuredClone([...f.cache.entries()]), callsBefore = f.calls.length;
-    const read = f.deps.read;
-    const image = "https://images.pkmnprices.com/cards/800fb58f375d90e8.webp";
-    f.deps.read = async (key, age) => {
-        if (key === "pkmnprices:/cards/4521?currency=usd") return { id: 4521, name: "Charizard", number: "004", total_set_number: "102", set: { id: 1, name: "Base Set" }, image_url: image };
-        if (key === "pkmnprices:/cards/19037?currency=usd") return { id: 19037, name: "Charizard", number: "004", total_set_number: "102", set: { id: 2, name: "Base Set (Shadowless)" }, image_url: image };
-        return read(key, age);
-    };
     const unlimited = await resolveCatalog({ ...query, edition: "unlimited" }, f.deps);
     assert.equal(unlimited.status, "matched"); assert.equal(unlimited.candidates.length, 1);
     assert.equal(unlimited.candidates[0]?.catalogId, "pkmnprices-4521");
     assert.equal(unlimited.candidates[0]?.edition, undefined); // Generic set artwork is not proof of Unlimited.
-    assert.equal(unlimited.candidates[0]?.image, image);
     const any = await resolveCatalog({ ...query, edition: "any" }, f.deps);
     assert.equal(any.candidates.length, 2); assert.equal(any.candidates[1]?.edition, "shadowless");
-    assert.equal(any.candidates[1]?.image, image);
     assert.equal(preferredCalls, 1); assert.equal(f.calls.length, callsBefore);
     assert.deepEqual([...f.cache.entries()], snapshot);
 });
@@ -338,7 +329,7 @@ test("explicit printing identity cannot be blindly enriched from a generic catal
     assert.equal(result.candidates[0]?.provider, undefined);
 });
 
-test("invalid cached edition labels fail closed before artwork hydration or provider work", async () => {
+test("invalid cached edition labels fail closed before any provider work", async () => {
     const f = fixtures({ preferred: async () => pkmnResult() });
     const query = { name: "Charizard", number: "4/102" };
     await resolveCatalog(query, f.deps);
