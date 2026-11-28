@@ -406,3 +406,8 @@ test("raw preflight reviews contradictory grading claims but excludes consistent
     assert.equal(inspectListingPreflight(details(0, { condition: "Used", title: summary(0).title + " PSA 8", aspects: { ...details(0).aspects, Graded: "No" } }), request, at.getTime()).excluded, false);
     assert.equal(inspectListingPreflight(details(0, { condition: "Graded", aspects: claims }), request, at.getTime()).excluded, true);
 });
+
+test("curly apostrophes and quotes become straight ones, so the catalog and eBay can match them", () => {
+    assert.equal(parseCardSearch({ name: "Sabrina’s Gengar" }).name, "Sabrina's Gengar");
+    assert.equal(parseCardSearch({ name: "Team Rocket‘s Mewtwo ex", set: "Destined Rivals" }).name, "Team Rocket's Mewtwo ex");
+});

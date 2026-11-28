@@ -66,7 +66,8 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
     const field = (name: string, max: number) => {
         if (body[name] == null) return "";
         if (typeof body[name] !== "string" || body[name].length > max || /[\u0000-\u001f]/.test(body[name])) throw new SearchInputError(`Check the ${name} field.`);
-        return body[name].trim().replace(/\s+/g, " ");
+        // Phones and many keyboards type curly quotes; the catalogs and eBay titles use straight ones.
+        return body[name].trim().replace(/\s+/g, " ").replace(/[\u2018\u2019\u201a\u201b\u02bc\u0060\u00b4]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"');
     };
     const name = field("name", 60), number = field("number", 25), set = field("set", 80), grade = field("grade", 4);
     const priceBound = (key: "minPrice" | "maxPrice") => {
