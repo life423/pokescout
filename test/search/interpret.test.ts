@@ -25,7 +25,7 @@ test("single-token printed names always use AI interpretation", async () => {
     }
 });
 test("compound printed names retain their complete form through interpretation", async () => {
-    for (const input of ["Charizard ex", "Dark Charizard", "Blaine's Charizard", "Mr. Mime"]) {
+    for (const input of ["Charizard ex", "Dark Charizard", "Blaine's Charizard", "Mr. Mime", "Shining Magikarp", "Alolan Vulpix"]) {
         let calls = 0;
         const plan = createSearchInterpreter({ interpret: async text => {
             calls++; assert.equal(text, input); return reading({ name: input });
@@ -75,6 +75,9 @@ test("omitted explicit fields, changed grades and stripped printed forms are rej
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Dark Charizard holo"));
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Blaine's Charizard holo"));
     assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Charizard ex holo"));
+    assert.throws(() => validateInterpretation(reading({ name: "Magikarp" }), "shining magikarp"), /omitted part/);
+    assert.throws(() => validateInterpretation(reading({ name: "Vulpix" }), "Alolan Vulpix"), /omitted part/);
+    assert.throws(() => validateInterpretation(reading({ name: "Garchomp" }), "Garchomp LV.X"), /omitted part/);
 });
 test("grade, condition and reverse finish are distinct explicit constraints", () => {
     const result = validateInterpretation(reading({ finish: "reverse-holo", grader: "CGC", grade: "9.5" }), "Find Charizard reverse holo CGC 9.5");

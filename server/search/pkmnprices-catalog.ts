@@ -15,6 +15,8 @@ const object = (value: unknown): value is RecordValue => value !== null && typeo
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 const text = (value: unknown, length = 160): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= length;
 const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
+const sameSet = (left: string, right: string) => setKey(left) === setKey(right) ||
+    [left, right].every(value => /^(?:celebrations(?: classic collection)?|classic collection)$/.test(setKey(value)));
 export interface PkmnCatalogDependencies { get: (path: string) => Promise<unknown> }
 
 /** Provider-documented reference CDN only; never an arbitrary remote image. */
@@ -92,7 +94,7 @@ function finishes(value: RecordValue): CatalogChoice["finishes"] {
 }
 function specialPrinting(value: RecordValue) {
     return ["pattern", "stamp", "distribution", "placement", "stamp_number"].some(key => value[key] != null && value[key] !== "") ||
-        /\b(?:anniversary|celebrations|reprint|reproduction|staff|prerelease|stamped|cosmos|cosmic|cracked ice|master ball|poke ?ball|jumbo|pocket)\b/i.test(`${value.name} ${value.set.name}`);
+        /\b(?:anniversary|reprint|reproduction|staff|prerelease|stamped|cosmos|cosmic|cracked ice|master ball|poke ?ball|jumbo|pocket)\b/i.test(`${value.name} ${value.set.name}`);
 }
 
 /** Search metadata only. Prices establish available finish labels, never a deal verdict.
@@ -121,7 +123,7 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
         if (query.set && !query.number) {
             const sets = page(await get("/sets?" + new URLSearchParams({ name: setKey(query.set), language: "English", per_page: String(MAX_CARDS), page: "1" })));
             truncated ||= sets.truncated;
-            setIds = [...new Set(sets.rows.filter(value => object(value) && id(value.id) && text(value.name) && value.language === "English" && setKey(value.name) === setKey(query.set!))
+            setIds = [...new Set(sets.rows.filter(value => object(value) && id(value.id) && text(value.name) && value.language === "English" && sameSet(value.name, query.set!))
                 .map(value => { const set = value as RecordValue; setDetails.set(set.id, set); return set.id as number; }))];
             if (!setIds.length) return empty(truncated ? "ambiguous" : "not-found", truncated);
         }
@@ -140,7 +142,7 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
             truncated ||= listed.truncated;
             for (const brief of listed.rows) {
                 if (!card(brief)) throw new ProviderError("The card catalog returned invalid card identity.");
-                if (!sameCatalogName(printedCatalogName(brief), query.name) || query.set && setKey(brief.set.name) !== setKey(query.set) || specialPrinting(brief)) continue;
+                if (!sameCatalogName(printedCatalogName(brief), query.name) || query.set && !sameSet(brief.set.name, query.set) || specialPrinting(brief)) continue;
                 const edition = catalogEdition(brief.set.name);
                 if (query.edition && query.edition !== "any" && edition && edition !== query.edition) continue;
                 const number = collectorNumber(brief);

@@ -1,7 +1,8 @@
-import type { CardSearchRequest } from "./card-search.ts";
+import type { CardSearchRequest, SearchListing } from "./card-search.ts";
+import type { CatalogChoice } from "./search-plan.ts";
 
 export type IdentityField = "name" | "number" | "set" | "language" | "finish" | "edition" | "year" | "grader" | "grade";
-export type ListingReviewMode = "initial" | "deep";
+export type ListingReviewMode = "initial" | "screen" | "deep";
 export interface PrintingAssessment {
     release: "original-base-set" | "celebrations" | "base-set-2" | "evolutions" | "other" | "unknown";
     edition: "first-edition" | "shadowless" | "unlimited" | null;
@@ -13,13 +14,23 @@ export interface ListingReviewRequest { listingId: string; searchId: string; cri
 export type AiCardCondition = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
 export interface ConditionAssessment {
     condition: AiCardCondition | null;
-    /** A photo-based estimate, separate from a certified slab grade. */
+    /** Canonical integer PSA-style photo estimate used for comparison; never a certified slab grade. */
     grade: number | null;
+    /** Independently assessed CGC-style estimate in half-point steps. Absent on legacy evidence. */
+    cgcGrade?: number | null;
     summary: string;
     confidence: "high" | "medium" | "low";
     coverage: { front: boolean; back: boolean; surface: boolean };
     findings: { area: "front" | "back" | "corners" | "edges" | "surface" | "centering"; detail: string;
         photoIndices: number[]; severity: "none-visible" | "minor" | "moderate" | "major" | "unassessable" }[];
+}
+export interface ConditionScreening {
+    decision: "continue" | "outside-requested-condition";
+    reason: string;
+    /** Actual supplied screening views, in this review's photo index space. */
+    inspectedPhotoIndices: number[];
+    /** Concrete defect evidence for a conservative condition exclusion. */
+    photoIndices: number[];
 }
 export interface IdentityObservation {
     field: IdentityField;
@@ -45,12 +56,16 @@ export interface ResolvedListingQuestion {
     /** Exact original missing-metadata reason, for replacing only that warning. */
     question: string;
     answer: string;
-    source: IdentityObservation["source"];
+    source: IdentityObservation["source"] | "catalog";
     photoIndex: number | null;
     evidence: string;
 }
 export interface ListingReview {
     listingId: string;
+    /** Authoritative getItem snapshot, independent of the AI's inspected photos. */
+    listingSnapshot?: SearchListing;
+    /** Fresh seller/structure/condition/quote checks stopped this row before AI. */
+    preflightExcluded?: boolean;
     checkedAt: string;
     verdict: "likely-match" | "conflicting-evidence" | "unclear";
     summary: string;
@@ -64,10 +79,20 @@ export interface ListingReview {
     analysisOutcome?: "assessed" | "invalid-response" | "no-usable-photos";
     reviewStage?: "identity" | "condition";
     identityStatus?: "confirmed" | "conflicting" | "unresolved";
+    /** Lightweight first-photo admission; full-photo assessment establishes the final identity. */
+    identityTriage?: "plausible" | "rejected";
+    /** Actual printing established from independent seller-photo observations
+     * joined to catalog evidence, never inferred from the wanted card. */
+    identifiedCard?: CatalogChoice;
+    /** Original constraints with only missing identity fields filled from the
+     * photographed printing. Selecting this group requires no new extraction. */
+    resolvedCriteria?: CardSearchRequest;
     /** Stronger full-gallery identity evidence takes precedence over an ordinary
      * reading of the same unchanged listing; it is not a confidence score. */
-    identityAnalysis?: "standard" | "full-photo-reasoning";
-    conditionStatus?: "not-reviewed" | "not-required" | "complete" | "insufficient-evidence" | "failed";
+    identityAnalysis?: "standard" | "full-photo-reasoning" | "full-photo-assessment";
+    conditionStatus?: "not-reviewed" | "not-required" | "screened" | "complete" | "insufficient-evidence" | "failed";
+    /** A partial photo screen can advance a copy, never recommend it. */
+    conditionScreening?: ConditionScreening;
     conditionConcerns?: { kind: "different-card" | "different-release" | "multiple-copies" | "stock-photo"; photoIndices: number[]; evidence: string }[];
     printingAssessment?: PrintingAssessment;
     printingStatus?: "supported" | "conflicting" | "unresolved" | "not-required";

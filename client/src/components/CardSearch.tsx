@@ -3,7 +3,10 @@ import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import styles from "./CardSearch.module.css";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
-import { AUTO_REVIEW_LIMIT, autoReviewListings, reviewCandidates, rankOffers, selectedReference, interpretationText, applyOfferRefresh, ListingReviewFailure } from "../search-workflow";
+import { rankOffers, selectedReference, interpretationText, excludedReview, type ReviewEntry } from "../search-workflow";
+import { runDealWorkflow, applyListingSnapshot, type PrintingGroup, type WorkflowStatus } from "../deal-workflow.ts";
+import { SearchRequestFailure } from "../../../shared/search-failure.ts";
+import { searchBatches } from "../search-stream.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
 import { validShippingZip } from "../../../shared/shipping-zip.ts";
@@ -16,6 +19,10 @@ type SearchInput = { name: string; number: string; set: string; finish: string; 
 type Listing = SearchListing;
 type SearchResult = CardSearchResponse;
 const initial: SearchInput = { name: "", number: "", set: "", finish: "any", condition: "near-mint", grader: "raw", grade: "9", edition: "any", minPrice: "", maxPrice: "" };
+function fieldsFor(criteria: CardSearchRequest): SearchInput {
+    return { ...initial, ...criteria, number: criteria.number ?? "", set: criteria.set ?? "", grade: criteria.grade || initial.grade,
+        minPrice: criteria.minPrice == null ? "" : String(criteria.minPrice), maxPrice: criteria.maxPrice == null ? "" : String(criteria.maxPrice) } as SearchInput;
+}
 const examples = [
     { name: "Pikachu", number: "173/165", set: "151", finish: "holo", label: "Pikachu", subtitle: "151 · 173/165" },
     { name: "Charizard ex", number: "199/165", set: "151", finish: "holo", label: "Charizard ex", subtitle: "151 · 199/165" },
@@ -49,7 +56,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const [choicesOpen, setChoicesOpen] = useState(true);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
     const [reviewProgress, setReviewProgress] = useState({ completed: 0, total: 0 });
-    const [completion, setCompletion] = useState<"complete" | "partial" | null>(null);
+    const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const [elapsed, setElapsed] = useState(0);
     const statusPanel = useRef<HTMLDivElement>(null);
@@ -65,15 +72,14 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const [shownCandidates, setShownCandidates] = useState(6);
     const [reviewStates, setReviewStates] = useState<Record<string, ReviewState & { offerChecked?: boolean }>>({});
     const [reviewBusyIds, setReviewBusyIds] = useState<string[]>([]);
-    const [reviewMode, setReviewMode] = useState<ListingReviewMode>("initial");
-    const [heldShortlistIds, setHeldShortlistIds] = useState<string[] | null>(null);
+    const [, setReviewMode] = useState<ListingReviewMode>("initial");
+    const [printingGroups, setPrintingGroups] = useState<PrintingGroup[]>([]);
+    const workflow = useRef<{ data: SearchResult; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry> } | null>(null);
     const [dealEvaluation, setDealEvaluation] = useState<DealEvaluation | null>(null);
     const chatRequests = useRef(new Map<string, AbortController>());
     const [galleryStates, setGalleryStates] = useState<GalleryLoadStates>({});
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
-    const reviewController = useRef<AbortController | null>(null);
-    const reviewSequence = useRef(0);
     const controller = useRef<AbortController | null>(null);
     const searchField = useRef<HTMLInputElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
@@ -84,6 +90,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const manualFields = useRef(new Set<keyof SearchInput>());
     const originalIntent = useRef<{ input: string; name: string } | null>(null);
     const planHeading = useRef<HTMLHeadingElement>(null);
+    const printingHeading = useRef<HTMLHeadingElement>(null);
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
         ? "Maximum price must be at least the minimum price." : "";
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
@@ -124,12 +131,12 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         window.addEventListener(SHIPPING_DESTINATION_SAVED, saved);
         window.addEventListener("focus", saved);
         window.addEventListener("storage", storage);
-        return () => { active = false; shipping.abort(); seq.current++; galleryRequests.current.forEach(request => request.abort()); controller.current?.abort(); reviewController.current?.abort(); reviewSequence.current++; window.removeEventListener(SHIPPING_DESTINATION_SAVED, saved); window.removeEventListener("focus", saved); window.removeEventListener("storage", storage); };
+        return () => { active = false; shipping.abort(); seq.current++; galleryRequests.current.forEach(request => request.abort()); controller.current?.abort(); window.removeEventListener(SHIPPING_DESTINATION_SAVED, saved); window.removeEventListener("focus", saved); window.removeEventListener("storage", storage); };
     }, []);
     function clearReviews() {
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
-        reviewController.current?.abort(); reviewController.current = null; reviewSequence.current++; setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null);
-        galleryRequests.current.forEach(request => request.abort()); galleryRequests.current.clear(); setGalleryStates({}); setHeldShortlistIds(null);
+        setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
+        galleryRequests.current.forEach(request => request.abort()); galleryRequests.current.clear(); setGalleryStates({});
     }
     function update(key: keyof SearchInput, value: string) {
         clearReviews();
@@ -158,9 +165,9 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         if (needsFinish) {
             if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
             requestAnimationFrame(() => searchForm.current?.querySelector<HTMLSelectElement>('[name="card-finish"]')?.focus());
-        } else void search(undefined, true, { fields: next, plan: selectedPlan });
+        } else void search(undefined, { fields: next, plan: selectedPlan });
     }
-    async function search(event?: FormEvent, confirmCatalogFallback = false, selection?: { fields: SearchInput; plan: SearchPlan }) {
+    async function search(event?: FormEvent, selection?: { fields: SearchInput; plan: SearchPlan }) {
         event?.preventDefault();
         const input = selection?.fields ?? form;
         if (!input.name.trim() || busy && !selection) return;
@@ -200,7 +207,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                     setChoicesOpen(prepared.requiresReview && !exactChoice);
                     setSelectedCatalogId(exactChoice ? prepared.choices[0]!.catalogId : null);
                 }
-                if (prepared.requiresReview && (!confirmCatalogFallback || prepared.catalogStatus === "ambiguous")) {
+                if (prepared.requiresReview) {
                     setDetailsOpen(prepared.catalogStatus !== "ambiguous");
                     requestAnimationFrame(() => planHeading.current?.focus({ preventScroll: true }));
                     return;
@@ -209,89 +216,15 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 body = { ...next, year: prepared.year ?? 0 };
             }
             setPhase("searching");
-            const response = await fetch("/api/card-search", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: JSON.stringify(body), signal: request.signal });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || "The search could not be completed. Try again.");
+            const response = await fetch("/api/card-search", { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Pokemon-Flipper": "1" }, body: JSON.stringify(body), signal: request.signal });
+            const batches = searchBatches(response, request.signal);
+            const first = await batches.next();
+            if (first.done) throw new Error("The search returned no result.");
+            const data = first.value;
             if (current !== seq.current || request.signal.aborted) return;
             setResult(data); setResultCriteria({ ...body }); setCandidatesOpen(false);
-            const collected: Record<string, ReviewState & { offerChecked?: boolean }> = {};
-            let partialReview = false;
-            if (body.set && body.number) {
-                const queue = reviewCandidates(data, body);
-                setReviewProgress({ completed: 0, total: queue.length });
-                if (queue.length) {
-                    setPhase("reviewing");
-                    setReviewMode("initial");
-                    try {
-                        const completed = await autoReviewListings(queue, listing => requestReview(listing, data.searchId, body, request.signal),
-                            (listing, review, completed) => {
-                                if (current !== seq.current) return;
-                                collected[listing.id] = { result: review };
-                                setReviewStates(previous => ({ ...previous, [listing.id]: { result: review } }));
-                                setReviewBusyIds(previous => previous.filter(id => id !== listing.id));
-                                setReviewProgress({ completed, total: queue.length });
-                            }, listing => { if (current === seq.current) setReviewBusyIds(previous => [...previous, listing.id]); }, request.signal, data);
-                        setReviewProgress({ completed, total: completed });
-                    } catch (cause) {
-                        if (request.signal.aborted || current !== seq.current) return;
-                        const message = cause instanceof Error ? cause.message : "Automatic review could not finish.";
-                        if (cause instanceof ListingReviewFailure) setReviewStates(previous => ({ ...previous, [cause.listingId]: { error: message } }));
-                        setAutoReviewNote("Automatic review stopped. The available listings are still shown; remaining photos were not reviewed.");
-                        partialReview = true;
-                    } finally { if (current === seq.current) setReviewBusyIds([]); }
-                } else setAutoReviewNote("No suitable listing photos were available for automatic review.");
-            } else setAutoReviewNote("Choose a set and card number for automatic comparison of the same printing.");
-            if (current !== seq.current || request.signal.aborted) return;
-            // A failed provider/accounting stage must not launch another paid stage.
-            const finalists = partialReview ? [] : rankOffers(data, collected, body as unknown as CardSearchRequest, false).provisional;
-            if (finalists.length) {
-                setPhase("assessing"); setReviewMode("deep"); setReviewProgress({ completed: 0, total: finalists.length });
-                try {
-                    await autoReviewListings(finalists, async listing => {
-                        const existing = collected[listing.id]!.result!;
-                        return existing.mode === "deep" ? existing : requestReview(listing, data.searchId, body, request.signal, "deep");
-                    }, (listing, review, completed) => {
-                        collected[listing.id] = { result: review };
-                        if (current === seq.current && !request.signal.aborted) {
-                            setReviewStates(previous => ({ ...previous, [listing.id]: { result: review } }));
-                            setReviewBusyIds(previous => previous.filter(id => id !== listing.id)); setReviewProgress({ completed, total: finalists.length });
-                        }
-                    }, listing => { if (current === seq.current) setReviewBusyIds(previous => [...previous, listing.id]); }, request.signal, data);
-                } catch (cause) {
-                    partialReview = true;
-                    if (current === seq.current && !request.signal.aborted) setAutoReviewNote(cause instanceof Error ? cause.message : "Condition assessment stopped. Completed evidence is retained.");
-                }
-                finally { if (current === seq.current) setReviewBusyIds([]); }
-                if (current !== seq.current || request.signal.aborted) return;
-                if (partialReview) { setCompletion("partial"); return; }
-                setPhase("refreshing");
-                let refreshCursor = 0;
-                await Promise.all(Array.from({ length: Math.min(4, finalists.length) }, async () => {
-                    while (!partialReview && !request.signal.aborted && refreshCursor < finalists.length) {
-                        const listing = finalists[refreshCursor++]!;
-                        try {
-                            const refresh = await refreshOffer(listing.id, data.searchId, body, request.signal);
-                            const checked = applyOfferRefresh(collected[listing.id]!.result!, refresh); collected[listing.id] = checked;
-                            if (current === seq.current && !request.signal.aborted) setReviewStates(previous => ({ ...previous, [listing.id]: checked }));
-                        } catch { partialReview = true; collected[listing.id] = { ...collected[listing.id], offerChecked: false }; }
-                    }
-                }));
-                if (current !== seq.current || request.signal.aborted) return;
-                if (partialReview) {
-                    setAutoReviewNote("Current offer checks could not all finish. Completed assessments and listings are retained.");
-                    setCompletion("partial"); return;
-                }
-                setPhase("comparing");
-                try {
-                    const evaluation = await compareDeals(data, body, finalists.filter(listing => collected[listing.id]?.offerChecked).map(listing => listing.id), request.signal);
-                    if (current === seq.current && !request.signal.aborted) setDealEvaluation(evaluation);
-                } catch (cause) {
-                    partialReview = true;
-                    if (current === seq.current && !request.signal.aborted) setAutoReviewNote(cause instanceof Error ? cause.message : "Deal comparison could not finish. Your reviewed listings are available below.");
-                }
-            }
-            if (current !== seq.current || request.signal.aborted) return;
-            setCompletion(data.partialReason || partialReview ? "partial" : "complete");
+            try { await executeWorkflow(data, body as unknown as CardSearchRequest, request, current, undefined, batches); }
+            finally { await batches.return(undefined); }
             requestAnimationFrame(() => resultsHeading.current?.focus({ preventScroll: true }));
         } catch (cause) {
             if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
@@ -306,8 +239,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         const response = await fetch("/api/card-search/review", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
             body: JSON.stringify({ listingId: listing.id, searchId, criteria, mode }), signal });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "The AI review could not finish. The listings remain available.");
-        if (data.listingId !== listing.id || !["likely-match", "conflicting-evidence", "unclear"].includes(data.verdict) || !Array.isArray(data.observations) || !Array.isArray(data.warnings) || !Array.isArray(data.photos))
+        if (!response.ok) throw new SearchRequestFailure(data.error || "This listing could not be assessed.", data.failureScope === "search" ? "search" : "listing");
+        if (data.listingId !== listing.id || data.listingSnapshot && data.listingSnapshot.id !== listing.id || !["likely-match", "conflicting-evidence", "unclear"].includes(data.verdict) || !Array.isArray(data.observations) || !Array.isArray(data.warnings) || !Array.isArray(data.photos))
             throw new Error("The AI review returned an unexpected result. The listing is unchanged.");
         return data;
     }
@@ -315,7 +248,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         const response = await fetch("/api/card-search/refresh", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
             body: JSON.stringify({ listingId, searchId, criteria }), signal });
         const data = await response.json();
-        if (!response.ok || data.listingId !== listingId || !data.refreshedTerms) throw new Error(data.error || "Could not confirm the current offer.");
+        if (!response.ok || data.listingId !== listingId || !data.refreshedTerms) throw new SearchRequestFailure(data.error || "Could not confirm the current listing price and availability.", data.failureScope === "search" ? "search" : "listing");
         return data;
     }
     async function compareDeals(data: SearchResult, criteria: unknown, listingIds: string[], signal: AbortSignal): Promise<DealEvaluation | null> {
@@ -344,7 +277,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     }
     async function loadListingDetails(listing: Listing, force = false) {
         if (!result || !resultCriteria || destinationChanged || galleryRequests.current.has(listing.id)) return;
-        if (!force && listing.detailStatus === "refreshed" && listing.images?.length && Date.now() - Date.parse(listing.detailsCheckedAt ?? listing.checkedAt) < 300_000) return;
+        if (!force && listing.detailStatus === "refreshed" && listing.images?.length && !listing.images.some(url => /\/s-l(?:[1-9]\d{0,2}|1[0-5]\d{2})\./.test(url)) && Date.now() - Date.parse(listing.detailsCheckedAt ?? listing.checkedAt) < 300_000) return;
         const request = new AbortController(), current = seq.current;
         galleryRequests.current.set(listing.id, request); setGalleryStates(previous => ({ ...previous, [listing.id]: { loading: true } }));
         try {
@@ -353,7 +286,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             const data: SearchListing & { error?: string } = await response.json();
             if (!response.ok || data.id !== listing.id || !Array.isArray(data.images)) throw new Error(data.error || "The seller gallery could not load. Try again.");
             if (current !== seq.current || request.signal.aborted) return;
-            setResult(previous => previous && ({ ...previous, verified: previous.verified.map(item => item.id === data.id ? data : item), candidates: previous.candidates.map(item => item.id === data.id ? data : item) }));
+            setResult(previous => previous && applyListingSnapshot(previous, data));
             setReviewStates(previous => {
                 const entry = previous[data.id];
                 if (!entry?.result) return previous;
@@ -369,43 +302,75 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             if (current === seq.current && !request.signal.aborted) setGalleryStates(previous => ({ ...previous, [listing.id]: { error: cause instanceof Error ? cause.message : "Could not load photos." } }));
         } finally { if (galleryRequests.current.get(listing.id) === request) galleryRequests.current.delete(listing.id); }
     }
-    async function reviewListing(listing: Listing, mode: ListingReviewMode = "initial") {
-        if (!result || !resultCriteria || busy || destinationChanged || reviewController.current) return;
-        const request = new AbortController(); reviewController.current = request;
-        const current = ++reviewSequence.current;
-        setHeldShortlistIds(rankOffers(result, reviewStates, resultCriteria as unknown as CardSearchRequest, true, dealEvaluation ?? undefined).recommendations.map(pick => pick.listing.id));
-        setReviewBusyIds([listing.id]); setReviewMode(mode); setReviewStates(previous => ({ ...previous, [listing.id]: { ...previous[listing.id], error: undefined, stopped: false } }));
-        try {
-            const data = await requestReview(listing, result.searchId, resultCriteria, request.signal, mode);
-            if (current !== reviewSequence.current || request.signal.aborted) return;
-            if (["invalid-response", "no-usable-photos"].includes(data.analysisOutcome ?? "") && data.sourceFingerprint === reviewStates[listing.id]?.result?.sourceFingerprint)
-                throw new Error("The assessment could not finish. Your previous assessment is retained.");
-            setReviewStates(previous => ({ ...previous, [listing.id]: { result: data } }));
-            const refreshed = await refreshOffer(listing.id, result.searchId, resultCriteria, request.signal);
-            if (current !== reviewSequence.current || request.signal.aborted) return;
-            const updated = { ...reviewStates, [listing.id]: applyOfferRefresh(data, refreshed) };
-            setReviewStates(updated);
-            await loadListingDetails(listing, true);
-            const ids = rankOffers(result, updated, resultCriteria as unknown as CardSearchRequest, false).provisional
-                .filter(item => updated[item.id]?.result?.mode === "deep").map(item => item.id);
-            const evaluation = await compareDeals(result, resultCriteria, ids, request.signal);
-            if (current === reviewSequence.current && !request.signal.aborted) setDealEvaluation(evaluation);
-        } catch (cause) {
-            if (current === reviewSequence.current && !request.signal.aborted)
-                setReviewStates(previous => ({ ...previous, [listing.id]: { ...previous[listing.id], error: cause instanceof Error ? cause.message : "Could not reach the AI review. Try again." } }));
-        } finally {
-            if (current === reviewSequence.current) { reviewController.current = null; setReviewBusyIds([]); setHeldShortlistIds(null); }
-        }
+    async function executeWorkflow(data: SearchResult, criteria: CardSearchRequest, request: AbortController, current: number, selected?: PrintingGroup, incoming?: AsyncIterable<CardSearchResponse>) {
+        const active = () => current === seq.current && !request.signal.aborted;
+        const saved = workflow.current?.data.searchId === data.searchId ? workflow.current.reviews : {};
+        workflow.current = { data, criteria, reviews: saved };
+        const outcome = await runDealWorkflow(data, criteria, {
+            review: (listing, target, mode, signal) => requestReview(listing, data.searchId, target, signal, mode),
+            refresh: (listing, target, signal) => refreshOffer(listing.id, data.searchId, target, signal),
+            compare: (target, ids, signal) => compareDeals(data, target, ids, signal),
+        }, {
+            received: batch => { if (active()) {
+                const retained = workflow.current?.reviews ?? saved;
+                let merged = batch;
+                for (const entry of Object.values(retained)) if (entry.result?.listingSnapshot) merged = applyListingSnapshot(merged, entry.result.listingSnapshot);
+                setResult(merged);
+                workflow.current = { data: merged, criteria, reviews: retained };
+            } },
+            phase: (value, total) => { if (active()) { setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); setReviewProgress({ completed: 0, total }); } },
+            started: id => { if (active()) setReviewBusyIds(previous => [...previous, id]); },
+            reviewed: (id, entry, completed) => { if (active()) {
+                setReviewStates(previous => ({ ...previous, [id]: entry }));
+                const snapshot = entry.result?.listingSnapshot;
+                if (snapshot) setResult(previous => previous?.searchId === data.searchId ? applyListingSnapshot(previous, snapshot) : previous);
+                setReviewBusyIds(previous => previous.filter(value => value !== id));
+                setReviewProgress(previous => ({ ...previous, completed }));
+                const retained = workflow.current?.data.searchId === data.searchId ? workflow.current : { data, criteria, reviews: saved };
+                workflow.current = { ...retained, data: snapshot ? applyListingSnapshot(retained.data, snapshot) : retained.data,
+                    reviews: { ...retained.reviews, [id]: entry } };
+            } },
+            resolved: group => { if (active()) {
+                const retained = workflow.current?.data.searchId === data.searchId ? workflow.current.reviews : saved;
+                workflow.current = { data: workflow.current?.data.searchId === data.searchId ? workflow.current.data : data, criteria: group.criteria,
+                    reviews: retained };
+                const next = fieldsFor(group.criteria);
+                setForm(next); setSubmitted(JSON.stringify(next)); setResultCriteria({ ...next, year: group.criteria.year ?? 0 });
+                setPlan({ input: originalIntent.current?.input ?? criteria.name, criteria: group.criteria, year: group.card.year, source: "ai",
+                    requiresReview: false, catalogStatus: "matched", choices: [group.card], notes: [] });
+                setSelectedCatalogId(group.card.catalogId); setChoicesOpen(false); setPrintingGroups([]);
+                originalIntent.current = { input: originalIntent.current?.input ?? criteria.name, name: group.card.name };
+            } },
+        }, request.signal, { seed: saved, selected, incoming });
+        if (!active()) return;
+        workflow.current = { data: workflow.current?.data.searchId === data.searchId ? workflow.current.data : data, criteria: outcome.criteria, reviews: outcome.reviews };
+        setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
+        setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
+        const fields = fieldsFor(outcome.criteria);
+        setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
+        if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));
     }
-    function stopReview() {
-        reviewController.current?.abort(); reviewController.current = null; reviewSequence.current++;
-        setReviewStates(previous => Object.fromEntries(Object.entries(previous).map(([id, state]) => [id, reviewBusyIds.includes(id) ? { ...state, stopped: true } : state])));
-        setReviewBusyIds([]); setHeldShortlistIds(null);
+    async function continueWorkflow(selected?: PrintingGroup) {
+        const saved = workflow.current;
+        if (!saved || busy || destinationChanged) return;
+        controller.current?.abort(); const request = new AbortController(); controller.current = request; const current = ++seq.current;
+        setBusy(true); setCompletion(null); setError(""); setAutoReviewNote(""); setSearchStopped(false); setPrintingGroups([]);
+        try { await executeWorkflow(saved.data, saved.criteria, request, current, selected); }
+        catch (cause) { if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Analysis could not continue."); }
+        finally { if (current === seq.current) setBusy(false); }
+    }
+    function newSearch() {
+        controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
+        originalIntent.current = null; manualFields.current.clear(); setForm(initial); setPlan(null); setSelectedCatalogId(null);
+        setChoicesOpen(true); setDetailsOpen(false); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
+        setAutoReviewNote(""); setError(""); setSearchStopped(false); setDestinationChanged(false); setElapsed(0);
+        setCandidatesOpen(false); setShownCandidates(6); setReviewProgress({ completed: 0, total: 0 });
+        requestAnimationFrame(() => { searchField.current?.focus(); searchField.current?.scrollIntoView({ block: "center", behavior: "auto" }); });
     }
     function reviewControls(listing: Listing): ReviewControls {
-        return { state: reviewStates[listing.id], loading: reviewBusyIds.includes(listing.id), loadingMode: reviewMode,
-            disabled: busy || reviewBusyIds.length > 0 || !resultCriteria || destinationChanged,
-            onReview: () => void reviewListing(listing, "deep"), onStop: busy ? cancel : stopReview,
+        return { state: reviewStates[listing.id], loading: reviewBusyIds.includes(listing.id), queued: busy && !excludedReview(reviewStates[listing.id]?.result),
+            loadingMode: reviewStates[listing.id]?.result ? "deep" : "initial",
+            onStop: cancel,
             onLoadDetails: () => void loadListingDetails(listing), detailsLoading: galleryStates[listing.id]?.loading, detailsError: galleryStates[listing.id]?.error };
     }
     function refineSearch(field: "edition" | "finish") {
@@ -415,11 +380,12 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const changed = result && submitted !== JSON.stringify(form);
     const ranked = result ? rankOffers(result, reviewStates, resultCriteria as unknown as CardSearchRequest | null, true, dealEvaluation ?? undefined) : null;
     const freshResults = Boolean(resultCriteria) && !changed && !destinationChanged;
-    const recommendations = freshResults && !busy ? heldShortlistIds ? heldShortlistIds.flatMap(id => {
-        const listing = ranked?.rows.find(item => item.id === id);
-        return listing ? [{ listing, label: ranked?.recommendations.find(pick => pick.listing.id === id)?.label ?? null }] : [];
-    }) : ranked?.recommendations ?? [] : [];
-    const remaining = ranked?.rows.filter(item => !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
+    const recommendations = freshResults && !busy ? ranked?.recommendations ?? [] : [];
+    const displayedCompletion = completion;
+    const excluded = ranked?.rows.filter(item => excludedReview(reviewStates[item.id]?.result)) ?? [];
+    const remaining = ranked?.rows.filter(item => !excludedReview(reviewStates[item.id]?.result) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
+    const identifiedCount = Object.values(reviewStates).filter(entry => entry.result).length;
+    const assessedCount = Object.values(reviewStates).filter(entry => entry.result?.reviewStage === "condition" && entry.result.analysisOutcome === "assessed").length;
     const selectedCard = selectedReference(plan, selectedCatalogId, form);
     const conditionLabel = form.grader === "raw" ? ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any condition" }[form.condition] ?? form.condition) : `${form.grader} ${form.grade}`;
     const editionLabel = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[form.edition] ?? form.edition;
@@ -430,7 +396,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             <p className={styles.description}>Compare condition, seller photos and the full price.</p>
         </div>
         <form ref={searchForm} className={styles.searchPanel} onSubmit={event => void search(event)} aria-busy={busy}>
-            <label className={styles.searchLabel} htmlFor="card-name">Which Pokémon card are you looking for?</label>
+            <div className={styles.formHeading}><label className={styles.searchLabel} htmlFor="card-name">Which Pokémon card are you looking for?</label>{(form.name || result || plan) && <button type="button" className={styles.textButton} onClick={newSearch}>New search</button>}</div>
             <div className={styles.searchRow}>
                 <div className={styles.searchInput}><SearchIcon /><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo…" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></div>
                 <button className={styles.searchButton} disabled={busy} type="submit">{busy ? phase === "understanding" ? "Finding your card…" : phase === "reviewing" ? "Confirming cards…" : phase === "assessing" ? "Assessing condition…" : phase === "refreshing" ? "Confirming prices…" : phase === "comparing" ? "Choosing deals…" : "Searching eBay…" : "Find deals"}<span aria-hidden="true">{busy ? "" : "→"}</span></button>
@@ -477,49 +443,58 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 </div>
             </div>
             {choicesOpen && <>
-                {plan.catalogStatus === "ambiguous" && <p>{plan.choices.length ? "Choose a card to start comparing offers." : "Add a set or card number to narrow these results."}</p>}
+                {plan.catalogStatus === "ambiguous" && <p>{plan.choices.length ? "Choose a card to start comparing listings." : "Add a set or card number to narrow these results."}</p>}
                 {plan.catalogStatus === "ambiguous" && <div className={styles.catalogChoices}>{plan.choices.map(card => <button key={card.catalogId} type="button" onClick={() => chooseCard(card)} aria-pressed={selectedCatalogId === card.catalogId}>
                     <strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span>
                 </button>)}</div>}
                 {plan.notes.length > 0 && <details className={styles.planNotes}><summary>How we identified this card</summary><ul>{plan.notes.map(note => <li key={note}>{note}</li>)}</ul></details>}
             </>}
-            {plan.requiresReview && (plan.catalogStatus !== "ambiguous" || selectedCard && !choicesOpen) && !busy && !result && <div className={styles.confirmPlan}>
-                <p>{selectedCard ? "Choose a finish above, then find offers." : "The catalog could not confirm this card. You can edit the fields or search them as entered."}</p>
-                {!selectedCard && <button type="button" className={styles.textButton} onClick={() => void search(undefined, true)}>Search entered details <span aria-hidden="true">→</span></button>}
+            {plan.requiresReview && selectedCard && !choicesOpen && !busy && !result && <div className={styles.confirmPlan}>
+                <p>Choose a finish above, then find deals.</p>
             </div>}
         </section>}
-        <div ref={statusPanel} data-state={busy ? "running" : completion ?? undefined} className={busy ? styles.progressPanel : styles.completionPanel} role="status" aria-live="polite" aria-atomic="true">
-            {busy ? <><span className={styles.spinner} aria-hidden="true" /><div><strong>{phase === "understanding" ? "Finding your card" : phase === "searching" ? "Searching current eBay offers" : phase === "refreshing" ? "Confirming current prices" : phase === "comparing" ? "Choosing the best deals for the money" : phase === "assessing" ? `Assessing condition · ${reviewProgress.completed} of ${reviewProgress.total}` : `Confirming cards · ${reviewProgress.completed} of ${reviewProgress.total}`}</strong>
-                <p>{phase === "understanding" ? "Reading your description and checking the catalog." : phase === "searching" ? "Comparing item prices, delivery costs and seller details." : phase === "refreshing" ? "Checking the latest price, availability and delivery." : phase === "reviewing" ? "Checking the card, release and edition before assessing condition." : phase === "assessing" ? "Inspecting seller photos for condition, wear and one estimated grade." : "Comparing assessed quality and delivered price to choose your deals."} <span aria-hidden="true">{elapsed}s elapsed</span></p></div><button type="button" className={styles.textButton} onClick={cancel}>Stop search</button></>
-                : result && completion && freshResults ? <><span aria-hidden="true">{completion === "complete" ? "✓" : "!"}</span><div><strong>{completion === "complete" ? "Search complete" : "Search finished with partial results"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result).length} listings checked by AI</p></div></> : null}
+        {printingGroups.length > 0 && <section className={styles.interpretation} aria-label="Choose a photographed printing">
+            <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
+            <p>These versions were identified in the seller photos. Choose one to compare condition and price.</p>
+            <div className={styles.catalogChoices}>{printingGroups.map(group => <button type="button" key={group.key} onClick={() => void continueWorkflow(group)}>
+                <strong>{group.card.name} · {group.card.number}</strong><span>{group.card.set} · {!group.criteria.finish || group.criteria.finish === "any" ? "Any finish" : finishLabels[group.criteria.finish]} · {group.listingIds.length} {group.listingIds.length === 1 ? "listing" : "listings"}</span>
+            </button>)}</div>
+        </section>}
+        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressPanel : styles.completionPanel} role="status" aria-live="polite" aria-atomic="true">
+            {busy ? <><span className={styles.spinner} aria-hidden="true" /><div><strong>{phase === "understanding" ? "Finding your card" : phase === "searching" ? "Searching current eBay listings" : phase === "refreshing" ? "Confirming current prices" : phase === "comparing" ? "Choosing the best deals for the money" : phase === "assessing" ? `Assessing condition · ${reviewProgress.completed} of ${reviewProgress.total}` : `Confirming cards · ${reviewProgress.completed} of ${reviewProgress.total}`}</strong>
+                <p>{phase === "understanding" ? "Reading your description and checking the catalog." : phase === "searching" ? "Loading current listings from eBay." : phase === "refreshing" ? "Checking the latest price, availability and delivery." : phase === "reviewing" || phase === "assessing" ? `${result?.searched ?? 0} listings found · ${identifiedCount} identification checks · ${assessedCount} condition reviews` : "Comparing assessed quality and delivered price to choose your deals."} <span aria-hidden="true">{elapsed}s elapsed</span></p></div><button type="button" className={styles.textButton} onClick={cancel}>Stop search</button></>
+                : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? recommendations.length ? "Deals found · partial coverage" : "Search paused with partial results" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings checked by AI</p></div></> : null}
         </div>
-        {searchStopped && <p className={styles.notice} role="status">Search stopped. Any results below are partial; you can search again.</p>}
+        {!busy && freshResults && (completion === "partial" && !dealEvaluation || searchStopped) && workflow.current && <button type="button" className={styles.textButton} onClick={() => void continueWorkflow()}>Continue analysis <span aria-hidden="true">→</span></button>}
+        {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {error && <div className={styles.error} role="alert"><strong>Search update</strong><p>{error}</p>{!busy && <button type="button" className={styles.textButton} onClick={() => void search()}>Try search again</button>}</div>}
         {result && <section className={styles.results} aria-label="Search results">
-            <div className={styles.resultsHeader}><div><p className={styles.eyebrow}>THE SHORTLIST</p><h2 ref={resultsHeading} tabIndex={-1}>{busy ? "Comparing current offers" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? "Your reviewed offers" : remaining.length ? "Available offers" : "No matching offer in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
+            <div className={styles.resultsHeader}><div><p className={styles.eyebrow}>YOUR RESULTS</p><h2 ref={resultsHeading} tabIndex={-1}>{busy ? "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? "Your best deals" : remaining.length ? "Listings found" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
-            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? "Compare the total price and AI-assessed condition. Recommended offers have a current price check." : busy ? "Offers appear as the search continues. Your reviewed shortlist will follow." : remaining.length ? "No offer has enough confirmed photo evidence and current terms for the shortlist yet. Open a listing to explore its photos and assessment." : "No listing met the selected card and price requirements in the checked results."}</p>
+            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? "Compare the total price and AI-assessed condition. Recommended listings have a current price check." : busy ? "Listings appear as the search continues. Your reviewed shortlist will follow." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : "No listing met the selected card and price requirements in the checked results."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
             {result.partialReason && <p className={styles.notice} role="status">{result.partialReason === "detail-time-limit"
-                ? "Some eBay details took longer than this search allows. Completed results are shown; open another offer to load its gallery."
-                : "Some listing details could not be refreshed because eBay or its request allowance was unavailable. Completed checks are shown; any recommendation compares only the offers checked."}</p>}
-            <details className={styles.searchCoverage}><summary>What was checked</summary><p>{result.notice}</p><p>AI first checks card identity on up to {AUTO_REVIEW_LIMIT} refreshed listings across prices and seller condition claims. Promising copies then receive a separate condition assessment before the final deal comparison. Reviews use available photos within the image payload limit; the complete seller gallery remains available. This shortlist compares the current offers checked in your search.</p>{dealEvaluation?.notice && <p>{dealEvaluation.notice}</p>}</details>
-            {!result.best && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={styles.textButton} onClick={() => { setDetailsOpen(true); requestAnimationFrame(() => document.querySelector<HTMLSelectElement>('[name="card-finish"]')?.focus()); }}>Choose a finish to narrow the comparison ↑</button>}
+                ? "Some eBay details took longer than this search allows. Completed results are shown; open another listing to load its gallery."
+                : "Some listing details could not be refreshed because eBay or its request allowance was unavailable. Completed checks are shown; any recommendation compares only the listings checked."}</p>}
+            <details className={styles.searchCoverage}><summary>What was checked</summary><p>{result.notice}</p><p>Eligible listings receive photo identification, followed by progressive condition analysis. Recommendations require a complete condition review and current delivery price. The full seller gallery remains available. This shortlist compares the listings checked in your search.</p>{dealEvaluation?.notice && <p>{dealEvaluation.notice}</p>}</details>
+            {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={styles.textButton} onClick={() => { setDetailsOpen(true); requestAnimationFrame(() => document.querySelector<HTMLSelectElement>('[name="card-finish"]')?.focus()); }}>Choose a finish to narrow the comparison ↑</button>}
             <div className={styles.otherListings}>{recommendations.map(({ listing, label }) => <ListingCard key={listing.id} listing={listing} recommendation={label} whyThisPick={dealEvaluation?.recommendations.find(pick => pick.listingId === listing.id)?.reason} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || busy || reviewBusyIds.includes(listing.id) || !reviewStates[listing.id]?.result || listing.sourceFingerprint !== reviewStates[listing.id]?.result?.sourceFingerprint} />)}</div>
             {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
                 <summary>Recent sales for this printing</summary>
                 <p>Certified PSA and CGC copies are separate comparisons. An AI estimate does not make an ungraded copy a certified card.</p>
-                {dealEvaluation.marketComparisons.map(comparison => <section key={`${comparison.grader}-${comparison.grade}`} aria-label={comparison.label}>
+                {dealEvaluation.marketComparisons.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
                     <h3>{comparison.label} · {money(comparison.median)} median</h3>
+                    <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
                     <p>{comparison.sampleSize} recorded sales · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
                     <p>{comparison.note}</p>
                     <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
                 </section>)}
             </details>}
-            {remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} {recommendations.length ? "other " : ""}{remaining.length === 1 ? "offer" : "offers"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || busy || reviewBusyIds.includes(item.id) || !reviewStates[item.id]?.result || item.sourceFingerprint !== reviewStates[item.id]?.result?.sourceFingerprint} chatDisabledReason="Review this listing to ask about its photos and condition." />)}</div>}</div>}
-            {!recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{result.priceRange ? "Try widening the price range or changing the condition to see more offers." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search ↑</button></div>}
-            {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more offers ({shownCandidates} of {remaining.length} shown)</button>}
+            {remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} {recommendations.length ? "other matching listings" : "listings under consideration"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || busy || reviewBusyIds.includes(item.id) || !reviewStates[item.id]?.result || item.sourceFingerprint !== reviewStates[item.id]?.result?.sourceFingerprint} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
+            {excluded.length > 0 && <details className={styles.searchCoverage}><summary>{excluded.length} listings excluded from this search</summary><p>These listings did not meet the selected card, card type, condition, seller or purchase requirements.</p><ul>{excluded.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></li>)}</ul></details>}
+            {!recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search ↑</button></div>}
+            {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
             <p className={styles.resultsFoot}>Prices are snapshots and may change. Confirm the photos, condition, shipping and tax on eBay before buying.{result.shippingDestination ? ` Shipping quoted for ${result.shippingDestination}.` : " Add a ZIP code for destination-specific shipping."}</p>
         </section>}
         {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); originalIntent.current = null; manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); setDetailsOpen(true); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true">{index === 0 ? "ϟ" : index === 1 ? "✦" : "☾"}</span><span><strong>{example.label}</strong><small>{example.subtitle}</small></span><span className={styles.exampleArrow} aria-hidden="true">↗</span></button>)}</div></div>}

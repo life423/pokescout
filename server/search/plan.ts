@@ -37,12 +37,15 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
             notes.push(`Set and card number checked against the ${card.provider ?? "TCGdex"} catalog.`);
             if (criteria.finish === "any" && !explicitAnyFinish) notes.push("Choose a finish to compare the same printing, or keep Any finish to browse them together.");
         } else if (found.status === "ambiguous") notes.push("More than one card fits. Choose the printing you meant below.");
-        else if (found.status === "not-found") notes.push("The catalog could not confirm this card. Check the details before searching.");
-        else if (found.status === "unavailable") notes.push("The card catalog is temporarily unavailable. No set or card number was added.");
+        else if (found.status === "not-found") notes.push("The catalog did not resolve a printing; listing photos will be checked against your description.");
+        else if (found.status === "unavailable") notes.push("The catalog is temporarily unavailable; listing identification will continue from the available photos.");
         if (found.truncated) notes.push("Only a sample of catalog matches is shown. Add a set or card number to narrow it down.");
         if (/^base set$/i.test(criteria.set) && criteria.edition === "any") notes.push("Any edition compares the included Base Set editions together. Select an edition if you want only that printing.");
         const readyToSearch = exactCard && (criteria.finish !== "any" || explicitAnyFinish);
-        return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview: !readyToSearch && found.status !== "skipped",
+        // Ask only when there is a concrete catalog/finish choice to make.
+        // An unresolved description proceeds into photo identification; it is
+        // not permission to skip analysis or a reason to add a confirmation click.
+        return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview: !readyToSearch && found.candidates.length > 0,
             catalogStatus: found.status, choices: found.candidates, notes };
     };
 }

@@ -20,7 +20,7 @@
 .titleButton:hover { color: var(--action-text); text-decoration: underline; text-underline-offset: 4px; }
 .identityCorrection { margin-top: var(--space-2); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; }
 .condition { font-size: var(--text-sm); margin-top: var(--space-1); }
-.conditionPending { color: var(--text-muted); font-size: var(--text-sm); margin-top: var(--space-3); }
+.conditionPending { color: var(--success); font-size: var(--text-sm); margin-top: var(--space-3); }
 .aiCondition { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin: var(--space-3) 0 0; }
 .aiCondition div { display: grid; gap: var(--space-1); }
 .aiCondition dt { color: var(--text-muted); font-size: var(--text-xs); }
@@ -130,3 +130,8 @@ p.questions { padding-left: 0; }
     .details { padding: var(--space-4); }.detailsGrid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+.compactDetails { --seller-preview-height: 320px; grid-template-columns: minmax(180px, 300px) minmax(0, 1fr); }
+.sources > summary { min-height: var(--tap); display: flex; align-items: center; color: var(--action-text); cursor: pointer; font-size: var(--text-xs); }
+.evidenceGroups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 40rem) { .compactDetails, .evidenceGroups { grid-template-columns: minmax(0, 1fr); } }

@@ -107,12 +107,13 @@ app.post("/api/card-search/review", async (req, res) => {
         limitations: "TEST FIXTURE: all condition estimates are invented for UI testing.",
         mode: deep ? "deep" : "initial", reviewStatus: complete ? "complete" : "insufficient-evidence", analysisOutcome: "assessed",
         reviewStage: deep ? "condition" : "identity", identityStatus: identityConfirmed ? "confirmed" : conflict ? "conflicting" : "unresolved",
+        identityAnalysis: deep ? "full-photo-assessment" : "standard", identityTriage: conflict ? "rejected" : "plausible",
         conditionStatus: !deep ? "not-reviewed" : complete ? "complete" : "insufficient-evidence", printingStatus: "supported", needsFullReview: !deep && !conflict,
         unresolvedFields: identityConfirmed ? [] : ["number"], duplicatePhotos: [],
         availablePhotoCount: publicPhotos.length + Number(imageFailure(name)), reviewedPhotoCount: inspected.length,
         photoCoverage: { attempted: inspected.length + failedPhotos, failed: failedPhotos, omitted: deep ? 0 : 1 + Number(imageFailure(name)), duplicates: 0 },
         sourceFingerprint: fingerprint(String(req.body.listingId)),
-        ...(deep && { conditionAssessment: { condition: conditionUnknown ? null : spec.condition, grade: conditionUnknown ? null : spec.grade,
+        ...(deep && { conditionAssessment: { condition: conditionUnknown ? null : spec.condition, grade: conditionUnknown ? null : spec.grade, cgcGrade: conditionUnknown ? null : spec.grade + 0.5,
             summary: `TEST FIXTURE: ${conditionUnknown ? "The available photo detail is insufficient for a condition estimate." : "The complete usable seller gallery supports this illustrative condition estimate."}`,
             confidence: conditionUnknown ? "low" : "medium", coverage: { front: true, back: !conditionUnknown, surface: !conditionUnknown },
             findings: [{ area: "front", detail: "TEST FIXTURE: no visible crease across the front.", photoIndices: [1], severity: "none-visible" },
@@ -219,6 +220,7 @@ app.post("/api/card-search", async (req, res) => {
         ...(hasBudget && { priceRange: { minPrice, maxPrice } }),
         notice: "TEST FIXTURE ONLY. These invented prices exercise the interface. No real eBay listings were queried. Do not follow the placeholder listing links.",
     };
+    result.identityCandidateIds = [...result.verified, ...result.candidates].filter(row => row.detailStatus === "refreshed").map(row => row.id);
     if (!res.destroyed) res.json(result);
 });
 app.use("/api", (_req, res) => res.status(404).json({ error: "TEST FIXTURE: endpoint not implemented." }));

@@ -48,6 +48,17 @@ test("reprint marks override seller identity and a contradictory original releas
         assert.equal(baseSetPrintingGate({ ...originalPrinting(), release }, "any").conflict, true);
 });
 
+test("a clear absent anniversary region distinguishes other-set originals from Celebrations reprints", () => {
+    const original = { ...originalPrinting(), release: "other" as const, edition: null };
+    assert.equal(printingGateForSet(original, "Celebrations: Classic Collection", "any")?.conflict, true);
+    assert.equal(printingGateForSet(original, "Neo Revelation", "any"), null);
+    for (const feature of ["front-layout", "anniversary-mark"] as const) {
+        const obscured = { ...original, observations: original.observations.map(item => item.feature === feature ? { ...item, value: "unreadable" as const } : item) };
+        assert.equal(printingGateForSet(obscured, "Celebrations", "any")?.conflict, false);
+    }
+    assert.equal(printingGateForSet({ ...original, confidence: "low" }, "Celebrations", "any")?.conflict, false);
+});
+
 test("clear follow-up regions answer obscured views but contradictory visible features do not pass", () => {
     const reading = originalPrinting();
     reading.observations.push({ feature: "anniversary-mark", value: "unreadable", photoIndices: [2], evidence: "Glare hides this region in the tilted view." });

@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ConditionAssessment } from "../../shared/listing-review.ts";
+import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, validConditionShape, validDualGradeConditionShape, validateConditionAssessment } from "../../server/search/listing-condition.ts";
+
+const assessment = (): ConditionAssessment & { cgcGrade: number | null } => ({
+    condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Very light edge wear; clear front and back with intact gloss.", confidence: "high",
+    coverage: { front: true, back: true, surface: true }, findings: [
+        { area: "front", detail: "Front is fully visible with intact printed details.", photoIndices: [1], severity: "none-visible" },
+        { area: "back", detail: "Back has one small edge touch.", photoIndices: [2], severity: "minor" },
+        { area: "surface", detail: "Angled views show intact gloss and no visible scratches.", photoIndices: [3, 4], severity: "none-visible" },
+        { area: "corners", detail: "Corners retain their points.", photoIndices: [1, 2], severity: "none-visible" },
+        { area: "edges", detail: "One very light edge touch is visible.", photoIndices: [2], severity: "minor" },
+        { area: "centering", detail: "Borders are visually well centered on both sides.", photoIndices: [1, 2], severity: "none-visible" },
+    ],
+});
+
+test("legacy condition schema and evidence remain readable without an invented CGC estimate", () => {
+    const { cgcGrade: _unused, ...legacy } = assessment();
+    assert.deepEqual(CONDITION_SCHEMA.required, ["condition", "grade", "summary", "confidence", "coverage", "findings"]);
+    assert.equal(Object.hasOwn(CONDITION_SCHEMA.properties, "cgcGrade"), false);
+    assert.equal(validConditionShape(legacy, 4), true);
+    assert.equal(validDualGradeConditionShape(legacy, 4), false);
+    assert.deepEqual(validateConditionAssessment(legacy, 4), legacy);
+    assert.equal(Object.hasOwn(validateConditionAssessment(legacy, 4), "cgcGrade"), false);
+});
+
+test("one assessment preserves distinct PSA and CGC estimates and the original photo citations", () => {
+    const result = validateConditionAssessment(assessment(), 4);
+    assert.equal(validDualGradeConditionShape(result, 4), true);
+    assert.equal(result.grade, 8);
+    assert.equal(result.cgcGrade, 8.5);
+    assert.deepEqual(result.findings, assessment().findings);
+    assert.ok(DUAL_GRADE_CONDITION_SCHEMA.required.includes("cgcGrade"));
+});
+
+test("CGC estimates accept current half-point steps, while this product's canonical PSA estimate stays integer", () => {
+    for (let grade = 1; grade <= 10; grade += 0.5) {
+        assert.equal(validDualGradeConditionShape({ ...assessment(), cgcGrade: grade }, 4), true);
+        assert.ok(DUAL_GRADE_CONDITION_SCHEMA.properties.cgcGrade.enum.includes(grade));
+    }
+    for (const cgcGrade of [0, 0.5, 10.5, 8.25, Number.NaN, Number.POSITIVE_INFINITY, "8.5", undefined]) {
+        assert.equal(validDualGradeConditionShape({ ...assessment(), cgcGrade }, 4), false);
+    }
+    assert.equal(validDualGradeConditionShape({ ...assessment(), grade: 8.5 }, 4), false);
+    assert.equal(validDualGradeConditionShape({ ...assessment(), cgcGrade: null }, 4), true);
+    assert.equal(validDualGradeConditionShape({ ...assessment(), extra: true }, 4), false);
+});
+
+test("ordinary front/back photos retain low-confidence estimates despite surface glare", () => {
+    const input = { ...assessment(), confidence: "low" as const, coverage: { front: true, back: true, surface: false },
+        findings: assessment().findings.filter(item => item.area !== "surface").concat({ area: "surface", severity: "unassessable", photoIndices: [1], detail: "Holo glare obscures fine scratches." }) };
+    const result = validateConditionAssessment(input, 2);
+    assert.equal(result.condition, "near-mint"); assert.equal(result.grade, 8); assert.equal(result.cgcGrade, 8.5);
+    assert.equal(result.confidence, "low"); assert.equal(result.coverage.surface, false);
+    assert.deepEqual(result.findings, input.findings);
+});
+
+test("coverage flags do not impose extra photographic requirements or change grades", () => {
+    for (const area of ["front", "back", "surface"] as const) {
+        const result = validateConditionAssessment({ ...assessment(), coverage: { ...assessment().coverage, [area]: false } }, 4);
+        assert.equal(result.grade, 8); assert.equal(result.cgcGrade, 8.5);
+    }
+    for (const issue of ["stock-photo", "multiple-cards"]) {
+        const result = validateConditionAssessment(assessment(), 4, [issue]);
+        assert.equal(result.grade, null); assert.equal(result.condition, null);
+    }
+    const unavailable = validateConditionAssessment({ ...assessment(), findings: [], condition: null, grade: null, cgcGrade: null }, 2);
+    assert.equal(unavailable.grade, null);
+    assert.equal(validDualGradeConditionShape({ ...assessment(), findings: [{ ...assessment().findings[0]!, photoIndices: [5] }] }, 4), false);
+});
+
+test("a missing company estimate never receives the other company's number", () => {
+    const noCgc = validateConditionAssessment({ ...assessment(), cgcGrade: null }, 4);
+    assert.equal(noCgc.grade, 8);
+    assert.equal(noCgc.cgcGrade, null);
+    const noPsa = validateConditionAssessment({ ...assessment(), grade: null }, 4);
+    assert.equal(noPsa.grade, null);
+    assert.equal(noPsa.cgcGrade, 8.5);
+});

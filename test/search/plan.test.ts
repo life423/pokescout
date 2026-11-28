@@ -51,15 +51,28 @@ test("ambiguous catalog never auto-picks a card; storage failures propagate", as
     const failed = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => { throw new StorageUnavailableError(); } });
     await assert.rejects(failed({ input: interpreted.input }), StorageUnavailableError);
 });
-test("AI-interpreted name-only searches do not add an unnecessary catalog confirmation", async () => {
+test("AI-interpreted name-only searches preserve unresolved fields for automatic photo identification", async () => {
     let calls = 0;
     const prepare = createSearchPlanner({ interpret: async () => { calls++; return { ...interpreted, input: "Charizard", criteria: { name: "Charizard" }, year: null, source: "ai" }; },
         catalog: async () => ({ status: "skipped", candidates: [], truncated: false }) });
     const result = await prepare({ input: "Charizard" });
     assert.equal(result.requiresReview, false); assert.equal(result.criteria.name, "Charizard");
+    assert.equal(result.criteria.number, ""); assert.equal(result.criteria.set, "");
     assert.equal(result.source, "ai"); assert.equal(calls, 1);
     await prepare({ input: "Charizard", overrides: { number: "4/102", set: "Base Set", finish: "holo" } });
     assert.equal(calls, 2, "A subsequent manually specified search must still go through interpretation.");
+});
+
+test("a missing or unavailable catalog does not add a manual confirmation before photo identification", async () => {
+    for (const status of ["not-found", "unavailable", "ambiguous"] as const) {
+        const prepare = createSearchPlanner({ interpret: async () => interpreted,
+            catalog: async () => ({ status, candidates: [], truncated: false }) });
+        const result = await prepare({ input: interpreted.input });
+        assert.equal(result.requiresReview, false);
+        assert.equal(result.criteria.name, "Charizard");
+        assert.equal(result.criteria.number, ""); assert.equal(result.criteria.set, "");
+        assert.equal(result.criteria.year, 1999);
+    }
 });
 
 test("1999 mewtwo unlimited preserves inclusive total-price overrides through catalog resolution", async () => {

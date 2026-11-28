@@ -67,7 +67,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     const condition = /\b(?:near[ -]mint|nm)\b/i.test(input) ? "near-mint" : /\b(?:lightly[ -]played|lp)\b/i.test(input) ? "lightly-played" : null;
     if (r.finish !== finish || r.edition !== edition || r.grader !== grader || r.grade !== (slab?.[2] ?? null) || r.condition !== condition)
         return fail("The interpretation changed a requested finish, edition, condition or grade.");
-    const form = input.match(/\b(?:dark|light|radiant|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend)\b/gi) ?? [];
+    const form = input.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [];
     if (form.some(span => !contains(r.name, span))) return fail("The interpretation omitted part of the card's printed name.");
     const criteria: CardSearchRequest = { name: r.name.trim(), ...(r.set && { set: r.set.trim() }), ...(r.number && { number: r.number.trim().replace(/^#/, "") }),
         ...(r.finish && { finish: r.finish }), ...(r.edition && { edition: r.edition }), ...(r.grader && { grader: r.grader }),

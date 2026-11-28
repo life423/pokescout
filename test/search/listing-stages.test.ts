@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import type { IdentityReceipt } from "../../server/search/identity-receipt.ts";
 import { originalPrinting } from "./printing-fixture.ts";
 
 // This file tests durable receipts in its own file store; never the configured
@@ -14,7 +15,7 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "pokescout-stage-tests-"
 process.env.POKEMON_FLIPPER_STORAGE = "file";
 process.env.POKEMON_FLIPPER_DATA_DIR = temporary;
 delete process.env.EBAY_SHIP_TO_ZIP;
-const { createListingReviewer, createOfferRefresher, LISTING_IDENTITY_SCHEMA, validateListingReading } = await import("../../server/search/listing-review.ts");
+const { createListingReviewer, LISTING_IDENTITY_SCHEMA, validateListingReading } = await import("../../server/search/listing-review.ts");
 const { publicListingAnalysisBody, readCachedPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 const { saveReviewContext, readReviewContext } = await import("../../server/search/review-context.ts");
@@ -48,28 +49,84 @@ const condition = (): ConditionAssessment => ({ condition: "near-mint", grade: 8
 const base = { ready: async () => {}, details: async () => details, images: async (urls: string[]) => urls.map(url => ({ url, dataUrl: "fixture" })),
     save: async (_search: string, _criteria: unknown, review: ListingReview) => review };
 
-test("initial confirms only identity, and unchanged initial/deep identity shares an exact request body", async () => {
-    const accepted = new Map<string, unknown>(), generations = { identity: 0, condition: 0 };
-    const reviewer = createListingReviewer({ ...base, read: async request => {
-        const stage = JSON.parse(request.prompt).analysisStage as keyof typeof generations;
-        assert.equal(request.schemaName, stage === "identity" ? "listing_identity_reading_v2" : "listing_condition_assessment_v1");
-        const hash = createHash("sha256").update(JSON.stringify(request)).digest("hex");
-        if (accepted.has(hash)) return accepted.get(hash);
-        generations[stage]++;
-        const output = stage === "identity" ? identity() : { conditionAssessment: condition(), identityConcerns: [] };
-        accepted.set(hash, output); return output;
-    } });
-    const initial = await reviewer(input);
-    assert.deepEqual(generations, { identity: 1, condition: 0 });
-    assert.equal(initial.reviewStage, "identity"); assert.equal(initial.identityStatus, "confirmed");
-    assert.equal(initial.conditionStatus, "not-reviewed"); assert.equal(initial.conditionAssessment?.grade, null);
-    assert.equal(initial.eligibleForComparison, false); assert.equal(initial.needsFullReview, true);
-    const final = await reviewer({ ...input, mode: "deep" });
-    assert.deepEqual(generations, { identity: 1, condition: 1 });
-    assert.equal(final.reviewStage, "condition"); assert.equal(final.conditionStatus, "complete"); assert.equal(final.eligibleForComparison, true);
-    await reviewer({ ...input, mode: "deep" });
-    assert.deepEqual(generations, { identity: 1, condition: 1 });
+function receiptStore() {
+    const receipts = new Map<string, IdentityReceipt>();
+    return {
+        receipt: async (source: string, version: string) => receipts.get(`${source}:${version}`) ?? null,
+        saveReceipt: async (value: IdentityReceipt) => { receipts.set(`${value.sourceFingerprint}:${value.analysisVersion}`, value); },
+    };
+}
+
+function fullOutput(reading: ReturnType<typeof identity> = identity(), assessment: ConditionAssessment = condition(), concerns: NonNullable<ListingReview["conditionConcerns"]> = []) {
+    return { identityReading: reading, conditionAssessment: { ...assessment, cgcGrade: 8.5 }, identityConcerns: concerns };
+}
+function analysisCache(resolve: (request: Parameters<typeof publicListingAnalysisBody>[0]) => unknown = request =>
+    request.schemaName === "listing_full_assessment_v2" ? fullOutput() : identity()) {
+    const accepted = new Map<string, unknown>();
+    const calls: Parameters<typeof publicListingAnalysisBody>[0][] = [];
+    return { accepted, calls,
+        cachedRead: async (request: Parameters<typeof publicListingAnalysisBody>[0]) => accepted.has(JSON.stringify(request)) ? { output: accepted.get(JSON.stringify(request)) } : null,
+        read: async (request: Parameters<typeof publicListingAnalysisBody>[0]) => {
+            const key = JSON.stringify(request);
+            if (accepted.has(key)) return accepted.get(key);
+            calls.push(request); const output = resolve(request); accepted.set(key, output); return output;
+        },
+    };
+}
+
+test("real reviewer lets selected printing supersede a plausible receipt's guessed printing", async () => {
+    const wrong = { ...identity(), printingAssessment: { ...originalPrinting(), release: "celebrations" as const,
+        observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark"
+            ? { ...item, value: "present" as const, evidence: "The lead image appears to show the anniversary mark." } : item) } };
+    // A provisionally identified reprint can still be the original in the
+    // closer images. Neither client grouping nor saved server receipt is final.
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput() : wrong);
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        catalog: async () => ({ status: "matched", truncated: false,
+            candidates: [{ id: "celebrations-test", name: "Mewtwo", number: "10/102", set: "Celebrations", finishes: ["holo"], source: "tcgdex" }] }) });
+    const local = { ...input, searchId: "f23e726a-0323-442a-bd36-e57d5bed6015", criteria: parseCardSearch({ name: "Mewtwo", condition: "any" }) };
+    const initial = await reviewer(local);
+    assert.equal(initial.identityTriage, "plausible");
+    const full = await reviewer({ ...local, criteria, mode: "deep" });
+    assert.equal(cache.calls.length, 2);
+    assert.equal(full.identityAnalysis, "full-photo-assessment");
+    assert.equal(full.eligibleForComparison, true);
+    assert.equal(full.conditionAssessment?.grade, 8);
 });
+
+test("fresh identity stops after one clear wrong-card photo without grading or escalation", async () => {
+    const many = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/wrong${i}/s-l1600.jpg`) };
+    const requests: { stage: string; photos: number }[] = [];
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => many, read: async request => {
+        requests.push({ stage: JSON.parse(request.prompt).analysisStage, photos: request.images.length });
+        return { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard" } :
+            item.field === "number" ? { ...item, value: "4/102" } : item) };
+    } });
+    const report = await reviewer(input);
+    assert.equal(report.verdict, "conflicting-evidence"); assert.equal(report.reviewedPhotoCount, 1);
+    assert.deepEqual(requests, [{ stage: "identity", photos: 1 }]);
+});
+
+
+test("receipt citations map to full gallery and changed image bytes require new identity evidence", async () => {
+    const many = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/remap${i}/s-l1600.jpg`) };
+    let revision = "first", calls = 0;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => many,
+        cachedRead: async request => revision === "first" && request.images.length === 6 && JSON.parse(request.prompt).analysisStage === "identity"
+            ? { output: { ...identity(), observations: identity().observations.map(item => item.field === "number" ? { ...item, photoIndex: 6 } : item) } } : null,
+        images: async urls => urls.map(url => ({ url, dataUrl: `${revision}:${url}` })), read: async request => {
+            if (JSON.parse(request.prompt).analysisStage === "condition") return { conditionAssessment: condition(), identityConcerns: [] };
+            calls++; return identity();
+        } });
+    await reviewer(input);
+    const full = await reviewer({ ...input, mode: "deep" });
+    assert.equal(full.observations.find(item => item.field === "number" && item.source === "photo")?.photoIndex, 9);
+    assert.equal(calls, 0, "accepted six-photo identity hydrates its receipt without replacement AI");
+    revision = "changed";
+    await reviewer(input);
+    assert.equal(calls, 1, "same CDN URL with changed bytes is not unchanged evidence");
+});
+
 
 test("new identity schema requires photographed name/number independently of seller metadata", () => {
     assert.ok(LISTING_IDENTITY_SCHEMA.required.includes("photoIdentity"));
@@ -87,81 +144,6 @@ test("new identity schema requires photographed name/number independently of sel
     assert.ok(unknown.unreadableFields?.includes("name")); assert.ok(unknown.unreadableFields?.includes("number"));
 });
 
-test("cached legacy identity buys only a bounded front supplement and maps its citations to the original views", async () => {
-    const legacy = { ...identity(), observations: identity().observations.filter(item => !["name", "number"].includes(item.field)),
-        unreadableFields: [...identity().unreadableFields, "name", "number"], printingAssessment: { ...originalPrinting(), observations: originalPrinting().observations.map(item =>
-            ["front-layout", "copyright-line"].includes(item.feature) ? { ...item, photoIndices: [3] } : item) } };
-    const before = JSON.stringify(legacy), requested: string[] = [];
-    const reviewer = createListingReviewer({ ...base, cachedRead: async request => {
-        if (request.schemaName === "listing_identity_reading_v2") return null;
-        assert.equal(request.schemaName, "listing_identity_reading_v1"); return { output: legacy };
-    }, read: async request => {
-        requested.push(request.schemaName);
-        assert.equal(request.schemaName, "listing_front_identity_v1", "the accepted identity extraction must not be regenerated");
-        const prompt = JSON.parse(request.prompt);
-        assert.equal(prompt.listingTitle, ""); assert.deepEqual(prompt.itemSpecifics, {});
-        assert.equal(Object.hasOwn(prompt, "criteria"), false); assert.equal(Object.hasOwn(prompt, "identityEvidence"), false);
-        assert.ok(request.images.length <= 3);
-        return { name: { value: "Mewtwo", photoIndex: 1, evidence: "The front reads Mewtwo." },
-            number: { value: "10/102", photoIndex: 1, evidence: "The front number reads 10/102." } };
-    } });
-    const report = await reviewer(input);
-    assert.equal(report.identityStatus, "confirmed"); assert.equal(report.conditionStatus, "not-reviewed");
-    assert.equal(report.observations.find(item => item.field === "name" && item.source === "photo")?.photoIndex, 3);
-    assert.deepEqual(requested, ["listing_front_identity_v1"]); assert.equal(JSON.stringify(legacy), before);
-});
-
-test("a contradictory supplementary front reading blocks condition and a reprint skips the supplement entirely", async () => {
-    let reprint = false, calls = 0;
-    const reviewer = createListingReviewer({ ...base, cachedRead: async request => {
-        if (request.schemaName !== "listing_identity_reading_v1") return null;
-        const output = { ...identity(), observations: identity().observations.filter(item => !["name", "number"].includes(item.field)),
-            unreadableFields: [...identity().unreadableFields, "name", "number"] };
-        if (reprint) output.printingAssessment.observations[0]!.value = "present";
-        return { output };
-    }, read: async request => {
-        calls++; assert.equal(request.schemaName, "listing_front_identity_v1");
-        return { name: { value: "Charizard", photoIndex: 1, evidence: "Printed name Charizard." },
-            number: { value: "4/102", photoIndex: 1, evidence: "Printed number 4/102." } };
-    } });
-    assert.equal((await reviewer({ ...input, mode: "deep" })).identityStatus, "conflicting");
-    assert.equal(calls, 1, "conflicting front proof must not lead to condition assessment");
-    reprint = true;
-    assert.equal((await reviewer(input)).identityStatus, "conflicting"); assert.equal(calls, 1);
-});
-
-test("wrong seller identity is resolved from clear photos before condition, including catalog release year", async () => {
-    const wrongSeller = { ...details, title: "2021 Charizard 4/102 Base Set 2 First Edition Non Holo Japanese PSA 10",
-        condition: "Graded", aspects: { "Card Name": "Charizard", "Card Number": "4/102", Set: "Base Set 2", Language: "Japanese", Finish: "non-holo",
-            Edition: "first-edition", "Year Manufactured": "2021", "Professional Grader": "PSA", Grade: "10" } };
-    const photographic = { ...identity(), observations: [...identity().observations.map(item => item.field === "finish" || item.field === "edition"
-        ? { ...item, source: "photo", photoIndex: 1, evidence: `Clearly visible ${item.field}: ${item.value}.` } : item),
-        { field: "grader", value: "raw", source: "photo", photoIndex: 1, evidence: "The complete card edges are visible outside any grading slab." }],
-        unreadableFields: ["set", "year", "grade"] };
-    const stages: string[] = [];
-    let saved: { criteria: typeof criteria; review: ListingReview } | null = null;
-    const reviewer = createListingReviewer({ ...base, details: async () => wrongSeller,
-        save: async (_search, requested, review) => { saved = { criteria: parseCardSearch(requested), review }; return review; }, read: async request => {
-        const stage = JSON.parse(request.prompt).analysisStage; stages.push(stage);
-        return stage === "condition" ? { conditionAssessment: condition(), identityConcerns: [] } : photographic;
-    } });
-    const report = await reviewer({ ...input, mode: "deep" });
-    assert.deepEqual(stages, ["identity", "condition"]);
-    assert.equal(report.identityStatus, "confirmed"); assert.equal(report.conditionStatus, "complete");
-    assert.equal(report.eligibleForComparison, true); assert.deepEqual(report.unresolvedFields, []);
-    assert.equal(report.resolvedIdentity?.find(item => item.field === "year")?.source, "catalog");
-    assert.equal(report.resolvedIdentity?.find(item => item.field === "year")?.value, "1999");
-    assert.ok(report.resolvedIdentity?.find(item => item.field === "number")?.sellerCorrections.length);
-    assert.ok(report.observations.some(item => item.source === "item-specifics" && item.value === "Charizard" && item.supersededByPhoto));
-    assert.equal(report.observations.some(item => item.relation === "conflicts"), false);
-    assert.equal(wrongSeller.aspects["Card Name"], "Charizard", "original seller evidence is never rewritten");
-    const refreshed = createOfferRefresher({ details: async () => ({ ...wrongSeller, price: 28 }), readSaved: async () => saved,
-        save: async (_search, requested, review) => { saved = { criteria: parseCardSearch(requested), review }; return review; } });
-    const offer = await refreshed(input);
-    assert.equal(offer.offerAvailable, true); assert.deepEqual(offer.reasons, []);
-    assert.equal((saved as unknown as { review: ListingReview }).review.eligibleForComparison, true);
-    assert.equal(offer.refreshedTerms.total, 32, "fresh money does not reopen corrected seller identity");
-});
 
 test("failed initial sampled photos try only untouched seller views before concluding that no images are usable", async () => {
     const many = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/fallback${i}/s-l1600.jpg`) };
@@ -174,32 +156,9 @@ test("failed initial sampled photos try only untouched seller views before concl
     assert.equal(downloads.length, 2); assert.equal(downloads[0]!.length, 6); assert.equal(downloads[1]!.length, 3);
     assert.equal(downloads[1]!.some(url => downloads[0]!.includes(url)), false);
     assert.equal(report.identityStatus, "confirmed"); assert.equal(report.photoCoverage?.failed, 6);
-    assert.equal(report.photoCoverage?.attempted, 9); assert.equal(report.reviewedPhotoCount, 3);
+    assert.equal(report.photoCoverage?.attempted, 7); assert.equal(report.reviewedPhotoCount, 1); assert.equal(report.photoCoverage?.omitted, 2);
 });
 
-test("one distinct stronger full-photo identity task resolves missing proof and its accepted body is reusable for finalists", async () => {
-    const many = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/escalation${i}/s-l1600.jpg`) };
-    const requests: string[] = [], accepted = new Map<string, unknown>();
-    const incomplete = { ...identity(), observations: identity().observations.filter(item => item.field !== "name"),
-        unreadableFields: [...identity().unreadableFields, "name"], photoIdentity: {
-            name: { value: null, photoIndex: 1, evidence: "The ordinary reading did not establish the name." },
-            number: { value: "10/102", photoIndex: 1, evidence: "Readable number 10/102." } } };
-    const reviewer = createListingReviewer({ ...base, details: async () => many,
-        cachedRead: async request => accepted.has(JSON.stringify(request)) ? { output: accepted.get(JSON.stringify(request)) } : null,
-        read: async request => {
-            const stage = JSON.parse(request.prompt).analysisStage; requests.push(stage);
-            if (stage === "identity-escalation") assert.equal(request.images.length, 9);
-            const output = stage === "identity" ? incomplete : stage === "condition" ? { conditionAssessment: condition(), identityConcerns: [] } : identity();
-            accepted.set(JSON.stringify(request), output); return output;
-        } });
-    const initial = await reviewer(input);
-    assert.equal(initial.identityStatus, "confirmed"); assert.equal(initial.reviewedPhotoCount, 9);
-    assert.equal(initial.identityAnalysis, "full-photo-reasoning");
-    const final = await reviewer({ ...input, mode: "deep" });
-    assert.equal(final.eligibleForComparison, true);
-    assert.equal(final.identityAnalysis, "full-photo-reasoning");
-    assert.deepEqual(requests, ["identity", "identity-escalation", "condition"], "full finalist reuses the accepted stronger identity instead of buying an ordinary full extraction");
-});
 
 test("a stronger supported identity remains authoritative over later ordinary uncertainty of unchanged evidence", async () => {
     const searchId = "e23e726a-0323-442a-bd36-e57d5bed6015";
@@ -221,7 +180,8 @@ test("a stronger supported identity remains authoritative over later ordinary un
     assert.equal((await saveReviewContext(searchId, criteria, differentEdition)).printingAssessment?.edition, "unlimited",
         "later condition cannot quietly replace the stronger identified edition with a different ordinary reading");
     const conflicting: ListingReview = { ...weaker, checkedAt: "2026-11-27T23:01:30.000Z", verdict: "conflicting-evidence", printingStatus: "conflicting", identityStatus: "conflicting" };
-    assert.equal((await saveReviewContext(searchId, criteria, conflicting)).identityStatus, "conflicting");
+    assert.equal((await saveReviewContext(searchId, criteria, conflicting)).identityStatus, "confirmed",
+        "A later weak reading of unchanged evidence must not overwrite the stronger assessment");
     await saveReviewContext(searchId, criteria, { ...confirmed, checkedAt: "2026-11-27T23:02:00.000Z", sourceFingerprint: "b".repeat(64) });
     const changed = { ...weaker, checkedAt: "2026-11-27T23:03:00.000Z", sourceFingerprint: "d".repeat(64) };
     assert.equal((await saveReviewContext(searchId, criteria, changed)).identityStatus, "unresolved");
@@ -230,131 +190,37 @@ test("a stronger supported identity remains authoritative over later ordinary un
         "the full-photo pass that started first but finishes last must beat later-started ordinary uncertainty");
 });
 
-test("a late stronger identity augments completed condition and cannot clear an existing photo conflict", async () => {
-    const searchId = "f23e726a-0323-442a-bd36-e57d5bed6015";
-    const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:30:00.000Z"), read: async request =>
-        JSON.parse(request.prompt).analysisStage === "identity" ? identity() : { conditionAssessment: condition(), identityConcerns: [] } });
-    const completed = await reviewer({ ...input, searchId, mode: "deep" });
-    await saveReviewContext(searchId, criteria, completed);
-    const slowerStrongIdentity: ListingReview = { ...completed, checkedAt: "2026-11-27T23:29:00.000Z", identityAnalysis: "full-photo-reasoning",
-        reviewStage: "identity", conditionStatus: "not-reviewed", conditionAssessment: undefined, eligibleForComparison: false };
-    const retained = await saveReviewContext(searchId, criteria, slowerStrongIdentity);
-    assert.equal(retained.identityAnalysis, "full-photo-reasoning"); assert.equal(retained.reviewStage, "condition");
-    assert.equal(retained.conditionAssessment?.grade, 8); assert.equal(retained.eligibleForComparison, true);
-    assert.equal(retained.checkedAt, completed.checkedAt, "the newer condition assessment keeps its timestamp");
-    const conflicting: ListingReview = { ...completed, checkedAt: "2026-11-27T23:31:00.000Z", reviewStatus: "insufficient-evidence",
-        verdict: "conflicting-evidence", printingStatus: "conflicting", identityStatus: "conflicting", eligibleForComparison: false,
-        conditionConcerns: [{ kind: "different-release", photoIndices: [3], evidence: "The close-up clearly shows a different release mark." }] };
-    await saveReviewContext(searchId, criteria, conflicting);
-    for (const checkedAt of ["2026-11-27T23:29:00.000Z", "2026-11-27T23:32:00.000Z"]) {
-        const keptConflict = await saveReviewContext(searchId, criteria, { ...slowerStrongIdentity, checkedAt });
-        assert.equal(keptConflict.identityStatus, "conflicting"); assert.equal(keptConflict.eligibleForComparison, false);
-    }
-});
 
 test("a newer complete condition report with stronger identity keeps its updated grade and findings", async () => {
-    const searchId = "a13e726a-0323-442a-bd36-e57d5bed6015";
+    const searchId = "c13e726a-0323-442a-bd36-e57d5bed6015";
     const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:40:00.000Z"), read: async request =>
-        JSON.parse(request.prompt).analysisStage === "identity" ? identity() : { conditionAssessment: condition(), identityConcerns: [] } });
-    const ordinary = await reviewer({ ...input, searchId, mode: "deep" });
+        JSON.parse(request.prompt).analysisStage === "identity" ? identity() : fullOutput() });
+    const ordinary = { ...await reviewer({ ...input, searchId, mode: "deep" }), identityAnalysis: "standard" as const };
+    assert.equal(ordinary.conditionStatus, "complete");
     await saveReviewContext(searchId, criteria, ordinary);
-    const updatedCondition = { ...condition(), grade: 7, summary: "A full-view assessment identifies additional mild corner wear.", findings: [
+    const updatedCondition = { ...condition(), grade: 7, cgcGrade: 7.5, summary: "A full-view assessment identifies additional mild corner wear.", findings: [
         ...condition().findings, { area: "corners" as const, detail: "The back upper corners show mild wear.", photoIndices: [2], severity: "minor" as const },
     ] };
-    const updated: ListingReview = { ...ordinary, checkedAt: "2026-11-27T23:41:00.000Z", identityAnalysis: "full-photo-reasoning", conditionAssessment: updatedCondition };
+    const updated: ListingReview = { ...ordinary, checkedAt: "2026-11-27T23:41:00.000Z", identityAnalysis: "full-photo-assessment", conditionAssessment: updatedCondition };
     const saved = await saveReviewContext(searchId, criteria, updated);
-    assert.equal(saved.reviewStage, "condition"); assert.equal(saved.identityAnalysis, "full-photo-reasoning");
+    assert.equal(saved.reviewStage, "condition"); assert.equal(saved.identityAnalysis, "full-photo-assessment");
     assert.equal(saved.checkedAt, updated.checkedAt); assert.equal(saved.conditionAssessment?.grade, 7);
     assert.deepEqual(saved.conditionAssessment?.findings, updatedCondition.findings);
 });
 
-test("expanded Base Set guidance reuses accepted earlier full-photo identity rather than buying replacement work", async () => {
-    let generated = 0, acceptedLegacy = 0;
-    const reviewer = createListingReviewer({ ...base, cachedRead: async request => {
-        if (request.schemaName === "listing_identity_escalation_v1" && !request.instructions.includes("PRINTED drop shadow immediately")) {
-            acceptedLegacy++; return { output: identity() };
-        }
-        return null;
-    }, read: async request => {
-        generated++;
-        assert.equal(JSON.parse(request.prompt).analysisStage, "condition", "the earlier stronger identity must remain reusable");
-        return { conditionAssessment: condition(), identityConcerns: [] };
-    } });
-    const report = await reviewer({ ...input, mode: "deep" });
-    assert.equal(report.identityAnalysis, "full-photo-reasoning"); assert.equal(report.eligibleForComparison, true);
-    assert.equal(acceptedLegacy, 1); assert.equal(generated, 1);
-});
 
-test("malformed accepted identity can buy a distinct stronger task, while a valid conflicting photo skips it", async () => {
-    const stages: string[] = [];
-    const malformed = { ...identity(), observations: [...identity().observations, { field: "grade", value: "9", source: "item-specifics", photoIndex: null, evidence: "Invented slab grade" }] };
-    let wrongPhoto = false;
-    const reviewer = createListingReviewer({ ...base, read: async request => {
-        const stage = JSON.parse(request.prompt).analysisStage; stages.push(stage);
-        return stage === "identity" ? wrongPhoto ? { ...malformed, observations: [...malformed.observations,
-            { field: "name", value: "Charizard", source: "photo", photoIndex: 1, evidence: "Printed name Charizard." }] } : malformed : identity();
-    } });
-    assert.equal((await reviewer(input)).identityStatus, "confirmed");
-    assert.deepEqual(stages, ["identity", "identity-escalation"]);
-    stages.length = 0; wrongPhoto = true;
-    assert.equal((await reviewer(input)).identityStatus, "conflicting"); assert.deepEqual(stages, ["identity"]);
-});
-
-test("complete visual identity does not buy stronger analysis for seller feedback or availability concerns", async () => {
-    for (const override of [{ availability: "UNKNOWN" as const }, { seller: { username: "fixture", feedbackPercentage: 90, feedbackScore: 100 } }]) {
+test("known seller feedback or availability failures stop before buying identity analysis", async () => {
+    for (const override of [{ availability: "UNAVAILABLE" as const }, { seller: { username: "fixture", feedbackPercentage: 90, feedbackScore: 100 } }]) {
         const stages: string[] = [];
         const reviewer = createListingReviewer({ ...base, details: async () => ({ ...details, ...override }), read: async request => {
             stages.push(JSON.parse(request.prompt).analysisStage); return identity();
         } });
         const report = await reviewer(input);
-        assert.equal(report.eligibleForComparison, false); assert.equal(report.printingStatus, "supported");
-        assert.deepEqual(report.unresolvedFields, []); assert.deepEqual(stages, ["identity"]);
+        assert.equal(report.eligibleForComparison, false); assert.equal(report.preflightExcluded, true);
+        assert.equal(report.reviewedPhotoCount, 0); assert.deepEqual(stages, []);
     }
 });
 
-test("accepted incomplete ordinary responses escalate once while incomplete stronger and condition responses stay local", async () => {
-    const stages: string[] = [];
-    let scenario = "ordinary", saved: ListingReview | null = null;
-    const incomplete = { ...identity(), observations: identity().observations.filter(item => item.field !== "language"),
-        unreadableFields: [...identity().unreadableFields, "language"] };
-    const reviewer = createListingReviewer({ ...base, save: async (_search, _criteria, review) => { saved = review; return review; }, read: async request => {
-        const stage = JSON.parse(request.prompt).analysisStage; stages.push(stage);
-        if (scenario === "ordinary" && stage === "identity" || scenario === "stronger" && stage === "identity-escalation" || scenario === "condition" && stage === "condition")
-            throw new StructuredAiResponseError("Saved accepted response used its output budget before producing usable JSON.");
-        return scenario === "stronger" && stage === "identity" ? incomplete : identity();
-    } });
-    assert.equal((await reviewer(input)).identityStatus, "confirmed"); assert.deepEqual(stages, ["identity", "identity-escalation"]);
-    stages.length = 0; scenario = "stronger";
-    const failedStronger = await reviewer(input);
-    assert.equal(failedStronger.analysisOutcome, "invalid-response"); assert.equal(failedStronger.eligibleForComparison, false);
-    assert.equal((saved as unknown as ListingReview).analysisOutcome, "assessed", "accepted partial evidence survives the stronger technical failure");
-    assert.deepEqual(stages, ["identity", "identity-escalation"]);
-    stages.length = 0; scenario = "condition";
-    const failedCondition = await reviewer({ ...input, mode: "deep" });
-    assert.equal(failedCondition.analysisOutcome, "invalid-response"); assert.equal(failedCondition.identityStatus, "confirmed");
-    assert.equal(failedCondition.conditionStatus, "failed"); assert.equal((saved as unknown as ListingReview).identityStatus, "confirmed");
-    assert.deepEqual(stages, ["identity", "condition"]);
-});
-
-test("an accepted failed stronger cache entry cannot authorize replacement paid work", async () => {
-    let paid = 0, legacy = 0;
-    const reviewer = createListingReviewer({ ...base, cachedRead: async request => {
-        if (request.schemaName === "listing_identity_escalation_v1") throw new StructuredAiResponseError("Accepted incomplete response retained.");
-        legacy++; throw new Error("Do not consult an obsolete legacy record after the stronger accepted result.");
-    }, read: async () => { paid++; return identity(); } });
-    const report = await reviewer({ ...input, mode: "deep" });
-    assert.equal(report.analysisOutcome, "invalid-response"); assert.equal(report.eligibleForComparison, false);
-    assert.equal(paid, 0); assert.equal(legacy, 0);
-});
-
-test("a real stronger transport failure still propagates rather than pretending the provider accepted it", async () => {
-    const failure = new Error("Network connection failed before response acceptance");
-    const reviewer = createListingReviewer({ ...base, read: async request => {
-        if (JSON.parse(request.prompt).analysisStage === "identity-escalation") throw failure;
-        return { ...identity(), observations: identity().observations.filter(item => item.field !== "language"), unreadableFields: [...identity().unreadableFields, "language"] };
-    } });
-    await assert.rejects(reviewer(input), error => error === failure);
-});
 
 test("legacy cache reads are read-only and an unreadable cache cannot authorize replacement analysis", async () => {
     const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 0]).toString("base64")}`;
@@ -370,62 +236,327 @@ test("legacy cache reads are read-only and an unreadable cache cannot authorize 
     await assert.rejects(reviewer(input), /cache unavailable/); assert.equal(calls, 0);
 });
 
-test("conflicting identity stops before condition; concrete condition-stage identity concerns invalidate a prior match", async () => {
-    let wrong = true, conditionCalls = 0;
-    const reviewer = createListingReviewer({ ...base, read: async request => {
-        if (JSON.parse(request.prompt).analysisStage === "identity") {
-            const output = identity();
-            if (wrong) output.printingAssessment.observations[0]!.value = "present";
-            return output;
-        }
-        conditionCalls++;
-        return { conditionAssessment: condition(), identityConcerns: [{ kind: "different-release", photoIndices: [1], evidence: "A visible anniversary logo contradicts the original-release reading." }] };
-    } });
-    const rejected = await reviewer({ ...input, mode: "deep" });
-    assert.equal(rejected.identityStatus, "conflicting"); assert.equal(conditionCalls, 0);
-    wrong = false;
-    const later = await reviewer({ ...input, mode: "deep" });
-    assert.equal(conditionCalls, 1); assert.equal(later.identityStatus, "conflicting"); assert.equal(later.eligibleForComparison, false);
-});
 
-test("condition provider/validation failures retain the independently confirmed identity receipt", async () => {
-    for (const failure of ["provider", "validation"]) {
-        let saved: ListingReview | null = null;
-        const reviewer = createListingReviewer({ ...base, save: async (_search, _criteria, review) => { saved = review; return review; }, read: async request => {
-            if (JSON.parse(request.prompt).analysisStage === "identity") return identity();
-            if (failure === "provider") throw new Error("condition service unavailable");
-            return { conditionAssessment: { malformed: true }, identityConcerns: [] };
-        } });
-        if (failure === "provider") await assert.rejects(reviewer({ ...input, mode: "deep" }), /condition service/);
-        else {
-            const result = await reviewer({ ...input, mode: "deep" });
-            assert.equal(result.analysisOutcome, "invalid-response"); assert.equal(result.identityStatus, "confirmed"); assert.equal(result.conditionStatus, "failed");
-        }
-        const retained = saved as unknown as ListingReview;
-        assert.equal(retained.reviewStage, "identity"); assert.equal(retained.identityStatus, "confirmed"); assert.equal(retained.conditionStatus, "not-reviewed");
+test("authoritative detail preflight excludes unusable listings before photos or AI and preserves full snapshots", async () => {
+    const cases: { detail: Partial<ListingDetails>; criteria?: Partial<typeof criteria> }[] = [
+        { detail: { seller: { ...details.seller!, feedbackPercentage: 94.9 } } },
+        { detail: { itemGroupType: "SELLER_DEFINED_VARIATIONS" } },
+        { detail: { buyingOption: "AUCTION" } },
+        { detail: {}, criteria: { minPrice: 30 } }, { detail: {}, criteria: { maxPrice: 28 } },
+    ];
+    for (const fixture of cases) {
+        let saved: ListingReview | undefined;
+        const reviewer = createListingReviewer({ ...base, details: async () => ({ ...details, ...fixture.detail }),
+            images: async () => { throw new Error("Excluded listings must not download analysis photos."); },
+            read: async () => { throw new Error("Excluded listings must not buy AI analysis."); },
+            save: async (_search, _criteria, review) => { saved = review; return review; } });
+        const report = await reviewer({ ...input, criteria: { ...criteria, ...fixture.criteria } });
+        assert.equal(report.preflightExcluded, true); assert.equal(report.eligibleForComparison, false);
+        assert.equal(report.needsFullReview, false); assert.equal(report.reviewedPhotoCount, 0); assert.deepEqual(report.photos, []);
+        assert.equal(saved, report, "the exclusion is saved for resuming the same search");
+        assert.deepEqual(report.listingSnapshot?.images, details.images, "the complete seller gallery is independent of the zero-photo AI sample");
+        assert.equal(report.listingSnapshot?.detailStatus, "refreshed");
+        assert.equal(report.listingSnapshot?.sourceFingerprint, report.sourceFingerprint);
+        assert.equal(report.listingSnapshot?.price, report.refreshedTerms?.price);
+        assert.equal(report.listingSnapshot?.shipping, report.refreshedTerms?.shipping);
+        assert.equal(report.listingSnapshot?.total, report.refreshedTerms?.total);
     }
 });
 
-test("condition cannot erase a stock/substitute-photo concern from the independent identity stage", async () => {
-    const reviewer = createListingReviewer({ ...base, read: async request => JSON.parse(request.prompt).analysisStage === "identity"
-        ? { ...identity(), issues: ["stock-photo"] } : { conditionAssessment: condition(), identityConcerns: [] } });
-    const report = await reviewer({ ...input, mode: "deep" });
-    assert.equal(report.identityStatus, "confirmed");
-    assert.equal(report.conditionAssessment?.grade, null); assert.equal(report.conditionStatus, "insufficient-evidence");
-    assert.equal(report.eligibleForComparison, false);
+
+test("missing structured identity and condition still reach photo identification with an authoritative snapshot", async () => {
+    let calls = 0;
+    const reviewer = createListingReviewer({ ...base, details: async () => ({ ...details, cardCondition: null, aspects: {}, seller: null }), read: async () => { calls++; return identity(); } });
+    const report = await reviewer({ ...input, criteria: { ...criteria, condition: "near-mint" } });
+    assert.equal(report.preflightExcluded, undefined); assert.equal(report.identityStatus, "confirmed"); assert.equal(calls, 1);
+    assert.deepEqual(report.listingSnapshot?.images, details.images); assert.equal(report.listingSnapshot?.seller, null);
+    assert.equal(report.listingSnapshot?.title, details.title); assert.equal(report.listingSnapshot?.condition, "Ungraded");
 });
 
-test("a later identity stage cannot downgrade a complete condition receipt, but changed evidence or a conflict can", async () => {
-    const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T22:00:00.000Z"), read: async request =>
-        JSON.parse(request.prompt).analysisStage === "identity" ? identity() : { conditionAssessment: condition(), identityConcerns: [] } });
-    const complete = await reviewer({ ...input, mode: "deep" });
-    await saveReviewContext(input.searchId, criteria, complete);
-    const laterIdentity: ListingReview = { ...complete, checkedAt: "2026-11-27T22:01:00.000Z", reviewStage: "identity", conditionStatus: "not-reviewed", eligibleForComparison: false };
-    assert.equal((await saveReviewContext(input.searchId, criteria, laterIdentity)).reviewStage, "condition");
-    assert.equal((await readReviewContext(input.searchId, details.id))?.review.conditionStatus, "complete");
-    const conflict: ListingReview = { ...laterIdentity, verdict: "conflicting-evidence", identityStatus: "conflicting", printingStatus: "conflicting" };
-    assert.equal((await saveReviewContext(input.searchId, criteria, conflict)).identityStatus, "conflicting");
-    await saveReviewContext(input.searchId, criteria, { ...complete, checkedAt: "2026-11-27T22:02:00.000Z" });
-    const changed = { ...laterIdentity, checkedAt: "2026-11-27T22:03:00.000Z", sourceFingerprint: "f".repeat(64) };
-    assert.equal((await saveReviewContext(input.searchId, criteria, changed)).reviewStage, "identity");
+
+test("technical analysis outcomes still return the refreshed listing snapshot", async () => {
+    for (const failure of ["photos", "reading"]) {
+        const reviewer = createListingReviewer({ ...base, images: async urls => failure === "photos" ? [] : urls.map(url => ({ url, dataUrl: "fixture" })), read: async () => null });
+        const report = await reviewer(input);
+        assert.equal(report.analysisOutcome, failure === "photos" ? "no-usable-photos" : "invalid-response");
+        assert.equal(report.listingSnapshot?.id, details.id); assert.equal(report.listingSnapshot?.detailStatus, "refreshed");
+        assert.deepEqual(report.listingSnapshot?.images, details.images); assert.equal(report.listingSnapshot?.total, 29);
+    }
+});
+
+
+test("a listing starts identity analysis while another listing's detail request is still pending", { timeout: 2000 }, async () => {
+    const otherId = "v1|120000000008|0";
+    let releaseOther!: () => void, firstAiStarted!: () => void, otherDetailsFinished = false;
+    const otherGate = new Promise<void>(resolve => { releaseOther = resolve; });
+    const firstAi = new Promise<void>(resolve => { firstAiStarted = resolve; });
+    const reviewer = createListingReviewer({ ...base, details: async id => {
+        if (id === otherId) { await otherGate; otherDetailsFinished = true; }
+        return { ...details, id };
+    }, read: async request => { if (JSON.parse(request.prompt).listingId === details.id) firstAiStarted(); return identity(); } });
+    const first = reviewer(input), other = reviewer({ ...input, listingId: otherId });
+    try { await firstAi; assert.equal(otherDetailsFinished, false); }
+    finally { releaseOther(); }
+    const results = await Promise.all([first, other]);
+    assert.ok(results.every(report => report.identityStatus === "confirmed"));
+});
+
+
+test("stage 1 leaves a back-only view plausible; stage 2 identifies and grades the complete gallery in one call", async () => {
+    const gallery = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/combined${i}/s-l1600.jpg`) };
+    const weak = { observations: [], issues: ["unclear-photos"], unreadableFields: ["name", "number", "set", "language", "finish", "edition", "year", "grader", "grade"] };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput() : weak);
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => gallery });
+    const initial = await reviewer(input);
+    assert.equal(initial.identityTriage, "plausible"); assert.equal(initial.identityStatus, "unresolved");
+    assert.equal(initial.conditionAssessment?.grade, null); assert.equal(cache.calls.length, 1); assert.equal(cache.calls[0]!.images.length, 1);
+    const full = await reviewer({ ...input, mode: "screen" });
+    assert.equal(full.mode, "deep"); assert.equal(full.identityAnalysis, "full-photo-assessment");
+    assert.equal(full.identityStatus, "confirmed"); assert.equal(full.conditionStatus, "complete"); assert.equal(full.eligibleForComparison, true);
+    assert.equal(full.conditionAssessment?.grade, 8); assert.equal(full.conditionAssessment?.cgcGrade, 8.5);
+    assert.deepEqual(cache.calls.map(call => [JSON.parse(call.prompt).analysisStage, call.images.length]), [["identity", 1], ["condition", 9]]);
+    assert.equal(cache.calls.some(call => /escalation|front_identity|screen_v1/.test(call.schemaName)), false);
+});
+
+test("full stage 2 replaces weaker identity assumptions with independently read photo evidence", async () => {
+    const localInput = { ...input, searchId: "a83e726a-0323-442a-bd36-e57d5bed6015" };
+    const mislabelled = { ...details, title: "1999 Mewtwo 10/102 Base Set Shadowless Holo" };
+    const weak = { ...identity(), observations: identity().observations.map(item => item.field === "edition" ? { ...item, value: "shadowless", evidence: "Shadowless" } : item),
+        printingAssessment: { ...originalPrinting(), edition: null, observations: originalPrinting().observations.map(item => item.feature === "artwork-shadow" ? { ...item, value: "unreadable", evidence: "Glare hides the printed frame." } : item) } };
+    const strong = { ...identity(), observations: identity().observations.map(item => item.field === "edition" ? { ...item, source: "photo", photoIndex: 1, evidence: "The edition-stamp region is clear with no stamp and a printed artwork-frame shadow." } : item) };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(strong) : weak);
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => mislabelled,
+        save: saveReviewContext, readSaved: readReviewContext });
+    const initial = await reviewer(localInput);
+    assert.equal(initial.identityTriage, "plausible"); assert.equal(initial.identityStatus, "unresolved");
+    const full = await reviewer({ ...localInput, mode: "deep" });
+    assert.equal(full.identityStatus, "confirmed"); assert.equal(full.eligibleForComparison, true);
+    assert.equal(full.resolvedIdentity?.find(item => item.field === "edition")?.value, "unlimited");
+    assert.equal(full.identityAnalysis, "full-photo-assessment");
+    assert.equal(full.observations.some(item => item.field === "edition" && item.value === "shadowless" && !item.supersededByPhoto), false);
+    const saved = await readReviewContext(localInput.searchId, details.id);
+    assert.equal(saved?.review.identityStatus, "confirmed");
+    assert.equal(saved?.review.identityAnalysis, "full-photo-assessment");
+    assert.equal(saved?.review.conditionAssessment?.cgcGrade, 8.5);
+});
+
+test("the full gallery can reject a card accepted by lightweight triage", async () => {
+    const wrong = { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard", evidence: "Printed name Charizard." } :
+        item.field === "number" ? { ...item, value: "4/102", evidence: "Printed number 4/102." } : item) };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(wrong) : identity());
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache });
+    assert.equal((await reviewer(input)).identityTriage, "plausible");
+    const full = await reviewer({ ...input, mode: "deep" });
+    assert.equal(full.identityTriage, "rejected"); assert.equal(full.identityStatus, "conflicting"); assert.equal(full.eligibleForComparison, false);
+    assert.equal(cache.calls.length, 2);
+});
+
+test("an invalid full identity citation cannot hide a validated photographed slab rejection", async () => {
+    const local = { ...input, searchId: "a93e726a-0323-442a-bd36-e57d5bed6015" };
+    const reading = { ...identity(), observations: [...identity().observations,
+        { field: "grader", value: "PSA", source: "photo", photoIndex: 1, evidence: "The visible slab label reads PSA." },
+        { field: "grade", value: "9", source: "photo", photoIndex: 1, evidence: "The visible slab label reads MINT 9." },
+        { field: "number", value: "999", source: "title", photoIndex: null, evidence: "Holo" },
+        { field: "year", value: "1999", source: "photo", photoIndex: 1, evidence: "The slab label reads 1999." },
+    ], unreadableFields: ["set"] };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(reading) : identity());
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+    await reviewer(local);
+    const rejected = await reviewer({ ...local, mode: "deep" });
+    assert.equal(rejected.analysisOutcome, "assessed"); assert.equal(rejected.identityTriage, "rejected");
+    assert.equal(rejected.identityStatus, "conflicting"); assert.equal(rejected.eligibleForComparison, false);
+    assert.equal(rejected.conditionAssessment?.grade, null); assert.equal(rejected.conditionAssessment?.cgcGrade ?? null, null);
+    assert.equal(rejected.observations.some(item => item.value === "999" || item.field === "year" && item.source === "photo"), false);
+    assert.equal(rejected.observations.some(item => item.field === "grader" && item.source === "photo" && item.value === "PSA" && item.relation === "conflicts"), true);
+    assert.equal((await readReviewContext(local.searchId, details.id))?.review.identityTriage, "rejected");
+    assert.equal((await reviewer({ ...local, mode: "deep" })).identityTriage, "rejected");
+    assert.equal(cache.calls.length, 2, "accepted invalid output is never repurchased to repair the rejection");
+});
+
+test("discarding an unsupported seller claim retains separately valid full-photo assessment", async () => {
+    const invalid = { ...identity(), observations: [...identity().observations,
+        { field: "number", value: "999", source: "title", photoIndex: null, evidence: "Holo" },
+    ] };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(invalid) : identity());
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache });
+    await reviewer(input);
+    const rejected = await reviewer({ ...input, mode: "deep" });
+    assert.equal(rejected.analysisOutcome, "assessed"); assert.equal(rejected.eligibleForComparison, true);
+    assert.equal(rejected.conditionAssessment?.grade, 8); assert.equal(rejected.conditionAssessment?.cgcGrade, 8.5);
+    assert.ok(!rejected.observations.some(item => item.value === "999"));
+    assert.notEqual(rejected.identityTriage, "rejected"); assert.equal(cache.calls.length, 2);
+});
+
+test("both condition modes and repeat searches reuse one target-independent combined assessment", async () => {
+    const cache = analysisCache(), receipts = receiptStore();
+    const reviewer = createListingReviewer({ ...base, ...receipts, ...cache });
+    await reviewer(input);
+    const full = await reviewer({ ...input, mode: "screen" });
+    const again = await reviewer({ ...input, mode: "deep", criteria: { ...criteria, minPrice: 1, maxPrice: 100 } });
+    assert.equal(full.conditionAssessment?.cgcGrade, 8.5); assert.equal(again.conditionStatus, "complete");
+    assert.deepEqual(cache.calls.map(call => call.schemaName), ["listing_identity_reading_v2", "listing_full_assessment_v2"]);
+    const prompt = JSON.parse(cache.calls[1]!.prompt);
+    assert.deepEqual(prompt.identityEvidence, { name: null, number: null, set: null, release: null, edition: null });
+    assert.equal(JSON.stringify(prompt).includes("criteria"), false);
+});
+
+test("one/two-view galleries and Any condition also use only the single combined full call", async () => {
+    for (const count of [1, 2, 3]) {
+        const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
+            fullOutput(identity(), { ...condition(), findings: condition().findings.map(item => ({ ...item, photoIndices: [Math.min(item.photoIndices[0]!, count)] })) }));
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => ({ ...details, images: details.images.slice(0, count) }) });
+        await reviewer(input);
+        const full = await reviewer({ ...input, mode: "screen" });
+        assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined); assert.equal(cache.calls.length, 2);
+        assert.equal(cache.calls[1]!.images.length, count);
+    }
+});
+
+test("a failed combined response preserves accepted triage and never dispatches an AI repair", async () => {
+    for (const failure of ["transport", "invalid", "cancel"]) {
+        const local = { ...input, searchId: failure === "transport" ? "a13e726a-0323-442a-bd36-e57d5bed6015" : failure === "invalid" ? "a23e726a-0323-442a-bd36-e57d5bed6015" : "a33e726a-0323-442a-bd36-e57d5bed6015" };
+        let calls = 0;
+        const controller = new AbortController();
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), save: saveReviewContext, readSaved: readReviewContext, read: async request => {
+            calls++;
+            if (request.schemaName !== "listing_full_assessment_v2") return identity();
+            if (failure === "transport") throw new Error("Provider unavailable");
+            if (failure === "cancel") controller.abort();
+            return { invalid: true };
+        } });
+        const initial = await reviewer(local);
+        if (failure === "invalid") assert.equal((await reviewer({ ...local, mode: "deep" })).analysisOutcome, "invalid-response");
+        else await assert.rejects(reviewer({ ...local, mode: "deep" }, controller.signal));
+        const saved = await readReviewContext(local.searchId, details.id);
+        assert.equal(saved?.review.identityStatus, initial.identityStatus); assert.equal(saved?.review.conditionAssessment?.grade, null);
+        assert.equal(calls, 2);
+    }
+});
+
+test("full identity survives invalid condition output without inventing a second company grade", async () => {
+    const local = { ...input, searchId: "a43e726a-0323-442a-bd36-e57d5bed6015" };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ?
+        { identityReading: identity(), conditionAssessment: condition(), identityConcerns: [] } : identity());
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+    await reviewer(local);
+    const failed = await reviewer({ ...local, mode: "deep" });
+    assert.equal(failed.analysisOutcome, "invalid-response"); assert.equal(failed.eligibleForComparison, false);
+    assert.equal((await readReviewContext(local.searchId, details.id))?.review.identityAnalysis, "full-photo-assessment");
+    assert.equal(failed.conditionAssessment?.cgcGrade ?? null, null); assert.equal(cache.calls.length, 2);
+});
+
+test("concrete full-photo concerns invalidate triage and cannot be erased by another unchanged pass", async () => {
+    const local = { ...input, searchId: "a53e726a-0323-442a-bd36-e57d5bed6015" };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(identity(), condition(),
+        [{ kind: "multiple-copies", photoIndices: [1, 2], evidence: "The two front photographs show distinct copies with different damage." }]) : identity());
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+    await reviewer(local);
+    const full = await reviewer({ ...local, mode: "deep" });
+    assert.equal(full.identityTriage, "rejected"); assert.equal(full.eligibleForComparison, false);
+    const calls = cache.calls.length;
+    assert.equal((await reviewer({ ...local, mode: "deep" })).identityTriage, "rejected"); assert.equal(cache.calls.length, calls);
+});
+
+test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async () => {
+    const local = { ...input, searchId: "a63e726a-0323-442a-bd36-e57d5bed6015" };
+    const cache = analysisCache(), receipts = receiptStore();
+    let revision = 1, at = "2026-11-27T23:00:00.000Z";
+    const reviewer = createListingReviewer({ ...base, ...receipts, ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        now: () => new Date(at), images: async urls => urls.map(url => ({ url, dataUrl: `bytes:${url}:${url === details.images[2] ? revision : 1}` })) });
+    await reviewer(local); const full = await reviewer({ ...local, mode: "deep" });
+    assert.equal(full.conditionAssessment?.grade, 8);
+    const before = cache.calls.length;
+    assert.equal((await reviewer(local)).conditionAssessment?.grade, 8); assert.equal(cache.calls.length, before);
+    revision = 2; at = "2026-11-27T22:59:59.000Z";
+    const changed = await reviewer(local);
+    assert.equal(changed.sourceFingerprint, full.sourceFingerprint); assert.equal(changed.conditionAssessment?.grade, null);
+    assert.equal((await readReviewContext(local.searchId, details.id))?.review.conditionAssessment?.grade, null);
+    assert.equal(cache.calls.filter(call => call.schemaName === "listing_identity_reading_v2").length, 1);
+    at = "2026-11-27T23:00:01.000Z";
+    assert.equal((await reviewer({ ...local, mode: "deep" })).conditionStatus, "complete");
+    assert.equal(cache.calls.filter(call => call.schemaName === "listing_full_assessment_v2").length, 2);
+});
+
+test("saved legacy single-grade results stay readable but do not skip the combined full scope", async () => {
+    const local = { ...input, searchId: "a73e726a-0323-442a-bd36-e57d5bed6015" };
+    const cache = analysisCache(), receipts = receiptStore();
+    const reviewer = createListingReviewer({ ...base, ...receipts, ...cache, save: saveReviewContext, readSaved: readReviewContext });
+    const initial = await reviewer(local);
+    const legacy = { ...initial, mode: "deep" as const, reviewStage: "condition" as const, conditionStatus: "complete" as const,
+        reviewStatus: "complete" as const, identityAnalysis: "full-photo-reasoning" as const, conditionAssessment: condition(), eligibleForComparison: true };
+    await saveReviewContext(local.searchId, criteria, legacy);
+    const full = await reviewer({ ...local, mode: "screen" });
+    assert.equal(full.identityAnalysis, "full-photo-assessment"); assert.equal(full.conditionAssessment?.cgcGrade, 8.5);
+    assert.equal(cache.calls.filter(call => call.schemaName === "listing_full_assessment_v2").length, 1);
+});
+
+test("unknown observed edition cannot become an invalid user search enum", async () => {
+    const broad = { ...input, criteria: parseCardSearch({ name: "Mewtwo", condition: "any" }) };
+    const photo = { ...identity(), observations: identity().observations.map(item => item.field === "edition" ?
+        { ...item, source: "photo", photoIndex: 1, value: "unknown", evidence: "The stamp region cannot be read." } : item),
+        printingAssessment: { ...originalPrinting(), edition: null } };
+    const reviewer = createListingReviewer({ ...base, read: async () => photo, catalog: async () => ({ status: "matched", truncated: false,
+        candidates: [{ id: "base1-10", name: "Mewtwo", number: "10/102", set: "Base Set", finishes: ["holo"], source: "tcgdex" }] }) });
+    const report = await reviewer(broad);
+    assert.equal(report.identityTriage, "plausible");
+    assert.ok(!report.resolvedCriteria || ["any", "unlimited", "first-edition", "shadowless"].includes(report.resolvedCriteria.edition!));
+});
+
+test("unrecognized observed finishes use only supported catalog finish or any without weakening user validation", async () => {
+    for (const value of ["unknown", "not visible", "unreadable finish"]) {
+        for (const finishes of [["holo"], ["holo", "reverse-holo"]] as const) {
+            const broad = { ...input, criteria: parseCardSearch({ name: "Mewtwo", condition: "any" }) };
+            const photo = { ...identity(), observations: identity().observations.map(item => item.field === "finish" ?
+                { ...item, source: "photo", photoIndex: 1, value, evidence: "The finish is not visible at this angle." } : item) };
+            const reviewer = createListingReviewer({ ...base, read: async () => photo, catalog: async observed => {
+                assert.equal(observed.finish, undefined);
+                return { status: "matched", truncated: false, candidates: [{ id: "base1-10", name: "Mewtwo", number: "10/102", set: "Base Set",
+                    finishes: [...finishes], source: "tcgdex" }] };
+            } });
+            const report = await reviewer(broad);
+            assert.equal(report.identityTriage, "plausible");
+            assert.equal(report.resolvedCriteria?.finish, finishes.length === 1 ? "holo" : "any");
+            assert.equal(report.observations.some(item => item.field === "finish" && item.value === value), false);
+        }
+    }
+    assert.throws(() => parseCardSearch({ name: "Mewtwo", finish: "unknown" }), /finish/i);
+});
+
+test("combined public scope uses ordinary reasoning and one bounded output budget", () => {
+    const image = "data:image/jpeg;base64," + Buffer.from("combined-scope").toString("base64");
+    const prompt = { listingId: details.id, sourceFingerprint: "a".repeat(64), listingTitle: details.title, itemSpecifics: {}, sellerCondition: "Ungraded",
+        conditionNotes: [], photoOrder: [1], analysisStage: "condition", analysisMode: "deep", identityEvidence: { name: null, number: null, set: null, release: null, edition: null } };
+    const body = publicListingAnalysisBody({ prompt: JSON.stringify(prompt), images: [image], instructions: "fixture", schemaName: "listing_full_assessment_v2", schema: {} });
+    assert.equal(body.max_output_tokens, 4200); assert.deepEqual(body.reasoning, { effort: "none" });
+});
+
+
+test("seller wear labels and missing shipping never prevent photographic assessment", async () => {
+    for (const shipping of [null, 4]) {
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(identity(), {
+            ...condition(), confidence: "low", coverage: { front: true, back: true, surface: false },
+            findings: condition().findings.map(item => item.area === "surface" ? { ...item, severity: "unassessable", detail: "Glare limits fine surface detail." } : item),
+        }) : identity());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache,
+            details: async () => ({ ...details, shipping, cardCondition: "Moderately played", conditionNotes: ["Seller describes wear."] }) });
+        const result = await reviewer({ ...input, mode: "deep", criteria: { ...criteria, condition: "near-mint" } });
+        assert.equal(result.preflightExcluded, undefined);
+        assert.equal(result.conditionStatus, "complete"); assert.equal(result.analysisOutcome, "assessed");
+        assert.equal(result.conditionAssessment?.condition, "near-mint"); assert.equal(result.conditionAssessment?.confidence, "low");
+        assert.equal(result.conditionAssessment?.grade, 8); assert.equal(result.conditionAssessment?.cgcGrade, 8.5);
+        assert.equal(result.refreshedTerms?.total, shipping === null ? null : 29);
+        assert.equal(result.listingSnapshot?.condition, "Moderately played");
+        assert.equal(result.eligibleForComparison, shipping !== null);
+    }
+});
+
+
+test("unknown availability preserves the photographic assessment without inventing a current offer", async () => {
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), details: async () => ({ ...details, availability: "UNKNOWN" }) });
+    const result = await reviewer({ ...input, mode: "deep" });
+    assert.equal(result.preflightExcluded, undefined);
+    assert.equal(result.conditionAssessment?.grade, 8);
+    assert.equal(result.conditionStatus, "complete");
+    assert.equal(result.eligibleForComparison, false);
+    assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
 });

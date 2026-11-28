@@ -1,0 +1,97 @@
+import { createHash } from "node:crypto";
+import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
+import { SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
+import { readCache, writeCache } from "../lib/cache.ts";
+import { createKeyedLock } from "../lib/keyed-lock.ts";
+import { StorageUnavailableError } from "../storage/config.ts";
+import { parseCardSearch, SearchInputError } from "./card-search.ts";
+import { readReviewContext, reviewCriteriaCompatible } from "./review-context.ts";
+
+interface SearchWorkPlan {
+    version: 1;
+    searchId: string;
+    criteria: Required<CardSearchRequest>;
+    identityCandidateIds: string[];
+    identityAdmittedIds: string[];
+    conditionAdmittedIds: string[];
+}
+type Store = {
+    read: (key: string) => Promise<SearchWorkPlan | null>;
+    write: (key: string, value: SearchWorkPlan) => Promise<void>;
+    review: typeof readReviewContext;
+};
+const validSearchId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const validListingId = (value: unknown): value is string => typeof value === "string" && /^v1\|\d{9,15}\|0$/.test(value);
+const key = (searchId: string) => `private-search-work:v1:${createHash("sha256").update(searchId).digest("hex")}`;
+
+/** One durable allocation per listing/stage. Retrying accepted work reuses its allocation. */
+export function createSearchWorkPlans(store: Store = {
+    read: cacheKey => readCache<SearchWorkPlan>(cacheKey, 12), write: writeCache, review: readReviewContext,
+}) {
+    const locked = createKeyedLock();
+    function checked(value: SearchWorkPlan | null, searchId: string): SearchWorkPlan {
+        if (!value) throw new SearchInputError("This search is no longer available. Start a new search before reviewing listings.");
+        const idsValid = (ids: unknown, max: number): ids is string[] => Array.isArray(ids) && ids.length <= max && ids.every(validListingId) && new Set(ids).size === ids.length;
+        if (value.version !== 1 || value.searchId !== searchId || !value.criteria ||
+            !idsValid(value.identityCandidateIds, SEARCH_POOL_SIZE) || !idsValid(value.identityAdmittedIds, SEARCH_POOL_SIZE) ||
+            !idsValid(value.conditionAdmittedIds, SEARCH_POOL_SIZE) ||
+            value.identityAdmittedIds.some(id => !value.identityCandidateIds.includes(id)) ||
+            value.conditionAdmittedIds.some(id => !value.identityAdmittedIds.includes(id)))
+            throw new StorageUnavailableError("The saved search work plan is invalid. No additional AI work was authorized.");
+        return value;
+    }
+    async function save(result: CardSearchResponse, criteria: CardSearchRequest, append = false) {
+        if (!validSearchId(result.searchId)) throw new SearchInputError("The search did not return a valid work plan.");
+        const ids = result.identityCandidateIds ?? [];
+        const listingIds = new Set([...result.verified, ...result.candidates].map(listing => listing.id));
+        const plan: SearchWorkPlan = { version: 1, searchId: result.searchId, criteria: parseCardSearch(criteria),
+            identityCandidateIds: ids, identityAdmittedIds: [], conditionAdmittedIds: [] };
+        checked(plan, result.searchId);
+        if (ids.some(id => !listingIds.has(id))) throw new SearchInputError("The search work plan contains an unavailable listing.");
+        await locked(key(result.searchId), async () => {
+            const previous = await store.read(key(result.searchId));
+            if (previous) {
+                checked(previous, result.searchId);
+                if (JSON.stringify(previous.criteria) !== JSON.stringify(plan.criteria) || (append ? previous.identityCandidateIds.some((id, index) => ids[index] !== id) : JSON.stringify(previous.identityCandidateIds) !== JSON.stringify(ids)))
+                    throw new SearchInputError("A saved search cannot be replaced with different listing work.");
+                if (append && ids.length > previous.identityCandidateIds.length) await store.write(key(result.searchId), { ...previous, identityCandidateIds: ids });
+                return;
+            }
+            await store.write(key(result.searchId), plan);
+        });
+    }
+    async function admit(input: unknown, signal?: AbortSignal) {
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Choose a listing from the current search.");
+        const body = input as Record<string, unknown>;
+        if (!validSearchId(body.searchId) || !validListingId(body.listingId) || body.mode !== undefined && !["initial", "screen", "deep"].includes(String(body.mode)))
+            throw new SearchInputError("Choose a listing from the current search.");
+        const searchId = body.searchId, listingId = body.listingId, criteria = parseCardSearch(body.criteria);
+        await locked(key(searchId), async () => {
+            signal?.throwIfAborted();
+            const plan = checked(await store.read(key(searchId)), searchId);
+            if (!plan.identityCandidateIds.includes(listingId)) throw new SearchInputError("This listing is outside the search's automatic analysis plan.");
+            const originalCriteria = JSON.stringify(criteria) === JSON.stringify(plan.criteria);
+            const stage = body.mode === "screen" || body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
+            // The original identity request is authorized by the saved search
+            // plan. A review is needed only to narrow that target or advance
+            // to condition; avoid a redundant serialized SQL read otherwise.
+            const saved = !originalCriteria || stage === "conditionAdmittedIds" ? await store.review(searchId, listingId) : null;
+            if (!originalCriteria && (!saved || !reviewCriteriaCompatible(plan.criteria, criteria, saved.review, stage === "conditionAdmittedIds")))
+                throw new SearchInputError("The selected card differs from this search. Start a new search for changed filters.");
+            const review = saved?.review;
+            const mayAssess = review && !review.preflightExcluded && review.identityTriage !== "rejected" &&
+                review.identityStatus !== "conflicting" && review.verdict !== "conflicting-evidence" && review.printingStatus !== "conflicting" &&
+                !review.conditionConcerns?.length && (review.identityStatus === "confirmed" || review.identityTriage === "plausible");
+            if (stage === "conditionAdmittedIds" && (!plan.identityAdmittedIds.includes(listingId) || !mayAssess))
+                throw new SearchInputError("Identify this card before assessing its condition.");
+            if (plan[stage].includes(listingId)) return;
+            signal?.throwIfAborted();
+            await store.write(key(searchId), { ...plan, [stage]: [...plan[stage], listingId] });
+        });
+    }
+    return { save, admit };
+}
+
+const plans = createSearchWorkPlans();
+export const saveSearchWorkPlan = plans.save;
+export const admitSearchReview = plans.admit;

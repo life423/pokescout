@@ -75,8 +75,9 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
         !/^v1\|\d{9,15}\|0$/.test(prompt.listingId) || !/^[a-f0-9]{64}$/.test(prompt.sourceFingerprint) ||
         typeof prompt.listingTitle !== "string" || prompt.listingTitle.length > 500 ||
         !["initial", "deep"].includes(prompt.analysisMode) || !["identity", "condition", "front-identity", "identity-escalation"].includes(prompt.analysisStage) ||
-        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2"] :
-            [prompt.analysisStage === "condition" ? "listing_condition_assessment_v1" : prompt.analysisStage === "identity-escalation" ? "listing_identity_escalation_v1" : "listing_front_identity_v1"]).includes(request.schemaName) ||
+        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2"] : prompt.analysisStage === "condition" ?
+            ["listing_condition_assessment_v1", ...(prompt.analysisMode === "initial" ? ["listing_condition_screen_v1"] : ["listing_full_assessment_v2"])] :
+            [prompt.analysisStage === "identity-escalation" ? "listing_identity_escalation_v1" : "listing_front_identity_v1"]).includes(request.schemaName) ||
         prompt.analysisStage === "identity-escalation" && prompt.analysisMode !== "deep" ||
         !prompt.itemSpecifics || typeof prompt.itemSpecifics !== "object" || Array.isArray(prompt.itemSpecifics) ||
         Object.entries(prompt.itemSpecifics).length > 60 || Object.entries(prompt.itemSpecifics).some(([key, value]) => key.length > 100 || typeof value !== "string" || value.length > 300) ||
@@ -107,16 +108,17 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
         model: TEXT_MODEL, service_tier: "default", ...(TEXT_MODEL === "gpt-5.4-mini" ? {} : { prompt_cache_options: { mode: "explicit", ttl: "30m" } }),
         // One distinct escalation uses the full gallery and extra reasoning;
         // its different request hash preserves both accepted readings and usage.
-        store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : 4200,
+        store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : request.schemaName === "listing_condition_screen_v1" ? 1400 : 4200,
         reasoning: { effort: prompt.analysisStage === "identity-escalation" ? "medium" : "none" },
-        metadata: { app_step: publicListingStep(prompt.analysisStage) }, instructions: request.instructions,
+        metadata: { app_step: publicListingStep(prompt.analysisStage, request.schemaName) }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify(publicPrompt) },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } },
     };
 }
 
-function publicListingStep(stage: string) {
+function publicListingStep(stage: string, schemaName?: string) {
+    if (schemaName === "listing_condition_screen_v1") return "Screen visible card wear";
     return stage === "identity" ? "Confirm listing identity" : stage === "front-identity" ? "Read card name and number"
         : stage === "identity-escalation" ? "Resolve card identity from full photos" : "Review listing condition";
 }
@@ -124,7 +126,7 @@ function publicListingStep(stage: string) {
 export async function runPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
     const body = publicListingAnalysisBody(request);
     const stage = JSON.parse(request.prompt).analysisStage;
-    return runStructured(body, "public-listing-analysis:v1", publicListingStep(stage), "Listing analysis", signal, publicListingDispatch);
+    return runStructured(body, "public-listing-analysis:v1", publicListingStep(stage, request.schemaName), "Listing analysis", signal, publicListingDispatch);
 }
 
 /** Reuse accepted older identity output without buying its extraction again. */

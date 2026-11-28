@@ -1,4 +1,5 @@
-import type { ConditionAssessment } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ConditionScreening } from "../../shared/listing-review.ts";
+import type { CardSearchRequest } from "../../shared/card-search.ts";
 
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
 const AREAS = ["front", "back", "corners", "edges", "surface", "centering"] as const;
@@ -16,6 +17,20 @@ export const CONDITION_SCHEMA = {
     },
 };
 
+/** Keep the original schema stable for accepted legacy evidence/cache reads. */
+export const DUAL_GRADE_CONDITION_SCHEMA = {
+    ...CONDITION_SCHEMA,
+    required: [...CONDITION_SCHEMA.required, "cgcGrade"],
+    properties: { ...CONDITION_SCHEMA.properties,
+        cgcGrade: { type: ["number", "null"], enum: [...Array.from({ length: 19 }, (_, index) => 1 + index / 2), null] },
+    },
+};
+
+/** Rubric checked against PSA and CGC's current published grading standards.
+ * The product uses an integer PSA estimate and allows CGC half steps. These are
+ * independent photo judgments, not a conversion table or certification. */
+export const DUAL_GRADE_CONDITION_INSTRUCTIONS = `Ordinary front-and-back photos are sufficient when they support an assessment. Assign a condition and both estimated grades even at low confidence. Glare, reflections, missing angles and unseen areas are uncertainty, not damage: do not lower a grade or withhold it merely because hidden defects cannot be ruled out. No extra surface photos are required. Describe visibility limitations separately in unassessable findings and calibrate confidence independently of observed condition. Use seller condition descriptions only to note discrepancies, never to override the photographic assessment. If no assessment is possible, return null estimates and a specific reason. Assess the actual photographed copy once and return condition plus two independently reasoned estimates: grade is the best-supported integer PSA-style estimate from 1 to 10; cgcGrade is the best-supported CGC-style estimate from 1 to 10 in 0.5 steps. Do not copy, round or offset one company's estimate to produce the other. Judge both from the same cited centering, corners, edges, front/back and surface findings. CGC 9.5 means Mint+, 9 Mint, 8.5 NM/Mint+, 8 NM/Mint, 7.5 Near Mint+ and 7 Near Mint; CGC 10 is an estimated Gem Mint level, never a claim of Pristine certification. PSA-style 10 needs exceptionally strong visible condition, 9 permits only slight flaws, 8 minor wear, and lower grades must reflect the observed defects. Holo scratching, whitening, creases and surface damage count even when the artwork is attractive or the seller calls it near mint. Report one condition class consistent with both supported estimates: mint 9–10; near-mint 7–9; lightly-played 5–8; moderately-played 3–6; heavily-played 1–4; damaged 1–3. These broad classes are product condition categories, not official company grade conversions. Use null only when the supplied actual-copy evidence cannot support that estimate; never invent unseen details or rely on the seller's grade. Both estimates must come from this one full-photo assessment; no additional grading call is needed.`;
+
 export const unknownCondition = (summary = "Not enough photo detail to estimate condition and grade."): ConditionAssessment => ({
     condition: null, grade: null, summary, confidence: "low", coverage: { front: false, back: false, surface: false }, findings: [],
 });
@@ -24,8 +39,9 @@ const text = (value: unknown, max: number) => typeof value === "string" && Boole
 
 /** Preserve observed defects, but never turn missing views or seller adjectives into a numerical grade. */
 export function validConditionShape(input: unknown, photoCount: number): input is ConditionAssessment {
-    if (!record(input) || Object.keys(input).length !== 6 || Object.keys(input).some(key => !["condition", "grade", "summary", "confidence", "coverage", "findings"].includes(key)) ||
+    if (!record(input) || ![6, 7].includes(Object.keys(input).length) || Object.keys(input).some(key => !["condition", "grade", "cgcGrade", "summary", "confidence", "coverage", "findings"].includes(key)) ||
         input.condition !== null && !CONDITION_LABELS.includes(input.condition as any) || input.grade !== null && (!Number.isInteger(input.grade) || Number(input.grade) < 1 || Number(input.grade) > 10) ||
+        Object.hasOwn(input, "cgcGrade") && input.cgcGrade !== null && (typeof input.cgcGrade !== "number" || !Number.isInteger(input.cgcGrade * 2) || input.cgcGrade < 1 || input.cgcGrade > 10) ||
         !text(input.summary, 320) || !["high", "medium", "low"].includes(input.confidence as string) || !record(input.coverage) ||
         Object.keys(input.coverage).length !== 3 || !["front", "back", "surface"].every(key => typeof (input.coverage as Record<string, unknown>)[key] === "boolean") ||
         !Array.isArray(input.findings) || input.findings.length > 18) return false;
@@ -37,6 +53,11 @@ export function validConditionShape(input: unknown, photoCount: number): input i
     return true;
 }
 
+/** New provider output must contain both fields; legacy stored readings may omit CGC. */
+export function validDualGradeConditionShape(input: unknown, photoCount: number): input is ConditionAssessment & { cgcGrade: number | null } {
+    return validConditionShape(input, photoCount) && Object.hasOwn(input, "cgcGrade");
+}
+
 export function validateConditionAssessment(input: unknown, photoCount: number, issues: readonly string[] = []): ConditionAssessment {
     if (!validConditionShape(input, photoCount)) return unknownCondition();
     const findings = input.findings;
@@ -44,24 +65,35 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     const coverage = { front: false, back: false, surface: false };
     for (const area of ["front", "back", "surface"] as const)
         coverage[area] = requested[area] && findings.some(item => item.area === area && item.severity !== "unassessable");
-    const reading = { condition: input.condition, grade: input.grade, summary: input.summary, confidence: input.confidence, coverage, findings } as ConditionAssessment;
-    if (issues.includes("stock-photo") || issues.includes("multiple-cards")) return { ...reading, condition: null, grade: null, confidence: "low",
+    const reading: ConditionAssessment = { condition: input.condition, grade: input.grade, ...(Object.hasOwn(input, "cgcGrade") ? { cgcGrade: input.cgcGrade } : {}),
+        summary: input.summary, confidence: input.confidence, coverage, findings };
+    const noGrades = { grade: null, ...(Object.hasOwn(reading, "cgcGrade") ? { cgcGrade: null } : {}) };
+    if (issues.includes("stock-photo") || issues.includes("multiple-cards")) return { ...reading, ...noGrades, condition: null, confidence: "low",
         summary: issues.includes("stock-photo") ? "The photos do not establish the condition of the actual copy." : "The photos do not establish one consistent copy." };
-    if (!coverage.front || !coverage.back || input.condition === null) return { ...reading, condition: coverage.front ? reading.condition : null, grade: null, confidence: "low",
-        summary: "Not enough photo detail: a useful front and back view are needed for a grade estimate." };
-    if (!coverage.surface || reading.condition === "mint" && findings.some(item => ["moderate", "major"].includes(item.severity)))
-        return { ...reading, condition: reading.condition === "mint" ? null : reading.condition, grade: null, confidence: "low",
-            summary: "The visible surface evidence does not support this condition and grade assessment." };
-    if (Number(reading.grade) >= 7 && findings.some(item => item.severity === "major") ||
-        Number(reading.grade) >= 9 && findings.some(item => item.severity === "moderate") ||
-        reading.grade === 10 && findings.some(item => item.severity === "minor"))
-        return { ...reading, grade: null, confidence: "low", summary: "The grade estimate disagrees with the visible defects, so it is not shown." };
-    if (Number(reading.grade) >= 9 && ["corners", "edges", "centering"].some(area =>
-        !findings.some(item => item.area === area && item.severity !== "unassessable")))
-        return { ...reading, grade: null, confidence: "low", summary: "A mint-range estimate needs clear corners, edges and centering evidence." };
-    const gradeRanges = { mint: [9, 10], "near-mint": [7, 9], "lightly-played": [5, 8], "moderately-played": [3, 6], "heavily-played": [1, 4], damaged: [1, 3] };
-    const range = reading.condition && gradeRanges[reading.condition];
-    if (reading.grade !== null && range && (reading.grade < range[0]! || reading.grade > range[1]!))
-        return { ...reading, grade: null, confidence: "low", summary: "The numerical estimate and visible condition disagree, so the grade needs another review." };
+    // Coverage describes visibility, not a requirement for perfect photography.
+    // The photographic assessment owns the estimate; never erase it using a
+    // confidence threshold or a mechanical condition-to-grade conversion.
+    if (input.condition === null || !findings.some(item => item.severity !== "unassessable"))
+        return { ...reading, ...noGrades, condition: null };
     return reading;
+}
+
+/** Screening only removes clearly photographed wear below the requested
+ * condition. Missing views, tentative descriptions and estimates alone always
+ * advance to full assessment. Price and seller adjectives are not inputs. */
+export function screenCondition(assessment: ConditionAssessment, requested: CardSearchRequest["condition"], inspectedPhotoIndices: number[]): ConditionScreening {
+    const advance: ConditionScreening = { decision: "continue", reason: "Continue with all seller photos before comparing condition and price.", inspectedPhotoIndices, photoIndices: [] };
+    if (!requested || requested === "any" || assessment.confidence !== "high" || !assessment.coverage.front || !assessment.coverage.back ||
+        !assessment.coverage.surface || !assessment.condition) return advance;
+    const belowRequested = requested === "near-mint"
+        ? ["lightly-played", "moderately-played", "heavily-played", "damaged"].includes(assessment.condition)
+        : ["moderately-played", "heavily-played", "damaged"].includes(assessment.condition);
+    if (!belowRequested) return advance;
+    const defects = assessment.findings.filter(item => ["moderate", "major"].includes(item.severity) &&
+        /\b(?:crease[ds]?|tear[sn]?|torn|dent(?:s|ed)?|peeling|paper loss|heavy (?:whitening|scratches|scratching)|deep scratches|severe (?:wear|edge wear))\b/i.test(item.detail) &&
+        !/\b(?:no|not|without|possible|possibly|may|might|could|unclear|uncertain|suspected|appears|sleeve|holder|glare|reflection|seller|listing|title|claimed|claims|metadata)\b/i.test(item.detail) &&
+        item.photoIndices.length > 0 && item.photoIndices.every(index => inspectedPhotoIndices.includes(index)));
+    if (!defects.length) return advance;
+    return { decision: "outside-requested-condition", reason: defects[0]!.detail, inspectedPhotoIndices,
+        photoIndices: [...new Set(defects.flatMap(item => item.photoIndices))] };
 }

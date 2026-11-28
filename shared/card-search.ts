@@ -48,6 +48,8 @@ export interface CardSearchResponse {
     /** Completed same-listing detail responses, including subsequently excluded copies. */
     detailChecks: number;
     detailAttempts?: number;
+    /** Server-owned discovery pool: each ID requires fresh detail preflight before identity AI. */
+    identityCandidateIds?: string[];
     searchesCompleted?: number;
     searchesAttempted?: number;
     /** Measured server phase time; includes provider admission and storage waits. */

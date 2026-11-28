@@ -6,6 +6,7 @@ import { DATA_DIR } from "../lib/paths.ts";
 import { syncDirectory } from "./durable.ts";
 import { getSqlRepositories, storageBackend, StorageUnavailableError, localOwner } from "../storage/index.ts";
 import type { TaskClaim, TaskResult } from "../storage/tasks.ts";
+import { createFileTaskRepository } from "../storage/file-tasks.ts";
 import { readDataFile } from "../storage/data-file.ts";
 import { sqlDocument, deleteDocument } from "../storage/documents.ts";
 import { AiSpendingError } from "./spending.ts";
@@ -73,7 +74,7 @@ function rejectedByRateLimit(response: Response, result: ProviderReply | null): 
     return [result.error.code, result.error.type].some(code => typeof code === "string" && RATE_LIMIT_CODES.includes(code)) || isAiCreditFailure(result);
 }
 async function saveRecovery(file: string, value: Recovery) {
-    // Emergency copies must survive an outage of the primary SQL store.
+    // Emergency copies survive a failure to checkpoint the primary task record.
     await fs.mkdir(path.dirname(file), { recursive: true });
     const temporary = `${file}.${randomUUID()}.tmp`;
     let handle;
@@ -99,9 +100,10 @@ async function removeRecovery(file: string) {
     await fs.rm(file, { force: true });
 }
 
-// This coordinates identical dispatches across backend processes. It does not
-// replace the spending guard. No SQL transaction stays open during AI work.
-export function createSqlAiDispatch({ enabled = () => storageBackend() === "azure-sql", repository = getSqlRepositories,
+// Both storage backends retain the same task keys and no-repurchase rules.
+// The legacy function name remains for callers; no lock spans provider work.
+export function createSqlAiDispatch({ enabled = () => true,
+    repository = async () => storageBackend() === "azure-sql" ? getSqlRepositories() : createFileTaskRepository(),
     recoveryDirectory = path.join(DATA_DIR, "ai-response-recovery"), scope = localOwner, pollMs = 250, waitMs = 125_000 }: Options = {}) {
     return async function dispatch(body: unknown, send: (beforeSend: () => Promise<void>) => Promise<Response>, signal?: AbortSignal,
         observe?: (response: Response, result: ProviderReply | null) => Promise<void>): Promise<Response> {
@@ -120,7 +122,7 @@ export function createSqlAiDispatch({ enabled = () => storageBackend() === "azur
         const key = `ai-dispatch:v1:${hash}`;
         const recoveryFile = path.join(recoveryDirectory, `${hash}.json`);
         const repos = await repository();
-        // A paid response can survive a SQL outage locally. Reconciliation
+        // A paid response can survive a task-store outage locally. Reconciliation
         // saves that answer under its ORIGINAL claim, never buys a new one.
         let recovery: unknown;
         try { recovery = JSON.parse(await readRecovery(recoveryFile)); }
@@ -173,13 +175,13 @@ export function createSqlAiDispatch({ enabled = () => storageBackend() === "azur
             }
             const accepted: SavedResponse = { version: 1, requestHash: hash, status: response.status,
                 headers: [...response.headers.entries()].filter(([name]) => SAFE_HEADERS.has(name)), body: text };
-            // Save a durable recovery copy before acknowledging SQL completion.
+            // Save a durable recovery copy before acknowledging task completion.
             let recoverySaved = false;
             try { await saveRecovery(recoveryFile, { key, owner, response: accepted }); recoverySaved = true; }
-            catch { /* SQL can still durably accept the answer if local disk is unavailable. */ }
+            catch { /* The task repository may still durably accept the answer. */ }
             try { await repos.completeTask(key, owner, accepted); if (recoverySaved) await removeRecovery(recoveryFile); }
             catch {
-                console.error(recoverySaved ? "An accepted AI answer is saved locally for SQL recovery; its shared claim remains held."
+                console.error(recoverySaved ? "An accepted AI answer is saved locally for recovery; its shared claim remains held."
                     : "An accepted AI answer could not be checkpointed. Its shared claim remains held and the answer is returned to its caller.");
             }
             return response;

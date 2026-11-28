@@ -135,6 +135,20 @@ test("photo review is same-origin protected and does not expose provider errors"
     }
 });
 
+test("review work admission runs before provider work and rejects an unplanned listing", async t => {
+    const events: string[] = [];
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({
+        admitReview: async input => { events.push("admit"); if ((input as any).listingId !== "planned") throw new SearchInputError("Choose a planned listing."); },
+        review: async () => { events.push("review"); return { listingId: "planned" } as any; },
+    }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/review`;
+    const send = (listingId: string) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingId }) });
+    assert.equal((await send("arbitrary")).status, 400); assert.deepEqual(events, ["admit"]);
+    assert.equal((await send("planned")).status, 200); assert.deepEqual(events, ["admit", "admit", "review"]);
+});
+
 test("all search routes finish their response when aborted work ignores cancellation", async t => {
     for (const endpoint of ["", "/interpret", "/review", "/details", "/refresh"]) await t.test(endpoint || "/", async child => {
         const deadline = new AbortController();

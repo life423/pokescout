@@ -1,0 +1,280 @@
+import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
+import type { CatalogChoice } from "../../shared/search-plan.ts";
+import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
+import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
+import { normalizeCardNumber } from "../../shared/card-number.ts";
+import { SearchRequestFailure } from "../../shared/search-failure.ts";
+import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, type ReviewEntry } from "./search-workflow.ts";
+
+export type WorkflowPhase = "reviewing" | "assessing" | "refreshing" | "comparing";
+export type WorkflowStatus = "complete" | "partial" | "needs-selection" | "no-eligible" | "no-listings";
+export interface PrintingGroup { key: string; card: CatalogChoice; criteria: CardSearchRequest; listingIds: string[] }
+export interface WorkflowOutcome {
+    status: WorkflowStatus; note: string; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry>;
+    groups: PrintingGroup[]; evaluation: DealEvaluation | null;
+}
+export interface WorkflowServices {
+    review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
+    refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
+    compare(criteria: CardSearchRequest, ids: string[], signal: AbortSignal): Promise<DealEvaluation | null>;
+}
+export interface WorkflowEvents {
+    phase(phase: WorkflowPhase, total: number): void;
+    started(listingId: string): void;
+    reviewed(listingId: string, entry: ReviewEntry, completed: number): void;
+    resolved(group: PrintingGroup): void;
+    received?(data: CardSearchResponse): void;
+}
+const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().toLowerCase();
+
+/** Advance a returned summary once its existing review/detail request has
+ * fetched the seller listing. Repeated AI stages never inflate detail counts. */
+export function applyListingSnapshot(data: CardSearchResponse, snapshot: SearchListing): CardSearchResponse {
+    const previous = [...data.verified, ...data.candidates].find(row => row.id === snapshot.id);
+    if (!previous) return data;
+    const merged = mergeListingSnapshot(previous, snapshot);
+    if (merged === previous) return data;
+    const replace = (rows: SearchListing[]) => rows.map(row => row.id === snapshot.id ? merged : row);
+    const newlyChecked = previous.detailStatus !== "refreshed" ? 1 : 0;
+    return { ...data, verified: replace(data.verified), candidates: replace(data.candidates),
+        detailChecks: data.detailChecks + newlyChecked, detailAttempts: (data.detailAttempts ?? data.detailChecks) + newlyChecked };
+}
+export function groupIdentifiedPrintings(reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest): PrintingGroup[] {
+    const groups = new Map<string, PrintingGroup>();
+    for (const [id, entry] of Object.entries(reviews)) {
+        const review = entry.result, card = review?.identifiedCard, resolved = review?.resolvedCriteria;
+        if (!review || review.preflightExcluded || review.identityTriage === "rejected" ||
+            review.identityStatus === "conflicting" || review.verdict === "conflicting-evidence" ||
+            (review.identityStatus !== "confirmed" && review.identityTriage !== "plausible") || !card || !resolved?.set || !resolved.number) continue;
+        const key = JSON.stringify([normalize(card.name), normalize(card.set), normalizeCardNumber(card.number), resolved.finish ?? "any"]);
+        const existing = groups.get(key);
+        if (existing) existing.listingIds.push(id);
+        else groups.set(key, { key, card, criteria: { ...criteria, name: card.name, set: resolved.set, number: resolved.number,
+            finish: resolved.finish, ...(criteria.year ? { year: criteria.year } : {}) }, listingIds: [id] });
+    }
+    return [...groups.values()].sort((a, b) => b.listingIds.length - a.listingIds.length || a.key.localeCompare(b.key));
+}
+
+/** One coordinator for new searches, printing selection and failed-stage retry.
+ * Accepted analysis stays on the server; cancellation never starts another stage.
+ */
+export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
+    services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
+    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse> } = {}): Promise<WorkflowOutcome> {
+    let criteria = { ...initialCriteria }, reviews = { ...options.seed }, evaluation: DealEvaluation | null = null;
+    let selectedCandidates: Set<string> | undefined;
+    const unusableAssessments = new Set<string>();
+    const failedListings = new Set<string>();
+    const attemptedConditions = new Set<string>();
+    const failed = (listing: SearchListing, error: unknown, completed: number) => {
+        signal.throwIfAborted();
+        if (error instanceof SearchRequestFailure && error.scope === "search") throw error;
+        if (error instanceof Error && error.cause instanceof SearchRequestFailure && error.cause.scope === "search") throw error.cause;
+        failedListings.add(listing.id);
+        reviews[listing.id] = { ...reviews[listing.id], offerChecked: false,
+            error: error instanceof Error ? error.message : "This listing could not be assessed." };
+        events.reviewed(listing.id, reviews[listing.id]!, completed);
+    };
+    const trackAssessmentOutcome = (report: ListingReview) => {
+        if (report.analysisOutcome === "invalid-response" || report.analysisOutcome === "no-usable-photos") unusableAssessments.add(report.listingId);
+        else unusableAssessments.delete(report.listingId);
+        return report;
+    };
+    const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => ({
+        status: status === "no-eligible" && (failedListings.size || unusableAssessments.size) ? "partial" : status,
+        note: status === "no-eligible" && (failedListings.size || unusableAssessments.size) ? "Some listing reviews could not finish. Completed evidence is retained; continue analysis to retry the unfinished work." : note,
+        groups, criteria, reviews, evaluation });
+    let all = [...data.verified, ...data.candidates];
+    if (!all.length && !options.incoming) return outcome("no-listings", "No listings met this search and price range. Try another printing or adjust your filters.");
+    const identify = async (queue: SearchListing[], rescope = false) => {
+        if (!rescope) events.phase("reviewing", queue.length);
+        await autoReviewListings(queue, async listing => {
+            const saved = reviews[listing.id]?.result;
+            return !rescope && saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
+                ? saved : services.review(listing, criteria, "initial", signal);
+        }, (listing, report, completed) => {
+            trackAssessmentOutcome(report);
+            reviews[listing.id] = { result: report };
+            events.reviewed(listing.id, reviews[listing.id]!, completed);
+        }, listing => events.started(listing.id), signal, failed);
+    };
+    const assess = async (queue: SearchListing[], quiet = false) => {
+        const pending = queue.filter(listing => {
+            if (failedListings.has(listing.id)) return false;
+            if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
+            const saved = reviews[listing.id]?.result;
+            return !(saved?.mode === "deep" && saved.reviewStatus === "complete" && saved.identityAnalysis === "full-photo-assessment" &&
+                (criteria.grader && criteria.grader !== "raw" || typeof saved.conditionAssessment?.cgcGrade === "number"));
+        });
+        if (!pending.length) return;
+        if (!quiet) events.phase("assessing", pending.length);
+        let conditionCompleted = 0;
+        await autoReviewListings(pending, async listing => {
+            attemptedConditions.add(JSON.stringify([listing.id, criteria]));
+            const saved = reviews[listing.id]?.result;
+            const screen = trackAssessmentOutcome(saved?.mode === "screen" ? saved : await services.review(listing, criteria, "screen", signal));
+            signal.throwIfAborted();
+            reviews[listing.id] = { result: screen };
+            events.reviewed(listing.id, reviews[listing.id]!, conditionCompleted);
+            if (unusableAssessments.has(listing.id) || screen.mode === "deep" || screen.conditionScreening?.decision === "outside-requested-condition" ||
+                screen.identityStatus === "conflicting" || screen.verdict === "conflicting-evidence") return screen;
+            events.started(listing.id);
+            return trackAssessmentOutcome(await services.review(listing, criteria, "deep", signal));
+        }, (listing, report, completed) => {
+            conditionCompleted = completed;
+            reviews[listing.id] = { result: report };
+            events.reviewed(listing.id, reviews[listing.id]!, completed);
+        }, listing => events.started(listing.id), signal, failed);
+    };
+    // Four shared slots process ready work. Discovery remains open until the
+    // last page arrives; condition work can overlap triage for a known target.
+    const pipeline = async () => {
+        const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
+        let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
+        const waiters = new Set<() => void>();
+        const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
+        const append = (batch: CardSearchResponse) => {
+            data = batch; all = [...batch.verified, ...batch.candidates];
+            for (const listing of reviewCandidates(batch, criteria)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
+            events.received?.(batch); wake();
+        };
+        append(data); events.phase("reviewing", identities.length);
+        signal.addEventListener("abort", wake);
+        const producer = (async () => {
+            try { if (options.incoming) for await (const batch of options.incoming) { signal.throwIfAborted(); append(batch); } }
+            catch (error) { fatal = error; }
+            finally { producerDone = true; wake(); }
+        })();
+        const worker = async () => {
+            while (!signal.aborted && !fatal) {
+                const condition = conditions.length > 0 && (nextCondition || !identities.length);
+                const listing = condition ? conditions.shift() : identities.shift();
+                if (!listing) {
+                    if (producerDone && !active) break;
+                    await new Promise<void>(resolve => waiters.add(resolve)); continue;
+                }
+                nextCondition = !condition; active++;
+                try {
+                    if (condition) {
+                        if ((!criteria.set || !criteria.number) && groupIdentifiedPrintings(reviews, criteria).length > 1) continue;
+                        if (!assessmentStarted) { assessmentStarted = true; events.phase("assessing", seen.size); }
+                        await assess([listing], true);
+                    }
+                    else {
+                        const saved = reviews[listing.id]?.result;
+                        events.started(listing.id);
+                        const report = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
+                            ? saved : await services.review(listing, criteria, "initial", signal);
+                        signal.throwIfAborted();
+                        if (report.listingId !== listing.id) throw new Error("AI returned a different listing.");
+                        trackAssessmentOutcome(report); reviews[listing.id] = { result: report };
+                        if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
+                        events.reviewed(listing.id, reviews[listing.id]!, ++completed);
+                        if (criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1)
+                            conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional);
+                    }
+                } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
+                finally { active--; wake(); }
+            }
+        };
+        try { await Promise.all(Array.from({ length: 4 }, worker)); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
+        finally { signal.removeEventListener("abort", wake); }
+    };
+    try {
+        signal.throwIfAborted();
+        if (!options.selected) {
+            const queue = reviewCandidates(data, criteria);
+            if (!queue.length && !options.incoming) return outcome("no-eligible", "No listings were ready for photo identification after checking seller feedback, photos and delivered prices.");
+            await pipeline();
+        }
+        signal.throwIfAborted();
+        if (options.selected || !criteria.set || !criteria.number) {
+            // Triage is allowed to leave the exact printing unresolved. The
+            // closer pass resolves those copies using the original request;
+            // missing catalog fields must not silently exclude plausible cards.
+            const unresolved = rankOffers(data, reviews, criteria, false).provisional.filter(listing => {
+                const review = reviews[listing.id]?.result;
+                return review?.identityTriage === "plausible" && (!review.identifiedCard || !review.resolvedCriteria?.number || !review.resolvedCriteria.set);
+            });
+            await assess(unresolved);
+            signal.throwIfAborted();
+            let groups = groupIdentifiedPrintings(reviews, criteria);
+            if (!options.selected && groups.length === 1) {
+                // A lone triage guess is not a user-selected printing. Complete
+                // its closer reading against the original broad intent before
+                // adopting the identity, so stage two can actually correct it.
+                await assess(rankOffers(data, reviews, criteria, false).provisional);
+                signal.throwIfAborted();
+                groups = groupIdentifiedPrintings(reviews, criteria);
+            }
+            const selected = options.selected ? groups.find(group => group.key === options.selected!.key) : groups.length === 1 ? groups[0] : undefined;
+            if (!selected) return groups.length ? outcome("needs-selection", "Choose the printing you want. Condition analysis will continue for that version.", groups)
+                : outcome("no-eligible", "The inspected photos did not establish a matching printing. No deal was selected. Try adding the set or card number.");
+            // Groups describe provisional observations, not membership in the
+            // user's intended printing. Keep every plausible triage candidate
+            // until its independent full assessment can resolve that question.
+            const plausible = rankOffers(data, reviews, criteria, false).provisional.filter(listing =>
+                reviews[listing.id]?.result?.identityAnalysis !== "full-photo-assessment");
+            criteria = selected.criteria;
+            selectedCandidates = new Set([...selected.listingIds, ...plausible.map(listing => listing.id)]);
+            events.resolved(selected);
+            // Reconcile saved independent observations against the selected version.
+            // The server reuses the identity receipt; choosing a version is not a
+            // reason to purchase another image reading.
+            await identify(all.filter(listing => selected.listingIds.includes(listing.id) &&
+                reviews[listing.id]?.result?.identityAnalysis === "full-photo-assessment"), true);
+            await assess(plausible);
+        }
+        signal.throwIfAborted();
+        const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
+        if (!finalists.length) return outcome("no-eligible", "Photo identification finished, but no matching listing could advance to condition assessment.");
+        await assess(finalists);
+        signal.throwIfAborted();
+        const assessed = finalists.filter(listing => reviews[listing.id]?.result?.eligibleForComparison);
+        if (!assessed.length) return outcome("no-eligible", "The reviewed listings did not meet your condition and photo-evidence requirements. No deal was selected.");
+        events.phase("refreshing", assessed.length);
+        let cursor = 0, completed = 0, failure: unknown;
+        await Promise.all(Array.from({ length: Math.min(4, assessed.length) }, async () => {
+            while (!failure && !signal.aborted && cursor < assessed.length) {
+                const listing = assessed[cursor++]!;
+                try {
+                    const refreshed = await services.refresh(listing, criteria, signal);
+                    signal.throwIfAborted();
+                    reviews[listing.id] = applyOfferRefresh(reviews[listing.id]!.result!, refreshed);
+                    events.reviewed(listing.id, reviews[listing.id]!, ++completed);
+                } catch (error) {
+                    try { failed(listing, error, ++completed); } catch (fatal) { failure ??= fatal; }
+                }
+            }
+        }));
+        signal.throwIfAborted();
+        if (failure) throw failure;
+        // Reapply the renderer's current quote checks to all assessed matches.
+        // Refresh can change the budget, destination or evidence;
+        // offerChecked alone only establishes availability and unchanged photos.
+        const comparable = rankOffers({ ...data, verified: [], candidates: assessed }, reviews, criteria).provisional
+            .filter(listing => !failedListings.has(listing.id) && supportedReview(reviews[listing.id]!.result!, criteria, true));
+        if (!comparable.length) return outcome("no-eligible", "No reviewed listing still meets your price, delivery and photo-evidence requirements. Reviewed listings remain available below.");
+        events.phase("comparing", comparable.length);
+        evaluation = await services.compare(criteria, comparable.map(listing => listing.id), signal);
+        signal.throwIfAborted();
+        if (!evaluation?.recommendations.length) return outcome("no-eligible", "Comparison finished without a supported recommendation. Reviewed listings remain available below.");
+        const submittedIds = new Set(comparable.map(listing => listing.id));
+        const evaluatedIds = new Set(evaluation.evaluatedListingIds);
+        const evidenceIds = new Set(evaluation.evidence.map(snapshot => snapshot.listingId));
+        const recommendations = rankOffers(data, reviews, criteria, true, evaluation).recommendations;
+        if (evaluatedIds.size !== evaluation.evaluatedListingIds.length || evidenceIds.size !== evaluatedIds.size ||
+            [...evaluatedIds].some(id => !submittedIds.has(id) || !evidenceIds.has(id)) ||
+            recommendations.length !== evaluation.recommendations.length) {
+            evaluation = null;
+            throw new Error("The comparison no longer matches the reviewed listings and current prices.");
+        }
+        return outcome(data.partialReason || unusableAssessments.size || failedListings.size ? "partial" : "complete",
+            failedListings.size ? `${failedListings.size} listing checks could not finish. These deals compare the completed reviews; saved work is retained.` :
+            unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? " was" : "s were"} excluded because ${unusableAssessments.size === 1 ? "its photo assessment" : "their photo assessments"} could not be completed. These deals compare the completed reviews.`
+                : data.partialReason ? "Some listing checks could not finish. These deals compare the completed reviews." : "");
+    } catch (error) {
+        signal.throwIfAborted();
+        return outcome("partial", `${error instanceof Error ? error.message : "Analysis could not finish."} Completed reviews are retained. Retry to continue.`);
+    }
+}

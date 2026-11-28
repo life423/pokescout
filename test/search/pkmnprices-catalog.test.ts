@@ -66,6 +66,16 @@ test("wrong denominators, owner forms, reprints and missing fractions cannot pas
     }
 });
 
+test("a named Celebrations release is an available catalog identity rather than a blanket exclusion", async () => {
+    const celebrationSet = { ...set, name: "Celebrations: Classic Collection" };
+    const celebrationCard = card({ name: "Shining Magikarp", number: "66", total_set_number: "64", set: celebrationSet });
+    const f = fixture({ briefs: [celebrationCard], detail: { ...celebrationCard, prices: [{ variant: "Holofoil" }] }, set: celebrationSet });
+    const result = await resolvePkmnPricesCatalog({ name: "Shining Magikarp", number: "66/64", set: "Celebrations", finish: "holo" }, undefined, f);
+    assert.equal(result?.status, "matched");
+    assert.equal(result?.candidates[0]?.set, "Celebrations: Classic Collection");
+    assert.equal(result?.candidates[0]?.number, "66/64");
+});
+
 test("the catalog verifies the set language and does not trust ignored search filters", async () => {
     const f = fixture({ set: { ...set, language: "Japanese" } });
     assert.equal((await resolvePkmnPricesCatalog(query, undefined, f))?.status, "not-found");

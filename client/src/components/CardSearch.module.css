@@ -169,3 +169,7 @@ a.reviewSource { color: var(--action-text); }
 .reviewLimit { margin-top: var(--space-3); }
 @media (max-width: 40rem) { .confirmPlan .searchButton { width: 100%; } }
 @media (max-width: 40rem) { .photoReview { padding: var(--space-3) var(--space-4); }.reviewActions { flex-wrap: wrap; gap: var(--space-2); }.reviewHelp { flex-basis: 100%; }.reviewProgress { flex-basis: 100%; }.reviewResult { padding-left: var(--space-3); } }
+
+.formHeading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.formHeading .searchLabel { margin: 0; }
+.formHeading button { flex-shrink: 0; min-height: var(--tap); }

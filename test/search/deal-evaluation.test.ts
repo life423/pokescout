@@ -10,6 +10,7 @@ import { getProviderContext } from "../../server/lib/provider-context.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
+import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
 
 const at = "2026-11-27T19:00:00.000Z", searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
 const criteria = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo", condition: "any" });
@@ -25,13 +26,25 @@ function review(details: ListingDetails, grade = 8): ListingReview {
     return { listingId: details.id, checkedAt: at, mode: "deep", analysisOutcome: "assessed", verdict: "likely-match", summary: "Exact card supported", printingStatus: "supported",
         reviewStatus: "complete", eligibleForComparison: true, unresolvedFields: [], sourceFingerprint: listingSourceFingerprint(details), observations: [], warnings: [], remainingQuestions: [],
         photos: details.images.map((url, index) => ({ index: index + 1, url })), availablePhotoCount: 2, reviewedPhotoCount: 2,
+        resolvedIdentity: [{ field: "edition", value: "Unlimited", source: "photo", photoIndices: [1], evidence: "Visible edition region", sellerCorrections: [] }],
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", limitations: "Photographed condition only.",
-        conditionAssessment: { condition: grade >= 8 ? "near-mint" : "lightly-played", grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "Clean surfaces",
+        conditionAssessment: { condition: grade >= 8 ? "near-mint" : "lightly-played", grade, cgcGrade: grade, confidence: "high", coverage: { front: true, back: true, surface: true }, summary: "Clean surfaces",
             findings: [{ area: "edges", detail: grade >= 8 ? "Little visible edge whitening" : "Visible edge whitening", photoIndices: [2], severity: grade >= 8 ? "minor" : "moderate" }] },
         refreshedTerms: { price: details.price, shipping: 0, total: details.price, shippingDestination: "76133", checkedAt: at, availability: "ACTIVE" } };
 }
 const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
 const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
+
+test("five supported choices can be ranked without requiring each alternative to beat the winner", async () => {
+    const rows = Array.from({ length: 5 }, (_, index) => listing(index + 1, 100 + index));
+    const f = fixture(rows, [8, 8, 8, 8, 8], { select: async () => ({ picks: rows.map((row, index) =>
+        pick(row.id, "quality-for-price", rows[(index + 1) % rows.length]!.id)) }) });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.recommendations.length, 5);
+    assert.deepEqual(result.recommendations.map(row => row.listingId), rows.map(row => row.id));
+    assert.match(result.recommendations[1]!.reason, /\$101\.00 delivered/);
+    assert.doesNotMatch(result.recommendations[1]!.reason, /fixture's listing/);
+});
 function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], extra: any = {}) {
     const reviews = new Map(rows.map((row, i) => [row.id, review(row, grades[i] ?? 8)]));
     const defaults = { ready: async () => {}, destination: () => "76133", now: () => new Date(at),
@@ -40,6 +53,18 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
         select: async () => ({ picks: [pick(rows.at(-1)!.id, rows.length === 1 ? "only-reviewed-match" : "quality-for-price", rows.length === 1 ? null : rows[0]!.id)] }) };
     return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
 }
+
+test("an unavailable final detail lookup retains other supported deals", async () => {
+    const rows = [listing(1), listing(2)];
+    const f = fixture(rows, [8, 8], { details: async (listingId: string) => {
+        if (listingId === id(1)) throw new Error("Listing unavailable");
+        return rows[1]!;
+    }, select: async () => ({ picks: [pick(id(2), "only-reviewed-match")] }) });
+    const result = await f.evaluate(request());
+    assert.deepEqual(result.evaluatedListingIds, [id(2)]);
+    assert.deepEqual(result.excludedListingIds, [id(1)]);
+    assert.equal(result.recommendations.length, 1);
+});
 
 test("AI can choose the cleaner more expensive offer and gives an auditable condition/price reason", async () => {
     let prompt: any;
@@ -112,8 +137,7 @@ test("only owner-saved receipts for identical criteria can authorize comparison"
 test("missing numeric grade, initial-only evidence or unresolved printing cannot be a deal", async () => {
     for (const edit of [{ mode: "initial" }, { printingStatus: "unresolved" }, { printingStatus: "conflicting" }, { unresolvedFields: ["edition"] },
         { analysisOutcome: "invalid-response" }, { conditionAssessment: { ...review(listing()).conditionAssessment, grade: null } },
-        { reviewedPhotoCount: 1 }, { photoCoverage: { attempted: 2, failed: 1, omitted: 0, duplicates: 0 } },
-        { photoCoverage: { attempted: 2, failed: 0, omitted: 1, duplicates: 0 } }, { conditionStatus: "not-reviewed" }]) {
+        { reviewedPhotoCount: 1 }, { conditionStatus: "not-reviewed" }]) {
         const f = fixture([listing()], [8], { select: async () => assert.fail("unsupported evidence spent AI") });
         Object.assign(f.reviews.get(id(1))!, edit);
         assert.equal((await f.evaluate(request([id(1)]))).status, "insufficient-evidence");
@@ -136,7 +160,7 @@ test("invalid overall identifiers, citations and fabricated amounts still block 
         { picks: [pick(id(2), "quality-for-price", id(2))] },
         { picks: [{ ...pick(id(2), "quality-for-price", id(1)), estimatedValue: 600 }] } ];
     for (const value of invalid) {
-        const { evaluate } = fixture(undefined, undefined, { select: async () => value, market: async () => assert.fail("invalid choice started price research") });
+        const { evaluate } = fixture(undefined, undefined, { select: async () => value });
         await assert.rejects(evaluate(request()), /saved|comparison/);
     }
 });
@@ -160,18 +184,20 @@ test("accepted LP6 overall choice survives an unsupported MP5 cleaner claim whil
     assert.equal(JSON.stringify(accepted), before, "Keep accepted model output unchanged");
     assert.doesNotMatch(result.notice, /omitted|invalid|unsupported alternative/);
 });
-test("cancellation after accepted selection starts no optional market work", async () => {
+test("cancellation after accepted selection starts no further work", async () => {
     const controller = new AbortController();
+    let marketCalls = 0;
     const { evaluate } = fixture(undefined, undefined, { select: async () => { controller.abort(); return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
-        market: async () => assert.fail("stopped search started pricing") });
+        market: async () => { marketCalls++; return []; } });
     await assert.rejects(evaluate(request(), controller.signal), { name: "AbortError" });
+    assert.equal(marketCalls, 1, "Optional market work precedes the final decision");
 });
-test("optional market timeout retains the accepted decision and awaits the provider promise settling", async () => {
+test("optional market timeout awaits provider settlement and then compares without sale context", async () => {
     const deadline = new AbortController(), parent = new AbortController();
     let selected = false, settled = false, marketCalls = 0;
     const { evaluate } = fixture(undefined, undefined, {
-        select: async () => { selected = true; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
-        marketDeadline: (milliseconds: number) => { assert(selected); assert.equal(milliseconds, 15_000); assert.equal(milliseconds, MARKET_CONTEXT_BUDGET_MS); return deadline.signal; },
+        select: async () => { assert(settled); selected = true; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+        marketDeadline: (milliseconds: number) => { assert.equal(selected, false); assert.equal(milliseconds, 15_000); assert.equal(milliseconds, MARKET_CONTEXT_BUDGET_MS); return deadline.signal; },
         market: async (_criteria: unknown, _review: unknown, signal: AbortSignal) => {
             marketCalls++; assert.notEqual(signal, parent.signal); assert.equal(signal.aborted, false);
             deadline.abort(new DOMException("Optional market context timed out", "TimeoutError"));
@@ -203,21 +229,22 @@ test("optional market deadlines never downgrade storage or accounting failures",
         await assert.rejects(evaluate(request()), error => error === failure);
     }
 });
-test("detail validation is bounded to four workers and the AI prompt to twelve diverse offers", async () => {
+test("detail validation stays at four workers and every eligible listing reaches final comparison", async () => {
     let active = 0, peak = 0, compared = 0;
-    const rows = Array.from({ length: 20 }, (_, i) => listing(i + 1, 100 + i * 50));
+    const rows = Array.from({ length: 200 }, (_, i) => listing(i + 1, 100 + i * 50));
     const { evaluate } = fixture(rows, rows.map((_, i) => Math.min(10, 4 + Math.floor(i / 3))), {
         details: async (listingId: string) => { active++; peak = Math.max(peak, active); await new Promise(resolve => setTimeout(resolve, 1)); active--; return rows.find(row => row.id === listingId)!; },
         select: async (value: any) => { const c = JSON.parse(value.prompt).candidates; compared = c.length;
             assert(c.some((row: any) => row.total >= 900)); return { picks: [pick(c.at(-1).listingId, "quality-for-price", c[0].listingId)] }; } });
     const result = await evaluate(request(rows.map(row => row.id)));
-    assert.equal(peak, 4); assert.equal(compared, 12); assert.equal(result.evaluatedListingIds.length, 12);
+    assert.equal(peak, 4); assert.equal(compared, 200); assert.deepEqual(result.evaluatedListingIds, rows.map(row => row.id));
+    assert.deepEqual(result.excludedListingIds, []);
 });
-test("a detail failure stops scheduling and waits for already-started validations before returning", async () => {
+test("a detail accounting failure stops scheduling and waits for already-started validations before returning", async () => {
     const started: string[] = [], completed: string[] = [], rows = Array.from({ length: 12 }, (_, i) => listing(i + 1, 100 + i));
     const { evaluate } = fixture(rows, undefined, { details: async (listingId: string) => {
         started.push(listingId);
-        if (listingId === id(2)) throw new Error("provider accounting stopped");
+        if (listingId === id(2)) throw new EbayBudgetError("provider accounting stopped");
         await new Promise(resolve => setTimeout(resolve, 10)); completed.push(listingId); return rows.find(row => row.id === listingId)!;
     }, select: async () => assert.fail("a provider failure must stop paid selection") });
     await assert.rejects(evaluate(request(rows.map(row => row.id))), /accounting stopped/);
@@ -237,20 +264,278 @@ test("recorded sales exclude mixed attribution, currencies, premium tiers and un
     assert.equal(parsed.median, 220); assert.equal(parsed.sampleSize, 2); assert.equal(parsed.basis, "recorded-sales");
     assert.match(parsed.note, /not this certified grade/); assert.equal(parsed.condition, null);
 });
-test("optional sales use the supported winner grade and separate raw, PSA and CGC within three bounded requests", async () => {
+test("optional sales cover each assessed grade with one catalog lookup and no duplicate raw or certified requests", async () => {
     const calls: string[] = [];
-    const rows = await loadDealMarketComparisons(criteria, review(listing(), 8), undefined, {
-        catalog: async () => ({ status: "matched", truncated: false, candidates: [{ catalogId: "pkmnprices-123", provider: "PKMNPrices", name: "Mewtwo", number: "10/102", set: "Base Set",
-            year: null, finishes: ["holo"], edition: "unlimited", sourceUrl: "https://api.pkmnprices.com/v1/cards/123" }] }),
+    let catalogCalls = 0;
+    const rows = await loadDealMarketComparisons(criteria, [review(listing(), 8), review(listing(2), 9), review(listing(3), 8)], undefined, {
+        catalog: async () => { catalogCalls++; return { status: "matched", truncated: false, candidates: [{ catalogId: "pkmnprices-123", provider: "PKMNPrices", name: "Mewtwo", number: "10/102", set: "Base Set",
+            year: null, finishes: ["holo"], edition: "unlimited", sourceUrl: "https://api.pkmnprices.com/v1/cards/123" }] }; },
         get: async (path: string) => { calls.push(path); const q = new URLSearchParams(path.split("?")[1]);
             return { data: [sale({ grader: q.get("grader"), grade: q.get("grade"), title: `1999 Mewtwo 10/102 Base Set Unlimited Holo ${q.get("grader") ?? ""} ${q.get("grade") ?? ""}` })] }; }, now: () => new Date(at),
     });
-    assert.equal(calls.length, 3); assert(calls.every(path => path.includes("/cards/123/") && path.includes("limit=8")));
-    assert.deepEqual(rows.map(row => [row.grader, row.grade]), [["raw", null], ["PSA", "8"], ["CGC", "8"]]);
+    assert.equal(catalogCalls, 1); assert.equal(calls.length, 5); assert(calls.every(path => path.includes("/cards/123/") && path.includes("limit=8")));
+    assert.deepEqual(rows.map(row => [row.grader, row.grade]), [["raw", null], ["PSA", "8"], ["CGC", "8"], ["PSA", "9"], ["CGC", "9"]]);
+    assert.ok(rows.every(row => row.applicability === "reference-only" && row.identity.edition === "unlimited" && row.attribution === "exact"));
     assert.match(rows[0]!.label, /condition unverified/);
 });
 test("unresolved finish or edition never triggers catalog or sold research", async () => {
     const deps: any = { catalog: async () => assert.fail("ambiguous identity started catalog research"), get: async () => assert.fail(), now: () => new Date(at) };
-    assert.deepEqual(await loadDealMarketComparisons({ ...criteria, edition: "any" }, review(listing()), undefined, deps), []);
-    assert.deepEqual(await loadDealMarketComparisons({ ...criteria, finish: "any" }, review(listing()), undefined, deps), []);
+    assert.deepEqual(await loadDealMarketComparisons({ ...criteria, edition: "any" }, [{ ...review(listing()), resolvedIdentity: [] }], undefined, deps), []);
+    assert.deepEqual(await loadDealMarketComparisons({ ...criteria, finish: "any" }, [review(listing())], undefined, deps), []);
+});
+
+test("raw PSA and CGC context uses each estimate and never invents a missing CGC grade", async () => {
+    for (const cgcGrade of [8.5, undefined]) {
+        const assessment = review(listing(), 8), calls: string[] = [];
+        assessment.conditionAssessment!.cgcGrade = cgcGrade;
+        await loadDealMarketComparisons(criteria, [assessment], undefined, {
+            catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); return soldPage(path); }, now: () => new Date(at),
+        });
+        const groups = calls.map(path => { const q = new URLSearchParams(path.split("?")[1]); return [q.get("grader"), q.get("grade")]; });
+        assert.deepEqual(groups, [[null, null], ["PSA", "8"], ...(cgcGrade ? [["CGC", "8.5"]] : [])]);
+    }
+});
+
+test("matched sale context arrives before selection with raw estimates explicitly separated from certified values", async () => {
+    const order: string[] = [], context = parseDealSales({ data: [sale()] }, { grader: "PSA", grade: "8" }, criteria, at)!;
+    const f = fixture(undefined, undefined, {
+        market: async (_criteria: unknown, reviews: ListingReview[]) => {
+            order.push("market"); assert.deepEqual(reviews.map(value => value.conditionAssessment!.grade), [6, 8]); return [context];
+        },
+        select: async (request: any) => {
+            order.push("select"); const prompt = JSON.parse(request.prompt);
+            assert.deepEqual(order, ["market", "select"]);
+            assert.equal(prompt.recordedSales[0].applicability, "reference-only");
+            assert.equal(prompt.recordedSales[0].attribution, "exact");
+            assert.equal(prompt.recordedSales[0].sampleSize, 1);
+            assert.equal(prompt.recordedSales[0].sales[0].soldAt, "2026-11-25");
+            assert.equal(prompt.recordedSales[0].identity.set, "Base Set");
+            assert.equal(prompt.recordedSales[0].checkedAt, undefined, "A cache-read clock must not repurchase the same AI decision");
+            assert.equal(prompt.asOfDate, "2026-11-27");
+            assert.ok(prompt.candidates.every((candidate: any) => candidate.gradeBasis === "AI photo estimate"));
+            assert.match(request.instructions, /estimated raw 8 is not a PSA\/CGC 8/);
+            assert.match(request.instructions, /Small or old samples are weak evidence/);
+            return { picks: [pick(id(2), "quality-for-price", id(1))] };
+        },
+    });
+    const result = await f.evaluate(request());
+    assert.equal(result.status, "complete"); assert.deepEqual(result.marketComparisons, [context]);
+    assert.doesNotMatch(result.recommendations[0]!.reason, /worth|median|certified|profit/);
+});
+
+test("unavailable optional price data still permits the one current-listing comparison", async () => {
+    let compared = 0;
+    const f = fixture(undefined, undefined, {
+        market: async () => { throw new Error("Price provider unavailable"); },
+        select: async (request: any) => {
+            compared++; assert.deepEqual(JSON.parse(request.prompt).recordedSales, []);
+            return { picks: [pick(id(2), "quality-for-price", id(1))] };
+        },
+    });
+    const result = await f.evaluate(request());
+    assert.equal(compared, 1); assert.equal(result.status, "complete"); assert.match(result.notice, /context is unavailable/);
+});
+
+const catalogCard = (edition = "unlimited", cardId = 123) => ({ status: "matched" as const, truncated: false, candidates: [{ catalogId: `pkmnprices-${cardId}`, provider: "PKMNPrices" as const,
+    name: "Mewtwo", number: "10/102", set: "Base Set", year: null, finishes: ["holo" as const], edition: edition as "unlimited" | "first-edition",
+    sourceUrl: `https://api.pkmnprices.com/v1/cards/${cardId}` }] });
+const soldPage = (path: string, edition = "Unlimited") => {
+    const query = new URLSearchParams(path.split("?")[1]);
+    return { data: [sale({ grader: query.get("grader"), grade: query.get("grade"),
+        title: `1999 Mewtwo 10/102 Base Set ${edition} Holo ${query.get("grader") ?? ""} ${query.get("grade") ?? ""}` })] };
+};
+
+test("certified price context binds the exact company and grade, including CGC half grades", async () => {
+    for (const grader of ["PSA", "CGC"] as const) {
+        const exact = { ...criteria, grader, grade: grader === "CGC" ? "8.5" : "8" }, calls: string[] = [];
+        const values = await loadDealMarketComparisons(exact, [review(listing()), review(listing(2))], undefined, {
+            catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); return soldPage(path); }, now: () => new Date(at),
+        });
+        assert.equal(calls.length, 1); assert.equal(values.length, 1);
+        assert.equal(values[0]!.grader, grader); assert.equal(values[0]!.grade, exact.grade);
+        assert.equal(values[0]!.applicability, "certified-grade");
+    }
+    const wrongCompany = parseDealSales({ data: [sale()] }, { grader: "PSA", grade: "8" }, { ...criteria, grader: "CGC", grade: "8" }, at)!;
+    assert.equal(wrongCompany.applicability, "reference-only");
+});
+
+test("an unrestricted edition uses accepted photographed editions and researches each printing only once", async () => {
+    const reviews = [review(listing()), review(listing(2)), review(listing(3))], catalogCalls: string[] = [], calls: string[] = [];
+    reviews.forEach((value, index) => { value.resolvedIdentity = [{ field: "edition", value: index === 1 ? "1st Edition" : "Unlimited", source: "photo", photoIndices: [1], evidence: "Visible edition region", sellerCorrections: [] }]; });
+    const values = await loadDealMarketComparisons({ ...criteria, edition: "any" }, reviews, undefined, {
+        catalog: async (query: any) => { catalogCalls.push(query.edition); return catalogCard(query.edition, query.edition === "unlimited" ? 123 : 124); },
+        get: async (path: string) => { calls.push(path); return soldPage(path, path.includes("/124/") ? "1st Edition" : "Unlimited"); }, now: () => new Date(at),
+    });
+    assert.deepEqual(catalogCalls, ["unlimited", "first-edition"]); assert.equal(calls.length, 6); assert.equal(values.length, 6);
+    assert.deepEqual([...new Set(values.map(value => value.identity.edition))], ["unlimited", "first-edition"]);
+});
+
+test("one missing sold group retains other accepted context; a deadline stops scheduling after accepted work settles", async () => {
+    const calls: string[] = [];
+    const values = await loadDealMarketComparisons(criteria, [review(listing())], undefined, {
+        catalog: async () => catalogCard(), get: async (path: string) => { calls.push(path); if (path.includes("grader=PSA")) throw Error("No PSA access"); return soldPage(path); }, now: () => new Date(at),
+    });
+    assert.equal(calls.length, 3); assert.deepEqual(values.map(value => value.grader), ["raw", "CGC"]);
+    const deadline = new AbortController(); let settled = false, requests = 0;
+    const partial = await loadDealMarketComparisons(criteria, [review(listing())], deadline.signal, {
+        catalog: async () => catalogCard(), get: async (path: string) => { requests++; deadline.abort(new DOMException("Context deadline", "TimeoutError"));
+            await Promise.resolve(); settled = true; return soldPage(path); }, now: () => new Date(at),
+    });
+    assert(settled); assert.equal(requests, 1); assert.deepEqual(partial.map(value => value.grader), ["raw"]);
+});
+
+test("a $420.63 grade 4 cannot beat the same-printing $406.98 grade 5 because seller feedback differs by 0.1 percent", async () => {
+    const rows = [listing(1, 420.63), listing(2, 406.98)];
+    rows[0]!.seller = { username: "totalvirus", feedbackPercentage: 100, feedbackScore: 17 };
+    rows[1]!.seller = { username: "relic_auctions", feedbackPercentage: 99.9, feedbackScore: 6016 };
+    let calls = 0;
+    const accepted = { picks: [pick(id(1), "quality-for-price", id(2))] }, before = JSON.stringify(accepted);
+    const f = fixture(rows, [4, 5], { select: async (request: any) => {
+        calls++; const candidates = JSON.parse(request.prompt).candidates;
+        assert.equal(candidates.length, 2, "The cheaper/higher-grade safeguard must retain the entire context");
+        assert.equal(candidates[0].winnerEligible, false);
+        assert.equal(candidates[0].strongerLowerPricedListingId, id(2));
+        assert.equal(candidates[1].winnerEligible, true);
+        assert.match(request.instructions, /Do not grade the cards again/);
+        return accepted;
+    } });
+    for (const saved of f.reviews.values()) { saved.conditionAssessment!.condition = "moderately-played"; saved.identityAnalysis = "full-photo-assessment"; }
+    await assert.rejects(f.evaluate(request()), /lower-grade listing that costs more/);
+    assert.equal(calls, 1, "Invalid accepted decisions must not trigger another paid judgment");
+    assert.equal(JSON.stringify(accepted), before, "Retain the original model response rather than silently replacing its winner");
+});
+
+test("why this pick starts with the supported buying benefit, includes the comparison context, then explains wear", async () => {
+    const rows = [listing(1, 420.63), listing(2, 406.98)];
+    rows[0]!.seller = { username: "totalvirus", feedbackPercentage: 100, feedbackScore: 17 };
+    rows[1]!.seller = { username: "relic_auctions", feedbackPercentage: 99.9, feedbackScore: 6016 };
+    const f = fixture(rows, [4, 5]);
+    for (const saved of f.reviews.values()) saved.conditionAssessment!.condition = "moderately-played";
+    const result = await f.evaluate(request());
+    assert.match(result.recommendations[0]!.reason, /^A higher AI estimated PSA grade \(5\/10 versus 4\/10\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
+    assert.doesNotMatch(result.recommendations[0]!.reason, /worth|profit|resale|guarantee/i);
+});
+
+test("different photographed editions are never treated as the same-printing cheaper alternative", async () => {
+    const rows = [listing(1, 420.63), listing(2, 406.98)], anyEdition = { ...criteria, edition: "any" as const };
+    rows[0]!.title = "1999 Mewtwo 10/102 Base Set 1st Edition Holo";
+    rows[0]!.aspects.Edition = "1st Edition";
+    let eligibility: boolean[] = [];
+    const f = fixture(rows, [4, 5], {
+        context: async (_search: string, listingId: string) => ({ criteria: anyEdition, review: f.reviews.get(listingId)! }),
+        select: async (request: any) => { eligibility = JSON.parse(request.prompt).candidates.map((value: any) => value.winnerEligible);
+            return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+    });
+    for (const [listingId, saved] of f.reviews) {
+        saved.conditionAssessment!.condition = "moderately-played";
+        saved.resolvedIdentity = [{ field: "edition", value: listingId === id(1) ? "1st Edition" : "Unlimited", source: "photo", photoIndices: [1], evidence: "Visible edition region", sellerCorrections: [] }];
+    }
+    assert.equal((await f.evaluate({ ...request(), criteria: anyEdition })).status, "complete");
+    assert.deepEqual(eligibility, [true, true]);
+});
+
+test("a same-grade premium needs a cited condition improvement, not just a copied defect and price difference", async () => {
+    const unsupported = fixture(undefined, [8, 8]);
+    await assert.rejects(unsupported.evaluate(request()), /supported buying advantage/);
+    const supported = fixture(undefined, [8, 8]);
+    supported.reviews.get(id(2))!.conditionAssessment!.findings[0] = { area: "edges", detail: "No visible edge whitening", photoIndices: [2], severity: "none-visible" };
+    const result = await supported.evaluate(request());
+    assert.match(result.recommendations[0]!.reason, /^Less visible edge wear at the same AI estimated PSA grade \(8\/10\) for \$80\.00 more than another reviewed copy .*\$100\.00 delivered/);
+});
+
+test("opposite supported PSA and CGC ordering leaves the final choice to AI and explains both estimates", async () => {
+    for (const winner of [1, 2]) {
+        let decisions = 0;
+        const f = fixture([listing(1, 180), listing(2, 100)], [8, 9], { select: async (request: any) => {
+            decisions++;
+            const candidates = JSON.parse(request.prompt).candidates;
+            assert.deepEqual(candidates.map((candidate: any) => candidate.winnerEligible), [true, true]);
+            assert.match(request.instructions, /same full-photo assessment/);
+            assert.match(request.instructions, /Do not average them or invent a missing company estimate/);
+            assert.deepEqual(candidates.map((candidate: any) => [candidate.condition.psaEstimatedGrade, candidate.condition.cgcEstimatedGrade]), [[8, 9], [9, 8.5]]);
+            return { picks: [pick(id(winner), "quality-for-price", id(winner === 1 ? 2 : 1))] };
+        } });
+        for (const saved of f.reviews.values()) saved.identityAnalysis = "full-photo-assessment";
+        f.reviews.get(id(1))!.conditionAssessment!.cgcGrade = 9;
+        f.reviews.get(id(2))!.conditionAssessment!.cgcGrade = 8.5;
+        const result = await f.evaluate(request());
+        assert.equal(decisions, 1); assert.equal(result.recommendations[0]!.listingId, id(winner));
+        assert.match(result.recommendations[0]!.reason, winner === 1
+            ? /^A higher AI estimated CGC grade \(9\/10 versus 8\.5\/10\), with a lower AI estimated PSA grade \(8\/10 versus 9\/10\) for \$80\.00 more/
+            : /^A higher AI estimated PSA grade \(9\/10 versus 8\/10\), with a lower AI estimated CGC grade \(8\.5\/10 versus 9\/10\) for \$80\.00 less/);
+    }
+});
+
+test("a supported CGC improvement can be a distinct upgrade despite a lower PSA estimate", async () => {
+    const f = fixture([listing(1, 100), listing(2, 180)], [9, 8], { select: async () => ({ picks: [
+        pick(id(1), "quality-for-price", id(2)), pick(id(2), "cleaner-copy", id(1)),
+    ] }) });
+    for (const saved of f.reviews.values()) saved.identityAnalysis = "full-photo-assessment";
+    f.reviews.get(id(1))!.conditionAssessment!.cgcGrade = 8;
+    f.reviews.get(id(2))!.conditionAssessment!.cgcGrade = 8.5;
+    const result = await f.evaluate(request());
+    assert.deepEqual(result.recommendations.map(candidate => candidate.listingId), [id(1), id(2)]);
+    assert.equal(result.omittedAlternativeCount, 0);
+    assert.match(result.recommendations[1]!.reason, /^A higher AI estimated CGC grade \(8\.5\/10 versus 8\/10\), with a lower AI estimated PSA grade \(8\/10 versus 9\/10\)/);
+    f.reviews.get(id(2))!.conditionAssessment!.condition = "lightly-played";
+    const worseCondition = await f.evaluate(request());
+    assert.deepEqual(worseCondition.recommendations.map(candidate => candidate.listingId), [id(1)]);
+    assert.equal(worseCondition.omittedAlternativeCount, 1, "A company estimate alone must not waive the condition safeguard");
+});
+
+test("missing legacy CGC evidence is neither invented nor ordered against a current CGC assessment", async () => {
+    const f = fixture([listing(1, 180), listing(2, 100)], [8, 9], { select: async (request: any) => {
+        const candidates = JSON.parse(request.prompt).candidates;
+        assert.deepEqual(candidates.map((candidate: any) => candidate.winnerEligible), [true, true]);
+        assert.equal(candidates[0].condition.cgcEstimatedGrade, undefined);
+        return { picks: [pick(id(2), "quality-for-price", id(1))] };
+    } });
+    delete f.reviews.get(id(1))!.conditionAssessment!.cgcGrade;
+    f.reviews.get(id(2))!.identityAnalysis = "full-photo-assessment";
+    assert.equal((await f.evaluate(request())).status, "complete");
+});
+
+test("legacy single-grade reasons retain the generic estimate label", async () => {
+    const f = fixture();
+    for (const saved of f.reviews.values()) delete saved.conditionAssessment!.cgcGrade;
+    const result = await f.evaluate(request());
+    assert.match(result.recommendations[0]!.reason, /^A higher AI estimated grade \(8\/10 versus 6\/10\)/);
+    assert.doesNotMatch(result.recommendations[0]!.reason, /PSA|CGC/);
+});
+
+test("a single supported listing explains its complete condition summary without manufacturing a bargain", async () => {
+    const f = fixture([listing()], [8]);
+    f.reviews.get(id(1))!.conditionAssessment!.summary = "Well-centered front and intact corners, with minor whitening along the back edge.";
+    const result = await f.evaluate(request([id(1)]));
+    assert.equal(result.recommendations[0]!.reason,
+        "Well-centered front and intact corners, with minor whitening along the back edge. AI estimated PSA grade 8/10 · near mint at $100.00 total. The only fully reviewed option in this search.");
+    assert.doesNotMatch(result.recommendations[0]!.reason, /Exact card supported|worth|profit|less than|below market/);
+    f.reviews.get(id(1))!.conditionAssessment!.summary = "Worth $600 with guaranteed profit.";
+    const safe = await f.evaluate(request([id(1)]));
+    assert.match(safe.recommendations[0]!.reason, /^Little visible edge whitening\./);
+    assert.doesNotMatch(safe.recommendations[0]!.reason, /\$600|worth|profit|guarantee/i);
+});
+
+test("a requested edition alone is not evidence that two photographed editions are equal", async () => {
+    let eligibility: boolean[] = [];
+    const f = fixture([listing(1, 420.63), listing(2, 406.98)], [4, 5], {
+        select: async (request: any) => { eligibility = JSON.parse(request.prompt).candidates.map((value: any) => value.winnerEligible);
+            return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+    });
+    for (const saved of f.reviews.values()) { saved.resolvedIdentity = []; saved.conditionAssessment!.condition = "moderately-played"; }
+    assert.equal((await f.evaluate(request())).status, "complete");
+    assert.deepEqual(eligibility, [true, true], "Do not use the desired Unlimited edition as photographed proof");
+});
+
+
+test("five supported choices may include a lower-ranked copy after its stronger cheaper counterpart", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1, 100 + i * 10));
+    const f = fixture(rows, [9, 8, 7, 6, 5], { select: async (body: any) => {
+        assert.equal(body.schema.properties.picks.minItems, 5);
+        assert.equal(body.schema.properties.picks.maxItems, 5);
+        return { picks: rows.map((row, i) => pick(row.id, "quality-for-price", i ? id(1) : id(2))) };
+    } });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.recommendations.length, 5);
+    assert.equal(result.recommendations[0]!.listingId, id(1));
 });

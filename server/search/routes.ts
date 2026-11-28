@@ -10,6 +10,7 @@ import { reviewListing, ListingReviewError, refreshListingOffer } from "./listin
 import { askListingQuestion } from "./listing-chat.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { admitSearchReview } from "./search-work-plan.ts";
 
 // The HTTP deadline must finish even when a dependency does not reject on
 // abort. Accepted provider work may still finish its own durable accounting;
@@ -28,9 +29,11 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
     } finally { signal.removeEventListener("abort", onAbort); }
 }
 
-export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals }: {
+export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals,
+    admitReview = review === reviewListing ? admitSearchReview : undefined }: {
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
-    details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals } = {}) {
+    details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals;
+    admitReview?: typeof admitSearchReview } = {}) {
     const router = Router();
     // This server route owns the interactive scope. Client fields/headers never
     // select a quota policy; hard daily admission remains in the transport.
@@ -64,7 +67,8 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             const invalid = error instanceof SearchInputError, budget = ebayBudgetFailure(error);
             res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
                 ? "The listing check took too long. Your saved results are retained."
-                : invalid ? error.message : budget ? budget.message : "The current listing details could not be loaded. Try again shortly." });
+                : invalid ? error.message : budget ? budget.message : "The current listing details could not be loaded. Try again shortly.",
+                failureScope: error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || budget ? "search" : "listing" });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });
     router.post("/review", async (req, res) => {
@@ -73,15 +77,20 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const abort = () => { if (!res.writableEnded) cancelled.abort(); };
         req.once("aborted", abort); res.once("close", abort);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        try { const result = await waitForRoute(signal, () => review(req.body, signal)); if (!res.destroyed) res.json(result); }
+        try { const result = await waitForRoute(signal, async () => { await admitReview?.(req.body, signal); signal.throwIfAborted(); return review(req.body, signal); }); if (!res.destroyed) res.json(result); }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
             const invalid = error instanceof SearchInputError, guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
+            // Log only classification and local identifiers; never provider bodies or credentials.
+            console.error("Card review failed", { searchId: req.body?.searchId, listingId: req.body?.listingId,
+                mode: req.body?.mode, category: error instanceof Error ? error.name : "UnknownError", timeout: signal.aborted });
             res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
                 ? "This photo review took too long. Your search results are unchanged."
                 : invalid ? error.message : guard ? "Photo review is stopped by the app’s existing AI spending controls. Your search results are unchanged."
                 : budget ? budget.message : error instanceof ListingReviewError ? error.message
-                : "The title and photos could not be reviewed right now. Your search results are unchanged." });
+                : error instanceof StorageUnavailableError ? "Saved evidence could not be read safely. Completed reviews are retained."
+                : "This listing could not be reviewed. Other listings can continue.",
+                failureScope: guard ? guard.scope ?? "search" : budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing" });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });
     router.post("/interpret", async (req, res) => {
@@ -111,9 +120,25 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         req.once("aborted", abort);
         res.once("close", abort);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        try { const result = await waitForRoute(signal, () => search(req.body, signal)); if (!res.destroyed) res.json(result); }
+        const streaming = req.accepts(["application/x-ndjson", "application/json"]) === "application/x-ndjson" && req.get("Accept")?.includes("application/x-ndjson");
+        const emit = async (value: unknown) => {
+            signal.throwIfAborted();
+            res.set("Content-Type", "application/x-ndjson");
+            res.write(`${JSON.stringify(value)}\n`);
+        };
+        try {
+            const result = await waitForRoute(signal, () => search(req.body, signal, streaming ? batch => emit({ type: "batch", data: batch }) : undefined));
+            if (!res.destroyed) {
+                if (streaming) { await emit({ type: "complete", data: result }); res.end(); }
+                else res.json(result);
+            }
+        }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
+            if (res.headersSent) {
+                res.write(`${JSON.stringify({ type: "error", error: "Listing retrieval could not finish. Earlier listings are retained." })}\n`);
+                res.end(); return;
+            }
             if (signal.aborted) { res.status(504).json({ error: "This search took too long. Try a more specific card name and number." }); return; }
             const budget = ebayBudgetFailure(error);
             const status = error instanceof SearchInputError ? 400 : budget?.reason === "QUOTA" ? 429 : 503;

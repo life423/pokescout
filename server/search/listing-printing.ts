@@ -87,6 +87,11 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"
         : /^(?:xy )?evolutions$/.test(normalized) ? "evolutions" : null;
     const value = reading ?? unknownPrinting();
+    // A clear, fully inspected anniversary region can rule out Celebrations
+    // even when the original card belongs to a set outside this release enum.
+    // This lets shared-number originals remain distinct from their reprints.
+    if (expected === "celebrations" && value.confidence !== "low" && featureState(value, "front-layout") === "present" && featureState(value, "anniversary-mark") === "absent")
+        return { supported: false, conflict: true, reasons: ["The clear seller photos do not show the anniversary mark required for the selected Celebrations release."] };
     let observed: PrintingAssessment["release"] | null = null;
     if (baseSetPrintingGate(value, "any").supported) observed = "original-base-set";
     else if (value.confidence !== "low" && featureState(value, "front-layout") === "present") {

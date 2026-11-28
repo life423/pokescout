@@ -12,10 +12,19 @@ export interface ListingImageBatch extends Array<ListingImage> {
 }
 export class ListingImageError extends Error {}
 const sharedImages = createSharedWork();
-const memoryImages = new Map<string, { savedAt: number; bytes: number; image: ListingImage }>();
+interface CachedImage { savedAt: number; bytes: number; image: ListingImage; keys: string[] }
+const memoryImages = new Map<string, CachedImage>();
 let memoryBytes = 0;
 const MAX_MEMORY_BYTES = 64 * 1024 * 1024;
 const IMAGE_MAX_AGE_MS = 5 * 60_000;
+
+function forgetImage(entry: CachedImage): void {
+    let removed = false;
+    for (const key of entry.keys) if (memoryImages.get(key) === entry) {
+        memoryImages.delete(key); removed = true;
+    }
+    if (removed) memoryBytes -= entry.bytes;
+}
 
 /** Only seller photos from eBay's public image CDN can enter this loader. */
 export function safeListingImageUrl(value: string): string | null {
@@ -25,6 +34,17 @@ export function safeListingImageUrl(value: string): string | null {
         return url.protocol === "https:" && !url.username && !url.password && !url.port &&
             (url.hostname === "i.ebayimg.com" || url.hostname.endsWith(".ebayimg.com")) ? url.href : null;
     } catch { return null; }
+}
+
+/** A bounded probe of another rendition of the same eBay image, never a new image. */
+export function largerListingImageUrl(value: string): string | null {
+    const safe = safeListingImageUrl(value);
+    if (!safe) return null;
+    const url = new URL(safe);
+    const rendition = /^\/images\/g\/([^/]+)\/s-l(\d+)\.(jpe?g|png|webp)$/i.exec(url.pathname);
+    if (!rendition || Number(rendition[2]) >= 1600 || url.search || url.hash) return null;
+    url.pathname = `/images/g/${rendition[1]}/s-l1600.${rendition[3]}`;
+    return url.href;
 }
 
 function detectedType(bytes: Buffer): string | null {
@@ -84,22 +104,47 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
         if (detectedType(image) !== mime) throw new ListingImageError("A listing photo does not contain a supported image.");
         return { url, dataUrl: `data:${mime};base64,${image.toString("base64")}` };
     }
+    async function downloadBest(url: string, waiting: AbortSignal): Promise<ListingImage> {
+        const larger = largerListingImageUrl(url);
+        if (larger) {
+            try { return await download(larger, waiting); }
+            catch (error) {
+                waiting.throwIfAborted();
+                // Do not disguise denied provider access or an invalid source.
+                // A missing/oversized rendition falls back to the exact API URL.
+                if (!(error instanceof ListingImageError || error instanceof Error && error.name === "TimeoutError")) throw error;
+            }
+        }
+        return download(url, waiting);
+    }
     async function read(url: string): Promise<ListingImage> {
         overall.throwIfAborted();
         // Test/custom transports do not enter shared production memory.
-        if (providedFetch) return download(url, overall);
+        if (providedFetch) return downloadBest(url, overall);
         const cacheKey = `${evidenceVersion ?? "image"}:${url}`;
         return sharedImages(cacheKey, async active => {
-            const saved = memoryImages.get(cacheKey);
-            if (saved && Date.now() - saved.savedAt < IMAGE_MAX_AGE_MS) return saved.image;
-            if (saved) { memoryImages.delete(cacheKey); memoryBytes -= saved.bytes; }
-            const image = await download(url, active);
-            const bytes = Buffer.byteLength(image.dataUrl);
-            while (memoryBytes + bytes > MAX_MEMORY_BYTES && memoryImages.size) {
-                const key = memoryImages.keys().next().value!;
-                memoryBytes -= memoryImages.get(key)!.bytes; memoryImages.delete(key);
+            const larger = largerListingImageUrl(url);
+            // A previous successful direct full-size read is also usable for
+            // its known thumbnail rendition. Only validated entries qualify.
+            const lookup = larger ? [`${evidenceVersion ?? "image"}:${larger}`, cacheKey] : [cacheKey];
+            for (const key of lookup) {
+                const saved = memoryImages.get(key);
+                if (saved && Date.now() - saved.savedAt < IMAGE_MAX_AGE_MS) return saved.image;
+                if (saved) forgetImage(saved);
             }
-            memoryImages.set(cacheKey, { savedAt: Date.now(), bytes, image }); memoryBytes += bytes;
+            const image = await downloadBest(url, active);
+            const bytes = Buffer.byteLength(image.dataUrl);
+            // Receipts retain the actual validated URL, which may be larger
+            // than the requested rendition. Both exact URLs share one entry;
+            // an unavailable larger rendition never receives a fallback alias.
+            const keys = [...new Set([cacheKey, `${evidenceVersion ?? "image"}:${image.url}`])];
+            for (const previous of new Set(keys.map(key => memoryImages.get(key)))) if (previous) forgetImage(previous);
+            while (memoryBytes + bytes > MAX_MEMORY_BYTES && memoryImages.size) {
+                forgetImage(memoryImages.values().next().value!);
+            }
+            const entry = { savedAt: Date.now(), bytes, image, keys };
+            for (const key of keys) memoryImages.set(key, entry);
+            memoryBytes += bytes;
             return image;
         }, overall);
     }
@@ -113,7 +158,16 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
         overall.throwIfAborted();
         const batch = await Promise.all(safe.slice(offset, offset + 3).map(async url => {
             result.audit!.attempted++;
-            try { return await read(url!); }
+            try {
+                try { return await read(url!); }
+                catch (error) {
+                    overall.throwIfAborted();
+                    // One bounded retry for transient network/timeout failures.
+                    // Invalid formats, byte limits and denied access are not retried.
+                    if (!(error instanceof ListingImageError && error.cause || error instanceof Error && error.name === "TimeoutError")) throw error;
+                    return await read(url!);
+                }
+            }
             catch (error) {
                 signal?.throwIfAborted();
                 if (!tolerateFailures || !(error instanceof ListingImageError || error instanceof Error && error.name === "TimeoutError")) throw error;

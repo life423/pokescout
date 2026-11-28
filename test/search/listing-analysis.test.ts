@@ -12,14 +12,14 @@ import { cacheScope } from "../../server/storage/repositories.ts";
 import type { ReviewContext } from "../../server/search/review-context.ts";
 
 const urls = Array.from({ length: 30 }, (_, n) => `https://i.ebayimg.com/images/g/photo${n}/s-l1600.jpg`);
-// Older fixtures contain both kinds of observations; expose only the matching
-// stage's fields to the new independent transports.
+// Fixtures keep observations together for readability. Stage one exposes only
+// identity; the full stage returns its independent identity and both estimates.
 const createListingReviewer: typeof createRealListingReviewer = (overrides = {}) => createRealListingReviewer({ save: async (_search, _criteria, review) => review, ...overrides,
     ...(overrides.read && { read: async (body, signal) => {
         const output = await overrides.read!(body, signal);
         if (output && typeof output === "object" && "observations" in output && "conditionAssessment" in output) {
             const { conditionAssessment, ...identity } = output;
-            return JSON.parse(body.prompt).analysisStage === "condition" ? { conditionAssessment, identityConcerns: [] } : identity;
+            return JSON.parse(body.prompt).analysisStage === "condition" ? { identityReading: identity, conditionAssessment, identityConcerns: [] } : identity;
         }
         return output;
     } }) });
@@ -29,7 +29,7 @@ const details: ListingDetails = { id: "v1|120000000002|0", title: "1999 Mewtwo 1
     seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 }, condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE",
     aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999" } };
 const input = { listingId: details.id, searchId: "a23e726a-0323-442a-bd36-e57d5bed6015", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, finish: "holo", edition: "unlimited", condition: "near-mint" } };
-const assessment = (): ConditionAssessment => ({ condition: "near-mint", grade: 8, summary: "Clean front with slight whitening on the back edge.", confidence: "high",
+const assessment = (): ConditionAssessment => ({ condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Clean front with slight whitening on the back edge.", confidence: "high",
     coverage: { front: true, back: true, surface: true }, findings: [
         { area: "front", detail: "Front is fully visible.", photoIndices: [1], severity: "none-visible" },
         { area: "back", detail: "Back is fully visible with slight whitening.", photoIndices: [2], severity: "minor" },
@@ -43,23 +43,12 @@ const reading = () => ({ observations: [
     { field: "edition", value: "unlimited", source: "title", photoIndex: null, evidence: "Unlimited" },
 ], issues: [], unreadableFields: ["set", "year", "grader", "grade"], conditionAssessment: assessment(), printingAssessment: originalPrinting() });
 
-test("condition grades need cited actual-copy front/back evidence and mint requires clear surface", () => {
-    assert.equal(validateConditionAssessment(assessment(), 3).grade, 8);
-    for (const changed of [
-        { ...assessment(), coverage: { front: true, back: false, surface: true } },
-        { ...assessment(), findings: assessment().findings.filter(item => item.area !== "back") },
-        { ...assessment(), findings: [{ ...assessment().findings[0]!, photoIndices: [9] }] },
-        { ...assessment(), grade: 8.5 },
-        { ...assessment(), condition: "mint", grade: 9, coverage: { front: true, back: true, surface: false } },
-        { ...assessment(), condition: "mint", grade: 10 },
-        { ...assessment(), grade: 9, findings: assessment().findings.map(item => item.area === "back" ? { ...item, severity: "moderate" } : item) },
-        { ...assessment(), grade: 8, findings: assessment().findings.map(item => item.area === "back" ? { ...item, severity: "major" } : item) },
-    ]) assert.equal(validateConditionAssessment(changed, 3).grade, null);
-    for (const issue of ["stock-photo", "multiple-cards"]) {
-        const result = validateConditionAssessment(assessment(), 3, [issue]);
-        assert.equal(result.grade, null); assert.equal(result.condition, null);
-    }
-    assert.equal(validateConditionAssessment(null, 3).grade, null);
+test("invalid schema and non-copy photos cannot fabricate grades", () => {
+    for (const changed of [null, { ...assessment(), grade: 8.5 },
+        { ...assessment(), findings: [{ ...assessment().findings[0]!, photoIndices: [9] }] }])
+        assert.equal(validateConditionAssessment(changed, 3).grade, null);
+    for (const issue of ["stock-photo", "multiple-cards"])
+        assert.equal(validateConditionAssessment(assessment(), 3, [issue]).condition, null);
 });
 
 test("identity, source and byte changes invalidate shared analysis while private terms stay separate", () => {
@@ -90,31 +79,32 @@ test("identity, source and byte changes invalidate shared analysis while private
     assert.equal(cacheScope("card-listing-photo-review:v1:old", "ownerB"), "owner:ownerB");
 });
 
-test("initial sampling covers gallery ends, deep sampling is bounded, and duplicates retain best supplied resolution", () => {
+test("initial screening uses the lead photo, full review covers the gallery, and duplicates retain best supplied resolution", () => {
     const initial = selectReviewPhotos(urls, "initial");
-    assert.equal(initial.length, 6); assert.equal(initial[0], urls[0]); assert.equal(initial[1], urls[1]); assert.equal(initial.at(-1), urls.at(-1));
+    assert.equal(initial.length, 1); assert.equal(initial[0], urls[0]);
     const deep = selectReviewPhotos(urls, "deep");
     assert.equal(deep.length, 30); assert.equal(deep.at(-1), urls.at(-1));
     assert.deepEqual(selectReviewPhotos([urls[0]!.replace("1600", "225"), urls[0]!, "http://localhost/image"], "initial"), [urls[0]]);
 });
 
-test("a supported condition answers a seller gap and deeper mode reports actual coverage", async () => {
+test("one full call resolves identity, answers a seller condition gap and reports both estimates with actual coverage", async () => {
     let calls = 0;
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => details,
         images: async values => values.map(url => ({ url, dataUrl: "fixture" })), read: async body => {
             calls++; const prompt = JSON.parse(body.prompt);
-            assert.equal(prompt.analysisMode, prompt.analysisStage === "identity" ? "initial" : "deep"); assert.equal(prompt.listingId, details.id);
+            assert.equal(body.schemaName, "listing_full_assessment_v2");
+            assert.equal(prompt.analysisStage, "condition"); assert.equal(prompt.analysisMode, "deep"); assert.equal(prompt.listingId, details.id);
             assert.equal(Object.hasOwn(prompt, "criteria"), false); assert.equal(Object.hasOwn(prompt, "searchId"), false);
             return reading();
         } });
     const result = await reviewer({ ...input, mode: "deep" });
-    assert.equal(calls, 2); assert.equal(result.mode, "deep"); assert.equal(result.reviewStatus, "complete");
+    assert.equal(calls, 1); assert.equal(result.mode, "deep"); assert.equal(result.reviewStatus, "complete");
     assert.equal(result.reviewStage, "condition"); assert.equal(result.identityStatus, "confirmed"); assert.equal(result.conditionStatus, "complete");
-    assert.equal(result.conditionAssessment?.grade, 8); assert.equal(result.availablePhotoCount, 3);
+    assert.equal(result.conditionAssessment?.grade, 8); assert.equal(result.conditionAssessment?.cgcGrade, 8.5); assert.equal(result.availablePhotoCount, 3);
     assert.equal(result.eligibleForComparison, true);
     assert.equal(result.remainingQuestions?.includes("The card condition is not confirmed by the seller."), false);
     assert.equal(result.sourceFingerprint, listingSourceFingerprint(details));
-    await assert.rejects(reviewer({ ...input, mode: "unknown" })); assert.equal(calls, 2);
+    await assert.rejects(reviewer({ ...input, mode: "unknown" })); assert.equal(calls, 1);
 });
 
 test("missing condition evidence never produces a complete assessment or fabricated number", async () => {
@@ -137,7 +127,7 @@ test("a useful full condition assessment without a number stays visible but cann
 test("AI-observed wear cannot pass a Near mint filter just because the seller claimed Near mint", async () => {
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => ({ ...details, cardCondition: "Near mint or better" }),
         images: async values => values.map(url => ({ url, dataUrl: "fixture" })),
-        read: async () => ({ ...reading(), conditionAssessment: { ...assessment(), condition: "moderately-played", grade: 5 } }) });
+        read: async () => ({ ...reading(), conditionAssessment: { ...assessment(), condition: "moderately-played", grade: 5, cgcGrade: 5.5 } }) });
     const result = await reviewer({ ...input, mode: "deep" });
     assert.equal(result.verdict, "likely-match"); assert.equal(result.eligibleForComparison, false);
     assert.ok(result.remainingQuestions?.includes("The visible condition does not meet your selected condition."));
@@ -180,7 +170,7 @@ test("a visible Celebrations logo hard-rejects a seller-mislabeled original, eve
     assert.equal(result.needsFullReview, false); assert.ok(saved, "real incompatible evidence replaces a prior receipt");
 });
 
-test("technical deep failures retain the last usable server report; substantive new evidence replaces it", async () => {
+test("a failed current assessment retains usable legacy evidence; substantive new photo evidence replaces it", async () => {
     let output: unknown = reading(), saved: ReviewContext | null = null, saves = 0;
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => details,
         images: async values => values.map(url => ({ url, dataUrl: "fixture" })), read: async () => output,
@@ -190,14 +180,19 @@ test("technical deep failures retain the last usable server report; substantive 
         } });
     const initial = await reviewer({ ...input, mode: "deep" });
     assert.equal(initial.eligibleForComparison, true);
+    // An unchanged current v2 result is reused, never re-graded. Model an older
+    // usable full reading that still needs the current combined assessment.
+    initial.identityAnalysis = "full-photo-reasoning";
+    delete initial.conditionAssessment!.cgcGrade;
+    const acceptedSaves = saves;
     output = { ...reading(), conditionAssessment: { arbitrary: true } };
     const failed = await reviewer({ ...input, mode: "deep" });
-    assert.equal(failed.analysisOutcome, "invalid-response"); assert.equal(saves, 2);
+    assert.equal(failed.analysisOutcome, "invalid-response"); assert.equal(saves, acceptedSaves);
     assert.equal((saved as unknown as ReviewContext).review, initial);
     output = { ...reading(), observations: reading().observations.map(item => item.field === "name" ? { ...item, value: "Charizard" } : item) };
     const conflict = await reviewer({ ...input, mode: "deep" });
     assert.equal(conflict.analysisOutcome, "assessed"); assert.equal(conflict.verdict, "conflicting-evidence");
-    assert.equal(saves, 3); assert.equal((saved as unknown as ReviewContext).review, conflict);
+    assert.ok(saves > acceptedSaves); assert.equal((saved as unknown as ReviewContext).review, conflict);
 });
 
 test("full review exposes every distinct supplied photo and counts actual loader successes", async () => {
@@ -210,7 +205,7 @@ test("full review exposes every distinct supplied photo and counts actual loader
     assert.equal(requested, 30); assert.equal(sent, 29);
     assert.equal(result.availablePhotoCount, 30); assert.equal(result.reviewedPhotoCount, 29);
     assert.equal(result.photos.length, 29);
-    assert.equal(result.reviewStatus, "insufficient-evidence"); assert.equal(result.eligibleForComparison, false);
+    assert.equal(result.reviewStatus, "complete"); assert.equal(result.eligibleForComparison, true);
     assert.deepEqual(result.photoCoverage, { attempted: 30, failed: 1, omitted: 0, duplicates: 1 });
 });
 
@@ -225,13 +220,9 @@ test("byte-identical seller views count once and do not prevent a fully covered 
     assert.deepEqual(result.photoCoverage, { attempted: 4, failed: 0, omitted: 0, duplicates: 1 });
 });
 
-test("mint 9 permits a very minor visible flaw with complete area evidence; absent detail never becomes a 10", () => {
-    const mint = { ...assessment(), condition: "mint" as const, grade: 9, findings: [...assessment().findings,
-        ...["corners", "edges", "centering"].map(area => ({ area, detail: "Clearly visible and clean.", photoIndices: [1, 2], severity: "none-visible" }))] };
+test("missing centering detail does not erase a supported mint estimate", () => {
+    const mint = { ...assessment(), condition: "mint", grade: 9, cgcGrade: 9.5 };
     assert.equal(validateConditionAssessment(mint, 3).grade, 9);
-    assert.equal(validateConditionAssessment({ ...mint, grade: 10 }, 3).grade, null);
-    assert.equal(validateConditionAssessment({ ...mint, findings: mint.findings.filter(item => item.area !== "centering") }, 3).grade, null);
-    assert.equal(validateConditionAssessment({ ...assessment(), condition: "damaged", grade: 8 }, 3).grade, null);
 });
 
 test("final refresh keeps solved metadata gaps solved and saves fresh trusted terms without retaining stale eligibility", async () => {

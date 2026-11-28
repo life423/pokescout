@@ -18,6 +18,11 @@ export interface MarketSale {
 export interface MarketComparison {
     source: "PKMNPrices";
     basis: "recorded-sales";
+    identity: { name: string; number: string; set: string; finish: Exclude<CardSearchRequest["finish"], "any" | undefined>;
+        edition: Exclude<CardSearchRequest["edition"], "any" | undefined> };
+    attribution: "exact";
+    /** A raw photo estimate never makes certified sales a valuation of that copy. */
+    applicability: "certified-grade" | "reference-only";
     label: string;
     grader: "raw" | "PSA" | "CGC" | "BGS";
     grade: string | null;
@@ -66,8 +71,9 @@ export function supportedQuality(review: ListingReview, criteria: CardSearchRequ
         return Number.isFinite(grade) && grade >= 1 && grade <= 10 ? grade : null;
     }
     const c = review.conditionAssessment;
-    if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) || c.grade === null || !Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10 || c.confidence === "low" ||
-        !c.coverage.front || !c.coverage.back || !c.coverage.surface) return null;
+    if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) || c.grade === null || !Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10 ||
+        review.identityAnalysis === "full-photo-assessment" && !c.findings.some(finding => finding.severity !== "unassessable" && finding.photoIndices.length > 0)) return null;
+    if (review.identityAnalysis === "full-photo-assessment" && (typeof c.cgcGrade !== "number" || c.cgcGrade < 1 || c.cgcGrade > 10 || !Number.isInteger(c.cgcGrade * 2))) return null;
     return conditionOrder[c.condition] * 11 + c.grade;
 }
 
@@ -76,7 +82,7 @@ export function hasUnresolvedIdentityConflict(review: ListingReview): boolean {
     return review.observations.some(observation => observation.relation === "conflicts" &&
         !(observation.source !== "photo" && observation.supersededByPhoto === true &&
             review.resolvedIdentity?.some(identity => identity.field === observation.field && identity.value.trim() &&
-                identity.source === (identity.field === "year" ? "catalog" : "photo") && identity.photoIndices.length > 0 &&
+                (identity.source === "photo" || ["set", "year"].includes(identity.field) && identity.source === "catalog") && identity.photoIndices.length > 0 &&
                 identity.photoIndices.every(index => review.photos.some(photo => photo.index === index)))));
 }
 
@@ -84,8 +90,7 @@ export function supportedReview(review: ListingReview, criteria: CardSearchReque
     const fullCoverage = review.mode === "deep" && review.reviewStage === "condition" && review.identityStatus === "confirmed" &&
         (criteria?.grader && criteria.grader !== "raw" ? ["complete", "not-required"].includes(review.conditionStatus ?? "") : review.conditionStatus === "complete") &&
         Number.isInteger(review.reviewedPhotoCount) && review.reviewedPhotoCount! > 0 &&
-        review.reviewedPhotoCount === review.availablePhotoCount && review.photos.length === review.reviewedPhotoCount &&
-        review.photoCoverage?.failed === 0 && review.photoCoverage.omitted === 0;
+        review.photos.length === review.reviewedPhotoCount;
     return review.analysisOutcome === "assessed" && review.verdict === "likely-match" && review.eligibleForComparison === true &&
         review.reviewStatus === "complete" && ["supported", "not-required"].includes(review.printingStatus ?? "") &&
         Array.isArray(review.unresolvedFields) && review.unresolvedFields.length === 0 &&

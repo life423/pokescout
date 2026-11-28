@@ -7,6 +7,7 @@ import { photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-e
 import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
 import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
+import { sellerImageUrls } from "./image-urls.ts";
 
 // Preserve the existing cache lifetime and destination-specific keys.
 export const DETAILS_MAX_AGE_HOURS = 24 * 7;
@@ -105,15 +106,16 @@ function toSeller(seller: EbayItem["seller"]): Seller | null {
 
     return {
         username: seller.username ?? null,
-        feedbackPercentage: seller.feedbackPercentage == null ? null : Number(seller.feedbackPercentage),
+        feedbackPercentage: seller.feedbackPercentage == null || !seller.feedbackPercentage.trim() || !Number.isFinite(Number(seller.feedbackPercentage))
+            ? null : Number(seller.feedbackPercentage),
         feedbackScore: seller.feedbackScore ?? null,
     };
 }
 
 function photosOf(item: EbayItem): string[] {
-    return [item.image?.imageUrl, ...(item.additionalImages ?? []).map((image) => image.imageUrl)].filter(
-        (url): url is string => Boolean(url)
-    );
+    // Browse's listing image/additionalImages are seller gallery sources.
+    // Product images and search thumbnails must not substitute for this copy.
+    return sellerImageUrls([item.image?.imageUrl, ...(item.additionalImages ?? []).map(image => image.imageUrl)]);
 }
 
 function listingDates(item: EbayItem) {

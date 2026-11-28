@@ -1,10 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadListingImages, safeListingImageUrl, LISTING_PHOTO_MAX_BYTES } from "../../server/search/listing-images.ts";
+import { loadListingImages, safeListingImageUrl, largerListingImageUrl, LISTING_PHOTO_MAX_BYTES } from "../../server/search/listing-images.ts";
+import { sellerImageUrls } from "../../server/ebay/image-urls.ts";
 
 const photoUrl = "https://i.ebayimg.com/images/g/test/s-l1600.jpg";
 const jpeg = Buffer.from([255, 216, 255, 224, 0, 0, 0, 0]);
 const imageResponse = (bytes = jpeg, type = "image/jpeg", extra: Record<string, string> = {}) => new Response(bytes, { headers: { "Content-Type": type, ...extra } });
+
+test("known low-resolution seller photos use a validated same-image larger rendition with original fallback", async () => {
+    const small = photoUrl.replace("1600", "225"), calls: string[] = [];
+    const full = await loadListingImages([small], undefined, { fetch: async url => { calls.push(String(url)); return imageResponse(); } });
+    assert.deepEqual(calls, [photoUrl]); assert.equal(full[0].url, photoUrl);
+    calls.length = 0;
+    const fallback = await loadListingImages([small], undefined, { fetch: async url => {
+        calls.push(String(url)); return String(url) === photoUrl ? imageResponse(jpeg, "text/html") : imageResponse();
+    } });
+    assert.deepEqual(calls, [photoUrl, small]); assert.equal(fallback[0].url, small);
+    assert.equal(fallback.audit?.failed, 0, "a rendition failure is not a missing seller photo when its original succeeds");
+});
+
+test("larger image probes preserve the exact image identity and do not mutate unknown or signed sources", () => {
+    assert.equal(largerListingImageUrl(photoUrl.replace("1600", "500")), photoUrl);
+    for (const url of [photoUrl, photoUrl.replace("1600", "2400"), photoUrl.replace("1600", "500") + "?token=source",
+        "https://i.ebayimg.com/other.jpg", "https://i.ebayimg.com/z/test/$_12.jpg", "https://other.test/images/g/test/s-l225.jpg"])
+        assert.equal(largerListingImageUrl(url), null);
+    assert.deepEqual(sellerImageUrls([photoUrl.replace("1600", "225"), photoUrl, photoUrl.replace("test", "other"), "https://other.test/photo.jpg"]),
+        [photoUrl, photoUrl.replace("test", "other")]);
+});
 
 test("eBay listing image loader accepts only HTTPS CDN origins without credentials or alternate ports", () => {
     for (const url of [photoUrl, "https://thumbs.ebayimg.com/card.webp?set_id=1", "https://i.ebayimg.com:443/card.png"])
@@ -81,6 +103,68 @@ test("concurrent photo reads coalesce while a changed public evidence version do
     await loadListingImages([url], undefined, { evidenceVersion: "b".repeat(64) }); assert.equal(calls, 2);
 });
 
+test("validated larger URL and requested thumbnail share bytes while a new evidence version invalidates both aliases", async t => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    const full = photoUrl.replace("/test/", "/validated-memo-alias/"), small = full.replace("1600", "225");
+    const calls: string[] = [];
+    globalThis.fetch = async url => { calls.push(String(url)); return imageResponse(); };
+    const firstVersion = { evidenceVersion: "c".repeat(64) }, changedVersion = { evidenceVersion: "d".repeat(64) };
+    const first = await loadListingImages([small], undefined, firstVersion);
+    const receipt = await loadListingImages([full], undefined, firstVersion);
+    assert.deepEqual(calls, [full]);
+    assert.equal(first[0], receipt[0], "Both aliases point to the exact validated byte object");
+    await loadListingImages([small], undefined, firstVersion);
+    assert.equal(calls.length, 1);
+    const changed = await loadListingImages([full], undefined, changedVersion);
+    assert.equal(calls.length, 2, "A changed evidence version cannot use the old full-resolution alias");
+    assert.notEqual(changed[0], first[0]);
+    const changedSmall = await loadListingImages([small], undefined, changedVersion);
+    assert.equal(calls.length, 2, "The new validated larger rendition can satisfy its known thumbnail");
+    assert.equal(changedSmall[0], changed[0], "The old thumbnail alias is not used for changed evidence");
+    const changedReceipt = await loadListingImages([full], undefined, changedVersion);
+    assert.equal(calls.length, 2, "The newly validated alias is reusable within its own evidence version");
+    assert.equal(changedReceipt[0].url, full);
+});
+
+test("a thumbnail fallback never memoizes the unavailable larger URL", async t => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    const full = photoUrl.replace("/test/", "/fallback-memo-alias/"), small = full.replace("1600", "225");
+    const calls: string[] = []; let fullAvailable = false;
+    globalThis.fetch = async url => {
+        calls.push(String(url));
+        return String(url) === full && !fullAvailable ? new Response(null, { status: 404 }) : imageResponse();
+    };
+    const options = { evidenceVersion: "e".repeat(64) };
+    const fallback = await loadListingImages([small], undefined, options);
+    assert.deepEqual(calls, [full, small]); assert.equal(fallback[0].url, small);
+    fullAvailable = true;
+    const larger = await loadListingImages([full], undefined, options);
+    assert.deepEqual(calls, [full, small, full]); assert.equal(larger[0].url, full);
+    assert.notEqual(larger[0], fallback[0]);
+    const upgraded = await loadListingImages([small], undefined, options);
+    assert.equal(upgraded[0], larger[0], "A newly validated larger image supersedes the cached thumbnail fallback");
+    assert.equal(calls.length, 3);
+});
+
+test("expiration removes both aliases before replacing the validated image", async t => {
+    const previous = globalThis.fetch;
+    t.after(() => { globalThis.fetch = previous; });
+    let now = Date.now(), calls = 0;
+    t.mock.method(Date, "now", () => now);
+    globalThis.fetch = async () => { calls++; return imageResponse(); };
+    const full = photoUrl.replace("/test/", "/expired-memo-alias/"), small = full.replace("1600", "225");
+    const options = { evidenceVersion: "f".repeat(64) };
+    const old = await loadListingImages([small], undefined, options);
+    now += 5 * 60_000 + 1;
+    const fresh = await loadListingImages([full], undefined, options);
+    const thumbnail = await loadListingImages([small], undefined, options);
+    assert.equal(calls, 2);
+    assert.notEqual(fresh[0], old[0]);
+    assert.equal(thumbnail[0], fresh[0], "An expired thumbnail alias cannot restore the old bytes");
+});
+
 test("image loader rejects content type mismatch, redirect failure, empty and oversized bodies", async () => {
     for (const response of [imageResponse(jpeg, "image/png"), imageResponse(jpeg, "text/html"), imageResponse(Buffer.alloc(0)),
         imageResponse(jpeg, "image/jpeg", { "content-length": String(LISTING_PHOTO_MAX_BYTES + 1) }), new Response(null, { status: 302 })])
@@ -110,4 +194,19 @@ test("cancellation aborts downloads before the next image and while waiting for 
     await Promise.resolve(); active.abort();
     await assert.rejects(pending, { name: "AbortError" });
     assert.equal(cancelled, true);
+});
+
+
+test("a transient image download retries once without counting a successful photo as failed", async () => {
+    let calls = 0;
+    const images = await loadListingImages([photoUrl], undefined, { tolerateFailures: true, fetch: async () => {
+        if (++calls === 1) throw new Error("temporary connection reset");
+        return imageResponse();
+    } });
+    assert.equal(calls, 2); assert.equal(images.length, 1); assert.equal(images.audit?.failed, 0);
+    calls = 0;
+    const unavailable = await loadListingImages([photoUrl], undefined, { tolerateFailures: true, fetch: async () => {
+        calls++; throw new Error("still unavailable");
+    } });
+    assert.equal(calls, 2); assert.equal(unavailable.length, 0); assert.equal(unavailable.audit?.failed, 1);
 });

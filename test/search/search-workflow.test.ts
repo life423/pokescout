@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AUTO_REVIEW_LIMIT, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
+import { REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
@@ -8,7 +8,7 @@ import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../sha
 const row = (n: number): SearchListing => ({ id: String(n), title: "Mewtwo", url: "https://www.ebay.com/itm/123456789012", image: "https://i.ebayimg.com/test.jpg",
     price: n, shipping: 0, total: n, condition: "NM", seller: null, checkedAt: "2026-11-27T19:00:00Z", match: "candidate", reasons: [] });
 const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fixture", query: "Mewtwo", checkedAt: "2026-11-27T19:00:00Z", shippingDestination: "76133", totalFound: rows.length,
-    searched: rows.length, detailChecks: rows.length, excluded: 0, verified: [], candidates: rows, best: null, notice: "Fixture" });
+    identityCandidateIds: rows.map(row => row.id), searched: rows.length, detailChecks: rows.length, excluded: 0, verified: [], candidates: rows, best: null, notice: "Fixture" });
 const review = (id: string, total: number | null = 10): ListingReview => ({ listingId: id, checkedAt: "2026-11-27T19:00:00Z", verdict: "likely-match", summary: "Fixture", observations: [],
     photos: [{ index: 1, url: "https://i.ebayimg.com/fixture.jpg" }], reviewedPhotoCount: 1, availablePhotoCount: 1,
     photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", warnings: [], limitations: "Fixture",
@@ -57,16 +57,18 @@ test("reference artwork requires a current plan and a selected catalog entry", (
     assert.equal(selectedReference({ ...referencePlan, choices: [] }, "pkmnprices-123", referenceFields), null);
 });
 
-test("queue covers price and cleaner claims beyond four without stale or damaged-filter violations", () => {
-    const rows = Array.from({ length: 60 }, (_, n) => row(n + 1));
-    rows[59]!.title = "Mint Mewtwo";
-    rows[1]!.detailStatus = "summary";
-    rows[2]!.reasons = ["The seller discloses damage; inspect the condition notes and photos."];
-    const picked = reviewCandidates(result(rows), { grader: "raw", condition: "near-mint" });
-    assert.equal(AUTO_REVIEW_LIMIT, 40); assert.equal(picked.length, 40);
-    assert.equal(picked[0]!.id, "1"); assert.equal(picked[1]!.id, "60");
-    assert(!picked.some(item => ["2", "3"].includes(item.id)));
-    assert(reviewCandidates(result(rows.slice(0, 4)), { grader: "raw", condition: "any" }).some(item => item.id === "3"));
+test("identity queue follows the server work plan without a second title or price ranking", () => {
+    const data = result(Array.from({ length: 60 }, (_, n) => row(n + 1)));
+    data.identityCandidateIds = ["40", "2", "18"];
+    assert.deepEqual(reviewCandidates(data).map(item => item.id), ["40", "2", "18"]);
+    assert.equal(reviewCandidates({ ...data, identityCandidateIds: undefined }).length, 0);
+    assert.equal(reviewCandidates({ ...data, identityCandidateIds: Array.from({ length: 60 }, (_, n) => String(n + 1)) }).length, 60);
+});
+
+test("server-planned summaries with unknown delivery or no summary photo still reach identity review", () => {
+    const summary = { ...row(1), detailStatus: "summary" as const, sourceFingerprint: undefined, price: null, shipping: null, total: null, image: null, images: [] };
+    const data = result([summary]); data.detailChecks = 0;
+    assert.deepEqual(reviewCandidates(data), [summary]);
 });
 
 test("parallel review never exceeds four and retains out-of-order results without cheap-price early stop", async () => {
@@ -113,6 +115,48 @@ const decision = (reports: Record<string, { result: ListingReview }>, ids = Obje
     status: "complete", searchId: "fixture", criteriaKey: dealCriteriaKey(criteria), shippingDestination: "76133", checkedAt: "2026-11-27T19:00:00Z",
     basis: "current-offer-comparison", recommendations: ids.map((id, index) => ({ listingId: id, label: index ? "good-deal" : "best-overall", reason: "A supported quality and price tradeoff.", sourceFingerprint: reports[id]!.result.sourceFingerprint!, total: reports[id]!.result.refreshedTerms!.total! })),
     evaluatedListingIds: Object.keys(reports), excludedListingIds: [], evidence: Object.entries(reports).map(([listingId, entry]) => ({ listingId, key: dealEvidenceKey(entry.result) })), marketComparisons: [], notice: "Relative current offers." });
+
+test("an authoritative review snapshot supplies the complete listing and permits comparison from a summary", () => {
+    const summary = { ...row(1), detailStatus: "summary" as const, sourceFingerprint: undefined, title: "Summary title", image: null, images: [], price: null, shipping: null, total: null };
+    const entry = checked("1", 29), images = ["https://i.ebayimg.com/front.jpg", "https://i.ebayimg.com/back.jpg", "https://i.ebayimg.com/corners.jpg"];
+    entry.result.listingSnapshot = { ...row(1), detailStatus: "refreshed", detailsCheckedAt: entry.result.checkedAt,
+        title: "Actual seller title", image: images[0]!, images, price: 29, sourceFingerprint: entry.result.sourceFingerprint, total: 29,
+        seller: { username: "actual-seller", feedbackPercentage: 99.9, feedbackScore: 500 } };
+    const reports = { "1": entry }, ranked = rankOffers(result([summary]), reports, null, true, decision(reports));
+    assert.equal(ranked.recommendations.length, 1);
+    assert.equal(ranked.best!.title, "Actual seller title"); assert.equal(ranked.best!.seller!.username, "actual-seller");
+    assert.equal(ranked.best!.detailStatus, "refreshed"); assert.equal(ranked.best!.sourceFingerprint, "same-evidence");
+    assert.deepEqual(ranked.best!.images, images); assert.equal(ranked.best!.total, 29);
+    assert.equal(summary.title, "Summary title", "Merging must not mutate the original retrieval row");
+});
+
+test("newer changed seller details win over an older review snapshot and invalidate its recommendation", () => {
+    const entry = checked("1", 29);
+    entry.result.listingSnapshot = { ...row(1), price: 29, total: 29, detailStatus: "refreshed", detailsCheckedAt: entry.result.checkedAt, sourceFingerprint: entry.result.sourceFingerprint,
+        images: ["https://i.ebayimg.com/old.jpg"] };
+    const newer = { ...row(1), title: "Changed actual listing", detailStatus: "refreshed" as const, detailsCheckedAt: "2026-11-27T19:01:00Z",
+        sourceFingerprint: "changed-evidence", images: ["https://i.ebayimg.com/new-front.jpg", "https://i.ebayimg.com/new-back.jpg"], price: 40, total: 40 };
+    const reports = { "1": entry }, ranked = rankOffers(result([newer]), reports, null, true, decision(reports));
+    assert.equal(ranked.best, null); assert.equal(ranked.provisional.length, 0);
+    assert.equal(ranked.rows[0]!.title, newer.title); assert.deepEqual(ranked.rows[0]!.images, newer.images);
+    assert.equal(ranked.rows[0]!.sourceFingerprint, "changed-evidence"); assert.equal(ranked.rows[0]!.total, 40);
+});
+
+test("a newer quote is retained even when the listing evidence fingerprint is unchanged", () => {
+    const entry = checked("1", 29);
+    entry.result.listingSnapshot = { ...row(1), detailStatus: "refreshed", sourceFingerprint: entry.result.sourceFingerprint };
+    const newer = { ...row(1), detailStatus: "refreshed" as const, detailsCheckedAt: "2026-11-27T19:01:00Z", sourceFingerprint: entry.result.sourceFingerprint, price: 40, total: 40 };
+    const reports = { "1": entry }, ranked = rankOffers(result([newer]), reports, null, true, decision(reports));
+    assert.equal(ranked.rows[0]!.total, 40); assert.equal(ranked.recommendations.length, 0);
+});
+
+test("snapshots must belong to the same assessed listing and cannot replace equally recent gallery details", () => {
+    const original = { ...row(1), detailStatus: "refreshed" as const, images: ["https://i.ebayimg.com/current.jpg"], sourceFingerprint: "current" };
+    for (const snapshot of [{ ...original, id: "2" }, { ...original, sourceFingerprint: "different" }, { ...original, detailStatus: "summary" as const },
+        { ...original, sourceFingerprint: "same-evidence", images: ["https://i.ebayimg.com/old.jpg"] }]) {
+        assert.equal(mergeListingSnapshot(original, snapshot, review("1").sourceFingerprint), original);
+    }
+});
 test("one reviewed current offer qualifies without a below-market valuation", () => {
     const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" };
     assert.equal(rankOffers(result([row(1)]), reports, criteria).best, null, "AI must make the final choice even for one offer.");
@@ -165,13 +209,11 @@ test("terms must be active, in-range, destination matched and arithmetically val
         assert.equal(rankOffers(response, { "1": entry }, null).best, null, JSON.stringify(edit));
     }
     const entry = checked("1", 29); entry.result.refreshedTerms!.total = null;
-    assert.equal(rankOffers(response, { "1": entry }, null).rows[1]!.total, null);
+    assert.equal(rankOffers(response, { "1": entry }, null).rows.find(row => row.id === "1")!.total, null);
 });
 
 test("raw recommendations require both numerical grade and supported condition evidence", () => {
     for (const edit of [ { reviewStatus: "insufficient-evidence" }, { eligibleForComparison: false }, { verdict: "conflicting-evidence" }, { conditionAssessment: undefined },
-        { conditionAssessment: { ...review("1").conditionAssessment!, coverage: { front: true, back: false, surface: true } } },
-        { conditionAssessment: { ...review("1").conditionAssessment!, confidence: "low" } },
         { conditionAssessment: { ...review("1").conditionAssessment!, grade: null } }, { unresolvedFields: ["edition"] },
         { printingStatus: "unresolved" }, { printingStatus: "conflicting" }, { analysisOutcome: "invalid-response" } ]) {
         const entry = checked("1", 29); Object.assign(entry.result, edit);
@@ -209,8 +251,8 @@ test("identity-only screening advances without a condition judgment or numerical
     const ranked = rankOffers(result(), { "1": entry }, null, false);
     assert.equal(ranked.provisional[0]?.id, "1"); assert.equal(ranked.best, null);
 });
-test("identity-only finalists preserve price breadth before any grade is assigned", () => {
-    const rows = Array.from({ length: 40 }, (_, i) => row(i + 1)), reports: Record<string, ReturnType<typeof checked>> = {};
+test("every eligible identity advances without a twelve-copy selection or price bands", () => {
+    const rows = Array.from({ length: 200 }, (_, i) => row(i + 1)), reports: Record<string, ReturnType<typeof checked>> = {};
     for (const row of rows) {
         const entry = checked(row.id, row.total!);
         Object.assign(entry.result, { mode: "initial", reviewStage: "identity", identityStatus: "confirmed", conditionStatus: "not-reviewed",
@@ -218,13 +260,11 @@ test("identity-only finalists preserve price breadth before any grade is assigne
         reports[row.id] = entry;
     }
     const shortlist = rankOffers(result(rows), reports, null, false);
-    assert.equal(shortlist.provisional.length, 12);
-    assert(shortlist.provisional.some(row => row.id === "40")); assert(shortlist.provisional.some(row => row.id === "1"));
-    assert.deepEqual(shortlist.provisional.slice(0, 8).map(row => row.id), ["1", "7", "12", "18", "23", "29", "34", "40"],
-        "Middle price bands must be inspected before claim-based fill can consume the twelve-listing budget.");
+    assert.equal(shortlist.provisional.length, 200);
+    assert.deepEqual(shortlist.provisional.map(row => row.id), rows.map(row => row.id));
     assert.equal(shortlist.recommendations.length, 0);
 });
-test("remaining condition-review slots use actual quality or seller/photo evidence, not a high price alone", () => {
+test("seller adjectives, photo counts and high prices do not change the condition inspection pool", () => {
     const rows = Array.from({ length: 40 }, (_, i) => row(i + 1)), reports: Record<string, ReturnType<typeof checked>> = {};
     for (const row of rows) {
         const entry = checked(row.id, row.total!);
@@ -235,13 +275,10 @@ test("remaining condition-review slots use actual quality or seller/photo eviden
     rows[19]!.title = "Clean mint Mewtwo";
     rows[20]!.images = ["one", "two", "three", "four"];
     const shortlist = rankOffers(result(rows), reports, null, false);
-    assert(shortlist.provisional.slice(8).some(row => row.id === "20"));
-    assert(shortlist.provisional.slice(8).some(row => row.id === "21"));
-    assert(!shortlist.provisional.slice(8).some(row => row.id === "39"), "The next-highest asking price is not itself a quality signal.");
+    assert.deepEqual(shortlist.provisional.map(row => row.id), rows.map(row => row.id));
 });
-test("a complete status cannot override missing, failed or omitted full-photo coverage", () => {
-    for (const change of [{ reviewedPhotoCount: undefined }, { availablePhotoCount: 2 }, { reviewedPhotoCount: 0, availablePhotoCount: 0, photos: [] },
-        { photoCoverage: { attempted: 2, failed: 1, omitted: 0, duplicates: 0 } }, { photoCoverage: { attempted: 1, failed: 0, omitted: 1, duplicates: 0 } },
+test("a complete status cannot override zero photos or unfinished processing", () => {
+    for (const change of [{ reviewedPhotoCount: undefined }, { reviewedPhotoCount: 0, availablePhotoCount: 0, photos: [] },
         { conditionStatus: "not-reviewed" }, { reviewStage: "identity" }]) {
         const entry = checked("1", 100); Object.assign(entry.result, change);
         const reports = { "1": entry }, saved = decision(reports);
@@ -271,4 +308,15 @@ test("refresh suppresses only exactly resolved metadata gaps and preserves new c
     original.resolvedQuestions[0]!.photoIndex = 99;
     assert(applyOfferRefresh(original, { listingId: "1", sourceFingerprint: "same-evidence", offerAvailable: true, refreshedTerms: original.refreshedTerms!,
         reasons: ["English language is not confirmed in item specifics."] }).result!.warnings.includes("English language is not confirmed in item specifics."));
+});
+
+
+test("low confidence and incomplete surface visibility do not veto a supported current deal", () => {
+    const entry = checked("1", 100);
+    entry.result.conditionAssessment!.confidence = "low";
+    entry.result.conditionAssessment!.coverage.surface = false;
+    entry.result.photoCoverage = { attempted: 2, failed: 1, omitted: 0, duplicates: 0 };
+    entry.result.availablePhotoCount = 2;
+    const reports = { "1": entry };
+    assert.equal(rankOffers(result([row(1)]), reports, null, true, decision(reports)).best?.id, "1");
 });
