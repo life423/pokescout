@@ -1,3 +1,5 @@
+// Must run first: inside a test run it swaps in private storage and hides real keys.
+import "./test-isolation.ts";
 import path from "node:path";
 
 // Folders the server reads and writes, from the project root.
