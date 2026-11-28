@@ -69,7 +69,11 @@
 .referenceArtwork > div { width: 100%; aspect-ratio: 63 / 88; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: var(--surface-image); box-shadow: 0 18px 40px rgb(0 0 0 / .55), 0 0 0 1px rgb(255 255 255 / .06); transform: perspective(900px) rotateY(-8deg) rotateX(3deg); transition: transform 400ms var(--ease-out); }
 .referenceArtwork > div:hover { transform: none; }
 .referenceArtwork img { width: 100%; height: 100%; object-fit: cover; }
-.referenceArtwork span { padding: var(--space-2); color: var(--quiet-action); font-size: var(--text-xs); text-align: center; }
+.referenceArtwork .cardTile { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; padding: 14px; text-align: left;
+    background: radial-gradient(120% 70% at 30% 20%, rgb(167 139 250 / .28), transparent 60%), radial-gradient(90% 60% at 80% 90%, rgb(94 234 212 / .18), transparent 60%), #151724;
+    box-shadow: inset 0 0 0 6px #1e2030, inset 0 0 0 7px rgb(255 255 255 / .06); }
+.cardTile strong { font-size: var(--text-md); font-weight: 750; line-height: 1.15; overflow-wrap: anywhere; }
+.cardTile small { color: var(--quiet-action); font-size: var(--text-xs); }
 .referenceArtwork figcaption { color: var(--quiet-action); font-size: var(--text-xs); line-height: 1.35; text-align: center; }
 .yourCardInfo { min-width: 0; }
 .matched { display: flex; align-items: center; gap: var(--space-2); color: #86efac; font-size: .9375rem; }
@@ -150,19 +154,10 @@
 .searchCoverage { margin: 0 0 var(--space-4); color: var(--text-muted); font-size: var(--text-xs); }
 .searchCoverage p + p { margin-top: var(--space-2); }
 .autoReviewNote { color: var(--text-muted); font-size: var(--text-sm); margin-bottom: var(--space-3); }
-.progressPanel, .completionPanel:not(:empty) { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); margin: var(--space-4) 0; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
-.progressPanel { position: sticky; top: var(--space-2); z-index: 5; }
-.progressPanel { border-color: var(--tone-running); }
-.progressPanel[data-state="running"] strong { color: var(--action-text); }
+.completionPanel:not(:empty) { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); margin: var(--space-4) 0; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
 .completionPanel[data-state="complete"] { border-color: color-mix(in srgb, var(--success) 55%, var(--border)); }
-.progressPanel > div, .completionPanel > div { flex: 1; min-width: 0; }
-.progressPanel strong, .completionPanel strong { color: var(--text); font-size: var(--text-md); }
-.progressPanel p, .completionPanel p { color: var(--text-muted); font-size: var(--text-sm); margin-top: var(--space-1); }
-.progressPanel p > span { white-space: nowrap; }
 .completionPanel > span { color: var(--text-muted); font-size: var(--text-lg); }
 .completionPanel[data-state="complete"] > span { color: var(--success); }
-.progressPanel button { flex-shrink: 0; }
-@media (max-width: 40rem) { .progressPanel { flex-wrap: wrap; }.progressPanel > div { flex-basis: calc(100% - 40px); }.progressPanel button { margin-left: 34px; } }
 .photoReview { border-top: 1px solid var(--border); padding: var(--space-3) var(--space-5); }
 .reviewActions { display: flex; align-items: center; gap: var(--space-4); }
 .reviewButton { min-height: var(--tap); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: transparent; color: var(--action-text); font-size: var(--text-sm); cursor: pointer; flex-shrink: 0; }
@@ -239,3 +234,5 @@ a.reviewSource { color: var(--action-text); }
     .chip[data-orbit="on"], .chip:focus-visible, .chip[aria-expanded="true"] { animation: none; --orbit-angle: 200deg; }
     .chips[data-wake] .chip { animation: none; }
 }
+
+.progressShell { position: sticky; top: var(--space-2); z-index: 5; margin: var(--space-4) 0; }

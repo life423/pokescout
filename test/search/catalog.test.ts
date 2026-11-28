@@ -33,6 +33,9 @@ function fixtures(overrides: Partial<CatalogDependencies> = {}, cards = [brief()
     };
     return { deps, calls, cache, ready: () => ready };
 }
+/** The saved catalog answer itself, not the raw TCGdex lookups saved beside it. */
+const savedAnswer = (f: { cache: Map<string, CatalogResolution> }) =>
+    ([...f.cache.entries()].find(([key]) => key.startsWith("catalog:search-identity:")) ?? [...f.cache.entries()][0]!)[1];
 
 test("a name with exactly one printing resolves; a broad name stays unresolved", async () => {
     const single = fixtures();
@@ -186,14 +189,25 @@ const pkmnResult = (): CatalogResolution => ({ status: "matched", truncated: fal
     image: "https://images.pkmnprices.com/cards/4521.jpg", sourceUrl: "https://api.pkmnprices.com/v1/cards/4521",
 }] });
 
-test("preferred PKMNPrices identity avoids a TCGdex request and reuses accepted catalog evidence", async () => {
+test("PKMNPrices identity gains TCGdex's release year and backup photo, then reuses saved evidence", async () => {
     let preferredCalls = 0;
     const f = fixtures({ preferred: async () => { preferredCalls++; return pkmnResult(); } });
     const query = { name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" } as const;
     const result = await resolveCatalog(query, f.deps);
-    assert.deepEqual(result, pkmnResult()); assert.equal(f.calls.length, 0);
+    assert.deepEqual(result, { ...pkmnResult(), candidates: [{ ...pkmnResult().candidates[0]!, year: 1999,
+        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", fallbackImage: "https://assets.tcgdex.net/en/base/base1/4/low.webp" }] });
+    const calls = f.calls.length;
     assert.deepEqual(await resolveCatalog(query, f.deps), result);
-    assert.equal(preferredCalls, 1); assert.equal(f.ready(), 1);
+    assert.equal(preferredCalls, 1); assert.equal(f.calls.length, calls); assert.equal(f.ready(), 2); // once per catalog
+});
+
+test("every PKMNPrices printing stays even when TCGdex knows only one of them", async () => {
+    const primary = pkmnResult(); primary.status = "ambiguous";
+    primary.candidates.push({ ...primary.candidates[0]!, catalogId: "pkmnprices-19037", set: "Base Set (Shadowless)", sourceUrl: "https://api.pkmnprices.com/v1/cards/19037" });
+    const f = fixtures({ preferred: async () => structuredClone(primary) });
+    const result = await resolveCatalog({ name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" }, f.deps);
+    assert.equal(result.status, "ambiguous");
+    assert.deepEqual(result.candidates.map(card => [card.catalogId, card.year]), [["pkmnprices-4521", 1999], ["pkmnprices-19037", null]]);
 });
 
 test("accepted TCGdex evidence is reused before making new paid catalog requests", async () => {
@@ -211,7 +225,7 @@ test("an explicit release year is checked with TCGdex while retaining PKMNPrices
     const result = await resolveCatalog({ name: "Charizard", year: 1999, number: "4/102", set: "Base Set", finish: "holo" }, f.deps);
     assert.equal(result.status, "matched");
     assert.deepEqual(result.candidates[0], { ...pkmnResult().candidates[0], year: 1999,
-        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" });
+        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", fallbackImage: "https://assets.tcgdex.net/en/base/base1/4/low.webp" });
     assert.equal(f.calls.length, 4);
 });
 
@@ -250,10 +264,11 @@ test("unsafe preferred cache data cannot trigger replacement requests", async ()
     const f = fixtures({ preferred: async () => pkmnResult() });
     const query = { name: "Charizard", number: "4/102" };
     await resolveCatalog(query, f.deps);
-    [...f.cache.values()][0]!.candidates[0]!.image = "https://untrusted.test/card.jpg";
+    savedAnswer(f).candidates[0]!.image = "https://untrusted.test/card.jpg";
+    const callsBefore = f.calls.length;
     f.deps.preferred = async () => { throw Error("must not replace accepted evidence"); };
     await assert.rejects(resolveCatalog(query, f.deps), StorageUnavailableError);
-    assert.equal(f.calls.length, 0);
+    assert.equal(f.calls.length, callsBefore);
 });
 
 test("cached partial numbers cannot satisfy full fractions or trigger replacement work", async () => {
@@ -263,7 +278,7 @@ test("cached partial numbers cannot satisfy full fractions or trigger replacemen
         const f = fixtures({ preferred: path === "preferred" ? preferred : null });
         const query = { name: "Charizard", number: "4/102" };
         await resolveCatalog(query, f.deps);
-        const saved = [...f.cache.values()][0]!;
+        const saved = savedAnswer(f);
         const callsBefore = f.calls.length, paidBefore = preferredCalls;
         if (path === "legacy-preferred") f.deps.preferred = preferred;
         for (const number of ["4", "4/130", "4/TG102"]) {
@@ -295,7 +310,7 @@ test("edition filtering and artwork hydration reuse accepted neutral cache witho
     const f = fixtures({ preferred: async query => { preferredCalls++; assert.equal(query.edition, undefined); return primary; } });
     const query = { name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" } as const;
     assert.equal((await resolveCatalog(query, f.deps)).candidates.length, 2);
-    const snapshot = structuredClone([...f.cache.entries()]);
+    const snapshot = structuredClone([...f.cache.entries()]), callsBefore = f.calls.length;
     const read = f.deps.read;
     const image = "https://images.pkmnprices.com/cards/800fb58f375d90e8.webp";
     f.deps.read = async (key, age) => {
@@ -311,7 +326,7 @@ test("edition filtering and artwork hydration reuse accepted neutral cache witho
     const any = await resolveCatalog({ ...query, edition: "any" }, f.deps);
     assert.equal(any.candidates.length, 2); assert.equal(any.candidates[1]?.edition, "shadowless");
     assert.equal(any.candidates[1]?.image, image);
-    assert.equal(preferredCalls, 1); assert.equal(f.calls.length, 0);
+    assert.equal(preferredCalls, 1); assert.equal(f.calls.length, callsBefore);
     assert.deepEqual([...f.cache.entries()], snapshot);
 });
 
@@ -328,10 +343,11 @@ test("invalid cached edition labels fail closed before artwork hydration or prov
     const f = fixtures({ preferred: async () => pkmnResult() });
     const query = { name: "Charizard", number: "4/102" };
     await resolveCatalog(query, f.deps);
-    const saved = [...f.cache.values()][0]!.candidates[0]!;
+    const saved = savedAnswer(f).candidates[0]!;
     Object.assign(saved, { edition: "unrecognized" });
+    const callsBefore = f.calls.length;
     await assert.rejects(resolveCatalog(query, f.deps), StorageUnavailableError);
     Object.assign(saved, { set: "Base Set (Shadowless)", edition: "unlimited" });
     await assert.rejects(resolveCatalog(query, f.deps), StorageUnavailableError);
-    assert.equal(f.calls.length, 0);
+    assert.equal(f.calls.length, callsBefore);
 });

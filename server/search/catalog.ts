@@ -154,7 +154,8 @@ function primaryCacheResult(value: unknown): value is CatalogResolution {
             Array.isArray(candidate.finishes) && candidate.finishes.every((finish: unknown) => ["holo", "reverse-holo", "non-holo"].includes(String(finish))) &&
             candidate.sourceUrl === `https://api.pkmnprices.com/v1/cards/${numericId}` &&
             (candidate.metadataSourceUrl === undefined || typeof candidate.metadataSourceUrl === "string" && /^https:\/\/api\.tcgdex\.net\/v2\/en\/cards\/[a-z0-9._-]+$/i.test(candidate.metadataSourceUrl)) &&
-            (candidate.image === undefined || pkmnCatalogImage(candidate.image) === candidate.image) && validEdition(candidate);
+            (candidate.image === undefined || pkmnCatalogImage(candidate.image) === candidate.image) &&
+            (candidate.fallbackImage === undefined || catalogImage(candidate.fallbackImage, true) === candidate.fallbackImage) && validEdition(candidate);
     });
 }
 function sameCatalogIdentity(first: CatalogChoice, second: CatalogChoice) {
@@ -185,18 +186,19 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     return { ...result, status, candidates };
 }
 
-/** Prefer the configured paid catalog, while reusing existing accepted evidence.
- * TCGdex supplies release years (not present in PKMNPrices) or missing finishes.
- * No market value is involved in current-offer ranking.
+/** PKMNPrices is the catalog of record: card identity and the only source of photos.
+ * TCGdex (free) answers year searches PKMNPrices cannot, and adds release years
+ * and any missing finishes. No market value is involved in current-offer ranking.
  */
 async function resolveCatalogProviders(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
     const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
-    if (!preferred || !query.year && !query.set && !query.number || !validQuery(query)) return resolveTcgDexCatalog(query, options);
+    if (!preferred || !validQuery(query)) return resolveTcgDexCatalog(query, options);
     const dependencies = { ...defaults, ...options };
     // Rebuild derived matches after including named Celebrations printings.
     // The accounted transport retains and reuses accepted raw metadata; older
     // derived pages may have omitted a valid second numbered release.
-    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v4:");
+    // v5: answers saved before PKMNPrices artwork came first are looked up once more.
+    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v5:");
     const stored = await dependencies.read(key, 24);
     if (stored !== null) {
         if (!primaryCacheResult(stored) || !cachedNumbersMatchQuery(stored, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
@@ -221,23 +223,30 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
         if (signal.aborted) return { status: "unavailable", candidates: [], truncated: false };
         primary = null;
     }
-    if (primary?.candidates.length && !query.year && primary.candidates.every(card => card.finishes.length || query.finish === "any")) {
-        await dependencies.write(key, primary);
-        return primary;
-    }
-    const fallback = await resolveTcgDexCatalog(query, { ...options, signal, preferred: null });
+    // TCGdex is free; ask it for release years even when PKMNPrices answered alone.
+    const fallback = await resolveTcgDexCatalog(query, { ...options, signal, preferred: null })
+        .catch(error => { if (error instanceof StorageUnavailableError) throw error; return { status: "unavailable", candidates: [], truncated: false } as CatalogResolution; });
     let resolved = fallback;
     if (primary?.candidates.length && fallback.candidates.length) {
-        const combined = fallback.candidates.flatMap(reference => {
+        // TCGdex adds the release year, any missing finish and a backup photo; PKMNPrices artwork comes first.
+        const enrich = (card: CatalogChoice, reference: CatalogChoice): CatalogChoice => ({ ...card, year: reference.year,
+            finishes: card.finishes.length ? card.finishes : reference.finishes, metadataSourceUrl: reference.sourceUrl,
+            ...(reference.image && reference.image !== card.image && { fallbackImage: reference.image }) });
+        // A year search is matched by TCGdex, the only catalog with release years. Otherwise
+        // PKMNPrices is the catalog of record: every card it found stays, enriched where TCGdex agrees.
+        const combined = query.year ? fallback.candidates.flatMap(reference => {
             const matching = primary!.candidates.filter(card => sameCatalogIdentity(card, reference));
-            return matching.length ? matching.map(card => ({ ...card, year: reference.year,
-                finishes: card.finishes.length ? card.finishes : reference.finishes, metadataSourceUrl: reference.sourceUrl })) : [reference];
+            return matching.length ? matching.map(card => enrich(card, reference)) : [reference];
+        }) : primary.candidates.map(card => {
+            const reference = fallback.candidates.find(candidate => sameCatalogIdentity(card, candidate));
+            return reference ? enrich(card, reference) : card;
         });
         const candidates = combined.slice(0, MAX_CARDS);
-        const truncated = primary.truncated || fallback.truncated || combined.length > MAX_CARDS;
+        const truncated = primary.truncated || (query.year ? fallback.truncated : false) || combined.length > MAX_CARDS;
         resolved = { status: candidates.length === 1 && !truncated ? "matched" : "ambiguous", candidates, truncated };
-    } else if (primary?.candidates.length && !query.year && fallback.status === "unavailable") {
-        resolved = { ...primary, status: "ambiguous" };
+    } else if (primary?.candidates.length && !query.year) {
+        // TCGdex had nothing to add, so PKMNPrices' answer stands as it is.
+        resolved = primary;
     }
     if (["matched", "ambiguous", "not-found"].includes(resolved.status)) await dependencies.write(key, resolved);
     return resolved;

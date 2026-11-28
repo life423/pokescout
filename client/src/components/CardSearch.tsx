@@ -3,6 +3,7 @@ import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import styles from "./CardSearch.module.css";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
+import { SearchProgress, type CheckedPhoto } from "./SearchProgress";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { rankOffers, selectedReference, interpretationText, excludedReview, type ReviewEntry } from "../search-workflow";
 import { runDealWorkflow, applyListingSnapshot, type PrintingGroup, type WorkflowStatus } from "../deal-workflow.ts";
@@ -35,17 +36,23 @@ const time = (value: string) => new Date(value).toLocaleString([], { month: "sho
 const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => range.minPrice === null ? `Up to ${money(range.maxPrice)}`
     : range.maxPrice === null ? `${money(range.minPrice)} and up` : `${money(range.minPrice)}–${money(range.maxPrice)}`;
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
-function CatalogArtwork({ card, edition }: { card: CatalogChoice; edition: string }) {
-    const [failed, setFailed] = useState(false);
-    useEffect(() => setFailed(false), [card.catalogId, card.image]);
-    let image: string | null = null;
+/** Catalog reference photos are only taken from the two catalogs' own image hosts. */
+function catalogPhoto(value: string | undefined): string | null {
     try {
-        const url = new URL(card.image ?? "");
-        if (url.protocol === "https:" && ["assets.tcgdex.net", "images.pkmnprices.com"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash) image = url.href;
-    } catch { /* Missing catalog artwork has a stable placeholder. */ }
+        const url = new URL(value ?? "");
+        return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
+    } catch { return null; }
+}
+function CatalogArtwork({ card, edition }: { card: CatalogChoice; edition: string }) {
+    // PKMNPrices first, then TCGdex's photo of the same card, then a designed tile.
+    const sources = [card.image, card.fallbackImage].map(catalogPhoto).filter((url): url is string => Boolean(url));
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage]);
+    const image = sources[attempt];
     return <figure className={styles.referenceArtwork}>
-        <div>{image && !failed ? <img src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>Reference image unavailable</span>}</div>
-        <figcaption>{edition === "any" ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>
+        <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setAttempt(value => value + 1)} />
+            : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
+        {image && <figcaption>{edition === "any" ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>}
     </figure>;
 }
 
@@ -66,6 +73,9 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const [choicesOpen, setChoicesOpen] = useState(true);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
     const [reviewProgress, setReviewProgress] = useState({ completed: 0, total: 0 });
+    // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
+    const [plannedChecks, setPlannedChecks] = useState(0);
+    const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
     const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const [elapsed, setElapsed] = useState(0);
@@ -184,7 +194,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         if (!input.name.trim() || busy && !selection) return;
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
-        clearReviews(); setCompletion(null); setReviewProgress({ completed: 0, total: 0 }); setAutoReviewNote("");
+        clearReviews(); setCompletion(null); setReviewProgress({ completed: 0, total: 0 }); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
@@ -329,10 +339,15 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 setResult(merged);
                 workflow.current = { data: merged, criteria, reviews: retained };
             } },
-            phase: (value, total) => { if (active()) { setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); setReviewProgress({ completed: 0, total }); } },
-            started: id => { if (active()) setReviewBusyIds(previous => [...previous, id]); },
+            phase: (value, total) => { if (active()) { if (value === "reviewing") setPlannedChecks(previous => Math.max(previous, total)); setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); setReviewProgress({ completed: 0, total }); } },
+            started: id => { if (active()) {
+                setReviewBusyIds(previous => [...previous, id]);
+                const source = workflow.current?.data ?? data, image = [...source.verified, ...source.candidates].find(listing => listing.id === id)?.image;
+                if (image) setCheckedPhotos(previous => [{ id, image, verdict: "busy" as const }, ...previous.filter(photo => photo.id !== id)].slice(0, 14));
+            } },
             reviewed: (id, entry, completed) => { if (active()) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
+                setCheckedPhotos(previous => previous.map(photo => photo.id === id ? { ...photo, verdict: excludedReview(entry.result) || !entry.result ? "fail" as const : "pass" as const } : photo));
                 const snapshot = entry.result?.listingSnapshot;
                 if (snapshot) setResult(previous => previous?.searchId === data.searchId ? applyListingSnapshot(previous, snapshot) : previous);
                 setReviewBusyIds(previous => previous.filter(value => value !== id));
@@ -507,9 +522,9 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 <strong>{group.card.name} · {group.card.number}</strong><span>{group.card.set} · {!group.criteria.finish || group.criteria.finish === "any" ? "Any finish" : finishLabels[group.criteria.finish]} · {group.listingIds.length} {group.listingIds.length === 1 ? "listing" : "listings"}</span>
             </button>)}</div>
         </section>}
-        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressPanel : styles.completionPanel} role="status" aria-live="polite" aria-atomic="true">
-            {busy ? <><span className={styles.spinner} aria-hidden="true" /><div><strong>{phase === "understanding" ? "Finding your card" : phase === "searching" ? "Searching current eBay listings" : phase === "refreshing" ? "Confirming current prices" : phase === "comparing" ? "Choosing the best deals for the money" : phase === "assessing" ? `Assessing condition · ${reviewProgress.completed} of ${reviewProgress.total}` : `Confirming cards · ${reviewProgress.completed} of ${reviewProgress.total}`}</strong>
-                <p>{phase === "understanding" ? "Reading your description and checking the catalog." : phase === "searching" ? "Loading current listings from eBay." : phase === "refreshing" ? "Checking the latest price, availability and delivery." : phase === "reviewing" || phase === "assessing" ? `${result?.searched ?? 0} listings found · ${identifiedCount} identification checks · ${assessedCount} condition reviews` : "Comparing assessed quality and delivered price to choose your deals."} <span aria-hidden="true">{elapsed}s elapsed</span></p></div><button type="button" className={styles.textButton} onClick={cancel}>Stop search</button></>
+        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
+            {busy ? <SearchProgress stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
+                matched={Object.values(reviewStates).filter(entry => entry.result && !excludedReview(entry.result)).length} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && !dealEvaluation || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}

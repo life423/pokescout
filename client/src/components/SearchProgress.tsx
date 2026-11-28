@@ -1,0 +1,88 @@
+import { useEffect, useRef, useState } from "react";
+import styles from "./SearchProgress.module.css";
+
+export type SearchStage = "understanding" | "searching" | "reviewing" | "assessing" | "refreshing" | "comparing";
+export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pass" | "fail" }
+
+const STAGES = ["Find card", "Search eBay", "Confirm cards", "Check condition", "Pick deals"] as const;
+const STAGE_INDEX: Record<SearchStage, number> = { understanding: 0, searching: 1, reviewing: 2, assessing: 3, refreshing: 4, comparing: 4 };
+const HEADLINE: Record<SearchStage, string> = {
+    understanding: "Finding your card in the catalog",
+    searching: "Searching eBay for every copy",
+    reviewing: "Confirming each listing is your card",
+    assessing: "Checking condition from the seller photos",
+    refreshing: "Confirming current prices and shipping",
+    comparing: "Choosing your best deals",
+};
+
+/** A number that rolls to its new value instead of jumping. */
+function useRolling(value: number) {
+    const [shown, setShown] = useState(value);
+    const from = useRef(value);
+    useEffect(() => {
+        const start = performance.now(), origin = from.current;
+        if (origin === value || matchMedia("(prefers-reduced-motion: reduce)").matches) { from.current = value; setShown(value); return; }
+        let frame = 0;
+        const tick = (now: number) => {
+            const t = Math.min(1, (now - start) / 450), eased = 1 - (1 - t) ** 3;
+            const next = Math.round(origin + (value - origin) * eased);
+            from.current = next; setShown(next);
+            if (t < 1) frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(frame);
+    }, [value]);
+    return shown;
+}
+
+function Count({ value, label }: { value: number; label: string }) {
+    const shown = useRolling(value);
+    return <span className={styles.count}><strong>{shown.toLocaleString("en-US")}</strong>{label}</span>;
+}
+
+/** Time left from the pace so far: each listing is confirmed once and, if it matches, checked once more. */
+function useTimeLeft(stage: SearchStage, planned: number, identified: number, matched: number, assessed: number) {
+    const firstWork = useRef<number | null>(null);
+    const label = useRef<string | null>(null);
+    const done = identified + assessed;
+    if (done > 0 && firstWork.current === null) firstWork.current = performance.now();
+    if (done === 0) firstWork.current = null;
+    if (stage === "refreshing" || stage === "comparing") return "Almost done";
+    if (stage !== "reviewing" && stage !== "assessing" || firstWork.current === null) return null;
+    const seconds = (performance.now() - firstWork.current) / 1000;
+    if (done < 8 || seconds < 4) return label.current;
+    const toConfirm = Math.max(planned, identified);
+    const expectedChecks = identified ? matched / identified * toConfirm : toConfirm / 2;
+    const remaining = Math.max(0, toConfirm - identified + Math.max(expectedChecks, matched) - assessed);
+    const left = remaining / (done / seconds);
+    label.current = left < 10 ? "A few seconds left" : left < 60 ? `About ${Math.ceil(left / 5) * 5} seconds left` : `About ${Math.round(left / 60)} minute${Math.round(left / 60) === 1 ? "" : "s"} left`;
+    return label.current;
+}
+
+export function SearchProgress({ stage, found, planned, identified, matched, assessed, photos, onStop }: {
+    stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[]; onStop: () => void;
+}) {
+    const current = STAGE_INDEX[stage];
+    const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed);
+    // Confirming and condition checks run side by side; confirming stays lit until it catches up.
+    const stillConfirming = stage === "assessing" && identified < planned;
+    return <div className={styles.panel}>
+        <p className={styles.visuallyHidden} role="status">{HEADLINE[stage]}</p>
+        <ol className={styles.track} aria-label="Search progress">
+            {STAGES.map((label, index) => {
+                const state = index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next";
+                return <li key={label} data-state={state} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{label}</span></li>;
+            })}
+        </ol>
+        <div className={styles.headline} aria-hidden="true"><h3>{HEADLINE[stage]}</h3>{timeLeft && <span className={styles.timeLeft}>{timeLeft}</span>}</div>
+        {found > 0 && <p className={styles.funnel}>
+            <Count value={found} label="on eBay" />
+            {(stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="match your card" /></>}
+            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label="condition checked" /></>}
+        </p>}
+        {photos.length > 0 && <ul className={styles.sheet} aria-label="Seller photos being checked">
+            {photos.map(photo => <li key={photo.id} data-verdict={photo.verdict}><img src={photo.image} alt="" width="44" height="60" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></li>)}
+        </ul>}
+        <button type="button" className={styles.stop} onClick={onStop}>Stop and show what's found</button>
+    </div>;
+}

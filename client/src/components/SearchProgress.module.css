@@ -1,0 +1,40 @@
+/* The searching panel: a five-stage track, a funnel of live counts and the photos being checked. */
+.panel { position: relative; display: grid; gap: 14px; padding: 18px 20px; border-radius: 18px; background: var(--surface-panel); border: 1px solid var(--border-chosen); }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.track li { display: grid; gap: 8px; min-width: 0; }
+.bar { position: relative; height: 4px; border-radius: 999px; background: var(--border-soft); overflow: hidden; }
+.track li[data-state="done"] .bar { background: linear-gradient(90deg, #5eead4, #4ade80); }
+/* The active stage carries the comet: the brand colours travelling along it. */
+.track li[data-state="active"] .bar::after { content: ""; position: absolute; inset: 0; width: 60%;
+    background: linear-gradient(90deg, transparent, #7c3aed, #a78bfa, #c4b5fd, #4ade80, #5eead4, transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(170%); } }
+.stageLabel { overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
+.track li[data-state="active"] .stageLabel { color: var(--text); font-weight: 650; }
+.track li[data-state="done"] .stageLabel { color: var(--text-soft); }
+
+.headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
+.timeLeft { color: var(--action-text); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.funnel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
+.count { display: inline-flex; align-items: baseline; gap: 6px; }
+.count strong { color: var(--text); font-size: 1.125rem; font-weight: 700; font-stretch: 72%; font-variant-numeric: tabular-nums; }
+.arrow { align-self: center; width: 14px; height: 1px; background: var(--border-control); }
+
+/* The contact sheet: newest photo first; passing copies get a green edge, the rest dim away. */
+.sheet { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; overflow: hidden; mask-image: linear-gradient(90deg, #000 75%, transparent); }
+.sheet li { flex: none; width: 44px; height: 60px; border-radius: 6px; overflow: hidden; background: var(--surface-image); box-shadow: 0 0 0 1px var(--border-soft);
+    animation: arrive 380ms var(--ease-out) both; transition: opacity 500ms ease, filter 500ms ease, box-shadow 300ms ease; }
+.sheet img { width: 100%; height: 100%; object-fit: cover; }
+.sheet li[data-verdict="busy"] { box-shadow: 0 0 0 1.5px #a78bfa; animation: arrive 380ms var(--ease-out) both, looking 1.2s ease-in-out 380ms infinite; }
+.sheet li[data-verdict="pass"] { box-shadow: 0 0 0 1.5px var(--success); }
+.sheet li[data-verdict="fail"] { opacity: .35; filter: grayscale(1); }
+@keyframes arrive { from { opacity: 0; transform: translateX(-12px) scale(.92); } }
+@keyframes looking { 50% { box-shadow: 0 0 0 1.5px #5eead4; } }
+
+.stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
+.stop:hover { color: var(--text); }
+
+@media (max-width: 40rem) { .panel { padding: 16px; }.stageLabel { display: none; }.track li[data-state="active"] .stageLabel { display: block; overflow: visible; } }

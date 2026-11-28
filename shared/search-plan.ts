@@ -12,6 +12,8 @@ export interface CatalogChoice {
     edition?: "unlimited" | "first-edition" | "shadowless";
     /** Catalog reference artwork, not a photo or condition assessment of an offer. */
     image?: string;
+    /** A second catalog's artwork for the same card, shown if the first fails to load. */
+    fallbackImage?: string;
     provider?: "PKMNPrices" | "TCGdex";
     /** Additional catalog evidence used to resolve a missing year or finish. */
     metadataSourceUrl?: string;
