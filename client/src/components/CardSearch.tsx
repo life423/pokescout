@@ -76,13 +76,11 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     // Set when the user picks another printing from "Not this card?", so the swap gets its flip.
     const [pulledCard, setPulledCard] = useState<string | null>(null);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
-    const [reviewProgress, setReviewProgress] = useState({ completed: 0, total: 0 });
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
     const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
     const [autoReviewNote, setAutoReviewNote] = useState("");
-    const [elapsed, setElapsed] = useState(0);
     const statusPanel = useRef<HTMLDivElement>(null);
     const [plan, setPlan] = useState<SearchPlan | null>(null);
     const [result, setResult] = useState<SearchResult | null>(null);
@@ -120,12 +118,6 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
         ? "Maximum price must be at least the minimum price." : "";
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
-    useEffect(() => {
-        if (!busy) return;
-        const started = Date.now(); setElapsed(0);
-        const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
-        return () => window.clearInterval(timer);
-    }, [busy]);
     useEffect(() => {
         let active = true;
         let shippingSequence = 0;
@@ -198,7 +190,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         if (!input.name.trim() || busy && !selection) return;
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
-        clearReviews(); setCompletion(null); setReviewProgress({ completed: 0, total: 0 }); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
+        clearReviews(); setCompletion(null); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
@@ -343,7 +335,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 setResult(merged);
                 workflow.current = { data: merged, criteria, reviews: retained };
             } },
-            phase: (value, total) => { if (active()) { if (value === "reviewing") setPlannedChecks(previous => Math.max(previous, total)); setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); setReviewProgress({ completed: 0, total }); } },
+            phase: (value, total) => { if (active()) { if (value === "reviewing") setPlannedChecks(previous => Math.max(previous, total)); setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); } },
             started: id => { if (active()) {
                 setReviewBusyIds(previous => [...previous, id]);
                 const source = workflow.current?.data ?? data, image = [...source.verified, ...source.candidates].find(listing => listing.id === id)?.image;
@@ -355,7 +347,6 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 const snapshot = entry.result?.listingSnapshot;
                 if (snapshot) setResult(previous => previous?.searchId === data.searchId ? applyListingSnapshot(previous, snapshot) : previous);
                 setReviewBusyIds(previous => previous.filter(value => value !== id));
-                setReviewProgress(previous => ({ ...previous, completed }));
                 const retained = workflow.current?.data.searchId === data.searchId ? workflow.current : { data, criteria, reviews: saved };
                 workflow.current = { ...retained, data: snapshot ? applyListingSnapshot(retained.data, snapshot) : retained.data,
                     reviews: { ...retained.reviews, [id]: entry } };
@@ -398,8 +389,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
         originalIntent.current = null; manualFields.current.clear(); setForm(initial); setPlan(null); setSelectedCatalogId(null);
         setChoicesOpen(true); setOpenOption(null); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
-        setAutoReviewNote(""); setError(""); setSearchStopped(false); setDestinationChanged(false); setElapsed(0);
-        setCandidatesOpen(false); setShownCandidates(6); setReviewProgress({ completed: 0, total: 0 });
+        setAutoReviewNote(""); setError(""); setSearchStopped(false); setDestinationChanged(false);
+        setCandidatesOpen(false); setShownCandidates(6);
         requestAnimationFrame(() => { searchField.current?.focus(); searchField.current?.scrollIntoView({ block: "center", behavior: "auto" }); });
     }
     function reviewControls(listing: Listing): ReviewControls {
