@@ -90,7 +90,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
         return value as T;
     };
     const finish = choice("finish", ["any", "holo", "reverse-holo", "non-holo"], "any");
-    const condition = choice("condition", ["near-mint", "lightly-played", "any"], "near-mint");
+    const condition = choice("condition", ["near-mint", "lightly-played", "any"], "any");
     const grader = choice("grader", ["raw", "PSA", "CGC", "BGS"], "raw");
     const edition = choice("edition", ["any", "unlimited", "first-edition", "shadowless"], "any");
     if (grader !== "raw" && (!/^\d{1,2}(?:\.5)?$/.test(grade) || Number(grade) < 1 || Number(grade) > 10 || grader === "PSA" && !Number.isInteger(Number(grade)))) throw new SearchInputError("Choose a valid grade from 1 to 10.");

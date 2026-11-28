@@ -57,9 +57,10 @@ export function createDailyBrowseBudget({ file, now = Date.now }: { file: string
                 const used = Math.max(current?.used ?? 0, observed ? Math.max(observed.used, observed.limit - observed.remaining) : 0);
                 const resetAt = observed && Number.isFinite(remoteReset) ? remoteReset : current?.resetAt ?? at + DAY;
                 const reserve = dailyBrowseReserve(limit);
-                if (consume && limit - used <= reserve) throw new EbayBudgetError(limit <= used
-                    ? "eBay's daily Browse allowance is used up."
-                    : "The app reached eBay's daily Browse reserve.", "QUOTA");
+                // The last 10% stays free for auction bids and price checks.
+                const resumes = new Date(resetAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
+                if (consume && limit - used <= reserve) throw new EbayBudgetError(
+                    `Today's eBay search limit is used up. New searches can start again around ${resumes}.`, "QUOTA");
                 signal?.throwIfAborted();
                 const ledger = { limit, used: used + (consume ? 1 : 0), resetAt };
                 await writeJsonAtomic(file, ledger);

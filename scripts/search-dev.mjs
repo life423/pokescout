@@ -11,13 +11,20 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const env = { ...process.env, POKEMON_FLIPPER_SEARCH_ONLY: "1", PORT: process.env.PORT ?? "3019", NODE_ENV: "development" };
 let child, restartRequested = false, stopping = false, timer;
 
-function start() {
+// A restarted server can find the port still held for a moment by the one
+// that just exited, so a quick early exit is retried a few times.
+function start(attempt = 0) {
     restartRequested = false;
+    const startedAt = Date.now();
     child = spawn(process.execPath, ["--import", "tsx", path.join(root, "server", "app.ts")],
         { cwd: root, env, stdio: ["inherit", "inherit", "inherit", "ipc"] });
     child.on("exit", code => {
         if (stopping) process.exit(code ?? 0);
         if (restartRequested) { console.log("Restarting with the updated server code..."); start(); }
+        else if (code !== 0 && Date.now() - startedAt < 15_000 && attempt < 5) {
+            console.log("Port not free yet; trying again in 2 seconds...");
+            child = null; setTimeout(() => { if (!child && !stopping) start(attempt + 1); }, 2_000);
+        }
         else { console.error(`Server stopped (exit ${code}). Fix the error and save a file to start it again.`); child = null; }
     });
 }
