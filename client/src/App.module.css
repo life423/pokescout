@@ -2,7 +2,7 @@
 .header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); max-width: 84rem; margin-inline: auto; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .logo { flex: none; }
-.title { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.02em; }
+.title { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.02em; background: var(--brand-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .tagline { color: var(--text-muted); font-size: var(--text-sm); margin: 0; }
 .menuButton { min-height: var(--tap); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); cursor: pointer; }
 .menuButton:hover { background: var(--surface-alt); }
