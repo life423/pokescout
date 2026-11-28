@@ -4,6 +4,7 @@ import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./Shi
 import styles from "./CardSearch.module.css";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import { SearchProgress, type CheckedPhoto } from "./SearchProgress";
+import { SearchButton } from "./SearchButton";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { rankOffers, selectedReference, interpretationText, excludedReview, type ReviewEntry } from "../search-workflow";
 import { runDealWorkflow, applyListingSnapshot, type PrintingGroup, type WorkflowStatus } from "../deal-workflow.ts";
@@ -414,6 +415,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const ranked = result ? rankOffers(result, reviewStates, resultCriteria as unknown as CardSearchRequest | null, true, dealEvaluation ?? undefined) : null;
     const freshResults = Boolean(resultCriteria) && !changed && !destinationChanged;
     const recommendations = freshResults && !busy ? ranked?.recommendations ?? [] : [];
+    // Every listing confirmed as the user's card, including copies later set aside for condition.
+    const matchedCount = Object.values(reviewStates).filter(entry => entry.result && !excludedReview({ ...entry.result, conditionScreening: undefined })).length;
     const displayedCompletion = completion;
     const excluded = ranked?.rows.filter(item => excludedReview(reviewStates[item.id]?.result)) ?? [];
     const remaining = ranked?.rows.filter(item => !excludedReview(reviewStates[item.id]?.result) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
@@ -439,7 +442,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
             <div ref={searchBar} className={styles.searchRow}><span className={styles.orbitGlow} aria-hidden="true" />
                 <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
-                <button className={styles.searchButton} disabled={busy} type="submit">{busy ? phase === "understanding" ? "Finding your card…" : phase === "reviewing" ? "Confirming cards…" : phase === "assessing" ? "Assessing condition…" : phase === "refreshing" ? "Confirming prices…" : phase === "comparing" ? "Choosing deals…" : "Searching eBay…" : "Find deals"}</button>
+                <SearchButton busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
+                    picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </div>
             <div className={styles.chips} data-wake={waking ? "" : undefined}>
                 {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
@@ -529,7 +533,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         </section>}
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={Object.values(reviewStates).filter(entry => entry.result && !excludedReview({ ...entry.result, conditionScreening: undefined })).length} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
+                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && !dealEvaluation || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
@@ -560,7 +564,6 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             {excluded.length > 0 && <details className={styles.searchCoverage}><summary>{excluded.length} listings excluded from this search</summary><p>These listings did not meet the selected card, card type, condition, seller or purchase requirements.</p><ul>{excluded.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></li>)}</ul></details>}
             {!recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
-            <p className={styles.resultsFoot}>Prices are snapshots and may change. Confirm the photos, condition, shipping and tax on eBay before buying.{result.shippingDestination ? ` Shipping quoted for ${result.shippingDestination}.` : " Add a ZIP code for destination-specific shipping."}</p>
         </section>}
         {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); originalIntent.current = null; manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true" /><span><strong>{example.label}</strong><small>{example.subtitle}</small></span></button>)}</div></div>}
         <details className={styles.searchCoverage}><summary>About condition estimates</summary><p>Condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p></details>

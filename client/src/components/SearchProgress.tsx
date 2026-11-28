@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
 import styles from "./SearchProgress.module.css";
 
-export type SearchStage = "understanding" | "searching" | "reviewing" | "assessing" | "refreshing" | "comparing";
+export type { SearchStage };
 export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pass" | "fail" }
 
-const STAGES = ["Find card", "Search eBay", "Confirm cards", "Check condition", "Pick deals"] as const;
-const STAGE_INDEX: Record<SearchStage, number> = { understanding: 0, searching: 1, reviewing: 2, assessing: 3, refreshing: 4, comparing: 4 };
 const HEADLINE: Record<SearchStage, string> = {
     understanding: "Finding your card in the catalog",
     searching: "Searching eBay for every copy",
@@ -74,9 +73,9 @@ export function SearchProgress({ stage, found, planned, identified, matched, ass
     return <div className={styles.panel}>
         <p className={styles.visuallyHidden} role="status">{HEADLINE[stage]}</p>
         <ol className={styles.track} aria-label="Search progress">
-            {STAGES.map((label, index) => {
+            {STAGES.map(({ label, color }, index) => {
                 const state = index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next";
-                return <li key={label} data-state={state} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{label}</span></li>;
+                return <li key={label} data-state={state} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{label}</span></li>;
             })}
         </ol>
         <div className={styles.headline} aria-hidden="true"><h3>{HEADLINE[stage]}</h3>{timeLeft && <span className={styles.timeLeft}>{timeLeft}</span>}</div>

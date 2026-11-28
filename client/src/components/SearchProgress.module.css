@@ -5,13 +5,14 @@
 .track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
 .track li { display: grid; gap: 8px; min-width: 0; }
 .bar { position: relative; height: 4px; border-radius: 999px; background: var(--border-soft); overflow: hidden; }
-.track li[data-state="done"] .bar { background: linear-gradient(90deg, #5eead4, #4ade80); }
+.track li[data-state="done"] .bar { background: var(--stage); }
 /* The active stage carries the comet: the brand colours travelling along it. */
 .track li[data-state="active"] .bar::after { content: ""; position: absolute; inset: 0; width: 60%;
-    background: linear-gradient(90deg, transparent, #7c3aed, #a78bfa, #c4b5fd, #4ade80, #5eead4, transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+    background: linear-gradient(90deg, transparent, var(--stage), #fff, var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
 @keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(170%); } }
 .stageLabel { overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
-.track li[data-state="active"] .stageLabel { color: var(--text); font-weight: 650; }
+.track li[data-state="active"] .bar { background: color-mix(in srgb, var(--stage) 25%, var(--border-soft)); }
+.track li[data-state="active"] .stageLabel { color: var(--stage); font-weight: 650; }
 .track li[data-state="done"] .stageLabel { color: var(--text-soft); }
 
 .headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }

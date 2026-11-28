@@ -172,7 +172,9 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     const candidates = result.candidates.map(card => {
         const edition = card.edition ?? catalogEdition(card.set);
         return edition ? { ...card, edition } : card;
-    }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition);
+    }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition)
+        // One card per catalog ID, even when two TCGdex records point at the same printing.
+        .filter((card, index, all) => all.findIndex(other => other.catalogId === card.catalogId) === index);
     const status = candidates.length !== result.candidates.length ? candidates.length === 1 && !result.truncated ? "matched"
         : candidates.length || result.truncated ? "ambiguous" : "not-found" : result.status;
     return { ...result, status, candidates };

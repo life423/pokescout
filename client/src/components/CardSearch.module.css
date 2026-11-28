@@ -1,5 +1,5 @@
 .root { max-width: 70rem; margin: 0 auto; }
-.searchButton, .primaryLink { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-5); min-height: var(--tap); border: 1px solid transparent; border-radius: var(--radius-control); background: var(--tone-buy); color: var(--on-success); padding: var(--space-3) var(--space-5); font-weight: 600; cursor: pointer; text-decoration: none; }
+.primaryLink { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-5); min-height: var(--tap); border: 1px solid transparent; border-radius: var(--radius-control); background: var(--tone-buy); color: var(--on-success); padding: var(--space-3) var(--space-5); font-weight: 600; cursor: pointer; text-decoration: none; }
 /* Search: hero, one search box, option chips and a single sliding panel. */
 .intro { padding: var(--space-7) 0 var(--space-6); }
 .intro h2 { max-width: 14ch; font-size: clamp(2.75rem, 6vw, 4.75rem); line-height: 1.02; font-weight: 800; letter-spacing: -.035em; background: var(--brand-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -11,10 +11,6 @@
 .searchInput:focus-within { outline: 2px solid var(--action-text); outline-offset: 2px; }
 .searchInput svg { flex-shrink: 0; }
 .searchInput input { flex: 1; min-width: 0; height: 58px; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 1.25rem; }
-.searchButton { min-height: 60px; padding: 0 30px; border-radius: 12px; font-size: 1.0625rem; font-weight: 700; }
-.searchButton:hover:not(:disabled) { background: var(--buy-hover); }
-.searchButton:disabled { opacity: .65; cursor: wait; }
-.searchForm[aria-busy="true"] .searchButton { background: color-mix(in srgb, var(--tone-running) 12%, var(--surface)); border-color: var(--tone-running); color: var(--action-text); opacity: 1; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: 14px; }
 .chip { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); background: var(--bg); color: var(--text); font-size: .9375rem; cursor: pointer; }
 .chip:hover { border-color: var(--border-control); }
@@ -61,7 +57,7 @@
 .mark1 { background: linear-gradient(165deg, #f4d35e 0 8%, #d9541e 8% 50%, #7a2410 50% 92%, #f4d35e 92%); }
 .mark2 { background: linear-gradient(165deg, #c9ced6 0 8%, #1f2433 8% 50%, #0d1018 50% 92%, #c9ced6 92%); }
 @media (max-width: 60rem) { .optionPanel { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }.panelNote { grid-column: 1/-1; } }
-@media (max-width: 40rem) { .intro { padding: var(--space-5) 0; }.description { font-size: var(--text-md); }.searchButton { flex: 1 1 100%; }.chipsEnd { margin-left: 0; width: 100%; }.optionPanel { grid-template-columns: 1fr; gap: var(--space-4); padding: 18px 56px 18px 16px; }.exampleGrid { grid-template-columns: 1fr; gap: var(--space-2); }.starterHeading > span { display: none; } }
+@media (max-width: 40rem) { .intro { padding: var(--space-5) 0; }.description { font-size: var(--text-md); }.chipsEnd { margin-left: 0; width: 100%; }.optionPanel { grid-template-columns: 1fr; gap: var(--space-4); padding: 18px 56px 18px 16px; }.exampleGrid { grid-template-columns: 1fr; gap: var(--space-2); }.starterHeading > span { display: none; } }
 
 /* Your card: the matched catalog printing, compact, above the results. */
 .yourCard { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 36px; align-items: center; padding: 26px 32px; border-radius: 20px; background: radial-gradient(120% 90% at 18% 30%, #1b2347 0%, #13151e 55%); border: 1px solid var(--border-soft); }
@@ -144,7 +140,6 @@
 .otherListings { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
 .candidates { margin-top: var(--space-5); }.candidateToggle { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: left; gap: var(--space-3); min-height: 52px; border: 1px solid var(--border); border-radius: var(--radius-control); background: none; padding: var(--space-3) var(--space-4); cursor: pointer; }.candidateToggle:hover { background: var(--surface); }
 .noResults { border: 1px dashed var(--border-control); border-radius: var(--radius-card); padding: var(--space-7); text-align: center; color: var(--text-muted); }.noResults svg { margin-bottom: var(--space-3); }
-.resultsFoot { font-size: var(--text-xs); color: var(--text-muted); padding-top: var(--space-5); }
 @media (max-width: 60rem) { .listingBody { grid-template-columns: 84px 1fr 180px; gap: var(--space-4); }.photo { height: 116px; } }
 @media (max-width: 40rem) { .loading { flex-wrap: wrap; padding: var(--space-4); }.loading > div { flex: 1; }.loading button { margin-left: 38px; }.resultsHeader { display: block; }.timestamp { text-align: left; margin-top: var(--space-3); }.listingBody { grid-template-columns: 76px 1fr; padding: var(--space-4); gap: var(--space-3); }.photo { height: 105px; }.priceArea { grid-column: 1/-1; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 0 var(--space-3); border-top: 1px solid var(--border); padding-top: var(--space-3); }.totalLabel,.total,.breakdown,.tax { grid-column: 1; text-align: left; }.primaryLink,.listingLink { grid-column: 2; grid-row: 1/5; align-self: center; margin: 0; }.total { font-size: var(--text-lg); }.tax { margin: 0; }.bestLabel { padding: var(--space-3) var(--space-4); }.noResults { padding: var(--space-5); } }
 .appliedBudget { color: var(--text); font-size: var(--text-sm); margin-bottom: var(--space-2); }
