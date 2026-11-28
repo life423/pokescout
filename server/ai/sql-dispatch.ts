@@ -6,7 +6,6 @@ import { DATA_DIR } from "../lib/paths.ts";
 import { syncDirectory } from "./durable.ts";
 import { getSqlRepositories, storageBackend, StorageUnavailableError, localOwner } from "../storage/index.ts";
 import type { TaskClaim, TaskResult } from "../storage/tasks.ts";
-import { createFileTaskRepository } from "../storage/file-tasks.ts";
 import { readDataFile } from "../storage/data-file.ts";
 import { sqlDocument, deleteDocument } from "../storage/documents.ts";
 import { AiSpendingError } from "./spending.ts";
@@ -101,10 +100,10 @@ async function removeRecovery(file: string) {
     await fs.rm(file, { force: true });
 }
 
-// Both storage backends retain the same task keys and no-repurchase rules.
-// The legacy function name remains for callers; no lock spans provider work.
-export function createSqlAiDispatch({ enabled = () => true,
-    repository = async () => storageBackend() === "azure-sql" ? getSqlRepositories() : createFileTaskRepository(),
+// Cross-process claims apply only to shared Azure SQL storage. Local file storage
+// relies on the in-process shared-work guard and saved answers, so a restart can
+// never strand a listing behind a claim no process will finish.
+export function createSqlAiDispatch({ enabled = () => storageBackend() === "azure-sql", repository = getSqlRepositories,
     recoveryDirectory = path.join(DATA_DIR, "ai-response-recovery"), scope = localOwner, pollMs = 250, waitMs = 125_000 }: Options = {}) {
     return async function dispatch(body: unknown, send: (beforeSend: () => Promise<void>) => Promise<Response>, signal?: AbortSignal,
         observe?: (response: Response, result: ProviderReply | null) => Promise<void>): Promise<Response> {
