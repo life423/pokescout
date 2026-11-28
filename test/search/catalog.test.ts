@@ -272,7 +272,7 @@ test("unsafe preferred cache data cannot trigger replacement requests", async ()
 });
 
 test("cached partial numbers cannot satisfy full fractions or trigger replacement work", async () => {
-    for (const path of ["legacy-direct", "legacy-preferred", "preferred"] as const) {
+    for (const path of ["tcgdex-only", "preferred"] as const) {
         let preferredCalls = 0;
         const preferred = async () => { preferredCalls++; return pkmnResult(); };
         const f = fixtures({ preferred: path === "preferred" ? preferred : null });
@@ -280,7 +280,6 @@ test("cached partial numbers cannot satisfy full fractions or trigger replacemen
         await resolveCatalog(query, f.deps);
         const saved = savedAnswer(f);
         const callsBefore = f.calls.length, paidBefore = preferredCalls;
-        if (path === "legacy-preferred") f.deps.preferred = preferred;
         for (const number of ["4", "4/130", "4/TG102"]) {
             saved.candidates[0]!.number = number;
             const snapshot = structuredClone([...f.cache.entries()]);

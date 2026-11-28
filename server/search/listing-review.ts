@@ -651,6 +651,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const analysisVersion = createHash("sha256").update(JSON.stringify([TEXT_MODEL, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, LISTING_IDENTITY_SCHEMA])).digest("hex");
             const receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
             const savedContext = preflightExcluded ? null : await dependencies.readSaved(searchId, listingId);
+            // The receipt keeps the photo reading; card details always come from the catalog (it saves its own
+            // answers), so a card stored with an old receipt cannot keep stale artwork or numbering.
             let identifiedCard = receipt?.identifiedCard;
             let identifiedCopy = false;
             let resolvedCriteria: Required<CardSearchRequest> = criteria;
@@ -664,7 +666,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if ((!criteria.set || !criteria.number) && name && number) {
                     // Never let the wanted set/number choose the observed card.
                     const finish = independentValue(reading, "finish"), edition = independentValue(reading, "edition");
-                    const found = identifiedCard ? null : await dependencies.catalog({ name, number,
+                    const found = await dependencies.catalog({ name, number,
                         set: independentValue(reading, "set"), language: independentValue(reading, "language"),
                         finish: normalizeObservedFinish(finish),
                         edition: normalizeObservedEdition(edition),

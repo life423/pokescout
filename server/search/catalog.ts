@@ -204,15 +204,9 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
         if (!primaryCacheResult(stored) || !cachedNumbersMatchQuery(stored, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
         return stored;
     }
-    const legacy = await dependencies.read(cacheKey(query), CACHE_HOURS);
-    if (legacy !== null) {
-        if (!cachedResult(legacy) || !cachedNumbersMatchQuery(legacy, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
-        // A known catalog identity is reusable evidence, not a reason to buy it again.
-        if (legacy.candidates.length) return legacy;
-    }
     await dependencies.ready();
     const signal = AbortSignal.any([AbortSignal.timeout(20_000), ...(options.signal ? [options.signal] : [])]);
-    let primary: CatalogResolution | null = null;
+    let primary: CatalogResolution | null = null, primaryFailed = false;
     try {
         signal.throwIfAborted();
         primary = await preferred(query, signal);
@@ -221,7 +215,7 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
     } catch (error) {
         if (error instanceof StorageUnavailableError || error instanceof PriceResearchBudgetError) throw error;
         if (signal.aborted) return { status: "unavailable", candidates: [], truncated: false };
-        primary = null;
+        primary = null; primaryFailed = true;
     }
     // TCGdex is free; ask it for release years even when PKMNPrices answered alone.
     const fallback = await resolveTcgDexCatalog(query, { ...options, signal, preferred: null })
@@ -248,7 +242,8 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
         // TCGdex had nothing to add, so PKMNPrices' answer stands as it is.
         resolved = primary;
     }
-    if (["matched", "ambiguous", "not-found"].includes(resolved.status)) await dependencies.write(key, resolved);
+    // An answer built while PKMNPrices was failing is used now but not saved, so the next search asks again.
+    if (!primaryFailed && ["matched", "ambiguous", "not-found"].includes(resolved.status)) await dependencies.write(key, resolved);
     return resolved;
 }
 
