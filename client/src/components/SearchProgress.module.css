@@ -38,3 +38,11 @@
 .stop:hover { color: var(--text); }
 
 @media (max-width: 40rem) { .panel { padding: 16px; }.stageLabel { display: none; }.track li[data-state="active"] .stageLabel { display: block; overflow: visible; } }
+
+/* Hover or focus a photo for a larger look. */
+.sheet li { cursor: zoom-in; }
+.sheet li:focus-visible { outline: 2px solid var(--action-text); outline-offset: 2px; }
+.preview { position: absolute; bottom: 146px; z-index: 6; width: 190px; aspect-ratio: 3 / 4; margin-left: -95px; border-radius: 12px; overflow: hidden; pointer-events: none;
+    background: var(--surface-image); box-shadow: 0 24px 60px rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .08); animation: grow 200ms var(--ease-out) both; transform-origin: bottom center; }
+.preview img { width: 100%; height: 100%; object-fit: contain; }
+@keyframes grow { from { opacity: 0; transform: translateY(8px) scale(.6); } }

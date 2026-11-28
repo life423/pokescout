@@ -59,6 +59,9 @@ function useTimeLeft(stage: SearchStage, planned: number, identified: number, ma
     return label.current;
 }
 
+/** eBay serves the same photo at several sizes; ask for a larger one for the preview. */
+const largerPhoto = (url: string) => /^https:\/\/i\.ebayimg\.com\//.test(url) ? url.replace(/\/s-l\d+(\.\w+)$/, "/s-l500$1") : url;
+
 export function SearchProgress({ stage, found, planned, identified, matched, assessed, photos, onStop }: {
     stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[]; onStop: () => void;
 }) {
@@ -66,6 +69,8 @@ export function SearchProgress({ stage, found, planned, identified, matched, ass
     const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed);
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
+    const [preview, setPreview] = useState<{ image: string; left: number } | null>(null);
+    const show = (photo: CheckedPhoto, target: HTMLElement) => setPreview({ image: largerPhoto(photo.image), left: Math.max(100, target.offsetLeft + target.offsetWidth / 2) });
     return <div className={styles.panel}>
         <p className={styles.visuallyHidden} role="status">{HEADLINE[stage]}</p>
         <ol className={styles.track} aria-label="Search progress">
@@ -81,8 +86,12 @@ export function SearchProgress({ stage, found, planned, identified, matched, ass
             {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label="condition checked" /></>}
         </p>}
         {photos.length > 0 && <ul className={styles.sheet} aria-label="Seller photos being checked">
-            {photos.map(photo => <li key={photo.id} data-verdict={photo.verdict}><img src={photo.image} alt="" width="44" height="60" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></li>)}
+            {photos.map(photo => <li key={photo.id} data-verdict={photo.verdict} tabIndex={0} onMouseEnter={event => show(photo, event.currentTarget)} onFocus={event => show(photo, event.currentTarget)}
+                onMouseLeave={() => setPreview(null)} onBlur={() => setPreview(null)}><img src={photo.image} alt="" width="44" height="60" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></li>)}
         </ul>}
+        {preview && <span className={styles.preview} style={{ left: preview.left }} aria-hidden="true">
+            <img src={preview.image} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => { if (!event.currentTarget.dataset.fallback) { event.currentTarget.dataset.fallback = "1"; event.currentTarget.src = photos.find(photo => largerPhoto(photo.image) === preview.image)?.image ?? preview.image; } }} />
+        </span>}
         <button type="button" className={styles.stop} onClick={onStop}>Stop and show what's found</button>
     </div>;
 }

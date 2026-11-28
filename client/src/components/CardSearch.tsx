@@ -43,13 +43,14 @@ function catalogPhoto(value: string | undefined): string | null {
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
     } catch { return null; }
 }
-function CatalogArtwork({ card, edition }: { card: CatalogChoice; edition: string }) {
+function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice; edition: string; pulled?: boolean }) {
     // PKMNPrices first, then TCGdex's photo of the same card, then a designed tile.
     const sources = [card.image, card.fallbackImage].map(catalogPhoto).filter((url): url is string => Boolean(url));
     const [attempt, setAttempt] = useState(0);
     useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage]);
     const image = sources[attempt];
-    return <figure className={styles.referenceArtwork}>
+    return <figure className={`${styles.referenceArtwork} ${pulled ? styles.pulled : ""}`}>
+        {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setAttempt(value => value + 1)} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
         {image && <figcaption>{edition === "any" ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>}
@@ -71,6 +72,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const [busy, setBusy] = useState(false);
     const [phase, setPhase] = useState<"understanding" | "searching" | "reviewing" | "refreshing" | "assessing" | "comparing">("searching");
     const [choicesOpen, setChoicesOpen] = useState(true);
+    // Set when the user picks another printing from "Not this card?", so the swap gets its flip.
+    const [pulledCard, setPulledCard] = useState<string | null>(null);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
     const [reviewProgress, setReviewProgress] = useState({ completed: 0, total: 0 });
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
@@ -489,8 +492,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             </div></div>
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
-            <CatalogArtwork card={selectedCard} edition={form.edition} />
-            <div className={styles.yourCardInfo}>
+            <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} pulled={pulledCard === selectedCard.catalogId} />
+            <div key={`info-${selectedCard.catalogId}`} className={`${styles.yourCardInfo} ${pulledCard === selectedCard.catalogId ? styles.rolledIn : ""}`}>
                 <p className={styles.matched}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>Matched in the card catalog</p>
                 <h3 id="your-card-name" ref={planHeading} tabIndex={-1}>{selectedCard.name}</h3>
                 <dl className={styles.specs}>
@@ -501,7 +504,9 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 </dl>
                 <div className={styles.lookingFor}><span>Looking for</span>{form.grader === "raw" ? <><span className={styles.pill}>Ungraded</span><span className={styles.pill}>{conditionLabel}</span></> : <span className={styles.pill}>{conditionLabel}</span>}<span className={styles.pill}>{editionLabel}</span></div>
                 <div className={styles.notThis}><span>Not this card?</span>
-                    {plan.choices.filter(card => card.catalogId !== selectedCard.catalogId).slice(0, 3).map(card => <button key={card.catalogId} type="button" className={styles.altCard} onClick={() => chooseCard(card)}>{card.name}, {card.set} {card.number}</button>)}
+                    {plan.choices.filter(card => card.catalogId !== selectedCard.catalogId).slice(0, 3).map(card => <button key={card.catalogId} type="button" className={styles.altCard} {...orbitHandlers} onClick={() => { setPulledCard(card.catalogId); chooseCard(card); }}>
+                        {catalogPhoto(card.image ?? card.fallbackImage) && <span className={styles.peek} aria-hidden="true"><img src={catalogPhoto(card.image ?? card.fallbackImage)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
+                        <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
@@ -524,7 +529,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         </section>}
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={Object.values(reviewStates).filter(entry => entry.result && !excludedReview(entry.result)).length} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
+                matched={Object.values(reviewStates).filter(entry => entry.result && !excludedReview({ ...entry.result, conditionScreening: undefined })).length} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && !dealEvaluation || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
@@ -534,10 +539,10 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? "Your best deals" : remaining.length ? "Listings found" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
-            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Listings appear as the search continues. Your reviewed shortlist will follow." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : "No listing met the selected card and price requirements in the checked results."}</p>
+            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : "No listing met the selected card and price requirements in the checked results."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
             {/* Retrieval interruptions are logged on the server; listings that loaded are compared normally. */}
-            <details className={styles.searchCoverage}><summary>What was checked</summary><p>{result.notice}</p><p>Eligible listings receive photo identification, followed by progressive condition analysis. Recommendations require a complete condition review and current delivery price. The full seller gallery remains available. This shortlist compares the listings checked in your search.</p>{dealEvaluation?.notice && <p>{dealEvaluation.notice}</p>}</details>
+            <details className={styles.searchCoverage}><summary>What was checked</summary><p>{result.notice}</p><p>Eligible listings receive photo identification, followed by progressive condition analysis. Recommendations require a complete condition review and current delivery price. The full seller gallery remains available. These top picks compare the listings checked in your search.</p>{dealEvaluation?.notice && <p>{dealEvaluation.notice}</p>}</details>
             {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
             <div className={styles.otherListings}>{recommendations.map(({ listing, label }) => <ListingCard key={listing.id} listing={listing} recommendation={label} whyThisPick={dealEvaluation?.recommendations.find(pick => pick.listingId === listing.id)?.reason} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || busy || reviewBusyIds.includes(listing.id) || !reviewStates[listing.id]?.result || listing.sourceFingerprint !== reviewStates[listing.id]?.result?.sourceFingerprint} />)}</div>
             {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
