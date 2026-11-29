@@ -82,6 +82,11 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
 export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string): ReturnType<typeof baseSetPrintingGate> | null {
     const normalized = requestedSet.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (!normalized) return null;
+    // Celebrations: Classic Collection reprinted cards from many classic sets (Base Set, Neo,
+    // Gym and more) with the same art and number. Its Pikachu 25th anniversary logo is the tell:
+    // clearly visible, it rules the copy out for any card other than a Celebrations one.
+    if (!/^(?:pokemon )?celebrations(?: classic collection)?$/.test(normalized) && featureState(reading ?? unknownPrinting(), "anniversary-mark") === "present")
+        return { supported: false, conflict: true, reasons: ["The seller photos show the 25th anniversary logo of the Celebrations reprint, not the selected card."] };
     if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition);
     const expected = /^(?:pokemon )?celebrations(?: classic collection)?$/.test(normalized) ? "celebrations"
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"

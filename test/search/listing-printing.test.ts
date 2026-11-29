@@ -117,3 +117,13 @@ test("eBay rendition duplicates share only the same case-sensitive image identif
     assert.notEqual(normalizedPhoto("https://i.ebayimg.com/unknown.jpg?card=1"), normalizedPhoto("https://i.ebayimg.com/unknown.jpg?card=2"));
     assert.notEqual(normalizedPhoto("https://example.com/images/g/AbC123/s-l225.jpg"), normalizedPhoto(supplied[0]!));
 });
+
+test("the 25th anniversary logo rules out every non-Celebrations card, not only Base Set", () => {
+    const logo = { ...originalPrinting(), release: "unknown" as const, confidence: "low" as const,
+        observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "present" as const, evidence: "Pikachu 25 logo at the lower right of the artwork." } : item) };
+    for (const set of ["Neo Revelation", "Gym Challenge", "Team Rocket", "Base Set"])
+        assert.equal(printingGateForSet(logo, set, "any")?.conflict, true, `a Shining Magikarp-style reprint must not pass as ${set}`);
+    assert.equal(printingGateForSet(logo, "Celebrations: Classic Collection", "any")?.conflict, false, "the logo is expected on the reprint itself");
+    const unreadable = { ...logo, observations: logo.observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "unreadable" as const } : item) };
+    assert.notEqual(printingGateForSet(unreadable, "Neo Revelation", "any")?.conflict, true, "an unreadable region is uncertainty, not a conflict");
+});
