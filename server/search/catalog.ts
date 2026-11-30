@@ -171,7 +171,11 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     const result = await resolveCatalogProviders({ ...query, edition: undefined }, options);
     const candidates = result.candidates.map(card => {
         const edition = card.edition ?? catalogEdition(card.set);
-        return edition ? { ...card, edition } : card;
+        // Andrew's decision (Nov 30): the stock photo comes from TCGdex when it has one, and every
+        // other card detail from PKMNPrices. PKMNPrices' photo stays as the backup.
+        const photo = card.fallbackImage?.startsWith("https://assets.tcgdex.net/") && card.image?.startsWith("https://images.pkmnprices.com/")
+            ? { image: card.fallbackImage, fallbackImage: card.image } : {};
+        return { ...card, ...photo, ...(edition && { edition }) };
     }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition)
         // One card per catalog ID, even when two TCGdex records point at the same printing.
         .filter((card, index, all) => all.findIndex(other => other.catalogId === card.catalogId) === index);
@@ -216,7 +220,7 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
         .catch(error => { if (error instanceof StorageUnavailableError) throw error; return { status: "unavailable", candidates: [], truncated: false } as CatalogResolution; });
     let resolved = fallback;
     if (primary?.candidates.length && fallback.candidates.length) {
-        // TCGdex adds the release year, any missing finish and a backup photo; PKMNPrices artwork comes first.
+        // TCGdex adds the release year, any missing finish and its photo, which resolveCatalog shows first.
         const enrich = (card: CatalogChoice, reference: CatalogChoice): CatalogChoice => ({ ...card, year: reference.year,
             finishes: card.finishes.length ? card.finishes : reference.finishes, metadataSourceUrl: reference.sourceUrl,
             ...(reference.image && reference.image !== card.image && { fallbackImage: reference.image }) });

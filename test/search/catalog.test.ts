@@ -194,8 +194,9 @@ test("PKMNPrices identity gains TCGdex's release year and backup photo, then reu
     const f = fixtures({ preferred: async () => { preferredCalls++; return pkmnResult(); } });
     const query = { name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" } as const;
     const result = await resolveCatalog(query, f.deps);
+    // The stock photo comes from TCGdex; PKMNPrices' photo becomes the backup and its details stay.
     assert.deepEqual(result, { ...pkmnResult(), candidates: [{ ...pkmnResult().candidates[0]!, year: 1999,
-        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", fallbackImage: "https://assets.tcgdex.net/en/base/base1/4/low.webp" }] });
+        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", fallbackImage: pkmnResult().candidates[0]!.image }] });
     const calls = f.calls.length;
     assert.deepEqual(await resolveCatalog(query, f.deps), result);
     assert.equal(preferredCalls, 1); assert.equal(f.calls.length, calls); assert.equal(f.ready(), 2); // once per catalog
@@ -220,12 +221,12 @@ test("accepted TCGdex evidence is reused before making new paid catalog requests
     assert.equal(f.calls.length, calls);
 });
 
-test("an explicit release year is checked with TCGdex while retaining PKMNPrices artwork and provenance", async () => {
+test("an explicit release year is checked with TCGdex while retaining PKMNPrices details, with TCGdex's photo first", async () => {
     const f = fixtures({ preferred: async () => pkmnResult() });
     const result = await resolveCatalog({ name: "Charizard", year: 1999, number: "4/102", set: "Base Set", finish: "holo" }, f.deps);
     assert.equal(result.status, "matched");
     assert.deepEqual(result.candidates[0], { ...pkmnResult().candidates[0], year: 1999,
-        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", fallbackImage: "https://assets.tcgdex.net/en/base/base1/4/low.webp" });
+        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", fallbackImage: pkmnResult().candidates[0]!.image });
     assert.equal(f.calls.length, 4);
 });
 
