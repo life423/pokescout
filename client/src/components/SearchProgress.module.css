@@ -24,16 +24,17 @@
 .count strong { color: var(--text); font-size: 1.125rem; font-weight: 700; font-stretch: 72%; font-variant-numeric: tabular-nums; }
 .arrow { align-self: center; width: 14px; height: 1px; background: var(--border-control); }
 
-/* The contact sheet: newest photo first; passing copies get a green edge, the rest dim away. */
+/* The contact sheet: newest photo first, always in full colour. Lavender = checking, green = your card,
+   neutral slate = set aside or skipped. No warning colours: hovering explains each one in plain words. */
 .sheet { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; overflow: hidden; mask-image: linear-gradient(90deg, #000 75%, transparent); }
 .sheet li { flex: none; width: 44px; height: 60px; border-radius: 6px; overflow: hidden; background: var(--surface-image); box-shadow: 0 0 0 1px var(--border-soft);
     animation: arrive 380ms var(--ease-out) both; transition: opacity 500ms ease, filter 500ms ease, box-shadow 300ms ease; }
 .sheet img { width: 100%; height: 100%; object-fit: cover; }
 .sheet li[data-verdict="busy"] { box-shadow: 0 0 0 1.5px #a78bfa; animation: arrive 380ms var(--ease-out) both, looking 1.2s ease-in-out 380ms infinite; }
 .sheet li[data-verdict="pass"] { box-shadow: 0 0 0 1.5px var(--success); }
-.sheet li[data-verdict="fail"] { opacity: .35; filter: grayscale(1); }
-/* A check that could not finish is not a rejection: dashed outline, colour kept, slightly muted. */
-.sheet li[data-verdict="unchecked"] { opacity: .7; box-shadow: none; outline: 1.5px dashed var(--quiet-action); outline-offset: -1.5px; }
+.sheet li[data-verdict="fail"], .sheet li[data-verdict="unchecked"] { opacity: .6; box-shadow: 0 0 0 1.5px var(--grade); }
+.sheet li[data-verdict="fail"]:hover, .sheet li[data-verdict="fail"]:focus-visible,
+.sheet li[data-verdict="unchecked"]:hover, .sheet li[data-verdict="unchecked"]:focus-visible { opacity: 1; }
 @keyframes arrive { from { opacity: 0; transform: translateX(-12px) scale(.92); } }
 @keyframes looking { 50% { box-shadow: 0 0 0 1.5px #5eead4; } }
 
@@ -48,4 +49,6 @@
 .preview { position: absolute; bottom: 146px; z-index: 6; width: 190px; aspect-ratio: 3 / 4; margin-left: -95px; border-radius: 12px; overflow: hidden; pointer-events: none;
     background: var(--surface-image); box-shadow: 0 24px 60px rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .08); animation: grow 200ms var(--ease-out) both; transform-origin: bottom center; }
 .preview img { width: 100%; height: 100%; object-fit: contain; }
+.previewNote { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: color-mix(in srgb, var(--bg) 82%, transparent);
+    color: var(--text); font-size: var(--text-sm); font-weight: 600; text-align: center; }
 @keyframes grow { from { opacity: 0; transform: translateY(8px) scale(.6); } }

@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { photoCheckNote } from "../../client/src/search-workflow.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
+
+const review = (fields: Partial<ListingReview>) => ({ result: { analysisOutcome: "assessed", verdict: "likely-match", ...fields } as ListingReview });
+
+test("the progress strip gives each checked listing a calm, plain reason", () => {
+    assert.deepEqual(photoCheckNote({}), { verdict: "unchecked", note: "Skipped" });
+    assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: "Skipped" });
+    assert.deepEqual(photoCheckNote(review({})), { verdict: "pass", note: "Your card" });
+    assert.equal(photoCheckNote(review({ preflightExcluded: true })).note, "Doesn't fit your search");
+    assert.equal(photoCheckNote(review({ identityTriage: "rejected", printingStatus: "conflicting", printingAssessment: { release: "celebrations", edition: null, confidence: "high", observations: [] } })).note, "Anniversary reprint");
+    assert.equal(photoCheckNote(review({ identityTriage: "rejected", printingStatus: "conflicting" })).note, "Different printing");
+    assert.equal(photoCheckNote(review({ identityTriage: "rejected" })).note, "Different card");
+});

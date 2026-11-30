@@ -3,8 +3,8 @@ import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
 import styles from "./SearchProgress.module.css";
 
 export type { SearchStage };
-/** pass: still in the running; fail: ruled out; unchecked: the check could not finish (not a rejection). */
-export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pass" | "fail" | "unchecked" }
+/** pass: still in the running; fail: set aside; unchecked: skipped. note is the calm hover reason. */
+export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pass" | "fail" | "unchecked"; note?: string }
 
 const HEADLINE: Record<SearchStage, string> = {
     understanding: "Finding your card in the catalog",
@@ -69,8 +69,9 @@ export function SearchProgress({ stage, found, planned, identified, matched, ass
     const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed);
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
-    const [preview, setPreview] = useState<{ image: string; left: number } | null>(null);
-    const show = (photo: CheckedPhoto, target: HTMLElement) => setPreview({ image: largerPhoto(photo.image), left: Math.max(100, target.offsetLeft + target.offsetWidth / 2) });
+    const [preview, setPreview] = useState<{ image: string; left: number; note?: string } | null>(null);
+    const show = (photo: CheckedPhoto, target: HTMLElement) => setPreview({ image: largerPhoto(photo.image), left: Math.max(100, target.offsetLeft + target.offsetWidth / 2),
+        note: photo.verdict === "busy" ? "Checking photos" : photo.note });
     return <div className={styles.panel}>
         <p className={styles.visuallyHidden} role="status">{HEADLINE[stage]}</p>
         <ol className={styles.track} aria-label="Search progress">
@@ -87,10 +88,11 @@ export function SearchProgress({ stage, found, planned, identified, matched, ass
         </p>}
         {photos.length > 0 && <ul className={styles.sheet} aria-label="Seller photos being checked">
             {photos.map(photo => <li key={photo.id} data-verdict={photo.verdict} tabIndex={0} onMouseEnter={event => show(photo, event.currentTarget)} onFocus={event => show(photo, event.currentTarget)}
-                onMouseLeave={() => setPreview(null)} onBlur={() => setPreview(null)}><img src={photo.image} alt="" width="44" height="60" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></li>)}
+                onMouseLeave={() => setPreview(null)} onBlur={() => setPreview(null)} aria-label={photo.verdict === "busy" ? "Checking photos" : photo.note}><img src={photo.image} alt="" width="44" height="60" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></li>)}
         </ul>}
         {preview && <span className={styles.preview} style={{ left: preview.left }} aria-hidden="true">
             <img src={preview.image} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => { if (!event.currentTarget.dataset.fallback) { event.currentTarget.dataset.fallback = "1"; event.currentTarget.src = photos.find(photo => largerPhoto(photo.image) === preview.image)?.image ?? preview.image; } }} />
+            {preview.note && <span className={styles.previewNote}>{preview.note}</span>}
         </span>}
         <button type="button" className={styles.stop} onClick={onStop}>Stop and show what's found</button>
     </div>;

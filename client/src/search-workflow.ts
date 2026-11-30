@@ -64,6 +64,19 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
 }
 
 export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; error?: string };
+/** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
+export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string } {
+    const review = entry.result;
+    if (!review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
+    if (!excludedReview(review)) return { verdict: "pass", note: "Your card" };
+    const reprint = review.printingAssessment?.release === "celebrations" ||
+        review.printingAssessment?.observations.some(item => item.feature === "anniversary-mark" && item.value === "present");
+    const note = review.preflightExcluded ? "Doesn't fit your search"
+        : review.conditionScreening?.decision === "outside-requested-condition" ? "Outside your condition"
+        : reprint ? "Anniversary reprint"
+        : review.printingStatus === "conflicting" ? "Different printing" : "Different card";
+    return { verdict: "fail", note };
+}
 export function excludedReview(review: ListingReview | undefined): boolean {
     if (review?.analysisOutcome === "invalid-response" || review?.analysisOutcome === "no-usable-photos") return false;
     return Boolean(review && (review.preflightExcluded || review.identityTriage === "rejected" ||
