@@ -301,7 +301,7 @@ test("refresh suppresses only exactly resolved metadata gaps and preserves new c
     const original = review("1", 30); original.photos = [{ index: 1, url: "https://i.ebayimg.com/one.jpg" }];
     original.resolvedQuestions = [{ field: "language", question: "English language is not confirmed in item specifics.", answer: "English", source: "photo", photoIndex: 1, evidence: "Readable text" }];
     const refreshed = applyOfferRefresh(original, { listingId: "1", sourceFingerprint: "same-evidence", offerAvailable: true,
-        refreshedTerms: original.refreshedTerms!, reasons: ["English language is not confirmed in item specifics.", "The card condition is not confirmed by the seller.",
+        refreshedTerms: original.refreshedTerms!, reasons: ["English language is not confirmed in item specifics.",
             "The title and item specifics disagree about the finish.", "The current total is unknown or outside your price range."] });
     assert.deepEqual(refreshed.result!.remainingQuestions, ["The title and item specifics disagree about the finish.", "The current total is unknown or outside your price range."]);
     assert(!refreshed.result!.warnings.includes("English language is not confirmed in item specifics."));

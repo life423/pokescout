@@ -16,6 +16,7 @@ import { configuredShippingZip, withShippingDestination } from "../ebay/shipping
 import { withProviderContext } from "../lib/provider-context.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
+import { withoutConditionWording } from "../../shared/condition-wording.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
@@ -297,7 +298,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
             const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
                 prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
-                    candidates: candidates.map(({ details, review }) => ({ listingId: details.id, sellerTitle: details.title.slice(0, 500),
+                    candidates: candidates.map(({ details, review }) => ({ listingId: details.id, sellerTitle: withoutConditionWording(details.title).slice(0, 500),
                         winnerEligible: !strongerLowerPricedCopy({ details, review }, candidates, criteria),
                         strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, candidates, criteria)?.details.id ?? null,
                         resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),

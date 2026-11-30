@@ -4,6 +4,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMo
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
+import { sellerConditionClass } from "../../../shared/condition-wording.ts";
 import { excludedReview } from "../search-workflow.ts";
 
 export type ReviewState = { result?: ListingReview; error?: string; stopped?: boolean };
@@ -254,7 +255,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>
                 <h3 id={titleId}><button type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button></h3>
                 {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
-                <p className={styles.condition}>{listing.condition || "Condition not specified"}</p>
+                {/* The seller's eBay label is shown for reference only; condition comes from the photos. */}
+                <p className={styles.condition}><span className={styles.sellerListed}>Seller listed:</span> {listing.condition || "Not specified"}
+                    {assessment?.condition && sellerConditionClass(listing.condition) && sellerConditionClass(listing.condition) !== assessment.condition &&
+                        <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}</p>
                 {conditionPending && !excluded && <p className={review?.queued || review?.loading ? styles.conditionPending : styles.caption}>{review?.state?.error ? "Condition review could not finish. Saved evidence is retained." : review?.loading && review.loadingMode !== "initial" ? "Assessing condition…" : review?.queued ? "Condition analysis is pending." : "Condition has not been assessed yet."}</p>}
                 {assessment && <dl className={styles.aiCondition}>
                     <div><dt>Condition</dt><dd>{conditionLabel}</dd></div>

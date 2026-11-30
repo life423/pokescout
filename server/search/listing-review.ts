@@ -15,6 +15,7 @@ import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
 import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
+import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition } from "./listing-printing.ts";
 import { readReviewContext, saveReviewContext, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
@@ -195,7 +196,8 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         } else {
             if (r.photoIndex !== null) return fail();
             const source = r.source === "title" ? details.title : Object.entries(details.aspects).map(([key, item]) => `${key}: ${item}`).join("; ");
-            if (!contains(source, r.evidence)) {
+            // The AI sees the title without condition words; accept a quote from either form.
+            if (!contains(source, r.evidence) && !(r.source === "title" && contains(withoutConditionWording(details.title), r.evidence))) {
                 if (discardUnverifiedSellerClaims) { ignoredFields.add(r.field); return null; }
                 return fail();
             }
@@ -470,7 +472,6 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         criteria.condition === "lightly-played" && condition.condition === "lightly-played");
     const unansweredSellerQuestions = inspectDetailsForReview(details, criteria, Date.parse(at)).reasons.filter(question => QUESTION_FIELDS[question]);
     const warnings = [...new Set([...inspected.reasons, ...unansweredSellerQuestions])].filter(question => {
-        if (question === "The card condition is not confirmed by the seller." && conditionMatches && !inspected.excluded) return false;
         const field = QUESTION_FIELDS[question];
         if (!field || inspected.excluded || fieldConflicts.includes(field)) return true;
         const catalog = authoritative.get(field);
@@ -581,18 +582,13 @@ export function createOfferRefresher({ details: readDetails = (id: string, signa
             const terms = currentTerms(details, now().toISOString(), configuredShippingZip());
             const inRange = terms.total !== null && (criteria.minPrice === null || terms.total >= criteria.minPrice) && (criteria.maxPrice === null || terms.total <= criteria.maxPrice);
             const reasons = [...inspected.reasons];
-            const blocked = inspected.reasons.some(reason => blocksOfferComparison(reason, criteria) && /below 95|disagree|special printing|qualifier|premium grading/i.test(reason) ||
-                /seller discloses damage/i.test(reason) && blocksOfferComparison(reason, criteria));
+            const blocked = inspected.reasons.some(reason => blocksOfferComparison(reason, criteria) && /below 95|disagree|special printing|qualifier|premium grading/i.test(reason));
             if (inspected.excluded) reasons.push("The current listing no longer meets the selected card requirements.");
             if (!inRange) reasons.push("The current total is unknown or outside your price range.");
             if (terms.availability !== "ACTIVE") reasons.push("Current availability is not confirmed.");
             // A fresh API response can repeat seller-metadata gaps already
             // answered by these exact photos. Preserve those resolved answers.
             const resolved = new Set(unchanged ? saved.review.resolvedQuestions?.map(item => item.question) : []);
-            const condition = unchanged ? saved.review.conditionAssessment : null;
-            if (condition?.condition && condition.findings.some(finding => finding.severity !== "unassessable") &&
-                (criteria.condition === "any" || criteria.condition === "near-mint" && ["mint", "near-mint"].includes(condition.condition) ||
-                    criteria.condition === "lightly-played" && condition.condition === "lightly-played")) resolved.add("The card condition is not confirmed by the seller.");
             const currentReasons = [...new Set(reasons.filter(reason => !resolved.has(reason)))];
             const offerAvailable = !inspected.excluded && !blocked && terms.availability === "ACTIVE" && inRange;
             if (sameCriteria) {
@@ -768,9 +764,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return finish({ ...result, summary: "No usable seller photos were available. No photo check was run.", remainingQuestions, warnings: remainingQuestions, eligibleForComparison: false }, unknownCondition("Assessment unavailable: no seller images could be loaded. Retry the image downloads."), "no-usable-photos", mode === "deep" ? "condition" : "identity");
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
-            const aspects = Object.fromEntries(Object.entries(details.aspects).slice(0, 60).map(([key, value]) => [key.slice(0, 100), value.slice(0, 300)]));
-            let publicEvidence = { listingId, sourceFingerprint, listingTitle: details.title.slice(0, 500), itemSpecifics: aspects,
-                sellerCondition: (details.cardCondition ?? details.condition ?? "").slice(0, 300), conditionNotes: details.conditionNotes.slice(0, 20).map(note => note.slice(0, 300)),
+            // Condition comes only from the photos: no seller condition wording reaches the AI.
+            const aspects = Object.fromEntries(Object.entries(withoutConditionSpecifics(details.aspects)).slice(0, 60).map(([key, value]) => [key.slice(0, 100), value.slice(0, 300)]));
+            let publicEvidence = { listingId, sourceFingerprint, listingTitle: withoutConditionWording(details.title).slice(0, 500), itemSpecifics: aspects,
+                sellerCondition: "", conditionNotes: [],
                 photoOrder: images.map((_, index) => index + 1) };
             const photos = images.map((image, index) => ({ index: index + 1, url: image.url }));
             const photographicConflict = (review: ListingReview, reading: Extraction) => review.printingStatus === "conflicting" ||

@@ -1,0 +1,39 @@
+// Card condition comes only from the phase 2 photo assessment. These helpers keep
+// the seller's condition wording out of every AI request, so the photos decide alone.
+
+const CONDITION_WORDS = new RegExp([
+    String.raw`\bgem\s*-?\s*mint\b`,
+    String.raw`\bnear\s*-?\s*mint(?:\s*(?:-|/|to)\s*mint)?\s*\+?`,
+    String.raw`\bnm\s*(?:[-/]\s*(?:mt|m|mint)\b)?\s*\+?`,
+    String.raw`\bmint\b\s*\+?`,
+    String.raw`\b(?:lightly|moderately|heavily)\s+played\b`,
+    String.raw`\bplayed\b`,
+    String.raw`\b(?:lp|mp|dmg)\b\s*\+?`,
+    // HP is also hit points ("80 HP"); only a standalone HP is a condition word.
+    String.raw`(?<!\d\s?)\bhp\b`,
+    String.raw`\b(?:excellent|exc|very\s+good|vg|poor|damaged|pack\s+fresh)\b`,
+    String.raw`\b(?:great|good|nice|perfect)\s+(?:condition|shape)\b`,
+].join("|"), "gi");
+
+/** The listing title with condition words removed; card name, set, number and slab grades stay. */
+export function withoutConditionWording(title: string): string {
+    return title.replace(CONDITION_WORDS, " ").replace(/\s{2,}/g, " ").replace(/\s+([,.;:)])/g, "$1").trim();
+}
+
+/** Item specifics without condition fields such as "Card Condition" or "Condition Description". */
+export function withoutConditionSpecifics(aspects: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(aspects).filter(([key]) => !/condition/i.test(key)));
+}
+
+type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
+/** Display only: the class a seller's eBay label claims. It never feeds any decision. */
+export function sellerConditionClass(label: string | null | undefined): ConditionClass | null {
+    const value = (label ?? "").toLowerCase();
+    if (/\bnear\s*mint\b|\bnm\b/.test(value)) return "near-mint";
+    if (/\bmint\b/.test(value)) return "mint";
+    if (/\blightly played\b|\bexcellent\b/.test(value)) return "lightly-played";
+    if (/\bmoderately played\b|\bvery good\b/.test(value)) return "moderately-played";
+    if (/\bheavily played\b|\bpoor\b/.test(value)) return "heavily-played";
+    if (/\bdamaged\b/.test(value)) return "damaged";
+    return null;
+}

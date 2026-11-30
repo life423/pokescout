@@ -113,10 +113,5 @@ export function unresolvedRefreshReasons(review: ListingReview, reasons: string[
     const missingMetadata = /^(?:The exact card name is not confirmed in item specifics\.|English language is not confirmed in item specifics\.|The requested year is not confirmed in item specifics\.|The exact card number is not confirmed\.|The set is not confirmed in item specifics\.|The finish is not confirmed in item specifics\.|The selected printing is not confirmed\.|The grading company is not confirmed in item specifics\.|The exact grade is not confirmed in item specifics\.|The seller has not confirmed that the card is ungraded\.)$/;
     const resolved = new Set((review.resolvedQuestions ?? []).filter(answer => missingMetadata.test(answer.question) &&
         (answer.source !== "photo" || answer.photoIndex !== null && review.photos.some(photo => photo.index === answer.photoIndex))).map(answer => answer.question));
-    const conditionGap = "The card condition is not confirmed by the seller.";
-    // Reconciliation already applied the requested condition. This replaces only
-    // an absent seller field, never damage, conflicting wear or a price warning.
-    if (review.eligibleForComparison && supportedQuality(review, { name: "", grader: "raw" }) !== null &&
-        !(review.remainingQuestions ?? []).includes(conditionGap)) resolved.add(conditionGap);
     return [...new Set(reasons.filter(reason => !resolved.has(reason)))];
 }

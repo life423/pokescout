@@ -245,10 +245,8 @@ test("every extracted field is explicitly readable or unreadable, especially lan
     assert.deepEqual(result.resolvedQuestions?.map(answer => answer.field), ["finish"]);
 });
 
-test("answered identity questions never dismiss condition, damage, seller or special-printing concerns", () => {
+test("answered identity questions never dismiss seller or special-printing concerns", () => {
     const cases: Array<[Partial<ListingDetails>, RegExp]> = [
-        [{ cardCondition: null }, /condition is not confirmed/],
-        [{ conditionNotes: ["The card has a crease"] }, /seller discloses damage/i],
         [{ seller: { username: "fixture", feedbackPercentage: 0, feedbackScore: 0 } }, /below 95/],
         [{ title: details.title + " stamped" }, /special printing/],
         [{ availability: "UNKNOWN" }, /Availability/],
@@ -504,14 +502,13 @@ test("stock-photo caveat permits seller-offer comparison only with all other che
     assert.equal(unknownCondition.eligibleForComparison, true);
 });
 
-test("Any condition keeps unknown-condition and damage cautions without blocking an exact current offer", () => {
+test("seller condition wording never adds questions or blocks an exact current offer", () => {
     const any = { ...criteria, condition: "any" as const };
     const worn = { ...details, cardCondition: null, conditionNotes: ["The card has a crease"] };
     const result = reconcileListingReading(reading(), worn, any, photos, at);
     assert.equal(result.verdict, "likely-match");
     assert.equal(result.eligibleForComparison, true);
-    assert.match(result.remainingQuestions!.join(" "), /condition is not confirmed/);
-    assert.match(result.remainingQuestions!.join(" "), /seller discloses damage/);
+    assert.doesNotMatch(result.remainingQuestions!.join(" "), /condition|damage/i, "condition comes only from the photos");
     for (const condition of ["near-mint", "lightly-played"] as const) {
         assert.equal(reconcileListingReading(reading(), worn, { ...criteria, condition }, photos, at).eligibleForComparison, true);
         const stated = { ...worn, cardCondition: condition === "near-mint" ? "Near mint or better" : "Lightly played" };

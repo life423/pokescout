@@ -295,6 +295,23 @@ test("a listing starts identity analysis while another listing's detail request 
 });
 
 
+test("no AI phase sees the seller's condition wording", async () => {
+    const worded = { ...details, title: "1999 Mewtwo 10/102 Base Set Unlimited Holo NM Near Mint", cardCondition: "Near mint or better",
+        conditionNotes: ["Light whitening on the back"], aspects: { ...details.aspects, "Card Condition": "Near mint or better" },
+        images: Array.from({ length: 3 }, (_, i) => `https://i.ebayimg.com/images/g/worded${i}/s-l1600.jpg`) };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput() : identity());
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => worded });
+    await reviewer(input); await reviewer({ ...input, mode: "screen" });
+    assert.ok(cache.calls.length >= 2);
+    for (const call of cache.calls) {
+        const prompt = JSON.parse(call.prompt);
+        assert.equal(prompt.sellerCondition, ""); assert.deepEqual(prompt.conditionNotes, []);
+        assert.equal(Object.hasOwn(prompt.itemSpecifics, "Card Condition"), false);
+        assert.doesNotMatch(prompt.listingTitle, /\bNM\b|near mint/i);
+        assert.match(prompt.listingTitle, /Mewtwo 10\/102 Base Set Unlimited Holo/);
+    }
+});
+
 test("stage 1 leaves a back-only view plausible; stage 2 identifies and grades the complete gallery in one call", async () => {
     const gallery = { ...details, images: Array.from({ length: 9 }, (_, i) => `https://i.ebayimg.com/images/g/combined${i}/s-l1600.jpg`) };
     const weak = { observations: [], issues: ["unclear-photos"], unreadableFields: ["name", "number", "set", "language", "finish", "edition", "year", "grader", "grade"] };

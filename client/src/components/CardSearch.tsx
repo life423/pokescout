@@ -1,3 +1,4 @@
+import { catalogPhotosForEdition } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
@@ -47,9 +48,10 @@ function catalogPhoto(value: string | undefined): string | null {
 }
 function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice; edition: string; pulled?: boolean }) {
     // PKMNPrices first, then TCGdex's photo of the same card, then a designed tile.
-    const sources = [card.image, card.fallbackImage].map(catalogPhoto).filter((url): url is string => Boolean(url));
+    // Only catalog photos showing the selected edition; otherwise the designed tile.
+    const sources = catalogPhotosForEdition(card, edition).map(catalogPhoto).filter((url): url is string => Boolean(url));
     const [attempt, setAttempt] = useState(0);
-    useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage]);
+    useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage, edition]);
     const image = sources[attempt];
     return <figure className={`${styles.referenceArtwork} ${pulled ? styles.pulled : ""}`}>
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}

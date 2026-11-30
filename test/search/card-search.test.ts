@@ -11,6 +11,8 @@ const input = { name: "Eevee", number: "51/64", set: "Jungle", finish: "non-holo
 const request = parseCardSearch(input);
 const resolved = (field: ResolvedListingIdentity["field"], value: string): ResolvedListingIdentity => ({ field, value,
     source: field === "year" ? "catalog" : "photo", photoIndices: [1], evidence: "Readable photographed identity", sellerCorrections: [] });
+/** Seller wording alone never excludes a card; a contradiction the photos did not settle holds it back from picks. */
+const heldBack = (result: { excluded: boolean; reasons: string[] }) => !result.excluded && result.reasons.some(reason => /seller's listing disagrees/.test(reason));
 const id = (n: number) => `v1|${120000000000 + n}|0`;
 function summary(n: number, price = 10, shipping = 2): SearchItem {
     return { itemId: id(n), title: "Pokemon Eevee Jungle 51/64 Unlimited Non-Holo NM", buyingOptions: ["FIXED_PRICE"], price: { value: String(price), currency: "USD" },
@@ -138,6 +140,14 @@ test("seller identity mistakes and related forms reach photos instead of winning
     }
 });
 
+test("slab searches ask eBay for Graded listings only", async () => {
+    let filter: string | null = null;
+    await runCardSearch(parseCardSearch({ ...input, grader: "PSA", grade: "9" }), deps([], { search: async parameters => {
+        filter = parameters.get("filter"); return { itemSummaries: [] };
+    } }).dependencies);
+    assert.equal(filter, "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{2750}");
+});
+
 test("one relevance query preserves explicit keywords without pretending language or wear descriptors are Browse filters", async () => {
     let calls = 0;
     await runCardSearch(parseCardSearch({ ...input, year: 1999 }), deps([], { search: async parameters => {
@@ -146,7 +156,7 @@ test("one relevance query preserves explicit keywords without pretending languag
         assert.equal(parameters.get("category_ids"), "183454");
         assert.equal(parameters.get("sort"), null);
         assert.equal(parameters.get("aspect_filter"), null);
-        assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US");
+        assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{4000}", "raw searches ask eBay for Ungraded listings only");
         assert.match(parameters.get("q")!, /Eevee 1999 51\/64 Jungle non holo unlimited/);
         return { itemSummaries: [] };
     } }).dependencies);
@@ -207,12 +217,12 @@ test("trusted agreeing photos resolve isolated seller identity mistakes without 
     const authority = [resolved("name", "Eevee"), resolved("number", "51/64"), resolved("set", "Jungle"), resolved("finish", "non-holo"),
         resolved("language", "English"), resolved("edition", "unlimited"), resolved("grader", "raw"), resolved("year", "1999")];
     const original = JSON.stringify(bad);
-    assert.equal(inspectDetails(bad, wanted, at.getTime()).excluded, true);
-    assert.equal(inspectListingPreflight(bad, wanted, at.getTime()).excluded, true);
+    assert.ok(heldBack(inspectDetails(bad, wanted, at.getTime())));
+    assert.equal(inspectListingPreflight(bad, wanted, at.getTime()).excluded, false, "seller wording never excludes before the photos are read");
     assert.deepEqual(inspectDetailsForReview(bad, wanted, at.getTime(), authority), { excluded: false, reasons: [] });
     assert.equal(JSON.stringify(bad), original);
     for (const missing of authority) {
-        assert.equal(inspectDetailsForReview(bad, wanted, at.getTime(), authority.filter(value => value !== missing)).excluded, true, missing.field);
+        assert.ok(heldBack(inspectDetailsForReview(bad, wanted, at.getTime(), authority.filter(value => value !== missing))), missing.field);
     }
 });
 
@@ -222,8 +232,8 @@ test("wrong or conflicting photographed identity cannot override the requested c
     assert.equal(inspectDetailsForReview(details(0), request, at.getTime(), [resolved("name", "Eevee"), resolved("name", "Charizard")]).excluded, true);
     const wrongYear = details(0, { aspects: { ...details(0).aspects, "Year Manufactured": "2020" } });
     const selectedYear = parseCardSearch({ ...input, year: 1999 });
-    assert.equal(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), source: "photo" }]).excluded, true, "Copyright photos cannot invent a release year");
-    assert.equal(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), photoIndices: [] }]).excluded, true);
+    assert.ok(heldBack(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), source: "photo" }])), "Copyright photos cannot invent a release year");
+    assert.ok(heldBack(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), photoIndices: [] }])));
 });
 
 test("slab label facts supersede wrong seller grader and grade independently", () => {
@@ -231,10 +241,10 @@ test("slab label facts supersede wrong seller grader and grade independently", (
     const wrong = details(0, { title: summary(0).title + " CGC 10", condition: "Ungraded", aspects: { ...details(0).aspects, Graded: "No", "Professional Grader": "CGC", Grade: "10" } });
     assert.deepEqual(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grader", "PSA"), resolved("grade", "8")]), { excluded: false, reasons: [] });
     assert.equal(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grader", "PSA"), resolved("grade", "9")]).excluded, true);
-    assert.equal(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grade", "8")]).excluded, true);
+    assert.ok(heldBack(inspectDetailsForReview(wrong, selected, at.getTime(), [resolved("grade", "8")])));
 });
 
-test("photo identity never waives structural offer exclusions, unavailable terms or disclosed damage", () => {
+test("photo identity never waives structural offer exclusions or unavailable terms; seller condition wording is ignored", () => {
     const authority = [resolved("name", "Eevee"), resolved("number", "51/64"), resolved("set", "Jungle")];
     for (const edit of [{ title: summary(0).title + " proxy" }, { title: summary(0).title + " lot of 2" }, { itemGroupType: "VARIATIONS" },
         { buyingOption: "AUCTION" as const }, { availability: "UNAVAILABLE" as const }, { endTime: "2020-01-01T00:00:00Z" }]) {
@@ -243,7 +253,7 @@ test("photo identity never waives structural offer exclusions, unavailable terms
     }
     const damaged = details(0, { cardCondition: "Heavily played", conditionNotes: ["There is a crease on the card"] });
     assert.equal(inspectListingPreflight(damaged, request, at.getTime()).excluded, false);
-    assert.match(inspectDetailsForReview(damaged, request, at.getTime(), authority).reasons.join(" "), /discloses damage/);
+    assert.doesNotMatch(inspectDetailsForReview(damaged, request, at.getTime(), authority).reasons.join(" "), /damage|condition/i, "condition comes only from the photos");
 });
 
 test("wrong identity, grade, finish, language and edition cannot win", () => {
@@ -256,7 +266,7 @@ test("wrong identity, grade, finish, language and edition cannot win", () => {
         { title: "Pokemon Eevee Jungle 51/64 1st Edition Non-Holo NM", aspects: { ...details(0).aspects, Features: "1st Edition" } },
         { condition: "Graded", aspects: { ...details(0).aspects, "Professional Grader": "PSA", Grade: "9" } },
     ];
-    for (const value of cases) assert.equal(inspectDetails(details(0, value), request, at.getTime()).excluded, true, JSON.stringify(value));
+    for (const value of cases) assert.ok(heldBack(inspectDetails(details(0, value), request, at.getTime())), JSON.stringify(value));
 });
 
 test("selected Unlimited, 1st Edition and Shadowless remain enforced", () => {
@@ -266,7 +276,8 @@ test("selected Unlimited, 1st Edition and Shadowless remain enforced", () => {
         for (const stated of Object.keys(labels) as Array<keyof typeof labels>) {
             const listing = details(0, { title: `Pokemon Mewtwo Base Set 10/102 ${labels[stated]} Holo NM`,
                 aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", Finish: "Holo", Language: "English", Edition: labels[stated] } });
-            assert.equal(inspectDetails(listing, selected, at.getTime()).excluded, edition !== stated);
+            const result = inspectDetails(listing, selected, at.getTime());
+            assert.equal(result.excluded, false); assert.equal(heldBack(result), edition !== stated);
         }
         const unknown = details(0, { title: "Pokemon Mewtwo Base Set 10/102 Holo NM",
             aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", Finish: "Holo", Language: "English" } });
@@ -284,13 +295,13 @@ test("grade matching requires the selected grader and exact grade", () => {
     const psa = parseCardSearch({ ...input, grader: "PSA", grade: "9" });
     const graded = details(0, { condition: "Graded", cardCondition: null, aspects: { ...details(0).aspects, "Professional Grader": "Professional Sports Authenticator (PSA)", Grade: "9" } });
     assert.deepEqual(inspectDetails(graded, psa, at.getTime()), { excluded: false, reasons: [] });
-    assert.equal(inspectDetails({ ...graded, aspects: { ...graded.aspects, Grade: "10" } }, psa, at.getTime()).excluded, true);
-    assert.equal(inspectDetails({ ...graded, aspects: { ...graded.aspects, "Professional Grader": "CGC" } }, psa, at.getTime()).excluded, true);
+    assert.ok(heldBack(inspectDetails({ ...graded, aspects: { ...graded.aspects, Grade: "10" } }, psa, at.getTime())));
+    assert.ok(heldBack(inspectDetails({ ...graded, aspects: { ...graded.aspects, "Professional Grader": "CGC" } }, psa, at.getTime())));
     assert.match(inspectDetails({ ...graded, aspects: { ...graded.aspects, Grade: "" } }, psa, at.getTime()).reasons.join(" "), /exact grade/);
 });
 
-test("damage disclosures and grade qualifiers require review", () => {
-    assert.match(inspectDetails(details(0, { conditionNotes: ["Seller description: the card has a crease"] }), request, at.getTime()).reasons.join(" "), /damage/);
+test("seller damage wording is ignored; grade qualifiers require review", () => {
+    assert.doesNotMatch(inspectDetails(details(0, { conditionNotes: ["Seller description: the card has a crease"] }), request, at.getTime()).reasons.join(" "), /damage/);
     const psa = parseCardSearch({ ...input, grader: "PSA", grade: "9" });
     const result = inspectDetails(details(0, { title: summary(0).title + " PSA 9 OC", condition: "Graded", cardCondition: null,
         aspects: { ...details(0).aspects, "Professional Grader": "PSA", Grade: "9" } }), psa, at.getTime());
@@ -298,8 +309,8 @@ test("damage disclosures and grade qualifiers require review", () => {
 });
 
 test("number prefixes and denominator conflicts remain distinct", () => {
-    assert.equal(inspectDetails(details(0, { aspects: { ...details(0).aspects, "Card Number": "TG51/TG64" } }), request, at.getTime()).excluded, true);
-    assert.equal(inspectDetails(details(0, { title: "Pokemon Eevee Jungle 51/82 Unlimited Non-Holo NM" }), request, at.getTime()).excluded, true);
+    assert.ok(heldBack(inspectDetails(details(0, { aspects: { ...details(0).aspects, "Card Number": "TG51/TG64" } }), request, at.getTime())));
+    assert.ok(heldBack(inspectDetails(details(0, { title: "Pokemon Eevee Jungle 51/82 Unlimited Non-Holo NM" }), request, at.getTime())));
     const partial = details(0, { title: "Pokemon Eevee Jungle #51 Unlimited Non-Holo NM", aspects: { ...details(0).aspects, "Card Number": "51" } });
     assert.match(inspectDetails(partial, request, at.getTime()).reasons.join(" "), /exact card number/);
 });
@@ -317,14 +328,14 @@ test("explicit modern set aliases and species metadata support the same identifi
     assert.deepEqual(inspectDetails(value, modern, at.getTime()), { excluded: false, reasons: [] });
     const ex = parseCardSearch({ ...modern, name: "Pikachu ex" });
     assert.deepEqual(inspectDetails({ ...value, title: value.title.replace("Pikachu", "Pikachu ex") }, ex, at.getTime()), { excluded: false, reasons: [] });
-    assert.equal(inspectDetails({ ...value, aspects: { ...value.aspects, Set: "151 Japanese" } }, modern, at.getTime()).excluded, true);
+    assert.ok(heldBack(inspectDetails({ ...value, aspects: { ...value.aspects, Set: "151 Japanese" } }, modern, at.getTime())));
 });
 
 test("owner forms and special printings cannot silently win standard-card comparisons", () => {
     assert.match(inspectDetails(details(0, { seller: { username: "review-needed", feedbackPercentage: 0, feedbackScore: 84 } }), request, at.getTime()).reasons.join(" "), /Seller feedback/);
     assert.match(inspectDetails(details(0, { title: summary(0).title + " 30th Anniversary" }), request, at.getTime()).reasons.join(" "), /special printing/);
     for (const title of ["Pokemon Misty's Eevee Jungle 51/64 Unlimited Non-Holo NM", "Pokemon Team Rocket's Eevee Jungle 51/64 Unlimited Non-Holo NM", "Pokemon Dark Eevee Jungle 51/64 Unlimited Non-Holo NM"])
-        assert.equal(inspectDetails(details(0, { title, aspects: { ...details(0).aspects, "Card Name": "", Character: "Eevee" } }), request, at.getTime()).excluded, true);
+        assert.ok(heldBack(inspectDetails(details(0, { title, aspects: { ...details(0).aspects, "Card Name": "", Character: "Eevee" } }), request, at.getTime())));
     assert.match(inspectDetails(details(0, { title: summary(0).title + " STAFF STAMPED" }), request, at.getTime()).reasons.join(" "), /special printing/);
 });
 
@@ -338,7 +349,7 @@ test("edition and slab title contradictions require review", () => {
     const slab = inspectDetails(details(0, { title: summary(0).title + " PSA 9", condition: "Graded", cardCondition: null,
         aspects: { ...details(0).aspects, "Professional Grader": "PSA", Grade: "10" } }), parseCardSearch({ ...input, grader: "PSA", grade: "10" }), at.getTime());
     assert.match(slab.reasons.join(" "), /disagree about the slab/);
-    assert.equal(inspectDetails(details(0, { title: summary(0).title + " TAG 10" }), request, at.getTime()).excluded, true);
+    assert.ok(heldBack(inspectDetails(details(0, { title: summary(0).title + " TAG 10" }), request, at.getTime())));
 });
 
 test("item-specific special printings and premium slab labels remain separate comparisons", () => {
@@ -360,7 +371,7 @@ test("observed Holofoil metadata and a matching numeric name suffix identify Pik
         assert.ok(inspectDetails({ ...observed, aspects: { ...observed.aspects, "Card Name": cardName } }, pikachu, at.getTime()).reasons.length, cardName);
     }
     for (const cardName of ["Pikachu ex - 173/165", "Ash's Pikachu - 173/165", "Dark Pikachu - 173/165"]) {
-        assert.equal(inspectDetails({ ...observed, aspects: { ...observed.aspects, "Card Name": cardName } }, pikachu, at.getTime()).excluded, true, cardName);
+        assert.ok(heldBack(inspectDetails({ ...observed, aspects: { ...observed.aspects, "Card Name": cardName } }, pikachu, at.getTime())), cardName);
     }
     assert.match(inspectDetails({ ...observed, aspects: { ...observed.aspects, Finish: "" } }, pikachu, at.getTime()).reasons.join(" "), /finish is not confirmed/);
 });
@@ -371,7 +382,7 @@ test("holofoil aliases preserve reverse and non-holo distinctions", () => {
         const value = details(0, { title: "Pokemon Eevee Jungle 51/64 Unlimited NM", aspects: { ...details(0).aspects, Finish: declared } });
         assert.deepEqual(inspectDetails(value, selected, at.getTime()), { excluded: false, reasons: [] });
         const different = parseCardSearch({ ...input, finish: finish === "holo" ? "reverse-holo" : "holo" });
-        assert.equal(inspectDetails(value, different, at.getTime()).excluded, true);
+        assert.ok(heldBack(inspectDetails(value, different, at.getTime())));
     }
 });
 
@@ -400,11 +411,11 @@ test("on-demand gallery rejects invalid IDs, untrusted fields and invalid search
 });
 
 
-test("raw preflight reviews contradictory grading claims but excludes consistent slabs", () => {
+test("raw preflight leaves every grading claim to the photos", () => {
     const claims = { ...details(0).aspects, "Professional Grader": "PSA", Grade: "8" };
     assert.equal(inspectListingPreflight(details(0, { aspects: claims }), request, at.getTime()).excluded, false);
     assert.equal(inspectListingPreflight(details(0, { condition: "Used", title: summary(0).title + " PSA 8", aspects: { ...details(0).aspects, Graded: "No" } }), request, at.getTime()).excluded, false);
-    assert.equal(inspectListingPreflight(details(0, { condition: "Graded", aspects: claims }), request, at.getTime()).excluded, true);
+    assert.equal(inspectListingPreflight(details(0, { condition: "Graded", aspects: claims }), request, at.getTime()).excluded, false, "a slab is ruled out by phase 1, not seller wording");
 });
 
 test("curly apostrophes and quotes become straight ones, so the catalog and eBay can match them", () => {
