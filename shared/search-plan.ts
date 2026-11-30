@@ -14,6 +14,9 @@ export interface CatalogChoice {
     image?: string;
     /** A second catalog's artwork for the same card, shown if the first fails to load. */
     fallbackImage?: string;
+    /** Which edition each catalog photo shows, for cards printed in both 1st Edition and Unlimited. */
+    imageStamp?: "first-edition" | "none";
+    fallbackImageStamp?: "first-edition" | "none";
     provider?: "PKMNPrices" | "TCGdex";
     /** Additional catalog evidence used to resolve a missing year or finish. */
     metadataSourceUrl?: string;

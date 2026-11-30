@@ -3,8 +3,9 @@ import type { SearchPlan } from "../../shared/search-plan.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { planSearch } from "./interpret.ts";
 import { resolveCatalog } from "./catalog.ts";
+import { withCatalogPhotoEditions } from "./catalog-photo-edition.ts";
 
-export function createSearchPlanner({ interpret = planSearch, catalog = resolveCatalog } = {}) {
+export function createSearchPlanner({ interpret = planSearch, catalog = resolveCatalog, photoEditions = withCatalogPhotoEditions } = {}) {
     return async (input: unknown, signal?: AbortSignal): Promise<SearchPlan> => {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Enter a card to search for.");
         const body = input as { input?: unknown; overrides?: unknown };
@@ -46,7 +47,7 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         // An unresolved description proceeds into photo identification; it is
         // not permission to skip analysis or a reason to add a confirmation click.
         return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview: !readyToSearch && found.candidates.length > 0,
-            catalogStatus: found.status, choices: found.candidates, notes };
+            catalogStatus: found.status, choices: await photoEditions(found.candidates, signal), notes };
     };
 }
 export const prepareCardSearch = createSearchPlanner();
