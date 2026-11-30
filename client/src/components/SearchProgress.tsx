@@ -3,7 +3,8 @@ import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
 import styles from "./SearchProgress.module.css";
 
 export type { SearchStage };
-export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pass" | "fail" }
+/** pass: still in the running; fail: ruled out; unchecked: the check could not finish (not a rejection). */
+export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pass" | "fail" | "unchecked" }
 
 const HEADLINE: Record<SearchStage, string> = {
     understanding: "Finding your card in the catalog",

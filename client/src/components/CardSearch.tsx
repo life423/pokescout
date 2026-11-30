@@ -346,7 +346,8 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             } },
             reviewed: (id, entry, completed) => { if (active()) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
-                setCheckedPhotos(previous => previous.map(photo => photo.id === id ? { ...photo, verdict: excludedReview(entry.result) || !entry.result ? "fail" as const : "pass" as const } : photo));
+                setCheckedPhotos(previous => previous.map(photo => photo.id === id ? { ...photo, verdict: !entry.result || ["invalid-response", "no-usable-photos"].includes(entry.result.analysisOutcome ?? "") ? "unchecked" as const
+                    : excludedReview(entry.result) ? "fail" as const : "pass" as const } : photo));
                 const snapshot = entry.result?.listingSnapshot;
                 if (snapshot) setResult(previous => previous?.searchId === data.searchId ? applyListingSnapshot(previous, snapshot) : previous);
                 setReviewBusyIds(previous => previous.filter(value => value !== id));

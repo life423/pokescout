@@ -32,6 +32,8 @@
 .sheet li[data-verdict="busy"] { box-shadow: 0 0 0 1.5px #a78bfa; animation: arrive 380ms var(--ease-out) both, looking 1.2s ease-in-out 380ms infinite; }
 .sheet li[data-verdict="pass"] { box-shadow: 0 0 0 1.5px var(--success); }
 .sheet li[data-verdict="fail"] { opacity: .35; filter: grayscale(1); }
+/* A check that could not finish is not a rejection: dashed outline, colour kept, slightly muted. */
+.sheet li[data-verdict="unchecked"] { opacity: .7; box-shadow: none; outline: 1.5px dashed var(--quiet-action); outline-offset: -1.5px; }
 @keyframes arrive { from { opacity: 0; transform: translateX(-12px) scale(.92); } }
 @keyframes looking { 50% { box-shadow: 0 0 0 1.5px #5eead4; } }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { photoEdition, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
+import { imageKind, photoEdition, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
 import { catalogPhotosForEdition } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 
@@ -47,4 +47,11 @@ test("a specific edition shows only photos confirmed to be that edition", () => 
     assert.deepEqual(catalogPhotosForEdition(labeled, "any"), [blastoise.image, blastoise.fallbackImage]);
     assert.deepEqual(catalogPhotosForEdition(blastoise, "unlimited"), [], "an unchecked photo is never shown for a specific edition");
     assert.deepEqual(catalogPhotosForEdition({ ...blastoise, set: "151" }, "unlimited"), [blastoise.image, blastoise.fallbackImage], "single-edition sets are unaffected");
+});
+
+test("image type comes from the file's bytes, not the host's label", () => {
+    assert.equal(imageKind(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "jpeg");
+    assert.equal(imageKind(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d])), "png");
+    assert.equal(imageKind(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 ")), "webp");
+    assert.equal(imageKind(new TextEncoder().encode("<html>")), null);
 });
