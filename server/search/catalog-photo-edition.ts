@@ -27,10 +27,10 @@ export function imageKind(bytes: Uint8Array): "jpeg" | "png" | "webp" | null {
 }
 
 async function readPhoto(url: string, signal?: AbortSignal): Promise<PhotoReading | null> {
-    const key = `catalog:photo-edition:v3:${url}`;
+    const key = `catalog:photo-edition:v4:${url}`;
     const saved = await readCache<{ reading: PhotoReading | null }>(key, Infinity);
     if (saved) return saved.reading;
-    if (!process.env.OPENAI_API_KEY?.trim()) return null;
+    if (!process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set for this server");
     // Image hosts often redirect to a storage server and label files as generic binary data,
     // so follow secure redirects and read the image type from the file's own first bytes.
     const response = await fetch(url, { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]) });
@@ -46,6 +46,8 @@ async function readPhoto(url: string, signal?: AbortSignal): Promise<PhotoReadin
     const valid = (value: unknown): value is Mark => value === "present" || value === "absent" || value === "unreadable";
     const reading = output && valid(output.firstEditionStamp) && valid(output.artworkShadow) && valid(output.copyrightNintendo99)
         ? { firstEditionStamp: output.firstEditionStamp, artworkShadow: output.artworkShadow, copyrightNintendo99: output.copyrightNintendo99 } : null;
+    // Never save an empty answer: it would stick forever. The next search asks again.
+    if (!reading) throw new Error("the AI answer was not usable");
     await writeCache(key, { reading });
     console.info(`Catalog photo checked once and saved: ${url} → 1st Edition stamp ${reading?.firstEditionStamp ?? "?"}, ` +
         `artwork shadow ${reading?.artworkShadow ?? "?"}, "99" in Nintendo years ${reading?.copyrightNintendo99 ?? "?"}`);
@@ -80,6 +82,8 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
     return Promise.all(choices.map(async card => {
         if (!isTwoEditionSet(card.set)) return card;
         const [imageEdition, fallbackImageEdition] = await Promise.all([label(card.set, card.image), label(card.set, card.fallbackImage)]);
+        console.info(`Catalog photos for ${card.name} ${card.number} (${card.set}): main photo ${card.image ? imageEdition ?? "unconfirmed" : "none"}, ` +
+            `backup photo ${card.fallbackImage ? fallbackImageEdition ?? "unconfirmed" : "none"}`);
         return { ...card, ...(imageEdition && { imageEdition }), ...(fallbackImageEdition && { fallbackImageEdition }) };
     }));
 }
