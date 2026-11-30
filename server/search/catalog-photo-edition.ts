@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
+import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 
@@ -27,8 +29,9 @@ async function photoStamp(url: string, signal?: AbortSignal): Promise<Stamp | nu
     if (!response.ok || !kind) return null;
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length || bytes.length > 4 * 1024 * 1024) return null;
-    const output = await runVisualStructured({ instructions: INSTRUCTIONS, prompt: "Catalog reference image of one card.", schemaName: "catalog_photo_edition_v1",
-        schema: SCHEMA, images: [`data:image/${kind};base64,${bytes.toString("base64")}`] }, signal) as { firstEditionStamp?: unknown } | null;
+    // Like search interpretation, the check records its cost under the current search.
+    const output = await withAiUsageContext({ searchId: getAiUsageContext().searchId ?? randomUUID() }, () => runVisualStructured({ instructions: INSTRUCTIONS, prompt: "Catalog reference image of one card.", schemaName: "catalog_photo_edition_v1",
+        schema: SCHEMA, images: [`data:image/${kind};base64,${bytes.toString("base64")}`] }, signal)) as { firstEditionStamp?: unknown } | null;
     const stamp: Stamp | null = output?.firstEditionStamp === "present" ? "first-edition" : output?.firstEditionStamp === "absent" ? "none" : null;
     await writeCache(key, { stamp });
     return stamp;
@@ -38,7 +41,11 @@ async function photoStamp(url: string, signal?: AbortSignal): Promise<Stamp | nu
  * leaves the photo unlabeled: it is a reference picture, never evidence about a listing. */
 export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?: AbortSignal,
     check: (url: string, signal?: AbortSignal) => Promise<Stamp | null> = photoStamp): Promise<CatalogChoice[]> {
-    const stamp = (url?: string) => url ? check(url, signal).catch(error => { if (signal?.aborted) throw error; return null; }) : Promise.resolve(null);
+    const stamp = (url?: string) => url ? check(url, signal).catch(error => {
+        if (signal?.aborted) throw error;
+        console.warn(`Catalog photo edition check failed for ${url}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+    }) : Promise.resolve(null);
     return Promise.all(choices.map(async card => {
         if (card.edition || !EDITION_SETS.test(setKey(card.set))) return card;
         const [imageStamp, fallbackImageStamp] = await Promise.all([stamp(card.image), stamp(card.fallbackImage)]);
