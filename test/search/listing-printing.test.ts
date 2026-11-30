@@ -81,8 +81,9 @@ test("Shadowless and Unlimited require both clearly observed stamp and printed-f
     const shadowless = { ...originalPrinting(), edition: "shadowless" as const, observations: originalPrinting().observations.map(item =>
         item.feature === "artwork-shadow" ? { ...item, value: "absent" as const, evidence: "The right and lower illustration frame edges have no printed drop shadow." } : item) };
     assert.equal(baseSetPrintingGate(shadowless, "shadowless").supported, true);
-    assert.equal(baseSetPrintingGate(shadowless, "unlimited").conflict, true);
-    assert.equal(baseSetPrintingGate(originalPrinting(), "shadowless").conflict, true);
+    // The shadow alone holds a copy back; only the stamp or the copyright years rule it out.
+    assert.deepEqual([baseSetPrintingGate(shadowless, "unlimited").supported, baseSetPrintingGate(shadowless, "unlimited").conflict], [false, false]);
+    assert.deepEqual([baseSetPrintingGate(originalPrinting(), "shadowless").supported, baseSetPrintingGate(originalPrinting(), "shadowless").conflict], [false, false]);
     for (const feature of ["edition-stamp", "artwork-shadow"] as const) {
         const obscured = { ...shadowless, observations: shadowless.observations.map(item => item.feature === feature
             ? { ...item, value: "unreadable" as const, evidence: "Glare obstructs the required printed region." } : item) };
@@ -152,4 +153,22 @@ test("only a total lack of front views leaves the logo unresolved; ordinary clea
     const unresolved = printingGateForSet(backOnly, "Aquapolis", "any");
     assert.equal(unresolved?.supported, false); assert.equal(unresolved?.conflict, false, "uncertainty is not a conflict");
     assert.equal(printingGateForSet(backOnly, "", "any"), null, "a name-only search has no set to check");
+});
+
+test("the Nintendo copyright years settle Base Set editions the shadow cannot", () => {
+    const withCopyright = (evidence: string, shadow: "present" | "absent" | "unreadable", stamp: "present" | "absent" | "unreadable" = "absent") => ({
+        ...originalPrinting(), edition: null, observations: originalPrinting().observations.map(item =>
+            item.feature === "copyright-line" ? { ...item, evidence } : item.feature === "artwork-shadow" ? { ...item, value: shadow }
+                : item.feature === "edition-stamp" ? { ...item, value: stamp } : item) });
+    const unlimitedLine = "©1995, 96, 98 Nintendo, Creatures, GAMEFREAK. ©1999 Wizards.";
+    const earlyLine = "© 1995, 96, 98, 99 Nintendo, Creatures, GAMEFREAK. © 1999 Wizards.";
+    assert.equal(baseSetPrintingGate(withCopyright(unlimitedLine, "unreadable"), "unlimited").supported, true, "a sleeve hiding the shadow no longer hides Unlimited");
+    assert.equal(baseSetPrintingGate(withCopyright(unlimitedLine, "unreadable", "unreadable"), "unlimited").supported, true, "no 99 means no 1st Edition either");
+    assert.equal(baseSetPrintingGate(withCopyright(earlyLine, "unreadable"), "unlimited").conflict, true, "the 99 rules out Unlimited");
+    assert.equal(baseSetPrintingGate(withCopyright(earlyLine, "unreadable"), "shadowless").supported, true);
+    const shadowOnly = baseSetPrintingGate(withCopyright("©1999 Wizards", "absent"), "unlimited");
+    assert.equal(shadowOnly.conflict, false, "a missed shadow alone never greys out a real Unlimited copy");
+    assert.equal(shadowOnly.supported, false);
+    assert.equal(baseSetPrintingGate(withCopyright(earlyLine, "present"), "unlimited").supported, false, "disagreeing tells stay unsettled");
+    assert.equal(baseSetPrintingGate(withCopyright(earlyLine, "present"), "unlimited").conflict, false);
 });

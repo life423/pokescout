@@ -482,7 +482,7 @@ test("Base Set printing suffixes match the set while preserving explicit edition
     }
     const contradictoryPhoto = { ...readingWithoutEdition, observations: [...readingWithoutEdition.observations, photo("edition", "shadowless")] };
     const conflict = reconcileListingReading(contradictoryPhoto, unlimitedDetails, { ...criteria, edition: "shadowless" }, photos, at);
-    assert.equal(conflict.verdict, "conflicting-evidence");
+    assert.notEqual(conflict.verdict, "likely-match", "a shadow-only edition reading never confirms the copy");
     assert.equal(conflict.eligibleForComparison, false);
     const otherSet = reconcileListingReading(readingWithoutEdition, { ...unlimitedDetails, aspects: { ...details.aspects, Set: "Base Set 2 Unlimited" } }, criteria, photos, at);
     assert.equal(otherSet.verdict, "likely-match");

@@ -394,7 +394,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         stated.push({ field: "set", value: "Base Set", source: "photo", photoIndex: visual.photoIndices[0]!, evidence: visual.evidence });
         const observedEdition = observedBaseSetEdition(reading.printingAssessment);
         if (observedEdition) {
-            const edition = reading.printingAssessment.observations.find(item => item.feature === "edition-stamp" && item.value !== "unreadable")!;
+            const edition = reading.printingAssessment.observations.find(item => item.feature === "edition-stamp" && item.value !== "unreadable") ??
+                reading.printingAssessment.observations.find(item => item.feature === "copyright-line" && item.value === "present")!;
             stated.push({ field: "edition", value: observedEdition, source: "photo", photoIndex: edition.photoIndices[0]!, evidence: edition.evidence });
         }
     }

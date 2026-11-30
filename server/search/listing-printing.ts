@@ -29,10 +29,23 @@ export function anniversaryMarkState(value: PrintingAssessment): "present" | "ab
 /** Celebrations (25th, 2021) and 30th Celebration (2026) reprints carry the Pikachu anniversary logo. */
 export const isAnniversarySet = (normalized: string) =>
     /^(?:pokemon )?(?:30th )?celebrations?(?: classic collection)?$/.test(normalized) || normalized === "classic collection";
+/** The Nintendo years in the quoted Base Set copyright line: "1995, 96, 98, 99 Nintendo" on 1st
+ * Edition and Shadowless prints, "1995, 96, 98 Nintendo" (or a 1999-2000 Wizards line) on Unlimited.
+ * Printed text survives sleeves and glare far better than the faint artwork shadow. */
+export function copyrightPrint(value: PrintingAssessment): "early" | "unlimited" | null {
+    const quotes = value.observations.filter(item => item.feature === "copyright-line" && item.value === "present").map(item => item.evidence);
+    const early = quotes.some(quote => /\b98\s*,\s*99\s*,?\s*nintendo/i.test(quote));
+    const late = quotes.some(quote => /\b96\s*,\s*98\s*,?\s*nintendo/i.test(quote) || /\b1999\s*[-–]\s*2000\s+wizards/i.test(quote));
+    return early === late ? null : early ? "early" : "unlimited";
+}
 export function observedBaseSetEdition(value: PrintingAssessment): PrintingAssessment["edition"] {
-    const stamp = featureState(value, "edition-stamp"), shadow = featureState(value, "artwork-shadow");
-    return stamp === "present" ? "first-edition" : stamp === "absent" && shadow === "present" ? "unlimited" :
-        stamp === "absent" && shadow === "absent" ? "shadowless" : null;
+    const stamp = featureState(value, "edition-stamp"), shadow = featureState(value, "artwork-shadow"), print = copyrightPrint(value);
+    if (stamp === "present") return print === "unlimited" ? null : "first-edition";
+    // Without the 99 no 1st Edition or Shadowless card exists, so the year line alone proves Unlimited.
+    if (print === "unlimited") return shadow === "absent" ? null : "unlimited";
+    if (stamp !== "absent") return null;
+    if (print === "early") return shadow === "present" ? null : "shadowless";
+    return shadow === "present" ? "unlimited" : shadow === "absent" ? "shadowless" : null;
 }
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 export function validatePrintingAssessment(input: unknown, photoCount: number): PrintingAssessment | null {
@@ -82,8 +95,11 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
     if (!observedEdition || value.edition && value.edition !== observedEdition)
         return { supported: false, conflict: false, reasons: ["The photos do not yet establish which Base Set edition is offered."] };
     if (requestedEdition === "any") return { supported: true, conflict: false, reasons: [] };
-    if (observedEdition !== requestedEdition)
-        return { supported: false, conflict: true, reasons: ["The visible edition does not match the selected Base Set printing."] };
+    // A different edition rules the copy out only on a clear printed tell (the stamp or the
+    // copyright years). The faint artwork shadow alone, often hidden by sleeves and glare, only holds it back.
+    if (observedEdition !== requestedEdition) return observedEdition === "first-edition" || copyrightPrint(value)
+        ? { supported: false, conflict: true, reasons: ["The visible edition does not match the selected Base Set printing."] }
+        : { supported: false, conflict: false, reasons: ["Only the artwork shadow suggests a different Base Set edition; the photos do not settle it."] };
     return { supported: true, conflict: false, reasons: [] };
 }
 
