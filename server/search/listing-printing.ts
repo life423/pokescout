@@ -19,6 +19,16 @@ function featureState(value: PrintingAssessment, feature: PrintingAssessment["ob
     const values = [...new Set(value.observations.filter(item => item.feature === feature && item.value !== "unreadable").map(item => item.value))];
     return values.length === 1 ? values[0] : "unreadable";
 }
+/** Any clearly visible anniversary logo wins over absence claims from other
+ * views (a back photo or a cropped angle cannot hide a logo another photo shows).
+ * Absence needs at least one clear front view; otherwise the logo is unreadable. */
+export function anniversaryMarkState(value: PrintingAssessment): "present" | "absent" | "unreadable" {
+    const marks = value.observations.filter(item => item.feature === "anniversary-mark");
+    return marks.some(item => item.value === "present") ? "present" : marks.some(item => item.value === "absent") ? "absent" : "unreadable";
+}
+/** Celebrations (25th, 2021) and 30th Celebration (2026) reprints carry the Pikachu anniversary logo. */
+export const isAnniversarySet = (normalized: string) =>
+    /^(?:pokemon )?(?:30th )?celebrations?(?: classic collection)?$/.test(normalized) || normalized === "classic collection";
 export function observedBaseSetEdition(value: PrintingAssessment): PrintingAssessment["edition"] {
     const stamp = featureState(value, "edition-stamp"), shadow = featureState(value, "artwork-shadow");
     return stamp === "present" ? "first-edition" : stamp === "absent" && shadow === "present" ? "unlimited" :
@@ -82,13 +92,19 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
 export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string): ReturnType<typeof baseSetPrintingGate> | null {
     const normalized = requestedSet.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (!normalized) return null;
-    // Celebrations: Classic Collection reprinted cards from many classic sets (Base Set, Neo,
-    // Gym and more) with the same art and number. Its Pikachu 25th anniversary logo is the tell:
-    // clearly visible, it rules the copy out for any card other than a Celebrations one.
-    if (!/^(?:pokemon )?celebrations(?: classic collection)?$/.test(normalized) && featureState(reading ?? unknownPrinting(), "anniversary-mark") === "present")
-        return { supported: false, conflict: true, reasons: ["The seller photos show the 25th anniversary logo of the Celebrations reprint, not the selected card."] };
+    // The 25th (Celebrations, 2021) and 30th (30th Celebration, 2026) Classic Collections
+    // reprinted classic cards with the same art and number. Any Pikachu anniversary logo,
+    // in any photo, rules the copy out for every card other than an anniversary one.
+    const anniversary = isAnniversarySet(normalized);
+    const mark = reading ? anniversaryMarkState(reading) : null;
+    if (!anniversary && mark === "present")
+        return { supported: false, conflict: true, reasons: ["The seller photos show a Pikachu anniversary logo, so this is a Celebrations reprint, not the selected card."] };
+    // Only a complete lack of any usable front view leaves the logo unresolved;
+    // ordinary imperfect photos still answer it.
+    if (!anniversary && reading?.observations.some(item => item.feature === "anniversary-mark") && mark === "unreadable")
+        return { supported: false, conflict: false, reasons: ["No seller photo shows the card front clearly enough to rule out an anniversary reprint."] };
     if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition);
-    const expected = /^(?:pokemon )?celebrations(?: classic collection)?$/.test(normalized) ? "celebrations"
+    const expected = anniversary ? "celebrations"
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"
         : /^(?:xy )?evolutions$/.test(normalized) ? "evolutions" : null;
     const value = reading ?? unknownPrinting();

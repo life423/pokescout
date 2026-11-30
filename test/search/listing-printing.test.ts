@@ -127,3 +127,29 @@ test("the 25th anniversary logo rules out every non-Celebrations card, not only 
     const unreadable = { ...logo, observations: logo.observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "unreadable" as const } : item) };
     assert.notEqual(printingGateForSet(unreadable, "Neo Revelation", "any")?.conflict, true, "an unreadable region is uncertainty, not a conflict");
 });
+
+test("any Pikachu anniversary logo, 25th or 30th, rules out an original-set search", () => {
+    const thirtieth = { ...originalPrinting(), release: "other" as const, edition: null,
+        observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "present" as const, evidence: "Pikachu head logo with a red 30 at the lower left of the artwork; gold border." } : item) };
+    const result = printingGateForSet(thirtieth, "Aquapolis", "any");
+    assert.equal(result?.conflict, true, "a 30th Celebration Crystal Lugia must not pass as Aquapolis");
+    for (const set of ["Celebrations", "Celebrations: Classic Collection", "30th Celebration", "30th Celebration Classic Collection"])
+        assert.notEqual(printingGateForSet({ ...thirtieth, release: "celebrations" }, set, "any")?.conflict, true, `the logo is expected on a ${set} card`);
+});
+
+test("a logo seen in one photo beats an absence claim from another, such as the back", () => {
+    const reading = { ...originalPrinting(), release: "other" as const, edition: null };
+    reading.observations = [...reading.observations,
+        { feature: "anniversary-mark", value: "present", photoIndices: [3], evidence: "Close-up shows the Pikachu 30 logo beside the artwork." }];
+    assert.equal(printingGateForSet(reading, "Aquapolis", "any")?.conflict, true);
+});
+
+test("only a total lack of front views leaves the logo unresolved; ordinary clear fronts pass", () => {
+    const clear = { ...originalPrinting(), release: "other" as const, edition: null };
+    assert.equal(printingGateForSet(clear, "Aquapolis", "any"), null, "a visible front with no logo is an ordinary original");
+    const backOnly = { ...clear, observations: clear.observations.map(item => item.feature === "anniversary-mark"
+        ? { ...item, value: "unreadable" as const, evidence: "Only the card back is pictured; the front is never shown." } : item) };
+    const unresolved = printingGateForSet(backOnly, "Aquapolis", "any");
+    assert.equal(unresolved?.supported, false); assert.equal(unresolved?.conflict, false, "uncertainty is not a conflict");
+    assert.equal(printingGateForSet(backOnly, "", "any"), null, "a name-only search has no set to check");
+});
