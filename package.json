@@ -8,6 +8,7 @@
     "start": "node --import tsx scripts/start.mjs",
     "search": "node --import tsx scripts/search.mjs",
     "search:dev": "node scripts/search-dev.mjs",
+    "ai-spend": "node scripts/ai-spend.mjs",
     "test": "node scripts/test.mjs",
     "build": "vite build --config client/vite.config.js",
     "typecheck": "tsc -p . && tsc -p client",
