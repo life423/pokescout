@@ -1,4 +1,4 @@
-import { catalogPhotosForEdition } from "../../../shared/catalog-photo.ts";
+import { catalogPhotoConfirmed, catalogPhotosForEdition } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
@@ -57,7 +57,7 @@ function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setAttempt(value => value + 1)} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
-        {image && <figcaption>{edition === "any" ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>}
+        {image && <figcaption>{catalogPhotoConfirmed(card, edition) ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>}
     </figure>;
 }
 

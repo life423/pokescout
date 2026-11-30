@@ -1,34 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { withCatalogPhotoEditions } from "../../server/search/catalog-photo-edition.ts";
+import { photoEdition, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
 import { catalogPhotosForEdition } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 
-const alakazam: CatalogChoice = { catalogId: "pkmnprices-1", name: "Alakazam", number: "1/102", set: "Base Set", year: 1999, finishes: ["holo"],
-    image: "https://images.pkmnprices.com/cards/1.jpg", fallbackImage: "https://assets.tcgdex.net/en/base/base1/1/high.webp" };
+const blastoise: CatalogChoice = { catalogId: "pkmnprices-2", name: "Blastoise", number: "2/102", set: "Base Set", year: 1999, finishes: ["holo"],
+    image: "https://images.pkmnprices.com/cards/2.jpg", fallbackImage: "https://assets.tcgdex.net/en/base/base1/2/high.webp" };
+const read = (stamp: PhotoReading["firstEditionStamp"], shadow: PhotoReading["artworkShadow"], year99: PhotoReading["copyrightNintendo99"] = "unreadable"): PhotoReading =>
+    ({ firstEditionStamp: stamp, artworkShadow: shadow, copyrightNintendo99: year99 });
 
-test("two-edition sets get each catalog photo's edition; other sets are left alone", async () => {
+test("the stamp and the artwork shadow name the edition; only Base Set has Shadowless", () => {
+    assert.equal(photoEdition(read("present", "absent"), "Base Set"), "first-edition");
+    assert.equal(photoEdition(read("absent", "present"), "Base Set"), "unlimited");
+    assert.equal(photoEdition(read("absent", "absent"), "Base Set (Shadowless)"), "shadowless");
+    assert.equal(photoEdition(read("absent", "unreadable"), "Base Set"), null);
+    assert.equal(photoEdition(read("absent", "unreadable", "present"), "Base Set"), "shadowless", "the 99 in the Nintendo years marks Shadowless");
+    assert.equal(photoEdition(read("absent", "unreadable", "absent"), "Base Set"), "unlimited", "Nintendo years ending at 98 mark Unlimited");
+    assert.equal(photoEdition(read("absent", "present", "present"), "Base Set"), null, "disagreeing tells stay unlabeled");
+    assert.equal(photoEdition(read("absent", "absent"), "Jungle"), "unlimited");
+    assert.equal(photoEdition(read("unreadable", "present"), "Jungle"), null);
+    assert.equal(photoEdition(null, "Jungle"), null);
+});
+
+test("multi-edition sets get each photo's edition; other sets are left alone", async () => {
     const checked: string[] = [];
-    const stamps = async (url: string) => { checked.push(url); return url.includes("pkmnprices") ? "first-edition" as const : "none" as const; };
-    const [labeled] = await withCatalogPhotoEditions([alakazam], undefined, stamps);
-    assert.equal(labeled!.imageStamp, "first-edition"); assert.equal(labeled!.fallbackImageStamp, "none");
-    const modern = { ...alakazam, set: "151" };
-    assert.deepEqual(await withCatalogPhotoEditions([modern], undefined, stamps), [modern]);
-    const shadowless = { ...alakazam, edition: "shadowless" as const };
-    assert.deepEqual(await withCatalogPhotoEditions([shadowless], undefined, stamps), [shadowless], "a catalog record that names its edition needs no check");
-    assert.equal(checked.length, 2);
+    const reader = async (url: string) => { checked.push(url); return url.includes("pkmnprices") ? read("present", "absent") : read("absent", "present"); };
+    const [labeled] = await withCatalogPhotoEditions([blastoise], undefined, reader);
+    assert.equal(labeled!.imageEdition, "first-edition"); assert.equal(labeled!.fallbackImageEdition, "unlimited");
+    const modern = { ...blastoise, set: "151" };
+    assert.deepEqual(await withCatalogPhotoEditions([modern], undefined, reader), [modern]);
+    const [shadowless] = await withCatalogPhotoEditions([{ ...blastoise, set: "Base Set (Shadowless)", edition: "shadowless" }], undefined, reader);
+    assert.equal(shadowless!.fallbackImageEdition, "unlimited", "a Shadowless record's backup photo is checked too");
+    assert.equal(checked.length, 4);
 });
 
 test("a failed check leaves the photo unlabeled instead of failing the search", async () => {
-    const [card] = await withCatalogPhotoEditions([alakazam], undefined, async () => { throw new Error("offline"); });
-    assert.equal(card!.imageStamp, undefined);
+    const [card] = await withCatalogPhotoEditions([blastoise], undefined, async () => { throw new Error("offline"); });
+    assert.equal(card!.imageEdition, undefined);
 });
 
-test("only photos of the selected edition are shown", () => {
-    const labeled = { ...alakazam, imageStamp: "first-edition" as const, fallbackImageStamp: "none" as const };
-    assert.deepEqual(catalogPhotosForEdition(labeled, "unlimited"), [alakazam.fallbackImage]);
-    assert.deepEqual(catalogPhotosForEdition(labeled, "first-edition"), [alakazam.image]);
-    assert.deepEqual(catalogPhotosForEdition(labeled, "any"), [alakazam.image, alakazam.fallbackImage]);
-    assert.deepEqual(catalogPhotosForEdition({ ...labeled, fallbackImageStamp: "first-edition" }, "unlimited"), [], "no matching photo shows the card tile");
-    assert.deepEqual(catalogPhotosForEdition(alakazam, "unlimited"), [alakazam.image, alakazam.fallbackImage], "unchecked photos still show");
+test("a specific edition shows only photos confirmed to be that edition", () => {
+    const labeled = { ...blastoise, imageEdition: "first-edition" as const, fallbackImageEdition: "unlimited" as const };
+    assert.deepEqual(catalogPhotosForEdition(labeled, "unlimited"), [blastoise.fallbackImage]);
+    assert.deepEqual(catalogPhotosForEdition(labeled, "first-edition"), [blastoise.image]);
+    assert.deepEqual(catalogPhotosForEdition(labeled, "shadowless"), [], "no confirmed Shadowless photo shows the card tile");
+    assert.deepEqual(catalogPhotosForEdition(labeled, "any"), [blastoise.image, blastoise.fallbackImage]);
+    assert.deepEqual(catalogPhotosForEdition(blastoise, "unlimited"), [], "an unchecked photo is never shown for a specific edition");
+    assert.deepEqual(catalogPhotosForEdition({ ...blastoise, set: "151" }, "unlimited"), [blastoise.image, blastoise.fallbackImage], "single-edition sets are unaffected");
 });
