@@ -16,7 +16,7 @@ test("the stamp and the artwork shadow name the edition; only Base Set has Shado
     assert.equal(photoEdition(read("absent", "unreadable"), "Base Set"), null);
     assert.equal(photoEdition(read("absent", "unreadable", "present"), "Base Set"), "shadowless", "the 99 in the Nintendo years marks Shadowless");
     assert.equal(photoEdition(read("absent", "unreadable", "absent"), "Base Set"), "unlimited", "Nintendo years ending at 98 mark Unlimited");
-    assert.equal(photoEdition(read("absent", "present", "present"), "Base Set"), null, "disagreeing tells stay unlabeled");
+    assert.equal(photoEdition(read("absent", "present", "present"), "Base Set"), "unlimited", "on a clean catalog scan the shadow outranks the tiny year line");
     assert.equal(photoEdition(read("absent", "absent"), "Jungle"), "unlimited");
     assert.equal(photoEdition(read("unreadable", "present"), "Jungle"), null);
     assert.equal(photoEdition(null, "Jungle"), null);

@@ -33,7 +33,8 @@ async function readPhoto(url: string, signal?: AbortSignal): Promise<PhotoReadin
     if (!process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set for this server");
     // Image hosts often redirect to a storage server and label files as generic binary data,
     // so follow secure redirects and read the image type from the file's own first bytes.
-    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]) });
+    // TCGdex also serves each card at high resolution; small printed marks need it.
+    const response = await fetch(url.replace(/^(https:\/\/assets\.tcgdex\.net\/.+)\/low\.webp$/, "$1/high.webp"), { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]) });
     if (!response.ok || !response.url.startsWith("https://")) throw new Error(`the photo could not be downloaded (HTTP ${response.status})`);
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length || bytes.length > 4 * 1024 * 1024) throw new Error("the photo is empty or too large");
@@ -60,11 +61,12 @@ export function photoEdition(reading: PhotoReading | null, set: string): Edition
     if (reading.firstEditionStamp === "present") return "first-edition";
     // Only Base Set had a Shadowless print run; elsewhere no stamp means Unlimited.
     if (!/^base(?: set)?$/.test(isTwoEditionSet.key(set))) return "unlimited";
-    // Base Set: a drop shadow or a copyright line without "99" means Unlimited; no shadow or a
-    // "99" means Shadowless. Tells that disagree leave the photo unlabeled.
-    const unlimited = reading.artworkShadow === "present" || reading.copyrightNintendo99 === "absent";
-    const shadowless = reading.artworkShadow === "absent" || reading.copyrightNintendo99 === "present";
-    return unlimited === shadowless ? null : unlimited ? "unlimited" : "shadowless";
+    // Base Set: catalog photos are clean studio scans, so the artwork drop shadow is the reliable
+    // tell (shadow = Unlimited, none = Shadowless). The tiny copyright year line is easy to misread
+    // at catalog size, so the "99" only decides when the shadow cannot be seen.
+    if (reading.artworkShadow === "present") return "unlimited";
+    if (reading.artworkShadow === "absent") return "shadowless";
+    return reading.copyrightNintendo99 === "present" ? "shadowless" : reading.copyrightNintendo99 === "absent" ? "unlimited" : null;
 }
 
 /** Labels each catalog photo of a multi-edition card with the edition it shows. A failed check
