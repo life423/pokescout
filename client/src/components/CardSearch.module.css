@@ -52,7 +52,10 @@
 .example:hover { border-color: var(--border-control); background: var(--surface); }
 .example strong { display: block; font-size: .9375rem; font-weight: 650; }
 .example small { display: block; margin-top: 3px; color: var(--quiet-action); font-size: .8125rem; }
-.cardMark { flex: none; width: 40px; height: 56px; border-radius: 4px; }
+.cardMark { flex: none; width: 40px; height: 56px; border-radius: 4px; overflow: hidden; }
+/* The stock photo covers the striped tile; the tile stays as the fallback if the photo fails. */
+.cardMarkPhoto { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cardMarkPhoto[hidden] { display: none; }
 .mark0 { background: linear-gradient(165deg, #f4d35e 0 8%, #e8c23a 8% 50%, #b7791f 50% 92%, #f4d35e 92%); }
 .mark1 { background: linear-gradient(165deg, #f4d35e 0 8%, #d9541e 8% 50%, #7a2410 50% 92%, #f4d35e 92%); }
 .mark2 { background: linear-gradient(165deg, #c9ced6 0 8%, #1f2433 8% 50%, #0d1018 50% 92%, #c9ced6 92%); }
@@ -101,6 +104,20 @@
 .catalogChoices button:hover { border-color: var(--border-control); background: var(--surface-alt); }
 .catalogChoices button[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-chosen); }
 .catalogChoices span { color: var(--quiet-action); font-size: var(--text-sm); }
+/* Card picker: a quiet nudge toward the one required next step. */
+.catalogChoices button { flex-direction: row; align-items: center; gap: var(--space-3); transition: transform 180ms ease, border-color 180ms ease, background 180ms ease; }
+.choiceText { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1; }
+.catalogChoices .choiceText span { color: var(--quiet-action); }
+.catalogChoices .choiceThumb { flex: none; width: 40px; height: 56px; border-radius: 3px; overflow: hidden; background: var(--surface-alt); }
+.choiceThumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.catalogChoices .choiceGo { flex: none; color: #34d399; font-size: var(--text-sm); font-weight: 600; opacity: .55; transition: opacity 180ms ease, transform 180ms ease; }
+.pickPrompt { border-color: rgb(52 211 153 / .28); animation: pick-arrive 500ms ease-out, pick-glow 1.8s ease-out 400ms 1; }
+.catalogChoices button:hover, .catalogChoices button:focus-visible { transform: translateY(-1px); border-color: rgb(52 211 153 / .6); }
+.catalogChoices button:hover .choiceGo, .catalogChoices button:focus-visible .choiceGo { opacity: 1; transform: translateX(2px); }
+.pickBadge { display: inline-block; margin-right: var(--space-2); color: #34d399; font-size: .7rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; vertical-align: middle; opacity: .8; }
+@keyframes pick-arrive { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pick-glow { 0% { box-shadow: 0 0 0 0 rgb(52 211 153 / .22); } 100% { box-shadow: 0 0 0 10px rgb(52 211 153 / 0); } }
+@media (prefers-reduced-motion: reduce) { .pickPrompt { animation: none; } .catalogChoices button, .catalogChoices .choiceGo { transition: none; } .catalogChoices button:hover { transform: none; } }
 
 .textButton { display: inline-flex; gap: var(--space-2); align-items: center; justify-content: center; min-height: var(--tap); padding: var(--space-2) 0; background: none; border: 0; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; text-align: left; }
 .textButton:hover { color: var(--quiet-action-hover); text-decoration: underline; text-underline-offset: 4px; }

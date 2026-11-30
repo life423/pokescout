@@ -27,9 +27,10 @@ function fieldsFor(criteria: CardSearchRequest): SearchInput {
         minPrice: criteria.minPrice == null ? "" : String(criteria.minPrice), maxPrice: criteria.maxPrice == null ? "" : String(criteria.maxPrice) } as SearchInput;
 }
 const examples = [
-    { name: "Pikachu", number: "173/165", set: "151", finish: "holo", label: "Pikachu", subtitle: "151 · 173/165" },
-    { name: "Charizard ex", number: "199/165", set: "151", finish: "holo", label: "Charizard ex", subtitle: "151 · 199/165" },
-    { name: "Umbreon VMAX", number: "215/203", set: "Evolving Skies", finish: "holo", label: "Umbreon VMAX", subtitle: "Evolving Skies · 215/203" },
+    // Stock card images come from TCGdex, the same catalog host as the card-picker photos.
+    { name: "Pikachu", number: "173/165", set: "151", finish: "holo", label: "Pikachu", subtitle: "151 · 173/165", image: "https://assets.tcgdex.net/en/sv/sv03.5/173/low.webp" },
+    { name: "Charizard ex", number: "199/165", set: "151", finish: "holo", label: "Charizard ex", subtitle: "151 · 199/165", image: "https://assets.tcgdex.net/en/sv/sv03.5/199/low.webp" },
+    { name: "Umbreon VMAX", number: "215/203", set: "Evolving Skies", finish: "holo", label: "Umbreon VMAX", subtitle: "Evolving Skies · 215/203", image: "https://assets.tcgdex.net/en/swsh/swsh7/215/low.webp" },
 ];
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const finishLabels = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
@@ -226,7 +227,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 }
                 if (prepared.requiresReview) {
                     setOpenOption(null);
-                    requestAnimationFrame(() => planHeading.current?.focus({ preventScroll: true }));
+                    requestAnimationFrame(() => { planHeading.current?.focus({ preventScroll: true }); planHeading.current?.closest("section")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" }); });
                     return;
                 }
                 setOpenOption(null);
@@ -507,12 +508,14 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
             </div>
         </section>}
-        {plan && !(selectedCard && !choicesOpen) && <section className={styles.interpretation} aria-label="Choose your card">
-            <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
+        {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
+            <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
-            <p>{plan.choices.length ? "Choose a card to start comparing listings." : "Add a set or card number to narrow these results."}</p>
+            <p>{plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : "Add a set or card number to narrow these results."}</p>
             {plan.choices.length > 0 && <div className={styles.catalogChoices}>{plan.choices.map(card => <button key={card.catalogId} type="button" onClick={() => chooseCard(card)} aria-pressed={selectedCatalogId === card.catalogId}>
-                <strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span>
+                {catalogPhoto(card.image ?? card.fallbackImage) && <span className={styles.choiceThumb} aria-hidden="true"><img src={catalogPhoto(card.image ?? card.fallbackImage)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
+                <span className={styles.choiceText}><strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span></span>
+                <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>}
         </section>}
         {printingGroups.length > 0 && <section className={styles.interpretation} aria-label="Choose a photographed printing">
@@ -556,7 +559,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             {!recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
-        {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); originalIntent.current = null; manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true" /><span><strong>{example.label}</strong><small>{example.subtitle}</small></span></button>)}</div></div>}
+        {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); originalIntent.current = null; manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true">{catalogPhoto(example.image) && <img className={styles.cardMarkPhoto} src={catalogPhoto(example.image)!} alt="" width="40" height="56" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</span><span><strong>{example.label}</strong><small>{example.subtitle}</small></span></button>)}</div></div>}
         <details className={styles.searchCoverage}><summary>About condition estimates</summary><p>Condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p></details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>
     </section>;
