@@ -5,6 +5,7 @@ import { createAccountStore, type AccountStore } from "./users.ts";
 import { createSessionStore, SESSION_LIFETIME_MS, type SessionStore } from "./sessions.ts";
 import type { BalanceStore } from "./balance.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
+import { isUnlimited } from "./unlimited.ts";
 
 const callbackPath = "/account/google/callback";
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
@@ -61,7 +62,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         const account = await signedIn(req);
         res.json({ signInRequired: deps.required(), available: deps.settings() !== null,
             account: account && { email: account.email, name: account.name },
-            searches: account && deps.balance ? await deps.balance.status(account.id, { ip: req.ip, device }) : null });
+            searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email) } : null });
     });
     api.post("/google/start", (req, res) => {
         const settings = deps.settings();

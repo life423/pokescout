@@ -50,7 +50,7 @@ async function serve(t: test.TestContext, search: (body: any, signal?: AbortSign
     const access = createSearchAccess({ required: () => true, balance, freeDailyUsd: () => 10, spentUsd, vpn });
     const seen: string[] = [];
     const app = express().use(express.json());
-    app.use((req, res, next) => { res.locals.account = { id: req.get("x-account") ?? "a", status: "active" }; next(); });
+    app.use((req, res, next) => { const id = req.get("x-account") ?? "a"; res.locals.account = { id, email: `${id}@example.com`, status: "active" }; next(); });
     app.use("/api/card-search", cardSearchRoutes({ access, search: async (body, signal, onBatch, options) => { seen.push(options!.searchId!); return search(body, signal, onBatch, options); },
         review: async () => ({ reviewed: true }) as any, deals: async () => ({ status: "complete", recommendations: [] }) as any }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -163,4 +163,16 @@ test("one browser gets one free search a day, whichever account is signed in", a
     const second = await post("", card("Ampharos"), "b", "shared-browser");
     assert.equal(second.status, 402);
     assert.equal((await second.json()).reason, "shared");
+});
+
+test("accounts on the unlimited list search without limits and still own their searches", async t => {
+    const previous = process.env.POKESCOUT_UNLIMITED_EMAILS;
+    process.env.POKESCOUT_UNLIMITED_EMAILS = " Owner@Example.com , staff@example.com";
+    t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_UNLIMITED_EMAILS; else process.env.POKESCOUT_UNLIMITED_EMAILS = previous; });
+    const { post, seen, balance } = await serve(t, async () => found, async () => 99, async () => true);
+    for (const name of ["Blastoise", "Ampharos", "Lugia"]) assert.equal((await post("", card(name), "owner")).status, 200, "no daily, budget or VPN limit");
+    assert.equal((await post("/review", { searchId: seen[2] }, "owner")).status, 200);
+    assert.equal((await post("/review", { searchId: seen[2] }, "someone")).status, 404);
+    assert.equal((await balance.status("owner")).freeToday, true, "unlimited searches don't use up the free search");
+    assert.equal((await post("", card("Celebi"), "someone")).status, 402, "everyone else keeps the normal limits");
 });

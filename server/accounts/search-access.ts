@@ -5,6 +5,7 @@ import { createBalanceStore, NoSearchesLeftError, type BalanceStore } from "./ba
 import { createVpnCheck } from "./vpn-check.ts";
 import type { Account } from "./users.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
+import { isUnlimited } from "./unlimited.ts";
 
 /** How the search routes charge, refund and check ownership. Without sign-in, everything is allowed. */
 export interface SearchAccess {
@@ -39,6 +40,7 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
             let criteria: string;
             // An invalid request is refused by the search itself, without a charge.
             try { criteria = JSON.stringify(parseCardSearch(body)); } catch { return null; }
+            if (isUnlimited(account.email)) { await balance.charge(account.id, searchId, criteria, { unlimited: true }); return null; }
             // Safety nets, checked only when a free search is on the table.
             let blocked: "budget" | "vpn" | null = null;
             if ((await balance.status(account.id, { ip, device })).freeToday) {

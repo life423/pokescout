@@ -3,7 +3,7 @@ import type { BuyerAccount, BuyerEnvironment } from "../../shared/ebay-connectio
 export interface AccountState {
     signInRequired: boolean; available: boolean;
     account: { email: string; name: string | null } | null;
-    searches: { freeToday: boolean; paid: number; nextFreeAt: string } | null;
+    searches: { freeToday: boolean; paid: number; nextFreeAt: string; unlimited: boolean } | null;
 }
 export function fetchAccount(signal?: AbortSignal): Promise<AccountState> {
     return request("/api/account", { signal, cache: "no-store" });

@@ -16,6 +16,7 @@ function takePendingSearch(): string | null {
 }
 function balanceText(searches: AccountState["searches"]): string | null {
     if (!searches) return null;
+    if (searches.unlimited) return "Unlimited searches";
     if (searches.freeToday) return "1 free search today";
     if (searches.paid > 0) return `${searches.paid} search${searches.paid === 1 ? "" : "es"} left`;
     return "Next free search at midnight";

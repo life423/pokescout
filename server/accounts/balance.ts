@@ -34,7 +34,7 @@ export function networkOf(ip: string | null | undefined): string | null {
     return groups.slice(0, 4).map(group => group.replace(/^0+(?=.)/, "")).join(":") + "::/64";
 }
 
-export type SearchKind = "free" | "paid" | "repeat";
+export type SearchKind = "free" | "paid" | "repeat" | "unlimited";
 /** Why the free search was not given: the account used it, its browser or network did, or free searches are paused. */
 export type FreeRefusal = "used" | "shared" | "paused";
 export interface SearchOrigin { ip?: string | null; device?: string | null }
@@ -71,8 +71,10 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
                 nextFreeAt: new Date(nextCentralMidnight(at)).toISOString() };
         },
         /** Charges a search before it runs. A repeat of the same search within 12 hours is free. */
-        charge: (accountId: string, searchId: string, criteria: string, { freeAllowed = true, ...origin }: SearchOrigin & { freeAllowed?: boolean } = {}) => store.change(book => {
+        charge: (accountId: string, searchId: string, criteria: string, { freeAllowed = true, unlimited = false, ...origin }: SearchOrigin & { freeAllowed?: boolean; unlimited?: boolean } = {}) => store.change(book => {
             const at = now(), today = centralDay(at), balance = account(book, accountId);
+            // Unlimited accounts are recorded only so their searches stay theirs.
+            if (unlimited) { book.searches[searchId] = { accountId, kind: "unlimited", day: today, criteria, at, refunded: false }; return "unlimited" as SearchKind; }
             book.salt ??= randomBytes(16).toString("hex");
             const days = book.days ??= {};
             for (const [key, when] of Object.entries(balance.recent)) if (at - when >= REPEAT_WINDOW_MS) delete balance.recent[key];
