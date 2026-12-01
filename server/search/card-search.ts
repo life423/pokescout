@@ -237,7 +237,9 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     if (language && text(language) !== "english" && contradicts("language")) return { excluded: true, reasons: [] };
     if (!has("language") && foreignLanguageTitle(details.title)) reasons.push(sellerConflict("language"));
     if (!language) reasons.push("English language is not confirmed in item specifics.");
-    if (request.year) {
+    // A set and collector number already fix the release, so a seller's missing or different year
+    // (often the copyright year) must not hide the card. The year only narrows searches without them.
+    if (request.year && !(request.set && request.number)) {
         const statedYear = identity("year", "Year Manufactured", "Year");
         if (statedYear && /^\d{4}$/.test(statedYear.trim()) && Number(statedYear) !== request.year && contradicts("year")) return { excluded: true, reasons: [] };
         if (Number(statedYear) !== request.year) reasons.push("The requested year is not confirmed in item specifics.");

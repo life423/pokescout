@@ -222,6 +222,8 @@ test("trusted agreeing photos resolve isolated seller identity mistakes without 
     assert.deepEqual(inspectDetailsForReview(bad, wanted, at.getTime(), authority), { excluded: false, reasons: [] });
     assert.equal(JSON.stringify(bad), original);
     for (const missing of authority) {
+        // A set and number fix the release, so the year is never what holds a card back here.
+        if (missing.field === "year") continue;
         assert.ok(heldBack(inspectDetailsForReview(bad, wanted, at.getTime(), authority.filter(value => value !== missing))), missing.field);
     }
 });
@@ -232,8 +234,11 @@ test("wrong or conflicting photographed identity cannot override the requested c
     assert.equal(inspectDetailsForReview(details(0), request, at.getTime(), [resolved("name", "Eevee"), resolved("name", "Charizard")]).excluded, true);
     const wrongYear = details(0, { aspects: { ...details(0).aspects, "Year Manufactured": "2020" } });
     const selectedYear = parseCardSearch({ ...input, year: 1999 });
-    assert.ok(heldBack(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), source: "photo" }])), "Copyright photos cannot invent a release year");
-    assert.ok(heldBack(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), photoIndices: [] }])));
+    assert.equal(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), []).excluded, false,
+        "with a set and number, a seller's different year (often the copyright year) never hides the card");
+    const yearOnly = parseCardSearch({ ...input, set: "", number: "", year: 1999 });
+    assert.ok(inspectDetailsForReview(wrongYear, yearOnly, at.getTime(), []).excluded || heldBack(inspectDetailsForReview(wrongYear, yearOnly, at.getTime(), [])),
+        "without a set or number the year still narrows the search");
 });
 
 test("slab label facts supersede wrong seller grader and grade independently", () => {
