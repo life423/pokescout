@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
-import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, validConditionShape, validDualGradeConditionShape, validateConditionAssessment } from "../../server/search/listing-condition.ts";
+import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, findingsCeiling, validConditionShape, validDualGradeConditionShape, validateConditionAssessment } from "../../server/search/listing-condition.ts";
 
 const assessment = (): ConditionAssessment & { cgcGrade: number | null } => ({
     condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Very light edge wear; clear front and back with intact gloss.", confidence: "high",
@@ -109,4 +109,24 @@ test("an area that was not photographed can be reported unassessable without a p
     const uncitedWear = assessment();
     uncitedWear.findings = uncitedWear.findings.map(item => item.area === "back" ? { ...item, photoIndices: [] } : item);
     assert.equal(validConditionShape(uncitedWear, 4), false, "observed wear must still cite its photo");
+});
+
+test("the grade can never be higher than the assessment's own area findings allow", () => {
+    const finding = (area: string, severity: string) => ({ area, severity, detail: `${area} ${severity}`, photoIndices: [1] }) as ConditionAssessment["findings"][number];
+    const lugia = [finding("corners", "minor"), finding("edges", "minor"), finding("surface", "none-visible"), finding("centering", "minor")];
+    assert.equal(findingsCeiling(lugia), 7, "slight wear on corners and edges is not an 8");
+    assert.equal(findingsCeiling([finding("corners", "minor"), finding("edges", "none-visible")]), 8);
+    assert.equal(findingsCeiling([finding("corners", "moderate"), finding("edges", "minor")]), 6);
+    assert.equal(findingsCeiling([finding("corners", "moderate"), finding("edges", "moderate")]), 5);
+    assert.equal(findingsCeiling([finding("back", "major")]), 4);
+    assert.equal(findingsCeiling([finding("corners", "none-visible"), finding("centering", "moderate")]), 7);
+    assert.equal(findingsCeiling([finding("corners", "unassessable"), finding("edges", "none-visible")]), 10);
+    const reading = { ...assessment(), condition: "near-mint", grade: 8, cgcGrade: 8.5, findings: lugia } as ConditionAssessment;
+    const capped = validateConditionAssessment(reading, 4);
+    assert.deepEqual([capped.condition, capped.grade, capped.cgcGrade], ["near-mint", 7, 7.5]);
+    const generous = validateConditionAssessment({ ...reading, condition: "mint", grade: 10, cgcGrade: 10,
+        findings: [finding("corners", "moderate"), finding("edges", "none-visible"), finding("surface", "none-visible")] } as ConditionAssessment, 4);
+    assert.deepEqual([generous.condition, generous.grade, generous.cgcGrade], ["lightly-played", 6, 6.5], "the label follows the capped grade");
+    const strict = validateConditionAssessment({ ...reading, condition: "lightly-played", grade: 6, cgcGrade: 6 } as ConditionAssessment, 4);
+    assert.deepEqual([strict.condition, strict.grade, strict.cgcGrade], ["lightly-played", 6, 6], "a grade below the ceiling is never raised");
 });

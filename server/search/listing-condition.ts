@@ -89,7 +89,36 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     const thickHolder = /\b(?:screw[- ]?down|one[- ]?touch|magnetic (?:holder|case)|acrylic (?:holder|case))\b/i;
     if (photoCount <= 2 && [input.summary, ...findings.map(item => item.detail)].some(text => thickHolder.test(text)))
         return { ...reading, ...noGrades, condition: null, confidence: "low" };
-    return reading;
+    return withinFindings(reading);
+}
+
+const GRADE_CONDITION: [number, typeof CONDITION_LABELS[number]][] = [[9, "mint"], [7, "near-mint"], [5, "lightly-played"], [3, "moderately-played"], [2, "heavily-played"], [1, "damaged"]];
+/** Highest PSA-style grade the assessment's own area findings allow, from PSA's published standards:
+ * 8 allows only the slightest wear in one area, 7 slight wear in several, 6 visible wear, and lower
+ * grades follow heavier wear. The grades only ever come down to agree with the findings. */
+export function findingsCeiling(findings: ConditionAssessment["findings"]): number {
+    const worst = (area: string) => Math.max(-1, ...findings.filter(item => item.area === area && item.severity !== "unassessable")
+        .map(item => ({ "none-visible": 0, minor: 1, moderate: 2, major: 3 } as Record<string, number>)[item.severity]!));
+    const wear = ["corners", "edges", "surface"].map(worst), sides = ["front", "back"].map(worst), centering = worst("centering");
+    let ceiling = 10;
+    if (wear.some(level => level === 1)) ceiling = 8;
+    if (wear.filter(level => level >= 1).length >= 2) ceiling = 7;
+    if (wear.some(level => level === 2)) ceiling = 6;
+    if (wear.filter(level => level >= 2).length >= 2) ceiling = 5;
+    if ([...wear, ...sides].some(level => level === 3)) ceiling = 4;
+    if (centering === 2) ceiling = Math.min(ceiling, 7);
+    if (centering === 3) ceiling = Math.min(ceiling, 5);
+    return ceiling;
+}
+function withinFindings(reading: ConditionAssessment): ConditionAssessment {
+    if (typeof reading.grade !== "number") return reading;
+    const ceiling = findingsCeiling(reading.findings);
+    if (reading.grade <= ceiling && (typeof reading.cgcGrade !== "number" || reading.cgcGrade <= ceiling + 0.5)) return reading;
+    const grade = Math.min(reading.grade, ceiling);
+    const capped = GRADE_CONDITION.find(([floor]) => grade >= floor)![1];
+    // Keep the assessment's own label when it is already stricter than the capped grade's label.
+    const condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
+    return { ...reading, grade, condition, ...(typeof reading.cgcGrade === "number" && { cgcGrade: Math.min(reading.cgcGrade, ceiling + 0.5) }) };
 }
 
 /** Screening only removes clearly photographed wear below the requested
