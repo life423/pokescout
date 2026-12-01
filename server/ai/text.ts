@@ -108,8 +108,9 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
         model: TEXT_MODEL, service_tier: "default", ...(TEXT_MODEL === "gpt-5.4-mini" ? {} : { prompt_cache_options: { mode: "explicit", ttl: "30m" } }),
         // One distinct escalation uses the full gallery and extra reasoning;
         // its different request hash preserves both accepted readings and usage.
-        store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : request.schemaName === "listing_condition_screen_v1" ? 1400 : 4200,
-        reasoning: { effort: prompt.analysisStage === "identity-escalation" ? "medium" : "none" },
+        store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : request.schemaName === "listing_condition_screen_v1" ? 1400 : prompt.analysisStage === "condition" ? 9000 : 4200,
+        // Phase 2 (full condition and grade) thinks before answering so its grades follow its findings.
+        reasoning: { effort: prompt.analysisStage === "identity-escalation" ? "medium" : prompt.analysisStage === "condition" ? "low" : "none" },
         metadata: { app_step: publicListingStep(prompt.analysisStage, request.schemaName) }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify(publicPrompt) },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
@@ -140,9 +141,9 @@ export async function readCachedPublicListingAnalysis(request: VisualRequest, si
     return { output: saved.output };
 }
 
-function privateTextBody(request: TextRequest, step: string, maximum: number) {
+function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
     return { model: TEXT_MODEL, service_tier: "default", store: false, max_output_tokens: maximum,
-        reasoning: { effort: "none" }, metadata: { app_step: step }, instructions: request.instructions,
+        reasoning: { effort }, metadata: { app_step: step }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
 }
@@ -151,9 +152,10 @@ export function runListingChatStructured(request: TextRequest, signal?: AbortSig
     return runStructured(privateTextBody(request, "Ask about a card", 1200), "private-listing-chat:v1", "Ask about a card", "Card answer", signal);
 }
 export function runDealSelectionStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
-    return runStructured(privateTextBody(request, "Compare card offers", 1800), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", signal);
+    return runStructured(privateTextBody(request, "Compare card offers", 4000, "low"), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", signal);
 }
 
+const FLEX_TIMEOUT_MS = 45_000;
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
     const serialized = JSON.stringify(body);
     const hash = createHash("sha256").update(serialized).digest("hex");
@@ -177,9 +179,21 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             await beforeSend();
             active.throwIfAborted();
             // Once accepted, finish saving the paid answer even if the browser stops.
-            return fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
+            const send = (payload: string, milliseconds: number) => fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
                 headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-                body: serialized, signal: AbortSignal.timeout(90_000) });
+                body: payload, signal: AbortSignal.timeout(milliseconds) });
+            // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
+            // still uses the normal body, so earlier answers keep matching. When flex
+            // is busy, unavailable or slow, the same request is sent once at the normal tier.
+            if (body.service_tier === "default") {
+                try {
+                    const flex = await send(JSON.stringify({ ...body, service_tier: "flex" }), FLEX_TIMEOUT_MS);
+                    if (flex.ok) return flex;
+                    await flex.body?.cancel().catch(() => {});
+                } catch (error) { if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error; }
+                active.throwIfAborted();
+            }
+            return send(serialized, 70_000);
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
@@ -187,7 +201,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
             try {
                 await appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, step, model: TEXT_MODEL,
-                    inputHash: hash, status: reply.status, usage: result?.usage ?? null }) + "\n");
+                    inputHash: hash, status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null }) + "\n");
             } catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
         })), active);
         const result: any = await response.json();

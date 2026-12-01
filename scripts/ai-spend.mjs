@@ -16,6 +16,9 @@ const before = JSON.parse(await fs.readFile(snapshotFile, "utf8").catch(() => "n
 const usd = value => `$${value.toFixed(4)}`;
 const total = Object.values(now).reduce((sum, row) => sum + row.spent, 0);
 console.log(`All recorded AI spending: ${usd(total)} across ${Object.keys(now).length} searches`);
+const top = Object.entries(now).sort(([, a], [, b]) => b.spent - a.spent).slice(0, 8);
+if (top.length) console.log("Most expensive searches (a full search reviews many listings):");
+for (const [id, row] of top) console.log(`  ${id}: ${usd(row.spent)} for ${row.calls} AI calls (${usd(row.calls ? row.spent / row.calls : 0)} per call)`);
 if (before) {
     const changed = Object.entries(now).map(([id, row]) => ({ id, spent: row.spent - (before[id]?.spent ?? 0), calls: row.calls - (before[id]?.calls ?? 0), held: row.held }))
         .filter(row => row.spent > 0 || row.calls > 0);

@@ -532,12 +532,12 @@ test("unrecognized observed finishes use only supported catalog finish or any wi
     assert.throws(() => parseCardSearch({ name: "Mewtwo", finish: "unknown" }), /finish/i);
 });
 
-test("combined public scope uses ordinary reasoning and one bounded output budget", () => {
+test("combined public scope uses low reasoning and one bounded output budget", () => {
     const image = "data:image/jpeg;base64," + Buffer.from("combined-scope").toString("base64");
     const prompt = { listingId: details.id, sourceFingerprint: "a".repeat(64), listingTitle: details.title, itemSpecifics: {}, sellerCondition: "Ungraded",
         conditionNotes: [], photoOrder: [1], analysisStage: "condition", analysisMode: "deep", identityEvidence: { name: null, number: null, set: null, release: null, edition: null } };
     const body = publicListingAnalysisBody({ prompt: JSON.stringify(prompt), images: [image], instructions: "fixture", schemaName: "listing_full_assessment_v2", schema: {} });
-    assert.equal(body.max_output_tokens, 4200); assert.deepEqual(body.reasoning, { effort: "none" });
+    assert.equal(body.max_output_tokens, 9000); assert.deepEqual(body.reasoning, { effort: "low" });
 });
 
 
