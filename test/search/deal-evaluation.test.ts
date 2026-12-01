@@ -50,6 +50,8 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
     const defaults = { ready: async () => {}, destination: () => "76133", now: () => new Date(at),
         context: async (_search: string, listingId: string) => reviews.has(listingId) ? { criteria, review: reviews.get(listingId)! } : null,
         details: async (listingId: string) => rows.find(row => row.id === listingId)!, market: async () => [],
+        // The second-opinion grade check confirms the saved grade unless a test says otherwise.
+        verify: async (input: { listingId: string }) => reviews.get(input.listingId)!,
         select: async () => ({ picks: [pick(rows.at(-1)!.id, rows.length === 1 ? "only-reviewed-match" : "quality-for-price", rows.length === 1 ? null : rows[0]!.id)] }) };
     return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
 }
@@ -575,4 +577,44 @@ test("invalid first pick promotes next valid pick and duplicates are omitted", a
         assert.deepEqual(result.recommendations.map(row => [row.listingId, row.label]), [[id(2), "best-overall"], [id(1), "good-deal"]]);
         assert.equal(result.omittedAlternativeCount, first === id(99) ? 2 : 1);
     }
+});
+
+test("a stricter second-opinion grade on a top pick replaces the first grade and the picks are chosen again", async () => {
+    const rows = [listing(1, 100), listing(2, 180)];
+    let selects = 0, corrected: ListingReview | undefined;
+    const f = fixture(rows, [6, 8], {
+        select: async () => { selects++; return { picks: [pick(id(2), "quality-for-price", id(1)), pick(id(1), "lower-total", id(2))] }; },
+        verify: async (input: { listingId: string }) => input.listingId === id(2) ? corrected! : f.reviews.get(input.listingId)! });
+    const first = f.reviews.get(id(2))!;
+    corrected = { ...first, conditionAssessment: { ...first.conditionAssessment!, condition: "lightly-played", grade: 5, cgcGrade: 5 } };
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(selects, 2, "picks are chosen again from the corrected pool");
+    assert.equal(result.recommendations[0]!.listingId, id(1), "the cheaper copy with the better corrected grade now leads");
+    assert.deepEqual(result.verifiedReviews?.map(review => [review.listingId, review.conditionAssessment?.grade]), [[id(2), 5]]);
+    assert.equal(result.evidence.find(row => row.listingId === id(2))!.key, dealEvidenceKey(corrected));
+});
+
+test("a failed or unchanged second-opinion check keeps the first picks", async () => {
+    const rows = [listing(1, 100), listing(2, 180)];
+    let selects = 0;
+    const f = fixture(rows, [6, 8], { select: async () => { selects++; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+        verify: async () => { throw new Error("Provider unavailable"); } });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(selects, 1); assert.equal(result.recommendations[0]!.listingId, id(2)); assert.equal(result.verifiedReviews, undefined);
+});
+
+test("every final pick gets exactly one second opinion, including copies that move into the picks", async () => {
+    const rows = [listing(1, 100), listing(2, 180), listing(3, 150)];
+    const verified: string[] = [];
+    let round = 0;
+    const f = fixture(rows, [6, 8, 7], {
+        select: async () => (++round === 1 ? { picks: [pick(id(2), "quality-for-price", id(1))] } : { picks: [pick(id(3), "quality-for-price", id(2))] }),
+        verify: async (input: { listingId: string }) => {
+            verified.push(input.listingId);
+            const review = f.reviews.get(input.listingId)!;
+            return input.listingId === id(2) ? { ...review, conditionAssessment: { ...review.conditionAssessment!, grade: 5, cgcGrade: 5, condition: "lightly-played" } } : review;
+        } });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(new Set(verified).size, verified.length, "no copy is checked twice");
+    assert.ok(result.recommendations.every(row => verified.includes(row.listingId)), "every final pick had a second opinion");
 });

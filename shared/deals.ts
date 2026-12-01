@@ -50,6 +50,8 @@ export interface DealEvaluation {
     evaluatedListingIds: string[];
     excludedListingIds: string[];
     evidence: DealEvidenceSnapshot[];
+    /** Reviews whose grade the second-opinion check made stricter; the page replaces its copies. */
+    verifiedReviews?: ListingReview[];
     marketComparisons: MarketComparison[];
     notice: string;
 }

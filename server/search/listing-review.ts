@@ -568,7 +568,7 @@ function reviewInput(input: unknown, allowMode = true) {
     if (!object(input) || Object.keys(input).some(key => !["listingId", "searchId", "criteria", ...(allowMode ? ["mode"] : [])].includes(key)) ||
         typeof input.listingId !== "string" || !/^v1\|\d{9,15}\|0$/.test(input.listingId) ||
         typeof input.searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.searchId) ||
-        input.mode !== undefined && !["initial", "screen", "deep"].includes(input.mode as string))
+        input.mode !== undefined && !["initial", "screen", "deep", "verify"].includes(input.mode as string))
         throw new SearchInputError("Choose a listing from a current card search to review.");
     return { criteria: parseCardSearch(input.criteria), listingId: input.listingId, searchId: input.searchId, mode: (input.mode ?? "initial") as ListingReviewMode };
 }
@@ -703,6 +703,26 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             let resultMode = mode;
             let identityTriage: ListingReview["identityTriage"] = preflightExcluded ? "rejected" : undefined;
             let photoEvidence: ReviewPhotoEvidence | undefined;
+            /** A second, more careful Phase 2 check of a graded copy. The stricter grade wins; nothing else changes. */
+            const verifyGrade = async (): Promise<ListingReview> => {
+                const graded = savedContext?.review;
+                if (!graded || graded.sourceFingerprint !== sourceFingerprint || graded.reviewStage !== "condition" || graded.reviewStatus !== "complete" ||
+                    typeof graded.conditionAssessment?.grade !== "number" || images.length < 2) throw new ListingReviewError("Grade this copy before checking its grade again.");
+                const output = await readAccepted({ prompt: JSON.stringify({ ...publicEvidence, analysisStage: "condition", analysisMode: "verify",
+                    identityEvidence: { name: null, number: null, set: null, release: null, edition: null } }),
+                    instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
+                    images: images.map(image => image.dataUrl) }, signal);
+                signal?.throwIfAborted();
+                if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) return graded;
+                let fresh: ConditionAssessment;
+                try { fresh = validateConditionAssessment(validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: [] }, images.length).assessment, images.length); }
+                catch (error) { if (error instanceof ListingReviewError) return graded; throw error; }
+                const before = graded.conditionAssessment!;
+                const stricter = typeof fresh.grade === "number" && (fresh.grade < before.grade! ||
+                    fresh.grade === before.grade && typeof fresh.cgcGrade === "number" && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade);
+                if (!stricter) return graded;
+                return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, photoEvidence);
+            };
             const finish = async (result: ListingReview, assessment = unknownCondition("Condition has not been reviewed yet."),
                 analysisOutcome: NonNullable<ListingReview["analysisOutcome"]> = "assessed", reviewStage: NonNullable<ListingReview["reviewStage"]> = "identity"): Promise<ListingReview> => {
                 const qualitySupported = criteria.grader !== "raw" || assessment.condition !== null && Number.isInteger(assessment.grade) &&
@@ -796,6 +816,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             // Stage 2 is one independent full-gallery identity and condition
             // request. The legacy screen/deep route modes share this same body;
             // neither starts a separate wear screen or identity escalation.
+            if (mode === "verify") return verifyGrade();
             if (mode !== "initial") {
                 resultMode = "deep";
                 const priorReading = reusedReading ?? { observations: [], issues: [] };

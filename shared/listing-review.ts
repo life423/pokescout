@@ -2,7 +2,8 @@ import type { CardSearchRequest, SearchListing } from "./card-search.ts";
 import type { CatalogChoice } from "./search-plan.ts";
 
 export type IdentityField = "name" | "number" | "set" | "language" | "finish" | "edition" | "year" | "grader" | "grade";
-export type ListingReviewMode = "initial" | "screen" | "deep";
+/** verify: a second, more careful grade check of an already graded copy (used for the top picks). */
+export type ListingReviewMode = "initial" | "screen" | "deep" | "verify";
 export interface PrintingAssessment {
     release: "original-base-set" | "celebrations" | "base-set-2" | "evolutions" | "other" | "unknown";
     edition: "first-edition" | "shadowless" | "unlimited" | null;

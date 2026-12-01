@@ -92,6 +92,15 @@ test("an assessment that could not see the corners or edges shows no grade", () 
     assert.equal(validateConditionAssessment(oneVisible, 4).grade, 8, "visible edges still support a grade");
 });
 
+test("two photos or fewer of a card the assessment describes in a thick holder show no grade", () => {
+    const twoPhotos = () => { const value = assessment(); value.findings = value.findings.map(item => ({ ...item, photoIndices: [1, 2] })); return value; };
+    const screwdown = { ...twoPhotos(), summary: "Raw card in a screwdown holder; glare limits detail." };
+    assert.equal(validateConditionAssessment(screwdown, 2).grade, null);
+    assert.equal(validateConditionAssessment(screwdown, 4).grade, 8, "more photos can still support a grade");
+    const toploader = { ...twoPhotos(), summary: "Raw card in a top loader with light edge wear." };
+    assert.equal(validateConditionAssessment(toploader, 2).grade, 8, "a thin top loader is not a thick holder");
+});
+
 test("an area that was not photographed can be reported unassessable without a photo citation", () => {
     const noBack = assessment();
     noBack.findings = noBack.findings.map(item => item.area === "back"

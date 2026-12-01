@@ -74,7 +74,7 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
     if (!prompt || typeof prompt !== "object" || Array.isArray(prompt) || Object.keys(prompt).some(key => !keys.includes(key)) ||
         !/^v1\|\d{9,15}\|0$/.test(prompt.listingId) || !/^[a-f0-9]{64}$/.test(prompt.sourceFingerprint) ||
         typeof prompt.listingTitle !== "string" || prompt.listingTitle.length > 500 ||
-        !["initial", "deep"].includes(prompt.analysisMode) || !["identity", "condition", "front-identity", "identity-escalation"].includes(prompt.analysisStage) ||
+        !(["initial", "deep"].includes(prompt.analysisMode) || prompt.analysisMode === "verify" && prompt.analysisStage === "condition") || !["identity", "condition", "front-identity", "identity-escalation"].includes(prompt.analysisStage) ||
         !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2"] : prompt.analysisStage === "condition" ?
             ["listing_condition_assessment_v1", ...(prompt.analysisMode === "initial" ? ["listing_condition_screen_v1"] : ["listing_full_assessment_v2"])] :
             [prompt.analysisStage === "identity-escalation" ? "listing_identity_escalation_v1" : "listing_front_identity_v1"]).includes(request.schemaName) ||
@@ -92,7 +92,7 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
             (typeof prompt.identityEvidence[key] !== "string" || prompt.identityEvidence[key].length > 100)))
         throw new Error("Invalid public identity evidence.");
     let imageBytes = 0;
-    if (!request.images.length || request.images.length > (prompt.analysisStage === "front-identity" ? 3 : prompt.analysisMode === "deep" ? 100 : 6) || request.images.some(image => {
+    if (!request.images.length || request.images.length > (prompt.analysisStage === "front-identity" ? 3 : prompt.analysisMode !== "initial" ? 100 : 6) || request.images.some(image => {
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         if (!match || match[2].length % 4 !== 0) return true;
         const bytes = Buffer.byteLength(match[2], "base64"); imageBytes += bytes;

@@ -250,6 +250,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         events.phase("comparing", comparable.length);
         evaluation = await services.compare(criteria, comparable.map(listing => listing.id), signal);
         signal.throwIfAborted();
+        // The server double-checks the top picks' grades; a stricter second grade replaces ours.
+        for (const review of evaluation?.verifiedReviews ?? []) if (reviews[review.listingId]) {
+            reviews[review.listingId] = { ...reviews[review.listingId], result: review };
+            events.reviewed(review.listingId, reviews[review.listingId]!, completed);
+        }
         if (!evaluation?.recommendations.length) return outcome("no-eligible", "Comparison finished without a supported recommendation. Reviewed listings remain available below.");
         const submittedIds = new Set(comparable.map(listing => listing.id));
         const evaluatedIds = new Set(evaluation.evaluatedListingIds);

@@ -84,6 +84,11 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     // condition or grade. Keep its findings and summary; show no grade.
     const hidden = (area: string) => findings.some(item => item.area === area) && findings.filter(item => item.area === area).every(item => item.severity === "unassessable");
     if (hidden("corners") && hidden("edges")) return { ...reading, ...noGrades, condition: null, confidence: "low" };
+    // Two photos or fewer of a card the assessment itself describes inside a thick holder cannot
+    // establish its corners and edges, however the areas were rated.
+    const thickHolder = /\b(?:screw[- ]?down|one[- ]?touch|magnetic (?:holder|case)|acrylic (?:holder|case))\b/i;
+    if (photoCount <= 2 && [input.summary, ...findings.map(item => item.detail)].some(text => thickHolder.test(text)))
+        return { ...reading, ...noGrades, condition: null, confidence: "low" };
     return reading;
 }
 

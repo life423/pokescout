@@ -16,6 +16,7 @@ import { configuredShippingZip, withShippingDestination } from "../ebay/shipping
 import { withProviderContext } from "../lib/provider-context.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
+import { createListingReviewer } from "./listing-review.ts";
 import { withoutConditionWording } from "../../shared/condition-wording.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
@@ -24,6 +25,7 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 
 export const MARKET_CONTEXT_BUDGET_MS = 15_000;
+export const VERIFY_BUDGET_MS = 60_000, VERIFY_ROUNDS = 6;
 const MAX_QUOTE_AGE_MS = 5 * 60_000;
 const object = (value: unknown): value is Record<string, any> => value !== null && typeof value === "object" && !Array.isArray(value);
 export class DealEvaluationError extends Error {}
@@ -38,6 +40,7 @@ interface Dependencies {
     marketDeadline(milliseconds: number): AbortSignal;
     destination(): string | null;
     now(): Date;
+    verify(input: { searchId: string; listingId: string; criteria: Required<CardSearchRequest>; mode: "verify" }, signal?: AbortSignal): Promise<ListingReview>;
 }
 const REASONS = ["quality-for-price", "cleaner-copy", "lower-total", "only-reviewed-match"] as const;
 export const DEAL_SELECTION_SCHEMA = { type: "object", additionalProperties: false, required: ["picks"], properties: {
@@ -241,10 +244,12 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
     return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives };
 }
 
+let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
         details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: runDealSelectionStructured,
-        market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(), ...overrides };
+        market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
+        verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
         signal?.throwIfAborted();
@@ -301,27 +306,60 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 marketUnavailable = true;
             }
             signal?.throwIfAborted();
-            const targetCount = Math.min(5, candidates.length);
-            const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
-                picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
-            const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
-                prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
-                    candidates: candidates.map(({ details, review }) => ({ listingId: details.id, sellerTitle: withoutConditionWording(details.title).slice(0, 500),
-                        winnerEligible: !strongerLowerPricedCopy({ details, review }, candidates, criteria),
-                        strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, candidates, criteria)?.details.id ?? null,
-                        resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
-                        total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
-                        gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
-                        condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
-                            confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
-                            ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
-                            ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
-                            findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
-                        printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
-                        sellerFeedbackPercentage: details.seller?.feedbackPercentage ?? null, sellerFeedbackCount: details.seller?.feedbackScore ?? null,
-                        materialConcerns: review.remainingQuestions ?? [] })) }) }, signal);
-            signal?.throwIfAborted();
-            const selected = recommendations(output, candidates, criteria);
+            // Phase 3: choose the picks from a pool of assessed copies.
+            const choose = async (pool: Candidate[]) => {
+                const targetCount = Math.min(5, pool.length);
+                const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
+                    picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
+                const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
+                    prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
+                        candidates: pool.map(({ details, review }) => ({ listingId: details.id, sellerTitle: withoutConditionWording(details.title).slice(0, 500),
+                            winnerEligible: !strongerLowerPricedCopy({ details, review }, pool, criteria),
+                            strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, pool, criteria)?.details.id ?? null,
+                            resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
+                            total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
+                            gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
+                            condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
+                                confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
+                                ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
+                                ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
+                                findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
+                            printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
+                            sellerFeedbackPercentage: details.seller?.feedbackPercentage ?? null, sellerFeedbackCount: details.seller?.feedbackScore ?? null,
+                            materialConcerns: review.remainingQuestions ?? [] })) }) }, signal);
+                signal?.throwIfAborted();
+                return recommendations(output, pool, criteria);
+            };
+            let selected = await choose(candidates);
+            // Second opinion: each raw copy that reaches the top picks gets one more careful grade check.
+            // A stricter grade replaces the first one and the picks are chosen again; copies that move
+            // into the picks are checked too, for a few rounds within one time budget.
+            if (criteria.grader === "raw") {
+                const budget = signal ? AbortSignal.any([signal, AbortSignal.timeout(VERIFY_BUDGET_MS)]) : AbortSignal.timeout(VERIFY_BUDGET_MS);
+                const checked = new Set<string>(), verifiedReviews: ListingReview[] = [];
+                let pool = candidates;
+                for (let round = 0; round < VERIFY_ROUNDS && !budget.aborted; round++) {
+                    const fresh = selected.picks.map(pick => pick.listingId).filter(id => !checked.has(id));
+                    if (!fresh.length) break;
+                    fresh.forEach(id => checked.add(id));
+                    const corrected = (await Promise.all(fresh.map(listingId => deps.verify({ searchId, listingId, criteria, mode: "verify" }, budget)
+                        .catch(error => { if (signal?.aborted) throw error; return null; }))))
+                        .filter((review): review is ListingReview => Boolean(review) && JSON.stringify(review!.conditionAssessment) !==
+                            JSON.stringify(pool.find(row => row.details.id === review!.listingId)?.review.conditionAssessment));
+                    signal?.throwIfAborted();
+                    if (!corrected.length) break;
+                    verifiedReviews.push(...corrected);
+                    pool = pool.map(row => ({ ...row, review: corrected.find(review => review.listingId === row.details.id) ?? row.review }))
+                        .filter(row => current(row, criteria, destination, now.getTime()));
+                    selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
+                }
+                if (verifiedReviews.length) {
+                    result.verifiedReviews = verifiedReviews;
+                    result.evaluatedListingIds = pool.map(row => row.details.id);
+                    result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
+                    result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
+                }
+            }
             result.recommendations = selected.picks;
             result.omittedAlternativeCount = selected.omittedAlternatives;
             result.status = "complete";

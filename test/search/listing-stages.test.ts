@@ -577,3 +577,21 @@ test("unknown availability preserves the photographic assessment without inventi
     assert.equal(result.eligibleForComparison, false);
     assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
 });
+
+test("verify mode keeps the stricter of two grades and refuses an ungraded copy", async () => {
+    const strict = { ...condition(), condition: "lightly-played", grade: 5, cgcGrade: 5 };
+    const kind = { ...condition(), condition: "mint", grade: 10, cgcGrade: 10 };
+    for (const [second, expected, searchId] of [[strict, 5, "b13e726a-0323-442a-bd36-e57d5bed6015"], [kind, 8, "b23e726a-0323-442a-bd36-e57d5bed6015"]] as const) {
+        const local = { ...input, searchId };
+        const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
+            JSON.parse(request.prompt).analysisMode === "verify" ? fullOutput(identity(), second) : fullOutput());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer(local); assert.equal((await reviewer({ ...local, mode: "deep" })).conditionAssessment?.grade, 8);
+        const checked = await reviewer({ ...local, mode: "verify" });
+        assert.equal(checked.conditionAssessment?.grade, expected);
+        assert.equal((await readReviewContext(searchId, details.id))?.review.conditionAssessment?.grade, expected);
+        assert.equal(cache.calls.filter(call => JSON.parse(call.prompt).analysisMode === "verify").length, 1);
+    }
+    const ungraded = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), save: saveReviewContext, readSaved: readReviewContext });
+    await assert.rejects(ungraded({ ...input, searchId: "b33e726a-0323-442a-bd36-e57d5bed6015", mode: "verify" }), /Grade this copy/);
+});
