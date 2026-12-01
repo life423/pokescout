@@ -428,7 +428,12 @@ function photographedEdition(review: ListingReview): Exclude<CardSearchRequest["
     const assessment = review.printingAssessment;
     const visual = review.printingStatus === "supported" && assessment?.confidence !== "low" && assessment?.observations.some(observation =>
         observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) ? assessment.edition : null;
-    const value = fact?.value.toLowerCase().replace(/\s+/g, "-") ?? visual;
+    // Outside the sets with a dedicated printing check, a clearly photographed edition stamp
+    // (present or absent) is the edition; an unreadable stamp leaves it unknown.
+    const stamp = review.printingStatus === "not-required" ? assessment?.observations.find(observation => observation.feature === "edition-stamp" &&
+        observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) : undefined;
+    const stamped = stamp?.value === "present" ? "first-edition" : stamp?.value === "absent" ? "unlimited" : null;
+    const value = fact?.value.toLowerCase().replace(/\s+/g, "-") ?? visual ?? stamped;
     return value === "1st-edition" || value === "first-edition" ? "first-edition" : value === "unlimited" || value === "shadowless" ? value : null;
 }
 

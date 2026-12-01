@@ -45,6 +45,14 @@ test("a photographed raw holder wins over a grader marked unreadable; other over
     assert.throws(() => validateListingReading({ ...raw, unreadableFields: [...raw.unreadableFields, "language"] }, details, 1, true), ListingReviewError);
 });
 
+test("a raw grader described with its holder still matches an ungraded search", () => {
+    for (const value of ["raw in sleeve/top loader", "Raw card in a top loader", "ungraded, sleeved"]) {
+        const result = reconcileListingReading(validateListingReading({ ...reading(), observations: [...reading().observations, photo("grader", value)] }, details, 1), details, criteria, photos, at);
+        assert.notEqual(result.verdict, "conflicting-evidence", value);
+        assert.equal(result.observations.find(row => row.field === "grader" && row.source === "photo")?.relation, "supports", value);
+    }
+});
+
 test("readable missing metadata supports identity without becoming a verified deal", () => {
     const before = JSON.stringify(details);
     const result = reconcileListingReading(validateListingReading(reading(), details, 1), details, criteria, photos, at);

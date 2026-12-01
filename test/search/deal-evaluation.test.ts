@@ -611,6 +611,21 @@ test("at equal grades the cheaper copy of the same printing is ranked first", as
     assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2), id(1)]);
 });
 
+test("outside Base Set, a clearly photographed edition stamp lets equal grades rank the cheaper copy first", async () => {
+    for (const [pricierStamp, expected] of [["absent", [id(2), id(1)]], ["unreadable", [id(1), id(2)]]] as const) {
+        const rows = [listing(1, 235.99), listing(2, 195.23)];
+        const f = fixture(rows, [6, 6], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2)), pick(id(2), "quality-for-price", id(1))] }) });
+        for (const [listingId, stamp] of [[id(1), pricierStamp], [id(2), "absent"]] as const) {
+            const copy = f.reviews.get(listingId)!;
+            copy.printingStatus = "not-required"; copy.resolvedIdentity = [];
+            copy.printingAssessment = { release: "other", edition: null, confidence: "medium",
+                observations: [{ feature: "edition-stamp", value: stamp, photoIndices: [1], evidence: `Edition stamp ${stamp}` }] } as any;
+        }
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.deepEqual(result.recommendations.map(row => row.listingId), expected, pricierStamp);
+    }
+});
+
 test("every final pick gets exactly one second opinion, including copies that move into the picks", async () => {
     const rows = [listing(1, 100), listing(2, 180), listing(3, 150)];
     const verified: string[] = [];

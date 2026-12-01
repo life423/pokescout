@@ -125,6 +125,8 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         if (!object(entry) || Object.keys(entry).length !== 5 || !FIELDS.includes(entry.field as IdentityField) || !SOURCES.includes(entry.source as any) ||
             !short(entry.value, 100) || !short(entry.evidence, 200)) return fail();
         const r = { ...entry } as unknown as Reading;
+        // One canonical value for a raw card; the holder description stays in the evidence.
+        if (r.field === "grader" && normalizedValue("grader", r.value) === "raw") r.value = "raw";
         if (r.field === "edition" && ["unknown", "unclear", "unreadable", "not visible", "not specified", "not determined", "n a"].includes(norm(r.value))) {
             // An uncertainty placeholder is not a photographed edition and must
             // neither enter the user-input enum nor contradict a known edition.
@@ -314,6 +316,8 @@ function normalizedValue(field: IdentityField, value: string): string {
         if (/\bpsa\b|professional sports authenticator/.test(text)) return "psa";
         if (/\bcgc\b|certified guaranty company/.test(text)) return "cgc";
         if (/\bbgs\b|beckett/.test(text)) return "bgs";
+        // "raw in sleeve/top loader" describes the holder of a raw card; it is not another grader.
+        if (/\b(?:raw|ungraded|unslabbed|not graded)\b/.test(text)) return "raw";
     }
     if (field === "grade") return value.match(/^(\d{1,2}(?:\.5)?)(?:\s|$)/)?.[1] ?? text;
     return text;
