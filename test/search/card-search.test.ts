@@ -246,7 +246,8 @@ test("slab label facts supersede wrong seller grader and grade independently", (
 
 test("photo identity never waives structural offer exclusions or unavailable terms; seller condition wording is ignored", () => {
     const authority = [resolved("name", "Eevee"), resolved("number", "51/64"), resolved("set", "Jungle")];
-    for (const edit of [{ title: summary(0).title + " proxy" }, { title: summary(0).title + " lot of 2" }, { itemGroupType: "VARIATIONS" },
+    for (const edit of [{ title: summary(0).title + " proxy" }, { title: summary(0).title + " lot of 2" },
+        { title: summary(0).title + " Suitable 4 Any EVO Extended Art Case" }, { title: summary(0).title + " acrylic display case - card not included" }, { itemGroupType: "VARIATIONS" },
         { buyingOption: "AUCTION" as const }, { availability: "UNAVAILABLE" as const }, { endTime: "2020-01-01T00:00:00Z" }]) {
         assert.equal(inspectListingPreflight(details(0, edit), request, at.getTime()).excluded, true);
         assert.equal(inspectDetailsForReview(details(0, edit), request, at.getTime(), authority).excluded, true);

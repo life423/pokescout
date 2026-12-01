@@ -410,14 +410,21 @@ test("both condition modes and repeat searches reuse one target-independent comb
     assert.equal(JSON.stringify(prompt).includes("criteria"), false);
 });
 
-test("one/two-view galleries and Any condition also use only the single combined full call", async () => {
+test("one-photo galleries skip the paid condition check; two or more use only the single combined full call", async () => {
     for (const count of [1, 2, 3]) {
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
             fullOutput(identity(), { ...condition(), findings: condition().findings.map(item => ({ ...item, photoIndices: [Math.min(item.photoIndices[0]!, count)] })) }));
         const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => ({ ...details, images: details.images.slice(0, count) }) });
         await reviewer(input);
         const full = await reviewer({ ...input, mode: "screen" });
-        assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined); assert.equal(cache.calls.length, 2);
+        assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined);
+        if (count === 1) {
+            // One photo cannot show the back: no paid condition check, no grade, not comparable.
+            assert.equal(cache.calls.length, 1); assert.equal(full.conditionAssessment?.grade, null);
+            assert.equal(full.eligibleForComparison, false);
+            continue;
+        }
+        assert.equal(cache.calls.length, 2);
         assert.equal(cache.calls[1]!.images.length, count);
     }
 });

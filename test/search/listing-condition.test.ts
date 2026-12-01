@@ -78,3 +78,26 @@ test("a missing company estimate never receives the other company's number", () 
     assert.equal(noPsa.grade, null);
     assert.equal(noPsa.cgcGrade, 8.5);
 });
+
+test("an assessment that could not see the corners or edges shows no grade", () => {
+    const holder = assessment();
+    holder.findings = holder.findings.map(item => ["corners", "edges"].includes(item.area)
+        ? { ...item, detail: "The screwdown holder hides this area.", severity: "unassessable" as const } : item);
+    const result = validateConditionAssessment(holder, 4);
+    assert.equal(result.condition, null); assert.equal(result.grade, null); assert.equal(result.cgcGrade, null);
+    assert.equal(result.confidence, "low");
+    assert.equal(result.findings.length, holder.findings.length, "findings and summary are kept");
+    const oneVisible = assessment();
+    oneVisible.findings = oneVisible.findings.map(item => item.area === "corners" ? { ...item, severity: "unassessable" as const } : item);
+    assert.equal(validateConditionAssessment(oneVisible, 4).grade, 8, "visible edges still support a grade");
+});
+
+test("an area that was not photographed can be reported unassessable without a photo citation", () => {
+    const noBack = assessment();
+    noBack.findings = noBack.findings.map(item => item.area === "back"
+        ? { ...item, detail: "Back is not shown, so it cannot be assessed.", photoIndices: [], severity: "unassessable" as const } : item);
+    assert.equal(validConditionShape(noBack, 4), true);
+    const uncitedWear = assessment();
+    uncitedWear.findings = uncitedWear.findings.map(item => item.area === "back" ? { ...item, photoIndices: [] } : item);
+    assert.equal(validConditionShape(uncitedWear, 4), false, "observed wear must still cite its photo");
+});

@@ -171,7 +171,8 @@ test("accepted LP6 overall choice survives an unsupported MP5 cleaner claim whil
     const best = f.reviews.get(id(1))!, wrongAlternative = f.reviews.get(id(2))!, lower = f.reviews.get(id(3))!;
     best.conditionAssessment!.condition = "lightly-played";
     wrongAlternative.conditionAssessment!.condition = "moderately-played";
-    wrongAlternative.conditionAssessment!.findings = Array.from({ length: 5 }, () => ({ area: "back" as const, detail: "Back center has a substantial scuffed patch", photoIndices: [2], severity: "major" as const }));
+    wrongAlternative.conditionAssessment!.findings = [...Array.from({ length: 5 }, () => ({ area: "back" as const, detail: "Back center has a substantial scuffed patch", photoIndices: [2], severity: "major" as const })),
+        { area: "corners" as const, detail: "Corners show visible whitening", photoIndices: [1], severity: "moderate" as const }];
     lower.conditionAssessment!.condition = "heavily-played";
     const before = JSON.stringify(accepted);
     const result = await f.evaluate(request(rows.map(row => row.id)));
@@ -181,6 +182,25 @@ test("accepted LP6 overall choice survives an unsupported MP5 cleaner claim whil
     assert.match(result.recommendations[2]!.reason, /\$150\.00 less/);
     assert.equal(JSON.stringify(accepted), before, "Keep accepted model output unchanged");
     assert.doesNotMatch(result.notice, /omitted|invalid|unsupported alternative/);
+});
+test("a raw copy whose corners and edges or back were not seen, or with low confidence, is never recommended", async () => {
+    const rows = [listing(1, 75.57), listing(2, 205.73)];
+    const f = fixture(rows, [8, 6], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2)), pick(id(2), "quality-for-price", id(1))] }) });
+    const holder = f.reviews.get(id(1))!;
+    holder.conditionAssessment!.findings = holder.conditionAssessment!.findings.map(finding =>
+        ["corners", "edges"].includes(finding.area) ? { ...finding, severity: "unassessable" as const } : finding);
+    holder.conditionAssessment!.findings.push({ area: "front", detail: "Front looks clean through the holder", photoIndices: [1], severity: "none-visible" });
+    let result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2)]);
+    assert.ok(result.excludedListingIds.includes(id(1)), "the hidden-corner copy stays among the checked copies, not deleted");
+    const g = fixture(rows, [8, 6], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2)), pick(id(2), "quality-for-price", id(1))] }) });
+    g.reviews.get(id(1))!.conditionAssessment!.confidence = "low";
+    result = await g.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2)]);
+    const h = fixture(rows, [8, 6], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2)), pick(id(2), "quality-for-price", id(1))] }) });
+    h.reviews.get(id(1))!.conditionAssessment!.coverage.back = false;
+    result = await h.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2)], "a copy whose back was not seen is not recommended");
 });
 test("cancellation after accepted selection starts no further work", async () => {
     const controller = new AbortController();

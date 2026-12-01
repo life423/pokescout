@@ -87,8 +87,16 @@ function input(value: unknown) {
         throw new SearchInputError("Choose reviewed listings from the same current search to compare.");
     return { searchId: value.searchId as string, criteria: parseCardSearch(value.criteria), listingIds: value.listingIds as string[] };
 }
+/** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
+export function recommendable(review: ListingReview): boolean {
+    const assessment = review.conditionAssessment;
+    if (!assessment || assessment.confidence === "low" || !assessment.coverage.back) return false;
+    const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
+    return seen("corners") || seen("edges");
+}
 function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, now: number): boolean {
     const { details, review } = candidate, terms = review.refreshedTerms;
+    if (criteria.grader === "raw" && !recommendable(review)) return false;
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||

@@ -98,7 +98,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
 function excludedTitle(title: string): boolean {
     const normalized = text(title);
     return /\b(lot|lots|bundle|bundles|bulk|proxy|proxies|replica|custom|orica|novelty|repack|mystery|random|digital|sticker|stickers|plush|poster|posters|keychain|playmat)\b/.test(normalized)
-        || /\b(code|codes|ptcgo|ptcgl|you pick|pick your|choose your|select your|tcg pocket|no card|empty slab|case only|slab only|label only|art print|fan art|fan made|display art|art card|metal card|gold plated)\b/.test(normalized)
+        || /\b(code|codes|ptcgo|ptcgl|you pick|pick your|choose your|select your|tcg pocket|no card|empty slab|case only|slab only|label only|art print|fan art|fan made|display art|art card|metal card|gold plated|art case|display case|acrylic case|acrylic display|display stand|card not included|card is not included|no card included|without card)\b/.test(normalized)
         || /\b(?:[2-9]|\d{2,})\s*(?:x|cards)\b|\bx\s*[2-9]\b/.test(normalized)
         || /\bbinder\b/.test(normalized) && !/\bbinder (?:copy|card)\b/.test(normalized)
         || /\b(?:booster pack|booster box|elite trainer box|sealed pack|sealed box)\b/.test(normalized) && !/\bpromo\b/.test(normalized);
