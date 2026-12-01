@@ -5,7 +5,9 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import { centralDay, createBalanceStore, nextCentralMidnight, NoSearchesLeftError } from "../../server/accounts/balance.ts";
+import fs from "node:fs";
+import { centralDay, createBalanceStore, networkOf, nextCentralMidnight, NoSearchesLeftError } from "../../server/accounts/balance.ts";
+import { createVpnCheck } from "../../server/accounts/vpn-check.ts";
 import { createSearchAccess } from "../../server/accounts/search-access.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
 
@@ -39,13 +41,13 @@ test("one free search a day; a repeat within 12 hours is free; a refund gives th
     assert.equal((await balance.status("a")).freeToday, true, "midnight Central brings a new free search");
     assert.equal(await balance.charge("a", "s6", criteria("Ampharos")), "repeat", "still within 12 hours of the last Ampharos search");
     assert.equal(await balance.charge("a", "s7", criteria("Magikarp")), "free");
-    await assert.rejects(balance.charge("b", "s8", criteria("Lugia"), false), NoSearchesLeftError, "no free search while free searches are paused");
+    await assert.rejects(balance.charge("b", "s8", criteria("Lugia"), { freeAllowed: false }), NoSearchesLeftError, "no free search while free searches are paused");
 });
 
-async function serve(t: test.TestContext, search: (body: any, signal?: AbortSignal, onBatch?: any, options?: { searchId?: string }) => Promise<any>, spentUsd = async () => 0) {
+async function serve(t: test.TestContext, search: (body: any, signal?: AbortSignal, onBatch?: any, options?: { searchId?: string }) => Promise<any>, spentUsd = async () => 0, vpn = async () => false) {
     const clock = { now: Date.parse("2026-12-01T18:00:00Z") };
     const balance = fresh(clock);
-    const access = createSearchAccess({ required: () => true, balance, freeDailyUsd: () => 10, spentUsd });
+    const access = createSearchAccess({ required: () => true, balance, freeDailyUsd: () => 10, spentUsd, vpn });
     const seen: string[] = [];
     const app = express().use(express.json());
     app.use((req, res, next) => { res.locals.account = { id: req.get("x-account") ?? "a", status: "active" }; next(); });
@@ -54,7 +56,8 @@ async function serve(t: test.TestContext, search: (body: any, signal?: AbortSign
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
-    const post = (route: string, body: unknown, account = "a") => fetch(base + route, { method: "POST", headers: { "Content-Type": "application/json", "x-account": account }, body: JSON.stringify(body) });
+    const post = (route: string, body: unknown, account = "a", device = `device-${account}`) => fetch(base + route, { method: "POST",
+        headers: { "Content-Type": "application/json", "x-account": account, cookie: `ps_device=${device}` }, body: JSON.stringify(body) });
     return { post, seen, balance };
 }
 const card = (name: string) => ({ name, number: "2/102", set: "Base Set", grader: "raw" });
@@ -92,4 +95,72 @@ test("free searches pause for everyone once today's free searches reach the dail
     assert.equal((await post("", card("Blastoise"), "a")).status, 200);
     const paused = await post("", card("Ampharos"), "b");
     assert.equal(paused.status, 402, "the first account's free search already spent past the $10 test limit");
+});
+
+test("networks are whole IPv4 addresses or IPv6 /64s; local addresses have none", () => {
+    assert.equal(networkOf("203.0.113.5"), "203.0.113.5");
+    assert.equal(networkOf("::ffff:203.0.113.5"), "203.0.113.5");
+    assert.equal(networkOf("2001:db8:abcd:12:1:2:3:5"), "2001:db8:abcd:12::/64");
+    assert.equal(networkOf("2001:db8::1"), "2001:db8:0:0::/64");
+    for (const local of ["127.0.0.1", "10.1.2.3", "192.168.1.9", "172.20.0.1", "::1", "fe80::1", "fd00::1", undefined, ""]) assert.equal(networkOf(local), null);
+});
+
+test("extra Google accounts don't multiply free searches on one network or one browser", async () => {
+    const clock = { now: Date.parse("2026-12-01T19:00:00Z") };
+    const balance = fresh(clock);
+    const home = "203.0.113.5";
+    for (const id of ["a", "b", "c"]) assert.equal(await balance.charge(id, `s-${id}`, criteria(id), { ip: home, device: `browser-${id}` }), "free");
+    assert.equal((await balance.status("d", { ip: home, device: "browser-d" })).freeToday, false);
+    await assert.rejects(balance.charge("d", "s-d", criteria("d"), { ip: home, device: "browser-d" }), (error: NoSearchesLeftError) => error.reason === "shared");
+    assert.equal(await balance.charge("d", "s-d2", criteria("d"), { ip: "198.51.100.7", device: "browser-d" }), "free", "another network still works");
+    await assert.rejects(balance.charge("e", "s-e", criteria("e"), { ip: "192.0.2.44", device: "browser-d" }), (error: NoSearchesLeftError) => error.reason === "shared", "same browser, new account and new network");
+    await balance.refund("s-a");
+    assert.equal(await balance.charge("f", "s-f", criteria("f"), { ip: home, device: "browser-f" }), "free", "a refund gives the network's free search back");
+    clock.now = Date.parse("2026-12-02T06:00:00Z");
+    assert.equal(await balance.charge("d", "s-d3", criteria("d2"), { ip: home, device: "browser-d" }), "free", "midnight clears the network and browser counts");
+});
+
+test("a balance file from before network limits is upgraded, not refused", async () => {
+    const file = path.join(isolatedDataDir, "balance-old.json");
+    fs.writeFileSync(file, JSON.stringify({ version: 1, accounts: { a: { freeDay: "2026-12-01", paid: 0, recent: {} } }, searches: {} }));
+    const balance = createBalanceStore(file, () => Date.parse("2026-12-01T19:00:00Z"));
+    assert.equal((await balance.status("a", { ip: "203.0.113.5", device: "x" })).freeToday, false);
+    assert.equal(await balance.charge("b", "s1", criteria("b"), { ip: "203.0.113.5", device: "y" }), "free");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.match(saved.salt, /^[a-f0-9]{32}$/);
+    assert.ok(!JSON.stringify(saved).includes("203.0.113.5"), "addresses are stored only as salted hashes");
+});
+
+test("the VPN check flags VPN, proxy and hosting connections, and never blocks when it can't tell", async () => {
+    let calls = 0;
+    const answer = (body: unknown, ok = true) => async () => { calls++; return new Response(JSON.stringify(body), { status: ok ? 200 : 500 }); };
+    const vpnHit = { status: "ok", "203.0.113.5": { network: { type: "Business" }, detections: { proxy: false, vpn: true, anonymous: false } } };
+    const check = createVpnCheck({ key: () => "k", request: answer(vpnHit) as typeof fetch });
+    assert.equal(await check("203.0.113.5"), true);
+    assert.equal(await check("203.0.113.5"), true); assert.equal(calls, 1, "answers are cached");
+    assert.equal(await createVpnCheck({ key: () => "k", request: answer({ "198.51.100.7": { network: { type: "Hosting" }, detections: {} } }) as typeof fetch })("198.51.100.7"), true);
+    assert.equal(await createVpnCheck({ key: () => "k", request: answer({ "198.51.100.8": { network: { type: "Residential" }, detections: { proxy: false, vpn: false } } }) as typeof fetch })("198.51.100.8"), false);
+    assert.equal(await createVpnCheck({ key: () => null, request: answer(vpnHit) as typeof fetch })("203.0.113.5"), false, "no key, no check");
+    calls = 0;
+    assert.equal(await createVpnCheck({ key: () => "k", request: answer(vpnHit) as typeof fetch })("192.168.1.4"), false);
+    assert.equal(calls, 0, "local addresses are never looked up");
+    assert.equal(await createVpnCheck({ key: () => "k", request: (async () => { throw new Error("down"); }) as typeof fetch })("203.0.113.5"), false);
+    assert.equal(await createVpnCheck({ key: () => "k", request: answer({}, false) as typeof fetch })("203.0.113.5"), false);
+});
+
+test("a VPN connection is told why its free search was refused", async t => {
+    const { post } = await serve(t, async () => found, async () => 0, async () => true);
+    const refused = await post("", card("Blastoise"));
+    assert.equal(refused.status, 402);
+    const body = await refused.json();
+    assert.equal(body.reason, "vpn");
+    assert.match(body.error, /VPN/);
+});
+
+test("one browser gets one free search a day, whichever account is signed in", async t => {
+    const { post } = await serve(t, async () => found);
+    assert.equal((await post("", card("Blastoise"), "a", "shared-browser")).status, 200);
+    const second = await post("", card("Ampharos"), "b", "shared-browser");
+    assert.equal(second.status, 402);
+    assert.equal((await second.json()).reason, "shared");
 });

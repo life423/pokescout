@@ -17,6 +17,8 @@ import { accountRoutes, defaultAccountDependencies } from "./accounts/routes.ts"
 import { createSearchAccess } from "./accounts/search-access.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
 const app = express();
+// Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
+if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
 const PORT = Number(process.env.PORT || 3017);
 const SECONDARY_PORT = 3018;
 const server = http.createServer(app);

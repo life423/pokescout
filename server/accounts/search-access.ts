@@ -1,38 +1,56 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { parseCardSearch } from "../search/card-search.ts";
 import { aiSpending } from "../ai/spending.ts";
 import { createBalanceStore, NoSearchesLeftError, type BalanceStore } from "./balance.ts";
+import { createVpnCheck } from "./vpn-check.ts";
 import type { Account } from "./users.ts";
+import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 
 /** How the search routes charge, refund and check ownership. Without sign-in, everything is allowed. */
 export interface SearchAccess {
     /** null to go ahead, or the refusal to send. */
-    begin(res: Response, searchId: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> } | null>;
+    begin(req: Request, res: Response, searchId: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> } | null>;
     refund(searchId: string): Promise<void>;
     allowed(res: Response, searchId: unknown): Promise<boolean>;
 }
 
+const MIDNIGHT = "Your next free search is ready at midnight Central.";
+const REFUSALS = {
+    used: `You've used today's free search. ${MIDNIGHT}`,
+    shared: `Today's free search has already been used on this device or network. ${MIDNIGHT}`,
+    budget: `Free searches are taking a short break for today. ${MIDNIGHT}`,
+    vpn: "Free searches aren't available over a VPN or proxy. Turn it off to use today's free search.",
+};
+
 export function createSearchAccess({ required = () => process.env.POKESCOUT_REQUIRE_SIGN_IN === "1", balance = createBalanceStore(),
-    freeDailyUsd = () => Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25), spentUsd = async (searchId: string) => (await aiSpending.summary(searchId)).committedUsd }: {
+    freeDailyUsd = () => Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25), spentUsd = async (searchId: string) => (await aiSpending.summary(searchId)).committedUsd,
+    vpn = createVpnCheck() }: {
     required?: () => boolean; balance?: BalanceStore; freeDailyUsd?: () => number; spentUsd?: (searchId: string) => Promise<number>;
+    vpn?: (ip: string | null | undefined) => Promise<boolean>;
 } = {}): SearchAccess {
     const accountOf = (res: Response) => res.locals.account as Account | undefined;
     return {
-        async begin(res, searchId, body) {
+        async begin(req, res, searchId, body) {
             if (!required()) return null;
+            // The network and browser asking; the signed-in account is on the response.
+            const ip = req.ip, device = cookieValue(req, DEVICE_COOKIE);
             const account = accountOf(res);
             if (!account) return { status: 401, body: { error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" } };
             let criteria: string;
             // An invalid request is refused by the search itself, without a charge.
             try { criteria = JSON.stringify(parseCardSearch(body)); } catch { return null; }
-            // Safety net: once today's free searches have spent the daily limit, free searches rest until midnight.
-            const today = await balance.freeSearchesToday();
-            const spent = (await Promise.all(today.map(id => spentUsd(id).catch(() => 0)))).reduce((sum, usd) => sum + usd, 0);
-            try { await balance.charge(account.id, searchId, criteria, spent < freeDailyUsd()); return null; }
+            // Safety nets, checked only when a free search is on the table.
+            let blocked: "budget" | "vpn" | null = null;
+            if ((await balance.status(account.id, { ip, device })).freeToday) {
+                const today = await balance.freeSearchesToday();
+                const spent = (await Promise.all(today.map(id => spentUsd(id).catch(() => 0)))).reduce((sum, usd) => sum + usd, 0);
+                blocked = spent >= freeDailyUsd() ? "budget" : await vpn(ip) ? "vpn" : null;
+            }
+            try { await balance.charge(account.id, searchId, criteria, { freeAllowed: blocked === null, ip, device }); return null; }
             catch (error) {
                 if (!(error instanceof NoSearchesLeftError)) throw error;
-                return { status: 402, body: { error: "You've used today's free search. Your next free search is ready at midnight Central.",
-                    code: "NO_SEARCHES_LEFT", nextFreeAt: new Date(error.nextFreeAt).toISOString() } };
+                const reason = error.reason === "paused" ? blocked ?? "budget" : error.reason;
+                return { status: 402, body: { error: REFUSALS[reason], code: "NO_SEARCHES_LEFT", reason, nextFreeAt: new Date(error.nextFreeAt).toISOString() } };
             }
         },
         async refund(searchId) { if (required()) await balance.refund(searchId); },

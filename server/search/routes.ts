@@ -143,7 +143,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const searchId = randomUUID();
         let foundCopies = false;
         try {
-            const refusal = await access?.begin(res, searchId, req.body);
+            const refusal = await access?.begin(req, res, searchId, req.body);
             if (refusal) { res.status(refusal.status).json(refusal.body); return; }
         } catch { res.status(503).json({ error: "Your searches could not be checked. Try again in a moment." }); return; }
         const emit = async (value: unknown) => {

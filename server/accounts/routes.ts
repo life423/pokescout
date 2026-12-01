@@ -4,6 +4,7 @@ import { authorizationUrl, exchangeCode, googleSettings, identityFromIdToken, ne
 import { createAccountStore, type AccountStore } from "./users.ts";
 import { createSessionStore, SESSION_LIFETIME_MS, type SessionStore } from "./sessions.ts";
 import type { BalanceStore } from "./balance.ts";
+import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 
 const callbackPath = "/account/google/callback";
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
@@ -24,13 +25,6 @@ export function defaultAccountDependencies(): AccountDependencies {
         accounts: createAccountStore(), sessions: createSessionStore(), exchange: (s, c, v, r) => exchangeCode(s, c, v, r), now: Date.now };
 }
 
-function cookieValue(req: Request, name: string): string | null {
-    for (const part of (req.headers.cookie ?? "").split(";")) {
-        const [key, ...value] = part.trim().split("=");
-        if (key === name) return value.join("=") || null;
-    }
-    return null;
-}
 function privateResponse(res: Response) { res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }); }
 const redirectUri = (req: Request) => process.env.GOOGLE_REDIRECT_URI?.trim() || `${req.protocol}://${req.get("host")}${callbackPath}`;
 
@@ -58,10 +52,16 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
 
     api.use((_req, res, next) => { privateResponse(res); next(); });
     api.get("/", async (req, res) => {
+        // Every browser gets a lasting random id, so one browser has one free search a day however many accounts sign in.
+        let device = cookieValue(req, DEVICE_COOKIE);
+        if (!device || !/^[a-f0-9]{64}$/.test(device)) {
+            device = randomBytes(32).toString("hex");
+            res.cookie(DEVICE_COOKIE, device, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: 400 * 24 * 60 * 60_000 });
+        }
         const account = await signedIn(req);
         res.json({ signInRequired: deps.required(), available: deps.settings() !== null,
             account: account && { email: account.email, name: account.name },
-            searches: account && deps.balance ? await deps.balance.status(account.id) : null });
+            searches: account && deps.balance ? await deps.balance.status(account.id, { ip: req.ip, device }) : null });
     });
     api.post("/google/start", (req, res) => {
         const settings = deps.settings();
