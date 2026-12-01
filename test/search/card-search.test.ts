@@ -157,7 +157,7 @@ test("one relevance query preserves explicit keywords without pretending languag
         assert.equal(parameters.get("sort"), null);
         assert.equal(parameters.get("aspect_filter"), null);
         assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{4000}", "raw searches ask eBay for Ungraded listings only");
-        assert.match(parameters.get("q")!, /Eevee 1999 51\/64 Jungle non holo unlimited/);
+        assert.match(parameters.get("q")!, /Eevee 51\/64 Jungle non holo$/, "year and unlimited are verified from photos, not required in titles");
         return { itemSummaries: [] };
     } }).dependencies);
     assert.equal(calls, 1);

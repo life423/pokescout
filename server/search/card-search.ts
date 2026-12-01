@@ -324,7 +324,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const started = performance.now();
     signal?.throwIfAborted();
     const discovery = isDiscovery(request);
-    const query = [request.name, request.year || "", request.number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), request.edition === "any" ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
+    // eBay matches every keyword. Sellers rarely write the year or "unlimited", so those words hid
+    // up to 40% of real copies; the photo checks verify year and edition instead.
+    const query = [request.name, request.number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), ["any", "unlimited"].includes(request.edition) ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
     // eBay requires every single card in this category to be listed as Graded (2750) or
     // Ungraded (4000). That structured eBay field drops slabs from raw searches, and raw
     // cards from slab searches, for free. A mislabeled slab still meets phase 1's photo check.
