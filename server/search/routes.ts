@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { EbayError, EbayAuthenticationError } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -11,6 +12,7 @@ import { askListingQuestion } from "./listing-chat.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { admitSearchReview } from "./search-work-plan.ts";
+import type { SearchAccess } from "../accounts/search-access.ts";
 
 // The HTTP deadline must finish even when a dependency does not reject on
 // abort. Accepted provider work may still finish its own durable accounting;
@@ -30,21 +32,33 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
 }
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals,
-    admitReview = review === reviewListing ? admitSearchReview : undefined }: {
+    admitReview = review === reviewListing ? admitSearchReview : undefined, access }: {
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
     details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals;
-    admitReview?: typeof admitSearchReview } = {}) {
+    admitReview?: typeof admitSearchReview; access?: SearchAccess } = {}) {
     const router = Router();
     // This server route owns the interactive scope. Client fields/headers never
     // select a quota policy; hard daily admission remains in the transport.
     router.use((_req, _res, next) => withProviderContext({ browseMode: "interactive-card-search" }, next));
+    // Work on an existing search belongs to the account that started it.
+    router.use(["/chat", "/deals", "/details", "/refresh", "/review"], async (req, res, next) => {
+        try { if (!access || await access.allowed(res, req.body?.searchId)) { next(); return; } }
+        catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); return; }
+        res.status(404).json({ error: "This search isn't available. Start a new search." });
+    });
     for (const [route, action] of [["/chat", chat], ["/deals", deals]] as const) router.post(route, async (req, res) => {
         res.set("Cache-Control", "no-store");
         const cancelled = new AbortController();
         const abort = () => { if (!res.writableEnded) cancelled.abort(); };
         req.once("aborted", abort); res.once("close", abort);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        try { const result = await waitForRoute<unknown>(signal, () => action(req.body, signal)); if (!res.destroyed) res.json(result); }
+        try {
+            const result = await waitForRoute<unknown>(signal, () => action(req.body, signal));
+            // A finished comparison with nothing to recommend gives the search back.
+            const evaluation = result as { status?: string; recommendations?: unknown[] } | null;
+            if (route === "/deals" && evaluation?.status === "complete" && evaluation.recommendations?.length === 0) await access?.refund(req.body.searchId);
+            if (!res.destroyed) res.json(result);
+        }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
             if (route === "/deals") console.error("Deal comparison failed", {
@@ -126,6 +140,12 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const timeout = AbortSignal.timeout(120_000);
         const signal = AbortSignal.any([cancelled.signal, timeout, ...(shutdownSignal ? [shutdownSignal] : [])]);
         const streaming = req.accepts(["application/x-ndjson", "application/json"]) === "application/x-ndjson" && req.get("Accept")?.includes("application/x-ndjson");
+        const searchId = randomUUID();
+        let foundCopies = false;
+        try {
+            const refusal = await access?.begin(res, searchId, req.body);
+            if (refusal) { res.status(refusal.status).json(refusal.body); return; }
+        } catch { res.status(503).json({ error: "Your searches could not be checked. Try again in a moment." }); return; }
         const emit = async (value: unknown) => {
             signal.throwIfAborted();
             // Headers go out with the first batch; setting them again throws.
@@ -133,13 +153,18 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             res.write(`${JSON.stringify(value)}\n`);
         };
         try {
-            const result = await waitForRoute(signal, () => search(req.body, signal, streaming ? batch => emit({ type: "batch", data: batch }) : undefined));
+            const result = await waitForRoute(signal, () => search(req.body, signal,
+                streaming ? batch => { foundCopies ||= batch.candidates.length > 0; return emit({ type: "batch", data: batch }); } : undefined, { searchId }));
+            // A search that finds no copies costs nothing.
+            if (!result.candidates.length) await access?.refund(searchId);
             if (!res.destroyed) {
                 if (streaming) { await emit({ type: "complete", data: result }); res.end(); }
                 else res.json(result);
             }
         }
         catch (error) {
+            // A search that failed before showing any copies is given back.
+            if (!foundCopies) await access?.refund(searchId).catch(() => {});
             console.error("Listing retrieval failed", { name: error instanceof Error ? error.name : "UnknownError",
                 message: error instanceof Error ? error.message : "Unknown search error", timeout: timeout.aborted });
             const reason = timeout.aborted ? "timeout" : error instanceof StorageUnavailableError ? "storage"

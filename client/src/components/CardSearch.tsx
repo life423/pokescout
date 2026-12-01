@@ -61,7 +61,20 @@ function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice
     </figure>;
 }
 
-export function CardSearch({ onShippingSettings }: { onShippingSettings: () => void }) {
+/** Sign-in hooks for the search. Without them the search works as it always has. */
+export interface SearchGate {
+    /** Signed out: Find deals asks to sign in instead of searching. */
+    signedOut: boolean;
+    onSignInNeeded: (query: string) => void;
+    /** Called once a search has been sent, so the balance can refresh. */
+    onSearchSent: () => void;
+    /** A search to run once, after coming back from sign-in. */
+    resumeQuery: string | null;
+    /** The quiet balance line under the search button. */
+    hint: string | null;
+}
+
+export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: () => void; gate?: SearchGate }) {
     const [form, setForm] = useState(initial);
     type OptionKey = "card" | "condition" | "price" | "printing" | "finish" | "edition";
     const [openOption, setOpenOption] = useState<OptionKey | null>(null);
@@ -86,6 +99,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const statusPanel = useRef<HTMLDivElement>(null);
     const [plan, setPlan] = useState<SearchPlan | null>(null);
+    const [limitNote, setLimitNote] = useState("");
     const [result, setResult] = useState<SearchResult | null>(null);
     const [error, setError] = useState("");
     const [searchStopped, setSearchStopped] = useState(false);
@@ -121,10 +135,20 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
         ? "Maximum price must be at least the minimum price." : "";
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
+    // Coming back from sign-in: fill in the search the visitor typed and run it once.
+    const resumed = useRef(false);
+    useEffect(() => {
+        if (!gate?.resumeQuery || gate.signedOut || resumed.current) return;
+        resumed.current = true;
+        setForm(previous => ({ ...previous, name: gate.resumeQuery! }));
+        requestAnimationFrame(() => searchForm.current?.requestSubmit());
+    }, [gate?.resumeQuery, gate?.signedOut]);
     useEffect(() => {
         let active = true;
         let shippingSequence = 0;
         const shipping = new AbortController();
+        // A signed-out visitor has no delivery settings to read yet.
+        if (gate?.signedOut) return () => { active = false; shipping.abort(); };
         function acceptZip(value: string | null) {
             if (knownZip.current !== undefined && knownZip.current !== value) {
                 controller.current?.abort(); seq.current++; setBusy(false); setDestinationChanged(true);
@@ -193,12 +217,13 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         if (!input.name.trim() || busy && !selection) return;
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
+        if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
         clearReviews(); setCompletion(null); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
         const current = ++seq.current;
-        setBusy(true); setError(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
+        setBusy(true); setError(""); setLimitNote(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         setSubmitted(JSON.stringify(input));
         requestAnimationFrame(() => statusPanel.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
@@ -237,6 +262,13 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
             }
             setPhase("searching");
             const response = await fetch("/api/card-search", { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Pokemon-Flipper": "1" }, body: JSON.stringify(body), signal: request.signal });
+            gate?.onSearchSent();
+            // Out of searches for today is a calm note, not an error.
+            if (response.status === 402) {
+                const refusal = await response.json().catch(() => null) as { error?: string } | null;
+                if (current === seq.current) setLimitNote(refusal?.error ?? "You've used today's free search. Your next free search is ready at midnight Central.");
+                return;
+            }
             const batches = searchBatches(response, request.signal);
             const first = await batches.next();
             if (first.done) throw new Error("The search returned no result.");
@@ -448,8 +480,9 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
                     <span className={styles.chipLabel}>{chip.label}</span>{chip.value}<svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
                 </button>)}
                 <span className={styles.chipsEnd}>
+                    {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
-                    <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip}` : "Add shipping ZIP"}</button>
+                    {!gate?.signedOut && <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip}` : "Add shipping ZIP"}</button>}
                 </span>
             </div>
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
@@ -538,6 +571,7 @@ export function CardSearch({ onShippingSettings }: { onShippingSettings: () => v
         </div>
         {!busy && freshResults && (completion === "partial" && !dealEvaluation || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
+        {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong>Search update</strong><p>{error}</p>{!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void search()}>Try search again</button>}</div>}
         {result && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? "Your best deals" : remaining.length ? "Listings found" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>

@@ -396,8 +396,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     return snapshot();
 }
 
-export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>): Promise<CardSearchResponse> {
-    const request = parseCardSearch(input), searchId = randomUUID();
+export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>,
+    { searchId = randomUUID() }: { searchId?: string } = {}): Promise<CardSearchResponse> {
+    const request = parseCardSearch(input);
     return withShippingDestination(() => withProviderContext({ searchId }, async () => {
         const result = await runCardSearch(request, {
         search: (parameters, abort) => ebayGet(`/buy/browse/v1/item_summary/search?${parameters}`, { signal: abort }),

@@ -1,6 +1,10 @@
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
 import type { BuyerAccount, BuyerEnvironment } from "../../shared/ebay-connection.ts";
-export interface AccountState { signInRequired: boolean; available: boolean; account: { email: string; name: string | null } | null }
+export interface AccountState {
+    signInRequired: boolean; available: boolean;
+    account: { email: string; name: string | null } | null;
+    searches: { freeToday: boolean; paid: number; nextFreeAt: string } | null;
+}
 export function fetchAccount(signal?: AbortSignal): Promise<AccountState> {
     return request("/api/account", { signal, cache: "no-store" });
 }

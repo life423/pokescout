@@ -273,3 +273,5 @@ a.reviewSource { color: var(--action-text); }
 .rolledIn > :nth-child(2) { animation-delay: 60ms; }.rolledIn > :nth-child(3) { animation-delay: 120ms; }.rolledIn > :nth-child(n+4) { animation-delay: 180ms; }
 @keyframes roll-in { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) { .pulled > div, .sparks, .rolledIn > * { animation: none; } .sparks { display: none; } .peek { transition: opacity 150ms; } }
+.balanceHint { align-self: center; color: var(--quiet-action); font-size: var(--text-sm); }
+.limitNote { margin-top: var(--space-5); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-md); }

@@ -1,40 +1,80 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AuctionSniper } from "./components/AuctionSniper";
 import { Drawer } from "./components/Drawer";
 import { ShippingDestination } from "./components/ShippingDestination";
-import { CardSearch } from "./components/CardSearch";
+import { CardSearch, type SearchGate } from "./components/CardSearch";
 import { SignIn } from "./components/SignIn";
+import { AccountMenu } from "./components/AccountMenu";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
+
+// The search a signed-out visitor typed survives the trip to Google and back.
+const PENDING_SEARCH = "pokescout:search-after-sign-in";
+function takePendingSearch(): string | null {
+    try { const value = sessionStorage.getItem(PENDING_SEARCH); sessionStorage.removeItem(PENDING_SEARCH); return value; }
+    catch { return null; }
+}
+function balanceText(searches: AccountState["searches"]): string | null {
+    if (!searches) return null;
+    if (searches.freeToday) return "1 free search today";
+    if (searches.paid > 0) return `${searches.paid} search${searches.paid === 1 ? "" : "es"} left`;
+    return "Next free search at midnight";
+}
+
 export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: string; signInNotice?: string }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
-    // Until the account is known, render only the header so a signed-out visitor never sees the app flash.
+    const [signInOpen, setSignInOpen] = useState(Boolean(signInNotice));
+    // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
+    const [resumeQuery, setResumeQuery] = useState<string | null>(null);
+    const [view, setView] = useState<"search" | "auctions">(ebayReturnNotice ? "auctions" : "search");
+    const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
+        () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: false, available: false, account: null, searches: null }); }), []);
     useEffect(() => {
         const abort = new AbortController();
-        fetchAccount(abort.signal).then(setAccount, () => { if (!abort.signal.aborted) setAccount({ signInRequired: false, available: false, account: null }); });
-        return () => abort.abort();
-    }, []);
+        void refreshAccount(abort.signal);
+        // Midnight brings a new free search; a returning tab picks it up.
+        const focus = () => { void refreshAccount(); };
+        window.addEventListener("focus", focus);
+        return () => { abort.abort(); window.removeEventListener("focus", focus); };
+    }, [refreshAccount]);
     const signedOut = account?.signInRequired === true && account.account === null;
-    const [view, setView] = useState<"search" | "auctions">(ebayReturnNotice ? "auctions" : "search");
+    useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
+
+    const gate: SearchGate | undefined = account?.signInRequired ? {
+        signedOut,
+        onSignInNeeded: query => { try { if (query) sessionStorage.setItem(PENDING_SEARCH, query); } catch { /* the search just won't resume */ } setSignInOpen(true); },
+        onSearchSent: () => { void refreshAccount(); },
+        resumeQuery,
+        hint: signedOut ? "One free search every day" : balanceText(account.searches),
+    } : undefined;
+
     return <div className={styles.shell}>
         <header className={styles.header}><div className={styles.brand}>
             <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="none" stroke="#5eead4" strokeWidth="2" /><path d="M1.5 14h25" stroke="#5eead4" strokeWidth="2" /><circle cx="14" cy="14" r="4" fill="var(--bg)" stroke="#a78bfa" strokeWidth="2" /></svg>
             <h1 className={styles.title}>Pokescout</h1>
-        </div>{account && !signedOut && <nav className={styles.nav} aria-label="Workspace"><button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button><button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Auction tools</button><button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button></nav>}</header>
+        </div>
+        {account && <nav className={styles.nav} aria-label="Workspace">
+            {signedOut ? <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
+                <button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button>
+                <button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Auction tools</button>
+                <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
+                {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
+                    onSignOut={() => { void signOut().then(setAccount); }} />}
+            </>}
+        </nav>}</header>
         <main className={styles.main}>
-            {signedOut && <SignIn available={account.available} notice={signInNotice} />}
-            {account && !signedOut && <>
-            <div hidden={view !== "search"}><CardSearch onShippingSettings={() => setSettingsOpen(true)} /></div>
-            {view === "auctions" && <AuctionSniper returnNotice={ebayReturnNotice} />}
+            {account && <>
+                {/* Signing in remounts the search so it loads the account's settings. */}
+                <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
+                {view === "auctions" && !signedOut && <AuctionSniper returnNotice={ebayReturnNotice} />}
             </>}
         </main>
         <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
             <section className={styles.drawerSection}><h3>Delivery destination</h3><ShippingDestination busy={false} onSaved={() => {}} /></section>
-            {account?.account && <section className={styles.drawerSection}><h3>Account</h3>
-                <p className={styles.accountEmail}>{account.account.email}</p>
-                <button type="button" className={styles.signOut} onClick={() => { void signOut().then(next => { setAccount(next); setSettingsOpen(false); }); }}>Sign out</button>
-            </section>}
+        </Drawer>
+        <Drawer open={signInOpen && signedOut} onClose={() => setSignInOpen(false)} title="Sign in to search">
+            <SignIn available={account?.available ?? false} notice={signInNotice} />
         </Drawer>
     </div>;
 }

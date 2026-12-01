@@ -13,7 +13,9 @@ import { sniperRoutes } from "./sniper/routes.ts";
 import { ebayConnectionRoutes } from "./ebay/connection-routes.ts";
 import { buyerConnection } from "./ebay/buyer-connection.ts";
 import { cardSearchRoutes } from "./search/routes.ts";
-import { accountRoutes } from "./accounts/routes.ts";
+import { accountRoutes, defaultAccountDependencies } from "./accounts/routes.ts";
+import { createSearchAccess } from "./accounts/search-access.ts";
+import { createBalanceStore } from "./accounts/balance.ts";
 const app = express();
 const PORT = Number(process.env.PORT || 3017);
 const SECONDARY_PORT = 3018;
@@ -46,7 +48,9 @@ app.use("/api", (_req, res, next) => {
 });
 app.use(express.json());
 // Accounts first: with POKESCOUT_REQUIRE_SIGN_IN=1 every other API route needs a signed-in account.
-const accounts = accountRoutes();
+const balance = createBalanceStore();
+const searchAccess = createSearchAccess({ balance });
+const accounts = accountRoutes({ ...defaultAccountDependencies(), balance });
 app.use("/api/account", accounts.api);
 app.use("/api", accounts.requireSignIn);
 app.use("/api/shipping-destination", shippingDestinationRoutes());
@@ -62,7 +66,7 @@ const auctionSniper = createSniperScheduler({
     readQuote: readSniperQuote,
     submitSandbox: submitSandboxBid,
 });
-app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal }));
+app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess }));
 app.use("/api/sniper", sniperRoutes(auctionSniper, sniperCapabilities, readSniperQuote, () => shutdown.signal));
 const ebayConnection = ebayConnectionRoutes(buyerConnection, () => auctionSniper.reconcileBuyerJobs());
 app.use("/api/ebay/connection", ebayConnection.api);

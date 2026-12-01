@@ -1,0 +1,24 @@
+import { useEffect, useRef, useState } from "react";
+import type { AccountState } from "../api";
+import styles from "./AccountMenu.module.css";
+
+// The signed-in account, top right: email, today's searches and Sign out.
+export function AccountMenu({ account, balanceLine, onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; onSignOut: () => void }) {
+    const [open, setOpen] = useState(false);
+    const root = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!open) return;
+        const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === "Escape" : !root.current?.contains(event.target as Node)) setOpen(false); };
+        document.addEventListener("pointerdown", close); document.addEventListener("keydown", close);
+        return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+    }, [open]);
+    const initial = (account.name ?? account.email).trim().charAt(0).toUpperCase();
+    return <div ref={root} className={styles.root}>
+        <button type="button" className={styles.avatar} aria-label={`Account: ${account.email}`} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(value => !value)}>{initial}</button>
+        {open && <div className={styles.menu}>
+            <p className={styles.email}>{account.email}</p>
+            {balanceLine && <p className={styles.balance}>{balanceLine}</p>}
+            <button type="button" className={styles.signOut} onClick={() => { setOpen(false); onSignOut(); }}>Sign out</button>
+        </div>}
+    </div>;
+}

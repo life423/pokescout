@@ -3,6 +3,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { authorizationUrl, exchangeCode, googleSettings, identityFromIdToken, newAttempt, type GoogleSettings } from "./google.ts";
 import { createAccountStore, type AccountStore } from "./users.ts";
 import { createSessionStore, SESSION_LIFETIME_MS, type SessionStore } from "./sessions.ts";
+import type { BalanceStore } from "./balance.ts";
 
 const callbackPath = "/account/google/callback";
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
@@ -15,6 +16,7 @@ export interface AccountDependencies {
     sessions: SessionStore;
     exchange: (settings: GoogleSettings, code: string, verifier: string, redirectUri: string) => Promise<string>;
     now: () => number;
+    balance?: Pick<BalanceStore, "status">;
 }
 
 export function defaultAccountDependencies(): AccountDependencies {
@@ -58,7 +60,8 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
     api.get("/", async (req, res) => {
         const account = await signedIn(req);
         res.json({ signInRequired: deps.required(), available: deps.settings() !== null,
-            account: account && { email: account.email, name: account.name } });
+            account: account && { email: account.email, name: account.name },
+            searches: account && deps.balance ? await deps.balance.status(account.id) : null });
     });
     api.post("/google/start", (req, res) => {
         const settings = deps.settings();
@@ -74,7 +77,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         const token = cookieValue(req, sessionCookie);
         if (token) await deps.sessions.end(token);
         res.clearCookie(sessionCookie, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure });
-        res.json({ signInRequired: deps.required(), available: deps.settings() !== null, account: null });
+        res.json({ signInRequired: deps.required(), available: deps.settings() !== null, account: null, searches: null });
     });
 
     // Google returns by top-level navigation, so this sits outside /api.
