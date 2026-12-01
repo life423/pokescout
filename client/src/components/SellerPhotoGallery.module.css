@@ -57,3 +57,10 @@
 
 .enlarge { inset: 0; background: transparent !important; border: 0; cursor: zoom-in; }
 .enlargeLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Front, Back and condition-finding views: a short row of pills above the thumbnails. */
+.views { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-3); }
+.views button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); background: transparent; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
+.views button span { color: var(--quiet-action); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.views button:hover { color: var(--text); border-color: var(--border-control); }
+.views button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); background: var(--surface-chosen); }

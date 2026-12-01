@@ -70,11 +70,6 @@ p.questions { padding-left: 0; }
 .conditionReport { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .conditionReport > p { font-size: var(--text-sm); line-height: 1.6; }
 .conditionReport .expandedGrade { margin-top: var(--space-3); color: var(--grade-text); }
-.conditionReport > ul { list-style: none; padding: 0; display: grid; gap: var(--space-3); margin: var(--space-4) 0 0; }
-.conditionReport li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(76px, 116px); gap: var(--space-3); align-items: start; font-size: var(--text-xs); line-height: 1.6; border-top: 1px solid var(--border); padding-top: var(--space-3); }
-.conditionReport li:not(:has(.findingPhotos)) { grid-template-columns: minmax(0, 1fr); }
-.findingText strong { color: var(--text); font-size: var(--text-sm); font-weight: 600; }
-.findingText p { color: var(--text-muted); margin-top: var(--space-1); }
 .findingEvidence { min-width: 0; }
 .photoUnavailable { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; margin-top: var(--space-1); }
 .findingPhotos { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -82,8 +77,6 @@ p.questions { padding-left: 0; }
 .findingPhotos button:hover { border-color: var(--border-control); color: var(--text); }
 .findingPhotos .photoFrame { min-height: 72px; border-radius: 5px; font-size: .65rem; }
 .findingPhotos .photoFrame img { height: 72px; }
-.chatDisclosure { margin-top: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
-.chatDisclosure > summary { min-height: var(--tap); padding: var(--space-3); color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .chatBody { padding: 0 var(--space-3) var(--space-3); }
 .chatIntro { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
 .conversation { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
@@ -140,7 +133,6 @@ p.questions { padding-left: 0; }
 .evidenceGroups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 40rem) { .compactDetails, .evidenceGroups { grid-template-columns: minmax(0, 1fr); } }
 
-.conditionReport li { display: flex; flex-direction: column; gap: var(--space-2); }
 
 .detailHeader { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--space-4); margin-bottom: var(--space-5); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
 .detailHeader .total { display: block; }
@@ -154,3 +146,41 @@ p.questions { padding-left: 0; }
 .conditionReport { margin: 0; padding: 0; border: 0; }
 .detailBottom { margin-top: var(--space-4); }
 @media (max-width: 40rem) { .detailHeader { grid-template-columns: 1fr; } }
+
+/* Condition scorecard: the four graded areas, each a row with a wear meter, a note and its photos. */
+.scorecard { list-style: none; padding: 0; margin: var(--space-4) 0 0; display: grid; gap: 2px; }
+.scorecard > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: 10px 0; border-top: 1px solid var(--border-soft); }
+.scoreRow { display: grid; grid-template-columns: 6.5rem auto 1fr; grid-template-areas: "area meter label" "note note note"; gap: 4px 12px; align-items: center; min-width: 0;
+    padding: 6px 8px; margin: -6px -8px; border: 0; border-radius: 10px; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.scoreRow:hover, .scoreRow[aria-pressed="true"] { background: var(--surface-alt); }
+.areaName { grid-area: area; font-size: var(--text-sm); font-weight: 650; }
+.severityLabel { grid-area: label; color: var(--quiet-action); font-size: var(--text-xs); }
+.findingNote { grid-area: note; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
+.meter { grid-area: meter; display: inline-flex; gap: 3px; }
+.meter i { width: 14px; height: 6px; border-radius: 2px; background: var(--border-soft); }
+.meter[data-severity="none-visible"] i:nth-child(-n+1) { background: var(--success); }
+.meter[data-severity="minor"] i:nth-child(-n+2) { background: #a3e635; }
+.meter[data-severity="moderate"] i:nth-child(-n+3) { background: var(--warning); }
+.meter[data-severity="major"] i { background: var(--danger); }
+.meter[data-severity="unassessable"] i { background: repeating-linear-gradient(135deg, var(--border-soft) 0 3px, transparent 3px 5px); }
+.findingPhotos { display: flex; gap: 6px; }
+.findingPhotos button { width: 40px; height: 54px; padding: 0; overflow: hidden; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--surface-image); cursor: zoom-in; }
+.findingPhotos button:hover { border-color: var(--accent); }
+.findingPhotos img { width: 100%; height: 100%; object-fit: cover; }
+.findingPhotos .morePhotos { display: grid; place-items: center; color: var(--quiet-action); font-size: var(--text-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+
+/* Ask about this copy: open, ready to type, with one-tap starter questions. */
+.askPanel { margin-top: var(--space-5); padding: 16px 18px; border-radius: 16px; background: linear-gradient(135deg, rgb(167 139 250 / .10), rgb(94 234 212 / .06)); border: 1px solid var(--border-chosen); }
+.askHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.askHeading h4 { font-size: var(--text-md); font-weight: 700; }
+.askHeading p { color: var(--quiet-action); font-size: var(--text-xs); }
+.askPanel .chatBody { padding: 0; }
+.askPanel .questionForm { grid-template-columns: minmax(0, 1fr) auto; align-items: end; margin-top: 12px; }
+.askPanel .questionForm textarea { min-height: 48px; resize: none; field-sizing: content; max-height: 160px; }
+.askPanel .questionForm button { align-self: stretch; }
+.starters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.starters button { min-height: 36px; padding: 0 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); background: var(--bg); color: var(--text-soft); font-size: var(--text-xs); cursor: pointer; }
+.starters button:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.askButton { min-height: var(--tap); padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--border-chosen); background: var(--surface-chosen); color: var(--action-text); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.askButton:hover { border-color: var(--accent); color: var(--text); }
+.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

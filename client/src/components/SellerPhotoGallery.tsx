@@ -42,11 +42,17 @@ function GalleryImage({ url, alt, eager = false, onReady, style }: { url: string
         onLoad={event => { setLoaded(true); onReady?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); }} onError={() => setFailed(true)} /></>;
 }
 
+/** A named subset of the photos (front, back, or the photos behind one condition finding). */
+export interface PhotoView { key: string; label: string; urls: string[] }
 interface Props { images: string[]; title: string; loading?: boolean; error?: string; onRetry?: () => void;
-    openPhoto?: { url: string; requestId: number } | null }
+    openPhoto?: { url: string; requestId: number } | null;
+    views?: PhotoView[]; activeView?: string; onView?: (key: string) => void }
 
-export function SellerPhotoGallery({ images, title, loading = false, error, onRetry, openPhoto }: Props) {
-    const urls = sellerPhotoUrls(images);
+export function SellerPhotoGallery({ images, title, loading = false, error, onRetry, openPhoto, views, activeView, onView }: Props) {
+    const allUrls = sellerPhotoUrls(images);
+    const view = views?.find(candidate => candidate.key === activeView);
+    const inView = view ? allUrls.filter(photo => view.urls.some(other => normalizedPhoto(other) === normalizedPhoto(photo))) : [];
+    const urls = inView.length ? inView : allUrls;
     const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
     const [zoom, setZoom] = useState(1);
@@ -124,6 +130,8 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
                 <button type="button" className={styles.enlarge} onClick={() => { setZoom(1); setOpen(true); }} aria-label={`Enlarge seller photo ${index + 1}`}><span className={styles.enlargeLabel}>Enlarge photo</span></button>
             </div>
             {controls()}
+            {views && views.length > 1 && <div className={styles.views} role="group" aria-label="Show photos">{views.map(option => <button key={option.key} type="button"
+                aria-pressed={(view?.key ?? "all") === option.key} onClick={() => onView?.(option.key)}>{option.label}<span>{option.urls.length}</span></button>)}</div>}
             {urls.length > 1 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={photo === url} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
                 <img src={photo} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
                 <span>{position + 1}</span>

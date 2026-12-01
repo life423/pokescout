@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { SearchListing } from "../../../shared/card-search.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMode } from "../../../shared/listing-review.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
-import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls } from "./SellerPhotoGallery.tsx";
+import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { sellerConditionClass } from "../../../shared/condition-wording.ts";
 import { excludedReview } from "../search-workflow.ts";
@@ -94,6 +94,8 @@ function summarizeQuestions(questions: string[]) {
     }
     return [...new Set([...other, ...(missing.size ? [`Still to confirm: ${[...missing].map(field => labels[field].toLowerCase()).join(", ")}.`] : [])])];
 }
+const SEVERITY_LABEL = { "none-visible": "Clean", minor: "Minor wear", moderate: "Moderate wear", major: "Heavy wear", unassessable: "Not visible" } as const;
+
 function Photo({ url, alt, className }: { url: string | null; alt: string; className?: string }) {
     const [failed, setFailed] = useState(false);
     useEffect(() => setFailed(false), [url]);
@@ -102,8 +104,9 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
         : <span>Photo unavailable</span>}</div>;
 }
 
-function CardQuestions({ onAsk, disabled, disabledReason, resetKey, renderPhotos }: { onAsk: AskCardQuestion; disabled: boolean;
-    disabledReason?: string; resetKey: string; renderPhotos: (indices: number[], context: string) => ReactNode }) {
+const STARTERS = ["Is the holo scratched?", "How are the back corners?", "Is this the 1st Edition?"];
+function CardQuestions({ onAsk, disabled, disabledReason, resetKey, renderPhotos, field }: { onAsk: AskCardQuestion; disabled: boolean;
+    disabledReason?: string; resetKey: string; renderPhotos: (indices: number[], context: string) => ReactNode; field: RefObject<HTMLTextAreaElement | null> }) {
     const [question, setQuestion] = useState("");
     const [messages, setMessages] = useState<(CardQuestionMessage & { photoIndices?: number[] })[]>([]);
     const [pending, setPending] = useState(false);
@@ -114,9 +117,9 @@ function CardQuestions({ onAsk, disabled, disabledReason, resetKey, renderPhotos
         sequence.current++; setMessages([]); setQuestion(""); setPending(false); setError("");
         return () => { sequence.current++; };
     }, [resetKey]);
-    async function ask(event: FormEvent) {
-        event.preventDefault();
-        const text = question.trim();
+    async function ask(event?: FormEvent, asked?: string) {
+        event?.preventDefault();
+        const text = (asked ?? question).trim();
         if (!text || disabled || pending) return;
         const current = ++sequence.current;
         const history = messages.slice(-8).map(({ role, text: message }) => ({ role, text: message }));
@@ -134,30 +137,36 @@ function CardQuestions({ onAsk, disabled, disabledReason, resetKey, renderPhotos
             setError(cause instanceof Error ? cause.message : "The answer could not load. Please try again.");
         } finally { if (current === sequence.current) setPending(false); }
     }
-    return <details className={styles.chatDisclosure}>
-        <summary>Ask about this card</summary>
+    return <section className={styles.askPanel} aria-labelledby={`${fieldId}-title`}>
+        <div className={styles.askHeading}><h4 id={`${fieldId}-title`}>Ask about this copy</h4><p>Answers come from this listing's own photos.</p></div>
         <div className={styles.chatBody}>
-            <p className={styles.chatIntro}>Ask about visible wear, the printing, or what the photos show.</p>
             {messages.length > 0 && <div className={styles.conversation} role="log" aria-live="polite" aria-relevant="additions">{messages.map((message, index) => <div key={index} className={message.role === "user" ? styles.userMessage : styles.answerMessage}>
-                <strong>{message.role === "user" ? "You" : "Card assistant"}</strong><p>{message.text}</p>
+                <strong>{message.role === "user" ? "You" : "Pokescout"}</strong><p>{message.text}</p>
                 {message.photoIndices?.length ? renderPhotos(message.photoIndices, "answer") : null}
             </div>)}</div>}
             {pending && <p className={styles.chatPending} role="status"><span className={styles.spinner} aria-hidden="true" />Checking the saved listing evidence…</p>}
             {error && <p className={styles.error} role="alert">{error}</p>}
             {disabled && <p className={styles.caption}>{disabledReason || "Assess this listing to ask about its photos and condition."}</p>}
             <form className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
-                <label htmlFor={fieldId}>Your question</label>
-                <textarea id={fieldId} value={question} onChange={event => setQuestion(event.target.value)} rows={2} maxLength={500} placeholder="What wear is visible on the corners?" disabled={disabled || pending} />
+                <label htmlFor={fieldId} className={styles.visuallyHidden}>Your question about this copy</label>
+                <textarea ref={field} id={fieldId} value={question} onChange={event => setQuestion(event.target.value)} rows={1} maxLength={500}
+                    placeholder="Ask anything about this copy, like “Any creases on the back?”" disabled={disabled || pending}
+                    onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void ask(); } }} />
                 <button type="submit" disabled={disabled || pending || !question.trim()}>{pending ? "Answering…" : "Ask"}</button>
             </form>
+            {!messages.length && !disabled && <div className={styles.starters} aria-label="Suggested questions">{STARTERS.map(starter =>
+                <button key={starter} type="button" disabled={pending} onClick={() => void ask(undefined, starter)}>{starter}</button>)}</div>}
         </div>
-    </details>;
+    </section>;
 }
 
 export function SearchListingCard({ listing, discovery = false, review, recommendation = null, whyThisPick, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch }: Props) {
     const [expanded, setExpanded] = useState(false);
     const [detailsVisited, setDetailsVisited] = useState(false);
     const [photoRequest, setPhotoRequest] = useState<{ url: string; requestId: number } | null>(null);
+    // Which photos the gallery shows: all, front, back, or the photos behind one condition finding.
+    const [photoView, setPhotoView] = useState("all");
+    const questionField = useRef<HTMLTextAreaElement>(null);
     const panelId = useId();
     const titleId = useId();
     const report = review?.state?.result;
@@ -223,8 +232,9 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const checkedIdentities = new Set(checkedPhotos.filter(photo => !report?.conditionScreening ||
         report.conditionScreening.inspectedPhotoIndices.includes(photo.index)).map(photo => photoIdentity(photo.url)));
     const inspectedCount = photos.filter(photo => checkedIdentities.has(photoIdentity(photo))).length;
-    const openEvidencePhoto = (url: string) => setPhotoRequest(previous => ({ url, requestId: (previous?.requestId ?? 0) + 1 }));
-    const evidencePhotos = (indices: number[], context: string) => {
+    const openEvidencePhoto = (url: string, view = "all") => { setPhotoView(view); setPhotoRequest(previous => ({ url, requestId: (previous?.requestId ?? 0) + 1 })); };
+    /** Seller photos behind a finding or an answer, in gallery order. */
+    const photosFor = (indices: number[]) => {
         const sources = new Map<string, { url: string; index: number }>();
         let missing = false;
         for (const photoIndex of indices) {
@@ -234,14 +244,31 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             if (index >= 0) sources.set(photoIdentity(source.url), { url: photos[index], index: index + 1 });
             else missing = true;
         }
-        return sources.size || missing ? <div className={styles.findingEvidence}>{sources.size > 0 && <div className={styles.findingPhotos} aria-label={`Photo evidence for ${context}`}>{[...sources.values()].map(photo => <button key={photo.url} type="button" onClick={() => openEvidencePhoto(photo.url)} aria-label={`Open seller photo ${photo.index} supporting ${context}`}>
-            <span>Photo {photo.index}</span>
-        </button>)}</div>}{missing && <p className={styles.photoUnavailable}>A referenced photo is no longer in this gallery.</p>}</div> : null;
+        return { found: [...sources.values()].sort((a, b) => a.index - b.index), missing };
+    };
+    const evidencePhotos = (indices: number[], context: string, view = "all") => {
+        const { found, missing } = photosFor(indices);
+        return found.length || missing ? <div className={styles.findingEvidence}>{found.length > 0 && <div className={styles.findingPhotos} aria-label={`Photo evidence for ${context}`}>
+            {found.slice(0, 3).map(photo => <button key={photo.url} type="button" onClick={() => openEvidencePhoto(photo.url, view)} aria-label={`Open seller photo ${photo.index} supporting ${context}`}>
+                <img src={photo.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" /></button>)}
+            {found.length > 3 && <button type="button" className={styles.morePhotos} onClick={() => openEvidencePhoto(found[3]!.url, view)} aria-label={`Show ${found.length - 3} more photos for ${context}`}>+{found.length - 3}</button>}
+        </div>}{missing && <p className={styles.photoUnavailable}>A referenced photo is no longer in this gallery.</p>}</div> : null;
     };
     const seller = listing.seller;
     const toggle = () => { if (!expanded) { setDetailsVisited(true); review?.onLoadDetails?.(); } setExpanded(value => !value); };
     const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Assessment unavailable";
     const topPick = showBest && recommendation === "best-overall";
+    // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.
+    const scorecard = (["corners", "edges", "surface", "centering"] as const).flatMap(area => {
+        const rows = assessment?.findings.filter(finding => finding.area === area) ?? [];
+        const worst = rows.find(row => row.severity === "major") ?? rows.find(row => row.severity === "moderate") ?? rows.find(row => row.severity === "minor")
+            ?? rows.find(row => row.severity === "none-visible") ?? rows[0];
+        return worst ? [{ ...worst, photoIndices: [...new Set(rows.flatMap(row => row.photoIndices))] }] : [];
+    });
+    const side = (area: "front" | "back") => photosFor([...new Set(assessment?.findings.filter(finding => finding.area === area).flatMap(finding => finding.photoIndices) ?? [])]).found.map(photo => photo.url);
+    const photoViews: PhotoView[] = [{ key: "all", label: "All", urls: photos }, { key: "front", label: "Front", urls: side("front") }, { key: "back", label: "Back", urls: side("back") },
+        ...scorecard.filter(finding => finding.area === photoView).map(finding => ({ key: finding.area, label: finding.area[0].toUpperCase() + finding.area.slice(1), urls: photosFor(finding.photoIndices).found.map(photo => photo.url) }))]
+        .filter(option => option.key === "all" || option.urls.length > 0);
     return <article className={`${styles.card} ${topPick ? styles.best : ""}`} aria-labelledby={titleId}>
         {outcome && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest ? <span aria-hidden="true">✓</span> : null}
@@ -287,6 +314,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         </div>
         <div className={styles.actions}>
             <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>{expanded ? "Hide listing details" : "View listing details"}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button>
+            {onAsk && <button type="button" className={styles.askButton} onClick={() => { if (!expanded) toggle(); requestAnimationFrame(() => requestAnimationFrame(() => { questionField.current?.scrollIntoView({ behavior: "smooth", block: "center" }); questionField.current?.focus({ preventScroll: true }); })); }}>Ask about this copy</button>}
             {review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>}
         </div>
         {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
@@ -296,25 +324,31 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 <div className={styles.detailSeller}><span>{seller?.username || "eBay seller"}</span>{seller?.feedbackPercentage != null && <span>{seller.feedbackPercentage}% positive</span>}{href && <a href={href} target="_blank" rel="noopener noreferrer">View on eBay ↗</a>}</div>
                 <p className={styles.checkedLine}>{!report || time(report.checkedAt) === time(listing.checkedAt) ? `Checked ${time(listing.checkedAt)}` : `Price checked ${time(listing.checkedAt)} · Evidence checked ${time(report.checkedAt)}`}</p>
             </header>
+            {onAsk && <CardQuestions onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
+                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
             <div className={`${styles.detailsGrid} ${!assessment ? styles.compactDetails : ""}`}>
                 <div className={styles.gallery}>
-                    <SellerPhotoGallery images={photos} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} />
+                    <SellerPhotoGallery images={photos} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} views={photoViews} activeView={photoView} onView={setPhotoView} />
                     {report && <p className={styles.caption}>{inspectedCount}{listing.detailStatus === "refreshed" ? ` of ${photos.length}` : ""} seller {inspectedCount === 1 ? "photo" : "photos"} inspected{report.reviewStage === "condition" || report.mode === "deep" && !conditionPending ? " for condition" : " to identify the card"}.</p>}
                     {report && !review?.loading && review?.state?.error && <p className={styles.reviewNotice} role="status"><strong>Latest assessment</strong>{review.state.error}</p>}
                     {report && !review?.loading && review?.state?.stopped && <p className={styles.reviewNotice} role="status">The latest assessment was stopped. Your saved assessment is still shown.</p>}
                 </div>
                 <div className={styles.detailInfo}>
                     {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
-                        <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>{assessment.findings.some(finding => finding.severity === "none-visible") && <p className={styles.caption}>No issues seen: {[...new Set(assessment.findings.filter(finding => finding.severity === "none-visible").map(finding => finding.area))].join(", ")}.</p>}
-                        {assessment.findings.length > 0 && <ul>{assessment.findings.filter(finding => finding.severity !== "none-visible" && (finding.severity !== "unassessable" || ["front", "back"].includes(finding.area) && !assessment.findings.some(other => other.area === finding.area && other.severity !== "unassessable"))).map((finding, index) => <li key={`${finding.area}-${index}`}><div className={styles.findingText}><strong>{finding.area[0].toUpperCase() + finding.area.slice(1)}</strong><p>{finding.severity === "unassessable" ? `The ${finding.area} could not be seen clearly in any photo.` : finding.detail.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).join(" ")}</p></div>
-                            {evidencePhotos(finding.photoIndices, `${finding.area} finding`)}
+                        <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>
+                        {scorecard.length > 0 && <ul className={styles.scorecard}>{scorecard.map(finding => <li key={finding.area}>
+                            <button type="button" className={styles.scoreRow} aria-pressed={photoView === finding.area} onClick={() => { const first = photosFor(finding.photoIndices).found[0]; if (first) openEvidencePhoto(first.url, finding.area); }}>
+                                <span className={styles.areaName}>{finding.area[0].toUpperCase() + finding.area.slice(1)}</span>
+                                <span className={styles.meter} data-severity={finding.severity} aria-label={SEVERITY_LABEL[finding.severity]}><i /><i /><i /><i /></span>
+                                <span className={styles.severityLabel}>{SEVERITY_LABEL[finding.severity]}</span>
+                                <span className={styles.findingNote}>{finding.severity === "unassessable" ? `The ${finding.area} could not be seen clearly in any photo.` : finding.detail.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).join(" ")}</span>
+                            </button>
+                            {evidencePhotos(finding.photoIndices, `${finding.area} finding`, finding.area)}
                         </li>)}</ul>}
                     </section>}
                 </div>
             </div>
             <div className={styles.detailBottom}>
-                    {onAsk && <CardQuestions onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
-                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} />}
                     {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>
                         <summary>Card details and sources</summary>
                         {photographedCard && <p>Identified in photos: {photoIdentification || photographedCard}. Seller listed: {listing.title}.</p>}
