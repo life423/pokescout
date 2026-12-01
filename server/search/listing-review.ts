@@ -393,7 +393,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
     const printing = printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition);
     const requested: Partial<Record<IdentityField, string>> = { name: criteria.name, language: "English", ...(criteria.number && { number: criteria.number }),
-        ...(criteria.set && { set: criteria.set }), ...(criteria.year && { year: String(criteria.year) }),
+        // A set and collector number fix the release, so the year is only a requirement without them.
+        ...(criteria.set && { set: criteria.set }), ...(criteria.year && !(criteria.set && criteria.number) && { year: String(criteria.year) }),
         ...(criteria.finish !== "any" && { finish: criteria.finish }), ...(criteria.edition !== "any" && { edition: criteria.edition }),
         grader: criteria.grader, ...(criteria.grader !== "raw" && { grade: criteria.grade }) };
     const stated = [...reading.observations, ...sellerReadings(details, criteria), ...titleReadings(details.title)];
