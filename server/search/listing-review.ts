@@ -49,6 +49,7 @@ export const FRONT_IDENTITY_SCHEMA = { type: "object", additionalProperties: fal
 export const LISTING_IDENTITY_SCHEMA = { ...LISTING_REVIEW_SCHEMA, required: [...LISTING_REVIEW_SCHEMA.required, "photoIdentity"],
     properties: { ...LISTING_REVIEW_SCHEMA.properties, photoIdentity: FRONT_IDENTITY_SCHEMA } };
 const PHOTO_IDENTITY_INSTRUCTIONS = `Independently complete photoIdentity.name and photoIdentity.number from the seller PHOTOS even when the title or item specifics already state them. These two mandatory fields are the actual printed card name and full collector number including denominator, with actual 1-based photoIndex and a short quote of readable text. Never copy seller metadata into these fields. Use null value only for a genuine visibility gap, and explain it in evidence. A generic Pokemon back cannot establish either field.`;
+const PHASE1_BREVITY = "Keep every evidence string under 80 characters: quote or name the visible feature, nothing more.";
 const CONCERN_KINDS = ["different-card", "different-release", "multiple-copies", "stock-photo"] as const;
 export const LISTING_CONDITION_SCHEMA = { type: "object", additionalProperties: false, required: ["conditionAssessment", "identityConcerns"], properties: {
     conditionAssessment: CONDITION_SCHEMA,
@@ -560,8 +561,10 @@ function selectDistinctPhotos(urls: string[], limit: number): string[] {
     for (let i = 1; i <= limit - 2; i++) indices.add(1 + Math.round(i * (photos.length - 2) / (limit - 2)));
     return [...indices].sort((a, b) => a - b).map(index => photos[index]!);
 }
+/** Ten distinct photos (the first two, then evenly spread to the last) cover the front, back and close-ups; more angles cost tokens without new evidence. */
+const CONDITION_PHOTO_LIMIT = 10;
 export function selectReviewPhotos(urls: string[], mode: ListingReviewMode): string[] {
-    return selectDistinctPhotos(urls, mode === "initial" ? 1 : FULL_LISTING_PHOTO_LIMIT);
+    return selectDistinctPhotos(urls, mode === "initial" ? 1 : CONDITION_PHOTO_LIMIT);
 }
 
 function reviewInput(input: unknown, allowMode = true) {
@@ -654,7 +657,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 freshTerms.availability === "UNAVAILABLE" || !withinPriceRange;
             const listingSnapshot = searchListingFromDetails({ ...details, price: freshTerms.price, shipping: freshTerms.shipping }, at, [...preflightReasons], criteria);
             if (preflightExcluded) listingSnapshot.match = "candidate";
-            const analysisVersion = createHash("sha256").update(JSON.stringify([TEXT_MODEL, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, LISTING_IDENTITY_SCHEMA])).digest("hex");
+            const analysisVersion = createHash("sha256").update(JSON.stringify([TEXT_MODEL, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY, LISTING_IDENTITY_SCHEMA])).digest("hex");
             const receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
             const savedContext = preflightExcluded ? null : await dependencies.readSaved(searchId, listingId);
             // The receipt keeps the photo reading; card details always come from the catalog (it saves its own
@@ -902,7 +905,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
 
             // Stage 1 triages plausibility from one lead photo. Missing exact
             // printing details advance to stage 2; nothing else is dispatched here.
-            const identityRequest = { instructions: `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}`,
+            const identityRequest = { instructions: `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}\n${PHASE1_BREVITY}`,
                 schemaName: "listing_identity_reading_v2", schema: LISTING_IDENTITY_SCHEMA };
             if (!reusedReading && images.length > 1) {
                 images = images.slice(0, 1); publicEvidence = { ...publicEvidence, photoOrder: [1] };

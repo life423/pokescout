@@ -19,6 +19,9 @@ const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing
 
 interface TextRequest { prompt: string; instructions: string; schema: Record<string, unknown>; schemaName: string }
 interface VisualRequest extends TextRequest { images: string[] }
+/** The long instructions repeat on every call. Grouping calls by step lets OpenAI reuse them at its cached-input price. */
+const promptCache = (step: string) => TEXT_MODEL === "gpt-5.4-mini"
+    ? { prompt_cache_key: `pokescout:${step}` } : { prompt_cache_options: { mode: "explicit", ttl: "30m" } };
 
 /** A paid response was saved, but it did not contain a usable assessment.
  * This is a per-listing evidence failure, never a budget or transport failure. */
@@ -38,7 +41,7 @@ export function parseStructuredAiResponse(result: any, label: string): unknown {
 // claims. No SDK retries, tools, mutable context or background work.
 export async function runTextStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
     const body = {
-        model: TEXT_MODEL, service_tier: "default", ...(TEXT_MODEL === "gpt-5.4-mini" ? {} : { prompt_cache_options: { mode: "explicit", ttl: "30m" } }),
+        model: TEXT_MODEL, service_tier: "default", ...promptCache("Interpret card search"),
         store: false, max_output_tokens: 900, reasoning: { effort: "none" },
         metadata: { app_step: "Interpret card search" }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }] }],
@@ -55,7 +58,7 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
         return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
     })) throw new Error("Photo review needs one to three bounded inline listing images.");
     const body = {
-        model: TEXT_MODEL, service_tier: "default", ...(TEXT_MODEL === "gpt-5.4-mini" ? {} : { prompt_cache_options: { mode: "explicit", ttl: "30m" } }),
+        model: TEXT_MODEL, service_tier: "default", ...promptCache("Review listing photos"),
         store: false, max_output_tokens: 1600, reasoning: { effort: "none" },
         metadata: { app_step: "Review listing photos" }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },
@@ -105,7 +108,7 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
         analysisStage: prompt.analysisStage, ...(prompt.analysisStage === "condition" && { identityEvidence: Object.fromEntries(
             ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }) };
     return {
-        model: TEXT_MODEL, service_tier: "default", ...(TEXT_MODEL === "gpt-5.4-mini" ? {} : { prompt_cache_options: { mode: "explicit", ttl: "30m" } }),
+        model: TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage, request.schemaName)),
         // One distinct escalation uses the full gallery and extra reasoning;
         // its different request hash preserves both accepted readings and usage.
         store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : request.schemaName === "listing_condition_screen_v1" ? 1400 : prompt.analysisStage === "condition" ? 9000 : 4200,
@@ -142,7 +145,7 @@ export async function readCachedPublicListingAnalysis(request: VisualRequest, si
 }
 
 function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
-    return { model: TEXT_MODEL, service_tier: "default", store: false, max_output_tokens: maximum,
+    return { model: TEXT_MODEL, service_tier: "default", ...promptCache(step), store: false, max_output_tokens: maximum,
         reasoning: { effort }, metadata: { app_step: step }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };

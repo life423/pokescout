@@ -79,11 +79,11 @@ test("identity, source and byte changes invalidate shared analysis while private
     assert.equal(cacheScope("card-listing-photo-review:v1:old", "ownerB"), "owner:ownerB");
 });
 
-test("initial screening uses the lead photo, full review covers the gallery, and duplicates retain best supplied resolution", () => {
+test("initial screening uses the lead photo, full review covers ten distinct photos spread across the gallery, and duplicates retain best supplied resolution", () => {
     const initial = selectReviewPhotos(urls, "initial");
     assert.equal(initial.length, 1); assert.equal(initial[0], urls[0]);
     const deep = selectReviewPhotos(urls, "deep");
-    assert.equal(deep.length, 30); assert.equal(deep.at(-1), urls.at(-1));
+    assert.equal(deep.length, 10); assert.deepEqual(deep.slice(0, 2), urls.slice(0, 2)); assert.equal(deep.at(-1), urls.at(-1));
     assert.deepEqual(selectReviewPhotos([urls[0]!.replace("1600", "225"), urls[0]!, "http://localhost/image"], "initial"), [urls[0]]);
 });
 
@@ -195,18 +195,18 @@ test("a failed current assessment retains usable legacy evidence; substantive ne
     assert.ok(saves > acceptedSaves); assert.equal((saved as unknown as ReviewContext).review, conflict);
 });
 
-test("full review exposes every distinct supplied photo and counts actual loader successes", async () => {
+test("full review sends ten distinct photos spread across the gallery and counts actual loader successes", async () => {
     let sent = 0, requested = 0;
     const gallery = [...urls, urls[0]!.replace("1600.jpg", "225.webp?set_id=1")];
     const reviewer = createListingReviewer({ ready: async () => {}, details: async () => ({ ...details, images: gallery }),
         images: async values => { requested = values.length; return values.filter((_, index) => index !== 7).map(url => ({ url, dataUrl: "fixture" })); },
         read: async body => { sent = body.images.length; return reading(); } });
     const result = await reviewer({ ...input, mode: "deep" });
-    assert.equal(requested, 30); assert.equal(sent, 29);
-    assert.equal(result.availablePhotoCount, 30); assert.equal(result.reviewedPhotoCount, 29);
-    assert.equal(result.photos.length, 29);
+    assert.equal(requested, 10); assert.equal(sent, 9);
+    assert.equal(result.availablePhotoCount, 30); assert.equal(result.reviewedPhotoCount, 9);
+    assert.equal(result.photos.length, 9);
     assert.equal(result.reviewStatus, "complete"); assert.equal(result.eligibleForComparison, true);
-    assert.deepEqual(result.photoCoverage, { attempted: 30, failed: 1, omitted: 0, duplicates: 1 });
+    assert.deepEqual(result.photoCoverage, { attempted: 10, failed: 1, omitted: 20, duplicates: 1 });
 });
 
 test("byte-identical seller views count once and do not prevent a fully covered final review", async () => {

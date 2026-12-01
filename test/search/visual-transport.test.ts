@@ -56,7 +56,7 @@ test("text transport retains the original request body and cache identity", asyn
     t.mock.method(globalThis, "fetch", async (_url, options) => {
         calls++;
         assert.deepEqual(JSON.parse(options.body), {
-            model: "gpt-5.4-mini", service_tier: "flex", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
+            model: "gpt-5.4-mini", service_tier: "flex", prompt_cache_key: "pokescout:Interpret card search", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
             metadata: { app_step: "Interpret card search" }, instructions: base.instructions,
             input: [{ role: "user", content: [{ type: "input_text", text: base.prompt }] }],
             text: { format: { type: "json_schema", name: base.schemaName, strict: true, schema: base.schema } },
