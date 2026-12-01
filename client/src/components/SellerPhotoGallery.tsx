@@ -125,7 +125,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
     return <div className={styles.gallery}>
         <div className={styles.heading}><h4>Seller photos</h4></div>
         {url ? <>
-            <div className={styles.preview}>
+            <div className={styles.preview} data-photo-stage>
                 <GalleryImage url={url} alt={`Seller photo ${index + 1} of ${urls.length}: ${title}`} onReady={size => setNaturalSize({ url, ...size })} />
                 <button type="button" className={styles.enlarge} onClick={() => { setZoom(1); setOpen(true); }} aria-label={`Enlarge seller photo ${index + 1}`}><span className={styles.enlargeLabel}>Enlarge photo</span></button>
             </div>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { SearchListing } from "../../../shared/card-search.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMode } from "../../../shared/listing-review.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
@@ -163,6 +163,11 @@ function CardQuestions({ onAsk, disabled, disabledReason, resetKey, renderPhotos
 export function SearchListingCard({ listing, discovery = false, review, recommendation = null, whyThisPick, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch }: Props) {
     const [expanded, setExpanded] = useState(false);
     const [detailsVisited, setDetailsVisited] = useState(false);
+    // The panel mounts closed, then opens a frame later so its height can ease open.
+    const [shown, setShown] = useState(false);
+    const thumbButton = useRef<HTMLButtonElement>(null);
+    const galleryBox = useRef<HTMLDivElement>(null);
+    const flightStart = useRef<DOMRect | null>(null);
     const [photoRequest, setPhotoRequest] = useState<{ url: string; requestId: number } | null>(null);
     // Which photos the gallery shows: all, front, back, or the photos behind one condition finding.
     const [photoView, setPhotoView] = useState("all");
@@ -255,7 +260,34 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         </div>}{missing && <p className={styles.photoUnavailable}>A referenced photo is no longer in this gallery.</p>}</div> : null;
     };
     const seller = listing.seller;
-    const toggle = () => { if (!expanded) { setDetailsVisited(true); review?.onLoadDetails?.(); } setExpanded(value => !value); };
+    const toggle = () => { if (!expanded) { flightStart.current = thumbButton.current?.getBoundingClientRect() ?? null; setDetailsVisited(true); review?.onLoadDetails?.(); } setExpanded(value => !value); };
+    useEffect(() => {
+        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setShown(expanded)); });
+        return () => cancelAnimationFrame(frame);
+    }, [expanded]);
+    // Opening the details flies the listing photo from the card into the gallery.
+    useEffect(() => {
+        if (!expanded || !thumbnail || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        const from = flightStart.current;
+        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
+            const stage = galleryBox.current?.querySelector<HTMLElement>("[data-photo-stage]");
+            const to = stage?.getBoundingClientRect();
+            if (!from || !stage || !to?.width || !to.height) return;
+            const ghost = Object.assign(document.createElement("img"), { src: thumbnail, alt: "", className: styles.flight });
+            Object.assign(ghost.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px` });
+            document.body.append(ghost);
+            const timing = { duration: 560, easing: "cubic-bezier(.2,.7,.2,1)" };
+            stage.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], timing);
+            const flight = ghost.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+                { transform: "none", opacity: 1, offset: .72 }, { transform: "none", opacity: 0 }], timing);
+            flight.onfinish = flight.oncancel = () => ghost.remove();
+        }); });
+        return () => cancelAnimationFrame(frame);
+    }, [expanded, thumbnail]);
+    const askAboutCopy = () => {
+        const focus = () => { questionField.current?.scrollIntoView({ behavior: "smooth", block: "center" }); questionField.current?.focus({ preventScroll: true }); };
+        if (expanded) focus(); else { toggle(); setTimeout(focus, 460); }
+    };
     const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Assessment unavailable";
     const topPick = showBest && recommendation === "best-overall";
     // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.
@@ -269,13 +301,13 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const photoViews: PhotoView[] = [{ key: "all", label: "All", urls: photos }, { key: "front", label: "Front", urls: side("front") }, { key: "back", label: "Back", urls: side("back") },
         ...scorecard.filter(finding => finding.area === photoView).map(finding => ({ key: finding.area, label: finding.area[0].toUpperCase() + finding.area.slice(1), urls: photosFor(finding.photoIndices).found.map(photo => photo.url) }))]
         .filter(option => option.key === "all" || option.urls.length > 0);
-    return <article className={`${styles.card} ${topPick ? styles.best : ""}`} aria-labelledby={titleId}>
+    return <article className={`${styles.card} ${topPick ? styles.best : ""}`} data-expanded={expanded} aria-labelledby={titleId}>
         {outcome && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest ? <span aria-hidden="true">✓</span> : null}
             <span>{outcome.label}</span>
         </div>}
         <div className={styles.body}>
-            <button type="button" className={styles.photoButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`View photos and details for ${displayTitle}`}>
+            <button ref={thumbButton} type="button" className={styles.photoButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`View photos and details for ${displayTitle}`}>
                 <Photo url={thumbnail} alt="" />
             </button>
             <div className={styles.info}>
@@ -296,7 +328,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     ? `Assessment unavailable — processing failed. ${assessment.summary}`
                     : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
                     : `Assessment confidence: ${assessment.confidence}.`}</p>}
-                {showBest && whyThisPick && <p className={styles.pickReason}><strong>Why this pick</strong>{whyThisPick}</p>}
+                {showBest && whyThisPick && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{whyThisPick}</p>}
                 {seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` (${seller.feedbackScore.toLocaleString()})` : ""}</p>}
                 {cautions.length > 0 && <ul className={`${styles.questions} ${conflict ? styles.conflictQuestions : ""}`}>{cautions.map(question => <li key={question}>{question}</li>)}</ul>}
                 {refine && onRefineSearch && <button type="button" className={styles.refineButton} onClick={() => onRefineSearch(refine)}>Choose {refine} <span aria-hidden="true">↑</span></button>}
@@ -312,43 +344,39 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>}
             </div>
         </div>
-        <div className={styles.actions}>
+        {!expanded && <div className={styles.actions}>
             <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>{expanded ? "Hide listing details" : "View listing details"}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button>
-            {onAsk && <button type="button" className={styles.askButton} onClick={() => { if (!expanded) toggle(); requestAnimationFrame(() => requestAnimationFrame(() => { questionField.current?.scrollIntoView({ behavior: "smooth", block: "center" }); questionField.current?.focus({ preventScroll: true }); })); }}>Ask about this copy</button>}
+            {onAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>}
             {review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>}
-        </div>
-        {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
-            <header className={styles.detailHeader}>
-                <div><span className={styles.totalLabel}>Item + shipping · before tax</span><strong className={styles.total}>{listing.total === null ? "Total unknown" : money(listing.total)}</strong><p className={styles.breakdown}>{money(listing.price)} + {listing.shipping === null ? "shipping unknown" : listing.shipping === 0 ? "free shipping" : `${money(listing.shipping)} shipping`}</p><p>{conditionLabel}</p></div>
-                {assessment && <dl className={styles.gradeStats}><div><dt>PSA-style estimate</dt><dd>{assessment.grade ?? "—"}<small>/10</small></dd></div><div><dt>CGC-style estimate</dt><dd>{assessment.cgcGrade ?? "—"}<small>/10</small></dd></div></dl>}
-                <div className={styles.detailSeller}><span>{seller?.username || "eBay seller"}</span>{seller?.feedbackPercentage != null && <span>{seller.feedbackPercentage}% positive</span>}{href && <a href={href} target="_blank" rel="noopener noreferrer">View on eBay ↗</a>}</div>
-                <p className={styles.checkedLine}>{!report || time(report.checkedAt) === time(listing.checkedAt) ? `Checked ${time(listing.checkedAt)}` : `Price checked ${time(listing.checkedAt)} · Evidence checked ${time(report.checkedAt)}`}</p>
-            </header>
-            {onAsk && <CardQuestions onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
-                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
+        </div>}
+        {(expanded || detailsVisited) && <div className={styles.reveal} data-open={shown && expanded}><div className={styles.revealInner}>
+        <section id={panelId} className={styles.details} inert={!expanded} aria-label={`Listing details for ${displayTitle}`}>
             <div className={`${styles.detailsGrid} ${!assessment ? styles.compactDetails : ""}`}>
-                <div className={styles.gallery}>
+                <div className={styles.gallery} ref={galleryBox}>
                     <SellerPhotoGallery images={photos} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} views={photoViews} activeView={photoView} onView={setPhotoView} />
-                    {report && <p className={styles.caption}>{inspectedCount}{listing.detailStatus === "refreshed" ? ` of ${photos.length}` : ""} seller {inspectedCount === 1 ? "photo" : "photos"} inspected{report.reviewStage === "condition" || report.mode === "deep" && !conditionPending ? " for condition" : " to identify the card"}.</p>}
+                    <p className={styles.caption}>{report && `${inspectedCount}${listing.detailStatus === "refreshed" ? ` of ${photos.length}` : ""} seller ${inspectedCount === 1 ? "photo" : "photos"} checked${report.reviewStage === "condition" || report.mode === "deep" && !conditionPending ? " for condition" : " to identify the card"}. `}Price as of {time(listing.checkedAt)}.</p>
                     {report && !review?.loading && review?.state?.error && <p className={styles.reviewNotice} role="status"><strong>Latest assessment</strong>{review.state.error}</p>}
                     {report && !review?.loading && review?.state?.stopped && <p className={styles.reviewNotice} role="status">The latest assessment was stopped. Your saved assessment is still shown.</p>}
                 </div>
                 <div className={styles.detailInfo}>
+                    {showBest && whyThisPick && <section className={styles.verdict}><h4>Why this pick</h4><p>{whyThisPick}</p></section>}
                     {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
                         <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>
-                        {scorecard.length > 0 && <ul className={styles.scorecard}>{scorecard.map(finding => <li key={finding.area}>
+                        {scorecard.length > 0 && <ul className={styles.scorecard}>{scorecard.map((finding, order) => <li key={finding.area} style={{ "--i": order } as CSSProperties}>
                             <button type="button" className={styles.scoreRow} aria-pressed={photoView === finding.area} onClick={() => { const first = photosFor(finding.photoIndices).found[0]; if (first) openEvidencePhoto(first.url, finding.area); }}>
                                 <span className={styles.areaName}>{finding.area[0].toUpperCase() + finding.area.slice(1)}</span>
                                 <span className={styles.meter} data-severity={finding.severity} aria-label={SEVERITY_LABEL[finding.severity]}><i /><i /><i /><i /></span>
                                 <span className={styles.severityLabel}>{SEVERITY_LABEL[finding.severity]}</span>
-                                <span className={styles.findingNote}>{finding.severity === "unassessable" ? `The ${finding.area} could not be seen clearly in any photo.` : finding.detail.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).join(" ")}</span>
+                                <span className={styles.findingNote}>{finding.severity === "unassessable" ? `The ${finding.area} could not be seen clearly in any photo.` : finding.detail.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).join(" ") || finding.detail}</span>
                             </button>
                             {evidencePhotos(finding.photoIndices, `${finding.area} finding`, finding.area)}
                         </li>)}</ul>}
                     </section>}
+                    {onAsk && <CardQuestions onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
+                        resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
                 </div>
             </div>
-            <div className={styles.detailBottom}>
+            <div className={styles.detailFooter}>
                     {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>
                         <summary>Card details and sources</summary>
                         {photographedCard && <p>Identified in photos: {photoIdentification || photographedCard}. Seller listed: {listing.title}.</p>}
@@ -372,7 +400,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                             {questions.length > 0 && <div className={styles.originalReasons}><h5>Remaining checks and cautions</h5><ul>{questions.map(question => <li key={question}>{question}</li>)}</ul></div>}
                         </> : <p className={styles.evidenceIntro}>{review?.loading ? "The photo check is in progress." : "The title and photos have not been checked yet."}</p>}
                     </details>}
+                <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>Hide listing details<span aria-hidden="true">−</span></button>
             </div>
-        </section>}
+        </section></div></div>}
     </article>;
 }
