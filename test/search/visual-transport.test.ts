@@ -12,7 +12,7 @@ process.env.POKEMON_FLIPPER_STORAGE = "file";
 process.env.OPENAI_TEXT_MODEL = "gpt-5.4-mini";
 process.env.OPENAI_API_KEY = "offline-photo-transport-fixture";
 const { runVisualStructured, runTextStructured } = await import("../../server/ai/text.ts");
-const { aiSpending } = await import("../../server/ai/spending.ts");
+const { aiSpending, reportedUsd } = await import("../../server/ai/spending.ts");
 const { drainSharedWork } = await import("../../server/lib/shared-work.ts");
 const { getAiDispatchSignal } = await import("../../server/ai/usage-context.ts");
 after(async () => { await drainSharedWork(); await fs.rm(directory, { recursive: true, force: true }); });
@@ -38,7 +38,9 @@ test("photo transport reserves exact inline payload, settles and reuses identica
     assert.deepEqual(await runVisualStructured(request), { seen: true });
     assert.deepEqual(await runVisualStructured(request), { seen: true });
     assert.equal(sent.length, 1); assert.equal(settlements, 1);
-    assert.deepEqual(sent[0], reserved[0]);
+    // Sent at the half-price flex tier; reserved and cached under the normal body.
+    assert.equal(sent[0].service_tier, "flex");
+    assert.deepEqual({ ...sent[0], service_tier: "default" }, reserved[0]);
     assert.equal(sent[0].max_output_tokens, 1600);
     assert.equal(sent[0].metadata.app_step, "Review listing photos");
     assert.equal(sent[0].store, false); assert.equal(sent[0].tools, undefined);
@@ -54,7 +56,7 @@ test("text transport retains the original request body and cache identity", asyn
     t.mock.method(globalThis, "fetch", async (_url, options) => {
         calls++;
         assert.deepEqual(JSON.parse(options.body), {
-            model: "gpt-5.4-mini", service_tier: "default", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
+            model: "gpt-5.4-mini", service_tier: "flex", prompt_cache_key: "pokescout:Interpret card search", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
             metadata: { app_step: "Interpret card search" }, instructions: base.instructions,
             input: [{ role: "user", content: [{ type: "input_text", text: base.prompt }] }],
             text: { format: { type: "json_schema", name: base.schemaName, strict: true, schema: base.schema } },
@@ -63,6 +65,24 @@ test("text transport retains the original request body and cache identity", asyn
     });
     await runTextStructured(base); await runTextStructured(base);
     assert.equal(calls, 1, "photo and text cache namespaces must not collide");
+});
+
+test("busy flex tier falls back once to the normal tier with the original body", async t => {
+    const tiers: string[] = [];
+    t.mock.method(aiSpending, "reserve", async () => reserve);
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async (_url, options) => {
+        const body = JSON.parse(options.body); tiers.push(body.service_tier);
+        return body.service_tier === "flex" ? new Response(JSON.stringify({ error: { type: "rate_limit_exceeded" } }), { status: 429 }) : reply();
+    });
+    assert.deepEqual(await runTextStructured({ ...base, prompt: "Listing title: Mew 8/102" }), { seen: true });
+    assert.deepEqual(tiers, ["flex", "default"]);
+});
+
+test("flex answers are priced at half the standard rate", () => {
+    const usage = { input_tokens: 1_000_000, output_tokens: 0 };
+    assert.equal(reportedUsd("gpt-5.4-mini", { usage }), 0.75);
+    assert.equal(reportedUsd("gpt-5.4-mini", { usage, service_tier: "flex" }), 0.375);
 });
 
 test("photo transport rejects mutable, empty, excessive and oversized input before accounting", async t => {

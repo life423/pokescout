@@ -98,7 +98,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
 function excludedTitle(title: string): boolean {
     const normalized = text(title);
     return /\b(lot|lots|bundle|bundles|bulk|proxy|proxies|replica|custom|orica|novelty|repack|mystery|random|digital|sticker|stickers|plush|poster|posters|keychain|playmat)\b/.test(normalized)
-        || /\b(code|codes|ptcgo|ptcgl|you pick|pick your|choose your|select your|tcg pocket|no card|empty slab|case only|slab only|label only|art print|fan art|fan made|display art|art card|metal card|gold plated)\b/.test(normalized)
+        || /\b(code|codes|ptcgo|ptcgl|you pick|pick your|choose your|select your|tcg pocket|no card|empty slab|case only|slab only|label only|art print|fan art|fan made|display art|art card|metal card|gold plated|art case|display case|acrylic case|acrylic display|display stand|card not included|card is not included|no card included|without card)\b/.test(normalized)
         || /\b(?:[2-9]|\d{2,})\s*(?:x|cards)\b|\bx\s*[2-9]\b/.test(normalized)
         || /\bbinder\b/.test(normalized) && !/\bbinder (?:copy|card)\b/.test(normalized)
         || /\b(?:booster pack|booster box|elite trainer box|sealed pack|sealed box)\b/.test(normalized) && !/\bpromo\b/.test(normalized);
@@ -237,7 +237,9 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     if (language && text(language) !== "english" && contradicts("language")) return { excluded: true, reasons: [] };
     if (!has("language") && foreignLanguageTitle(details.title)) reasons.push(sellerConflict("language"));
     if (!language) reasons.push("English language is not confirmed in item specifics.");
-    if (request.year) {
+    // A set and collector number already fix the release, so a seller's missing or different year
+    // (often the copyright year) must not hide the card. The year only narrows searches without them.
+    if (request.year && !(request.set && request.number)) {
         const statedYear = identity("year", "Year Manufactured", "Year");
         if (statedYear && /^\d{4}$/.test(statedYear.trim()) && Number(statedYear) !== request.year && contradicts("year")) return { excluded: true, reasons: [] };
         if (Number(statedYear) !== request.year) reasons.push("The requested year is not confirmed in item specifics.");
@@ -324,7 +326,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const started = performance.now();
     signal?.throwIfAborted();
     const discovery = isDiscovery(request);
-    const query = [request.name, request.year || "", request.number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), request.edition === "any" ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
+    // eBay matches every keyword. Sellers rarely write the year or "unlimited", so those words hid
+    // up to 40% of real copies; the photo checks verify year and edition instead.
+    const query = [request.name, request.number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), ["any", "unlimited"].includes(request.edition) ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
     // eBay requires every single card in this category to be listed as Graded (2750) or
     // Ungraded (4000). That structured eBay field drops slabs from raw searches, and raw
     // cards from slab searches, for free. A mislabeled slab still meets phase 1's photo check.

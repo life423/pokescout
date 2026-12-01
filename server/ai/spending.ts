@@ -79,7 +79,9 @@ export function reportedUsd(model: string, result: any): number | null {
     const details = usage.input_tokens_details ?? {};
     const cached = Number.isSafeInteger(details.cached_tokens) ? details.cached_tokens : 0, writes = Number.isSafeInteger(details.cache_write_tokens) ? details.cache_write_tokens : 0;
     if (cached + writes > usage.input_tokens) return null;
-    return money(((usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write + usage.output_tokens * rates.output) / 1e6);
+    // Flex (lower-priority processing) is billed at half the standard rates.
+    const tier = result?.service_tier === "flex" ? 0.5 : 1;
+    return money(tier * ((usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write + usage.output_tokens * rates.output) / 1e6);
 }
 
 export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: string } = {}) {

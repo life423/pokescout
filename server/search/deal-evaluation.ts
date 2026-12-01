@@ -16,7 +16,7 @@ import { configuredShippingZip, withShippingDestination } from "../ebay/shipping
 import { withProviderContext } from "../lib/provider-context.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
-import { withoutConditionWording } from "../../shared/condition-wording.ts";
+import { createListingReviewer } from "./listing-review.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
@@ -24,6 +24,7 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 
 export const MARKET_CONTEXT_BUDGET_MS = 15_000;
+export const VERIFY_BUDGET_MS = 60_000, VERIFY_ROUNDS = 6;
 const MAX_QUOTE_AGE_MS = 5 * 60_000;
 const object = (value: unknown): value is Record<string, any> => value !== null && typeof value === "object" && !Array.isArray(value);
 export class DealEvaluationError extends Error {}
@@ -38,6 +39,7 @@ interface Dependencies {
     marketDeadline(milliseconds: number): AbortSignal;
     destination(): string | null;
     now(): Date;
+    verify(input: { searchId: string; listingId: string; criteria: Required<CardSearchRequest>; mode: "verify" }, signal?: AbortSignal): Promise<ListingReview>;
 }
 const REASONS = ["quality-for-price", "cleaner-copy", "lower-total", "only-reviewed-match"] as const;
 export const DEAL_SELECTION_SCHEMA = { type: "object", additionalProperties: false, required: ["picks"], properties: {
@@ -53,14 +55,13 @@ Identity and condition are already assessed. Do not grade the cards again or jud
 When supplied, psaEstimatedGrade and cgcEstimatedGrade are separate estimates from the same full-photo assessment,
 not two grading calls or certified grades. Do not average them or invent a missing company estimate. If their ordering
 differs between copies, keep that tradeoff explicit rather than treating either company's estimate as an automatic winner.
-Every supplied candidate remains visible for context, but winnerEligible=false means a same-printing copy has a higher supported
+Every supplied candidate remains visible for context, but winnerEligible=false means a same-printing copy has an equal or higher supported
 PSA estimate, no worse supported CGC estimate when those estimates are present, no worse condition and a lower total.
 Never rank that dominated copy above its stronger, cheaper counterpart. It may be a lower-ranked alternative only after the stronger copy is already selected. Small feedback differences above the seller
 eligibility floor do not justify paying more for a lower grade. strongerLowerPricedListingId identifies that supported comparison.
 Every supplied candidate has already passed the server's card-identity and printing checks. resolvedIdentity contains the
 validated photo facts (or catalog release year tied to that photographed printing). Use these assessed facts for identity.
-sellerTitle is only the original seller claim: when it disagrees with resolvedIdentity, that seller mistake has already been
-resolved. Do not reinterpret or penalize the matched card for those corrected fields. Compare its actual assessed condition and terms.
+Compare each copy's assessed condition and terms only. Seller wording and seller feedback are not supplied: every seller already meets the feedback floor.
 Grades are ordinal photo estimates; do not divide dollars by grade or assume a linear grade-price scale. A raw estimated grade
 never implies a certified PSA/CGC/BGS grade, grading probability, authenticity, resale price, profit, or below-market value.
 First pick: best balance of supported quality and price using reasonCode quality-for-price, or only-reviewed-match if only one candidate exists.
@@ -87,8 +88,16 @@ function input(value: unknown) {
         throw new SearchInputError("Choose reviewed listings from the same current search to compare.");
     return { searchId: value.searchId as string, criteria: parseCardSearch(value.criteria), listingIds: value.listingIds as string[] };
 }
+/** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
+export function recommendable(review: ListingReview): boolean {
+    const assessment = review.conditionAssessment;
+    if (!assessment || assessment.confidence === "low" || !assessment.coverage.back) return false;
+    const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
+    return seen("corners") || seen("edges");
+}
 function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, now: number): boolean {
     const { details, review } = candidate, terms = review.refreshedTerms;
+    if (criteria.grader === "raw" && !recommendable(review)) return false;
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
@@ -130,7 +139,7 @@ function strongerLowerPricedCopy(candidate: Candidate, candidates: Candidate[], 
             printing.edition === otherPrinting.edition && printing.finish === otherPrinting.finish &&
             setKey(printing.set) === setKey(otherPrinting.set) && sameCatalogName(printing.name, otherPrinting.name) &&
             compareCardNumbers(printing.number, otherPrinting.number) === true &&
-            other.review.refreshedTerms!.total! < candidate.review.refreshedTerms!.total! && gradeOf(other, criteria) > gradeOf(candidate, criteria) &&
+            other.review.refreshedTerms!.total! < candidate.review.refreshedTerms!.total! && gradeOf(other, criteria) >= gradeOf(candidate, criteria) &&
             (criteria.grader !== "raw" || conditionOrder[other.review.conditionAssessment!.condition!] >= conditionOrder[candidate.review.conditionAssessment!.condition!]);
     });
 }
@@ -233,10 +242,12 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
     return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives };
 }
 
+let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
         details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: runDealSelectionStructured,
-        market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(), ...overrides };
+        market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
+        verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
         signal?.throwIfAborted();
@@ -293,27 +304,59 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 marketUnavailable = true;
             }
             signal?.throwIfAborted();
-            const targetCount = Math.min(5, candidates.length);
-            const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
-                picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
-            const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
-                prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
-                    candidates: candidates.map(({ details, review }) => ({ listingId: details.id, sellerTitle: withoutConditionWording(details.title).slice(0, 500),
-                        winnerEligible: !strongerLowerPricedCopy({ details, review }, candidates, criteria),
-                        strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, candidates, criteria)?.details.id ?? null,
-                        resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
-                        total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
-                        gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
-                        condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
-                            confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
-                            ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
-                            ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
-                            findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
-                        printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
-                        sellerFeedbackPercentage: details.seller?.feedbackPercentage ?? null, sellerFeedbackCount: details.seller?.feedbackScore ?? null,
-                        materialConcerns: review.remainingQuestions ?? [] })) }) }, signal);
-            signal?.throwIfAborted();
-            const selected = recommendations(output, candidates, criteria);
+            // Phase 3: choose the picks from a pool of assessed copies.
+            const choose = async (pool: Candidate[]) => {
+                const targetCount = Math.min(5, pool.length);
+                const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
+                    picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
+                const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
+                    prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
+                        candidates: pool.map(({ details, review }) => ({ listingId: details.id,
+                            winnerEligible: !strongerLowerPricedCopy({ details, review }, pool, criteria),
+                            strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, pool, criteria)?.details.id ?? null,
+                            resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
+                            total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
+                            gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
+                            condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
+                                confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
+                                ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
+                                ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
+                                findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
+                            printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
+                            materialConcerns: review.remainingQuestions ?? [] })) }) }, signal);
+                signal?.throwIfAborted();
+                return recommendations(output, pool, criteria);
+            };
+            let selected = await choose(candidates);
+            // Second opinion: each raw copy that reaches the top picks gets one more careful grade check.
+            // A stricter grade replaces the first one and the picks are chosen again; copies that move
+            // into the picks are checked too, for a few rounds within one time budget.
+            if (criteria.grader === "raw") {
+                const budget = signal ? AbortSignal.any([signal, AbortSignal.timeout(VERIFY_BUDGET_MS)]) : AbortSignal.timeout(VERIFY_BUDGET_MS);
+                const checked = new Set<string>(), verifiedReviews: ListingReview[] = [];
+                let pool = candidates;
+                for (let round = 0; round < VERIFY_ROUNDS && !budget.aborted; round++) {
+                    const fresh = selected.picks.map(pick => pick.listingId).filter(id => !checked.has(id));
+                    if (!fresh.length) break;
+                    fresh.forEach(id => checked.add(id));
+                    const corrected = (await Promise.all(fresh.map(listingId => deps.verify({ searchId, listingId, criteria, mode: "verify" }, budget)
+                        .catch(error => { if (signal?.aborted) throw error; return null; }))))
+                        .filter((review): review is ListingReview => Boolean(review) && JSON.stringify(review!.conditionAssessment) !==
+                            JSON.stringify(pool.find(row => row.details.id === review!.listingId)?.review.conditionAssessment));
+                    signal?.throwIfAborted();
+                    if (!corrected.length) break;
+                    verifiedReviews.push(...corrected);
+                    pool = pool.map(row => ({ ...row, review: corrected.find(review => review.listingId === row.details.id) ?? row.review }))
+                        .filter(row => current(row, criteria, destination, now.getTime()));
+                    selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
+                }
+                if (verifiedReviews.length) {
+                    result.verifiedReviews = verifiedReviews;
+                    result.evaluatedListingIds = pool.map(row => row.details.id);
+                    result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
+                    result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
+                }
+            }
             result.recommendations = selected.picks;
             result.omittedAlternativeCount = selected.omittedAlternatives;
             result.status = "complete";
@@ -385,7 +428,12 @@ function photographedEdition(review: ListingReview): Exclude<CardSearchRequest["
     const assessment = review.printingAssessment;
     const visual = review.printingStatus === "supported" && assessment?.confidence !== "low" && assessment?.observations.some(observation =>
         observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) ? assessment.edition : null;
-    const value = fact?.value.toLowerCase().replace(/\s+/g, "-") ?? visual;
+    // Outside the sets with a dedicated printing check, a clearly photographed edition stamp
+    // (present or absent) is the edition; an unreadable stamp leaves it unknown.
+    const stamp = review.printingStatus === "not-required" ? assessment?.observations.find(observation => observation.feature === "edition-stamp" &&
+        observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) : undefined;
+    const stamped = stamp?.value === "present" ? "first-edition" : stamp?.value === "absent" ? "unlimited" : null;
+    const value = fact?.value.toLowerCase().replace(/\s+/g, "-") ?? visual ?? stamped;
     return value === "1st-edition" || value === "first-edition" ? "first-edition" : value === "unlimited" || value === "shadowless" ? value : null;
 }
 

@@ -157,7 +157,7 @@ test("one relevance query preserves explicit keywords without pretending languag
         assert.equal(parameters.get("sort"), null);
         assert.equal(parameters.get("aspect_filter"), null);
         assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{4000}", "raw searches ask eBay for Ungraded listings only");
-        assert.match(parameters.get("q")!, /Eevee 1999 51\/64 Jungle non holo unlimited/);
+        assert.match(parameters.get("q")!, /Eevee 51\/64 Jungle non holo$/, "year and unlimited are verified from photos, not required in titles");
         return { itemSummaries: [] };
     } }).dependencies);
     assert.equal(calls, 1);
@@ -222,6 +222,8 @@ test("trusted agreeing photos resolve isolated seller identity mistakes without 
     assert.deepEqual(inspectDetailsForReview(bad, wanted, at.getTime(), authority), { excluded: false, reasons: [] });
     assert.equal(JSON.stringify(bad), original);
     for (const missing of authority) {
+        // A set and number fix the release, so the year is never what holds a card back here.
+        if (missing.field === "year") continue;
         assert.ok(heldBack(inspectDetailsForReview(bad, wanted, at.getTime(), authority.filter(value => value !== missing))), missing.field);
     }
 });
@@ -232,8 +234,11 @@ test("wrong or conflicting photographed identity cannot override the requested c
     assert.equal(inspectDetailsForReview(details(0), request, at.getTime(), [resolved("name", "Eevee"), resolved("name", "Charizard")]).excluded, true);
     const wrongYear = details(0, { aspects: { ...details(0).aspects, "Year Manufactured": "2020" } });
     const selectedYear = parseCardSearch({ ...input, year: 1999 });
-    assert.ok(heldBack(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), source: "photo" }])), "Copyright photos cannot invent a release year");
-    assert.ok(heldBack(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), [{ ...resolved("year", "1999"), photoIndices: [] }])));
+    assert.equal(inspectDetailsForReview(wrongYear, selectedYear, at.getTime(), []).excluded, false,
+        "with a set and number, a seller's different year (often the copyright year) never hides the card");
+    const yearOnly = parseCardSearch({ ...input, set: "", number: "", year: 1999 });
+    assert.ok(inspectDetailsForReview(wrongYear, yearOnly, at.getTime(), []).excluded || heldBack(inspectDetailsForReview(wrongYear, yearOnly, at.getTime(), [])),
+        "without a set or number the year still narrows the search");
 });
 
 test("slab label facts supersede wrong seller grader and grade independently", () => {
@@ -246,7 +251,8 @@ test("slab label facts supersede wrong seller grader and grade independently", (
 
 test("photo identity never waives structural offer exclusions or unavailable terms; seller condition wording is ignored", () => {
     const authority = [resolved("name", "Eevee"), resolved("number", "51/64"), resolved("set", "Jungle")];
-    for (const edit of [{ title: summary(0).title + " proxy" }, { title: summary(0).title + " lot of 2" }, { itemGroupType: "VARIATIONS" },
+    for (const edit of [{ title: summary(0).title + " proxy" }, { title: summary(0).title + " lot of 2" },
+        { title: summary(0).title + " Suitable 4 Any EVO Extended Art Case" }, { title: summary(0).title + " acrylic display case - card not included" }, { itemGroupType: "VARIATIONS" },
         { buyingOption: "AUCTION" as const }, { availability: "UNAVAILABLE" as const }, { endTime: "2020-01-01T00:00:00Z" }]) {
         assert.equal(inspectListingPreflight(details(0, edit), request, at.getTime()).excluded, true);
         assert.equal(inspectDetailsForReview(details(0, edit), request, at.getTime(), authority).excluded, true);

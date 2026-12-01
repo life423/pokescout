@@ -410,14 +410,21 @@ test("both condition modes and repeat searches reuse one target-independent comb
     assert.equal(JSON.stringify(prompt).includes("criteria"), false);
 });
 
-test("one/two-view galleries and Any condition also use only the single combined full call", async () => {
+test("one-photo galleries skip the paid condition check; two or more use only the single combined full call", async () => {
     for (const count of [1, 2, 3]) {
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
             fullOutput(identity(), { ...condition(), findings: condition().findings.map(item => ({ ...item, photoIndices: [Math.min(item.photoIndices[0]!, count)] })) }));
         const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => ({ ...details, images: details.images.slice(0, count) }) });
         await reviewer(input);
         const full = await reviewer({ ...input, mode: "screen" });
-        assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined); assert.equal(cache.calls.length, 2);
+        assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined);
+        if (count === 1) {
+            // One photo cannot show the back: no paid condition check, no grade, not comparable.
+            assert.equal(cache.calls.length, 1); assert.equal(full.conditionAssessment?.grade, null);
+            assert.equal(full.eligibleForComparison, false);
+            continue;
+        }
+        assert.equal(cache.calls.length, 2);
         assert.equal(cache.calls[1]!.images.length, count);
     }
 });
@@ -532,12 +539,12 @@ test("unrecognized observed finishes use only supported catalog finish or any wi
     assert.throws(() => parseCardSearch({ name: "Mewtwo", finish: "unknown" }), /finish/i);
 });
 
-test("combined public scope uses ordinary reasoning and one bounded output budget", () => {
+test("combined public scope uses low reasoning and one bounded output budget", () => {
     const image = "data:image/jpeg;base64," + Buffer.from("combined-scope").toString("base64");
     const prompt = { listingId: details.id, sourceFingerprint: "a".repeat(64), listingTitle: details.title, itemSpecifics: {}, sellerCondition: "Ungraded",
         conditionNotes: [], photoOrder: [1], analysisStage: "condition", analysisMode: "deep", identityEvidence: { name: null, number: null, set: null, release: null, edition: null } };
     const body = publicListingAnalysisBody({ prompt: JSON.stringify(prompt), images: [image], instructions: "fixture", schemaName: "listing_full_assessment_v2", schema: {} });
-    assert.equal(body.max_output_tokens, 4200); assert.deepEqual(body.reasoning, { effort: "none" });
+    assert.equal(body.max_output_tokens, 9000); assert.deepEqual(body.reasoning, { effort: "low" });
 });
 
 
@@ -569,4 +576,22 @@ test("unknown availability preserves the photographic assessment without inventi
     assert.equal(result.conditionStatus, "complete");
     assert.equal(result.eligibleForComparison, false);
     assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
+});
+
+test("verify mode keeps the stricter of two grades and refuses an ungraded copy", async () => {
+    const strict = { ...condition(), condition: "lightly-played", grade: 5, cgcGrade: 5 };
+    const kind = { ...condition(), condition: "mint", grade: 10, cgcGrade: 10 };
+    for (const [second, expected, searchId] of [[strict, 5, "b13e726a-0323-442a-bd36-e57d5bed6015"], [kind, 8, "b23e726a-0323-442a-bd36-e57d5bed6015"]] as const) {
+        const local = { ...input, searchId };
+        const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
+            JSON.parse(request.prompt).analysisMode === "verify" ? fullOutput(identity(), second) : fullOutput());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer(local); assert.equal((await reviewer({ ...local, mode: "deep" })).conditionAssessment?.grade, 8);
+        const checked = await reviewer({ ...local, mode: "verify" });
+        assert.equal(checked.conditionAssessment?.grade, expected);
+        assert.equal((await readReviewContext(searchId, details.id))?.review.conditionAssessment?.grade, expected);
+        assert.equal(cache.calls.filter(call => JSON.parse(call.prompt).analysisMode === "verify").length, 1);
+    }
+    const ungraded = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), save: saveReviewContext, readSaved: readReviewContext });
+    await assert.rejects(ungraded({ ...input, searchId: "b33e726a-0323-442a-bd36-e57d5bed6015", mode: "verify" }), /Grade this copy/);
 });

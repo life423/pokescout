@@ -37,6 +37,22 @@ test("unverified seller claims do not erase independent photos or manufacture re
     assert.equal(reconcileListingReading(conflict, details, criteria, photos, at).verdict, "conflicting-evidence");
 });
 
+test("a photographed raw holder wins over a grader marked unreadable; other overlaps still fail", () => {
+    const raw = { ...reading(), observations: [...reading().observations, photo("grader", "raw")] };
+    const accepted = validateListingReading(raw, details, 1, true);
+    assert.ok(accepted.observations.some(item => item.field === "grader" && item.source === "photo"));
+    assert.ok(!accepted.unreadableFields?.includes("grader"));
+    assert.throws(() => validateListingReading({ ...raw, unreadableFields: [...raw.unreadableFields, "language"] }, details, 1, true), ListingReviewError);
+});
+
+test("a raw grader described with its holder still matches an ungraded search", () => {
+    for (const value of ["raw in sleeve/top loader", "Raw card in a top loader", "ungraded, sleeved"]) {
+        const result = reconcileListingReading(validateListingReading({ ...reading(), observations: [...reading().observations, photo("grader", value)] }, details, 1), details, criteria, photos, at);
+        assert.notEqual(result.verdict, "conflicting-evidence", value);
+        assert.equal(result.observations.find(row => row.field === "grader" && row.source === "photo")?.relation, "supports", value);
+    }
+});
+
 test("readable missing metadata supports identity without becoming a verified deal", () => {
     const before = JSON.stringify(details);
     const result = reconcileListingReading(validateListingReading(reading(), details, 1), details, criteria, photos, at);
