@@ -98,13 +98,13 @@ test("saved photo identity survives wrong seller fields through final deal selec
     row.aspects = { ...row.aspects, "Card Name": "Charizard", "Card Number": "4/102", Set: "Celebrations", Language: "Japanese", Finish: "Non Holo", Edition: "1st Edition", "Professional Grader": "PSA", Grade: "9", "Year Manufactured": "2021" };
     const f = fixture([row], [8], { select: async (request: any) => {
         const candidate = JSON.parse(request.prompt).candidates[0];
-        assert.equal(candidate.sellerTitle, row.title);
+        assert.equal(candidate.sellerTitle, undefined, "seller wording never reaches the ranking");
+        assert.equal(candidate.sellerFeedbackPercentage, undefined, "sellers above the feedback floor are treated equally");
         assert.equal(candidate.title, undefined, "An unqualified title must not masquerade as the assessed identity");
         assert.equal(candidate.resolvedIdentity.find((item: any) => item.field === "name").value, "Mewtwo");
         assert.equal(candidate.resolvedIdentity.find((item: any) => item.field === "year").source, "catalog");
         assert.deepEqual(candidate.resolvedIdentity.find((item: any) => item.field === "name").sellerCorrections, ["Seller text differs"]);
-        assert.match(request.instructions, /seller mistake has already been\s+resolved/);
-        assert.match(request.instructions, /Do not reinterpret or penalize/);
+        assert.match(request.instructions, /Seller wording and seller feedback are not supplied/);
         return { picks: [pick(id(1), "only-reviewed-match")] };
     } });
     const saved = f.reviews.get(id(1))!;
@@ -445,13 +445,14 @@ test("different photographed editions are never treated as the same-printing che
     assert.deepEqual(eligibility, [true, true]);
 });
 
-test("a same-grade premium needs a cited condition improvement, not just a copied defect and price difference", async () => {
-    const unsupported = fixture(undefined, [8, 8]);
-    assert.match((await unsupported.evaluate(request())).recommendations[0]!.reason, /\$180\.00 delivered/);
-    const supported = fixture(undefined, [8, 8]);
-    supported.reviews.get(id(2))!.conditionAssessment!.findings[0] = { area: "edges", detail: "No visible edge whitening", photoIndices: [2], severity: "none-visible" };
-    const result = await supported.evaluate(request());
-    assert.match(result.recommendations[0]!.reason, /^Less visible edge wear at the same estimated PSA grade \(8\/10\) for \$80\.00 more than another reviewed copy .*\$100\.00 delivered/);
+test("at equal grade estimates the cheaper copy leads, even when the pricier one shows less wear in one area", async () => {
+    for (const lessWear of [false, true]) {
+        const f = fixture(undefined, [8, 8]);
+        if (lessWear) f.reviews.get(id(2))!.conditionAssessment!.findings[0] = { area: "edges", detail: "No visible edge whitening", photoIndices: [2], severity: "none-visible" };
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]!.listingId, id(1), "the grades already account for the wear");
+        assert.match(result.recommendations[0]!.reason, /\$100\.00 delivered/);
+    }
 });
 
 test("opposite supported PSA and CGC ordering leaves the final choice to AI and explains both estimates", async () => {
@@ -601,6 +602,13 @@ test("a failed or unchanged second-opinion check keeps the first picks", async (
         verify: async () => { throw new Error("Provider unavailable"); } });
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.equal(selects, 1); assert.equal(result.recommendations[0]!.listingId, id(2)); assert.equal(result.verifiedReviews, undefined);
+});
+
+test("at equal grades the cheaper copy of the same printing is ranked first", async () => {
+    const rows = [listing(1, 235.99), listing(2, 195.23)];
+    const f = fixture(rows, [6, 6], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2)), pick(id(2), "quality-for-price", id(1))] }) });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.listingId), [id(2), id(1)]);
 });
 
 test("every final pick gets exactly one second opinion, including copies that move into the picks", async () => {

@@ -17,7 +17,6 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
 import { createListingReviewer } from "./listing-review.ts";
-import { withoutConditionWording } from "../../shared/condition-wording.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
@@ -56,14 +55,13 @@ Identity and condition are already assessed. Do not grade the cards again or jud
 When supplied, psaEstimatedGrade and cgcEstimatedGrade are separate estimates from the same full-photo assessment,
 not two grading calls or certified grades. Do not average them or invent a missing company estimate. If their ordering
 differs between copies, keep that tradeoff explicit rather than treating either company's estimate as an automatic winner.
-Every supplied candidate remains visible for context, but winnerEligible=false means a same-printing copy has a higher supported
+Every supplied candidate remains visible for context, but winnerEligible=false means a same-printing copy has an equal or higher supported
 PSA estimate, no worse supported CGC estimate when those estimates are present, no worse condition and a lower total.
 Never rank that dominated copy above its stronger, cheaper counterpart. It may be a lower-ranked alternative only after the stronger copy is already selected. Small feedback differences above the seller
 eligibility floor do not justify paying more for a lower grade. strongerLowerPricedListingId identifies that supported comparison.
 Every supplied candidate has already passed the server's card-identity and printing checks. resolvedIdentity contains the
 validated photo facts (or catalog release year tied to that photographed printing). Use these assessed facts for identity.
-sellerTitle is only the original seller claim: when it disagrees with resolvedIdentity, that seller mistake has already been
-resolved. Do not reinterpret or penalize the matched card for those corrected fields. Compare its actual assessed condition and terms.
+Compare each copy's assessed condition and terms only. Seller wording and seller feedback are not supplied: every seller already meets the feedback floor.
 Grades are ordinal photo estimates; do not divide dollars by grade or assume a linear grade-price scale. A raw estimated grade
 never implies a certified PSA/CGC/BGS grade, grading probability, authenticity, resale price, profit, or below-market value.
 First pick: best balance of supported quality and price using reasonCode quality-for-price, or only-reviewed-match if only one candidate exists.
@@ -141,7 +139,7 @@ function strongerLowerPricedCopy(candidate: Candidate, candidates: Candidate[], 
             printing.edition === otherPrinting.edition && printing.finish === otherPrinting.finish &&
             setKey(printing.set) === setKey(otherPrinting.set) && sameCatalogName(printing.name, otherPrinting.name) &&
             compareCardNumbers(printing.number, otherPrinting.number) === true &&
-            other.review.refreshedTerms!.total! < candidate.review.refreshedTerms!.total! && gradeOf(other, criteria) > gradeOf(candidate, criteria) &&
+            other.review.refreshedTerms!.total! < candidate.review.refreshedTerms!.total! && gradeOf(other, criteria) >= gradeOf(candidate, criteria) &&
             (criteria.grader !== "raw" || conditionOrder[other.review.conditionAssessment!.condition!] >= conditionOrder[candidate.review.conditionAssessment!.condition!]);
     });
 }
@@ -313,7 +311,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
                 const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
                     prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
-                        candidates: pool.map(({ details, review }) => ({ listingId: details.id, sellerTitle: withoutConditionWording(details.title).slice(0, 500),
+                        candidates: pool.map(({ details, review }) => ({ listingId: details.id,
                             winnerEligible: !strongerLowerPricedCopy({ details, review }, pool, criteria),
                             strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, pool, criteria)?.details.id ?? null,
                             resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
@@ -325,7 +323,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                                 ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
                                 findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
                             printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
-                            sellerFeedbackPercentage: details.seller?.feedbackPercentage ?? null, sellerFeedbackCount: details.seller?.feedbackScore ?? null,
                             materialConcerns: review.remainingQuestions ?? [] })) }) }, signal);
                 signal?.throwIfAborted();
                 return recommendations(output, pool, criteria);
