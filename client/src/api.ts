@@ -1,5 +1,16 @@
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
 import type { BuyerAccount, BuyerEnvironment } from "../../shared/ebay-connection.ts";
+export interface AccountState { signInRequired: boolean; available: boolean; account: { email: string; name: string | null } | null }
+export function fetchAccount(signal?: AbortSignal): Promise<AccountState> {
+    return request("/api/account", { signal, cache: "no-store" });
+}
+export function startGoogleSignIn(): Promise<{ authorizationUrl: string }> {
+    return request("/api/account/google/start", { method: "POST" });
+}
+export function signOut(): Promise<AccountState> {
+    return request("/api/account/sign-out", { method: "POST" });
+}
+
 export function fetchShippingDestination(signal?: AbortSignal) {
     return request<{ zip: string | null }>("/api/shipping-destination", { signal, cache: "no-store" });
 }

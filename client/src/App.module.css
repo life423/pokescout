@@ -11,3 +11,6 @@
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
 @media (max-width: 40rem) { .header { padding: var(--space-3) var(--space-4); }.main { padding-inline: var(--space-4); }.nav { width: 100%; }.navButton { font-size: var(--text-sm); padding-inline: 10px; } }
+.accountEmail { color: var(--text-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.signOut { justify-self: start; min-height: var(--tap); padding: 10px 14px; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: transparent; color: var(--quiet-action); cursor: pointer; }
+.signOut:hover { color: var(--text); border-color: var(--border-control); }

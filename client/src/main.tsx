@@ -13,9 +13,13 @@ if (ebayResult !== null) {
     url.searchParams.set("view", "sniper");
     history.replaceState(history.state, "", url);
 }
+const signInResult = url.searchParams.get("signin");
+const signInNotice = signInResult === "declined" ? "Sign-in was cancelled. You can try again whenever you're ready."
+    : signInResult === "failed" ? "Sign-in couldn't finish. Please try again." : undefined;
+if (signInResult !== null) { url.searchParams.delete("signin"); history.replaceState(history.state, "", url); }
 createRoot(document.getElementById("root")!).render(
     <StrictMode>
-        <App ebayReturnNotice={ebayReturnNotice} />
+        <App ebayReturnNotice={ebayReturnNotice} signInNotice={signInNotice} />
     </StrictMode>
 );
 
