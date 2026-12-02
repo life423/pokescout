@@ -51,6 +51,17 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         } catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); }
     };
 
+    const adminEmail = (email: string) => (process.env.POKESCOUT_ADMIN_EMAILS ?? "").split(",")
+        .some(value => value.trim().toLowerCase() === email.toLowerCase());
+    const requireAdmin: RequestHandler = async (req, res, next) => {
+        privateResponse(res);
+        const account = await signedIn(req);
+        if (!account) { res.status(401).json({ error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" }); return; }
+        if (!adminEmail(account.email)) { res.status(403).json({ error: "Administrator access required.", code: "ADMIN_ONLY" }); return; }
+        res.locals.account = account;
+        next();
+    };
+
     api.use((_req, res, next) => { privateResponse(res); next(); });
     api.get("/", async (req, res) => {
         // Every browser gets a lasting random id, so one browser has one free search a day however many accounts sign in.
@@ -60,7 +71,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
             res.cookie(DEVICE_COOKIE, device, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: 400 * 24 * 60 * 60_000 });
         }
         const account = await signedIn(req);
-        res.json({ signInRequired: deps.required(), available: deps.settings() !== null,
+        res.json({ isAdmin: !!account && adminEmail(account.email), signInRequired: deps.required(), available: deps.settings() !== null,
             account: account && { email: account.email, name: account.name },
             searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email) } : null });
     });
@@ -106,5 +117,5 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         }
         res.redirect(303, `/?signin=${outcome}`);
     });
-    return { api, callback, requireSignIn };
+    return { api, callback, requireSignIn, requireAdmin };
 }

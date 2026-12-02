@@ -39,10 +39,11 @@ export type SearchKind = "free" | "paid" | "repeat" | "unlimited";
 export type FreeRefusal = "used" | "shared" | "paused";
 export interface SearchOrigin { ip?: string | null; device?: string | null }
 interface AccountBalance { freeDay: string | null; paid: number; recent: Record<string, number> }
-interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; refunded: boolean; network?: string; device?: string }
+interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; refunded: boolean; refundedAt?: number; network?: string; device?: string }
 interface Day { networks: Record<string, number>; devices: Record<string, number> }
 // salt and days arrived after the first version; older files gain them on their next change.
-interface Book { version: 1; salt?: string; accounts: Record<string, AccountBalance>; searches: Record<string, Charge>; days?: Record<string, Day> }
+interface Adjustment { adminAccountId: string; targetAccountId: string; delta: number; paid: number; at: number }
+interface Book { adjustments?: Record<string, Adjustment>; version: 1; salt?: string; accounts: Record<string, AccountBalance>; searches: Record<string, Charge>; days?: Record<string, Day> }
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
     !!(value as Book).accounts && !!(value as Book).searches;
 
@@ -65,6 +66,22 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
         return null;
     }
     return {
+        // Persist the adjustment and its audit receipt in the same atomic write.
+        adjustPaid: (operationId: string, adminAccountId: string, targetAccountId: string, delta: number) => store.change(book => {
+            if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(operationId) ||
+                !Number.isSafeInteger(delta) || !delta || Math.abs(delta) > 500) throw new Error("Invalid adjustment");
+            const receipts = book.adjustments ??= {};
+            const prior = receipts[operationId];
+            if (prior) {
+                if (prior.adminAccountId !== adminAccountId || prior.targetAccountId !== targetAccountId || prior.delta !== delta)
+                    throw new Error("Adjustment ID already used");
+                return prior;
+            }
+            const balance = account(book, targetAccountId);
+            balance.paid = Math.max(0, balance.paid + delta);
+            return receipts[operationId] = { at: now(), adminAccountId, targetAccountId, delta, paid: balance.paid };
+        }),
+        snapshot: () => store.read(),
         async status(accountId: string, origin: SearchOrigin = {}) {
             const book = await store.read(), at = now();
             return { freeToday: freeState(book, accountId, origin, at) === null, paid: book.accounts[accountId]?.paid ?? 0,
@@ -101,6 +118,7 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             const charge = book.searches[searchId];
             if (!charge || charge.refunded) return false;
             charge.refunded = true;
+            charge.refundedAt = now();
             const balance = account(book, charge.accountId), day = book.days?.[charge.day];
             if (charge.kind === "free" && balance.freeDay === charge.day) balance.freeDay = null;
             if (charge.kind === "free" && day) {
@@ -115,7 +133,7 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
         /** Today's free searches, for the daily free-search spending limit. */
         freeSearchesToday: async () => {
             const today = centralDay(now());
-            return Object.entries((await store.read()).searches).filter(([, c]) => c.kind === "free" && c.day === today && !c.refunded).map(([id]) => id);
+            return Object.entries((await store.read()).searches).filter(([, c]) => c.kind === "free" && c.day === today).map(([id]) => id);
         },
     };
 }

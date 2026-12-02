@@ -67,7 +67,7 @@ test("sign-in round trip: only the starting browser finishes, the session gates 
         return idToken(good(nonce));
     } });
     assert.equal((await fetch((await call("/api/account")).url)).status, 403, "the API still requires the local app marker");
-    assert.deepEqual(await (await call("/api/account")).json(), { signInRequired: true, available: true, account: null, searches: null });
+    assert.deepEqual(await (await call("/api/account")).json(), { isAdmin: false, signInRequired: true, available: true, account: null, searches: null });
     const blocked = await call("/api/ping");
     assert.equal(blocked.status, 401);
     assert.equal((await blocked.json()).code, "SIGN_IN_REQUIRED");

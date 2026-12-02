@@ -15,6 +15,8 @@ import { buyerConnection } from "./ebay/buyer-connection.ts";
 import { cardSearchRoutes } from "./search/routes.ts";
 import { accountRoutes, defaultAccountDependencies } from "./accounts/routes.ts";
 import { createSearchAccess } from "./accounts/search-access.ts";
+import { adminRoutes } from "./accounts/admin.ts";
+import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
@@ -52,8 +54,17 @@ app.use(express.json());
 // Accounts first: with POKESCOUT_REQUIRE_SIGN_IN=1 every other API route needs a signed-in account.
 const balance = createBalanceStore();
 const searchAccess = createSearchAccess({ balance });
-const accounts = accountRoutes({ ...defaultAccountDependencies(), balance });
+const dependencies = defaultAccountDependencies();
+const accounts = accountRoutes({ ...dependencies, balance });
+aiSpending.useFreeBudget(async id => {
+    const { searches } = await balance.snapshot();
+    const charge = searches[id];
+    if (charge?.kind !== "free") return null;
+    return { limit: Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25),
+        searchIds: Object.keys(searches).filter(key => searches[key].kind === "free" && searches[key].day === charge.day) };
+});
 app.use("/api/account", accounts.api);
+app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts));
 app.use("/api", accounts.requireSignIn);
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api", async (_req, res, next) => {

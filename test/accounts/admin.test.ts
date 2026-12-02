@@ -1,0 +1,88 @@
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { createAccountStore } from "../../server/accounts/users.ts";
+import { createSessionStore } from "../../server/accounts/sessions.ts";
+import { accountRoutes } from "../../server/accounts/routes.ts";
+import { adminRoutes } from "../../server/accounts/admin.ts";
+import { createBalanceStore } from "../../server/accounts/balance.ts";
+import { createAiSpendingGuard, estimateRequestUsd } from "../../server/ai/spending.ts";
+import { localApi } from "../../server/lib/local-api.ts";
+
+test("competing free requests share a reservation limit", async () => {
+    const ids = [randomUUID(), randomUUID()];
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()) });
+    const body = { model: "gpt-5.4-mini", max_output_tokens: 1000 };
+    guard.useFreeBudget(async () => ({ limit: estimateRequestUsd(body), searchIds: ids }));
+    await guard.configure({ paused: false, perSearchCapUsd: null });
+    const results = await Promise.allSettled(ids.map(searchId => guard.reserve(body, { searchId })));
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+    assert.ok(results.some(r => r.status === "rejected" && r.reason.code === "AI_BUDGET"));
+});
+
+test("admin session required in either sign-in mode; grant retry repairs audit without double credit", async t => {
+    const dir = await fs.mkdtemp(path.join(isolatedDataDir, "admin-"));
+    const accounts = createAccountStore(path.join(dir, "accounts.json"));
+    const sessions = createSessionStore(path.join(dir, "sessions.json"));
+    const balance = createBalanceStore(path.join(dir, "balance.json"));
+    const identify = (email: string) => accounts.signIn({ email, subject: randomUUID(), name: null });
+    const owner = await identify("owner@example.invalid"), member = await identify("member@example.invalid");
+    const prior = process.env.POKESCOUT_ADMIN_EMAILS;
+    process.env.POKESCOUT_ADMIN_EMAILS = owner.email.toUpperCase();
+    t.after(() => { if (prior === undefined) delete process.env.POKESCOUT_ADMIN_EMAILS; else process.env.POKESCOUT_ADMIN_EMAILS = prior; });
+    let required = false;
+    const auth = accountRoutes({ accounts, sessions, settings: () => null, required: () => required,
+        exchange: async () => "", now: Date.now });
+    const audit = path.join(dir, "audit.json");
+    const server = express().use("/api", localApi, express.json())
+        .use("/api/admin", auth.requireAdmin, adminRoutes(balance, accounts, undefined, audit)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin`;
+    const operation = randomUUID();
+    const grant = (token: string, n = 3) => fetch(base + "/accounts/" + member.id + "/grant", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1", Cookie: "ps_session=" + token,
+            "Idempotency-Key": operation }, body: JSON.stringify({ searches: n }) });
+    const memberToken = await sessions.start(member.id), ownerToken = await sessions.start(owner.id);
+    for (required of [true, false]) {
+        assert.equal((await grant("")).status, 401);
+        assert.equal((await grant(memberToken)).status, 403);
+    }
+    await fs.mkdir(audit);
+    assert.equal((await grant(ownerToken)).status, 503);
+    await fs.rmdir(audit);
+    assert.equal((await grant(ownerToken)).status, 200);
+    assert.equal((await grant(ownerToken, 4)).status, 409);
+    assert.equal((await balance.status(member.id)).paid, 3);
+    assert.equal(Object.keys(JSON.parse(await fs.readFile(audit, "utf8"))).length, 1);
+});
+
+test("a next-day refund retains its timestamp and original spending attribution", async () => {
+    let at = Date.parse("2026-12-02T05:59Z");
+    const balance = createBalanceStore(path.join(isolatedDataDir, randomUUID()), () => at);
+    await balance.charge("owner", "search", "criteria");
+    await balance.refund("search");
+    assert.deepEqual(await balance.freeSearchesToday(), ["search"]);
+    await balance.charge("owner", "later", "other");
+    at += 120000;
+    await balance.refund("later");
+    assert.equal((await balance.snapshot()).searches.later.refundedAt, at);
+    assert.equal((await balance.snapshot()).searches.later.day, "2026-12-01");
+});
+
+test("blocked sign-in leaves the last successful sign-in intact", async () => {
+    const file = path.join(isolatedDataDir, randomUUID());
+    const original = "2026-01-01T00:00:00.000Z";
+    const account = { id: randomUUID(), googleSubject: "subject", name: null, email: "blocked@example.invalid",
+        lastSignInAt: original, createdAt: original, status: "blocked" };
+    await fs.writeFile(file, JSON.stringify({ version: 1, accounts: { [account.id]: account } }));
+    const saved = await createAccountStore(file).signIn({ subject: account.googleSubject, name: null, email: account.email });
+    assert.equal(saved.status, "blocked");
+    assert.equal(saved.lastSignInAt, original);
+});

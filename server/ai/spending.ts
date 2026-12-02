@@ -104,7 +104,10 @@ export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: st
     const book = async (): Promise<Book> => (await read<Book>(bookFile)) ?? { version: 2, searches: {} };
     const account = (records: Book, searchId: string) => records.searches[searchId] ??= { spentUsd: 0, heldUsd: 0, attempts: 0, open: {} };
 
+    type FreeBudget = { limit: number; searchIds: string[] };
+    let freeBudgetFor: ((id: string) => Promise<FreeBudget | null>) | undefined;
     return {
+        useFreeBudget(lookup: (id: string) => Promise<FreeBudget | null>) { freeBudgetFor = lookup; },
         async status() {
             const value = await control();
             if (!value) return { enabled: true, configured: false, paused: true, perSearchCapUsd: null as number | null,
@@ -142,6 +145,17 @@ export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: st
                 const records = await book(), current = account(records, context.searchId);
                 if (settings.perSearchCapUsd !== null && current.spentUsd + current.heldUsd + estimate > settings.perSearchCapUsd)
                     throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
+                // Check the shared budget inside the same queue that persists the hold.
+                const budget = await freeBudgetFor?.(context.searchId);
+                if (budget) {
+                    let committed = estimate;
+                    for (const id of budget.searchIds) {
+                        const entry = records.searches[id];
+                        if (entry) committed += entry.spentUsd + entry.heldUsd;
+                    }
+                    if (!Number.isFinite(budget.limit) || !Number.isFinite(committed) || money(committed) > budget.limit)
+                        throw new AiSearchAllowanceError("The daily free-search spending limit was reached.");
+                }
                 const attemptId = randomUUID();
                 current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
                 await writeJsonAtomic(bookFile, records);

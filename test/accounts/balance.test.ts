@@ -176,3 +176,11 @@ test("accounts on the unlimited list search without limits and still own their s
     assert.equal((await balance.status("owner")).freeToday, true, "unlimited searches don't use up the free search");
     assert.equal((await post("", card("Celebi"), "someone")).status, 402, "everyone else keeps the normal limits");
 });
+
+test("unreadable provider costs pause free searches even after a refund", async t => {
+    const { post } = await serve(t, async () => ({ candidates: [] }), async () => { throw new Error("unavailable"); });
+    assert.equal((await post("", card("Lugia"))).status, 200);
+    const refused = await post("", card("Ampharos"));
+    assert.equal(refused.status, 503);
+    assert.equal((await refused.json()).reason, "unavailable");
+});

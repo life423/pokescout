@@ -20,6 +20,7 @@ const REFUSALS = {
     used: `You've used today's free search. ${MIDNIGHT}`,
     shared: `Today's free search has already been used on this device or network. ${MIDNIGHT}`,
     budget: `Free searches are taking a short break for today. ${MIDNIGHT}`,
+    unavailable: "Free-search spending could not be checked. Try again shortly.",
     vpn: "Free searches aren't available over a VPN or proxy. Turn it off to use today's free search.",
 };
 
@@ -42,17 +43,23 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
             try { criteria = JSON.stringify(parseCardSearch(body)); } catch { return null; }
             if (isUnlimited(account.email)) { await balance.charge(account.id, searchId, criteria, { unlimited: true }); return null; }
             // Safety nets, checked only when a free search is on the table.
-            let blocked: "budget" | "vpn" | null = null;
+            let blocked: "budget" | "vpn" | "unavailable" | null = null;
             if ((await balance.status(account.id, { ip, device })).freeToday) {
-                const today = await balance.freeSearchesToday();
-                const spent = (await Promise.all(today.map(id => spentUsd(id).catch(() => 0)))).reduce((sum, usd) => sum + usd, 0);
-                blocked = spent >= freeDailyUsd() ? "budget" : await vpn(ip) ? "vpn" : null;
+                try {
+                    const ids = await balance.freeSearchesToday();
+                    const costs = await Promise.all(ids.map(id => spentUsd(id)));
+                    const limit = freeDailyUsd();
+                    if (!Number.isFinite(limit) || limit < 0 || costs.some(cost => !Number.isFinite(cost) || cost < 0))
+                        blocked = "unavailable";
+                    else if (costs.reduce((sum, cost) => sum + cost, 0) >= limit) blocked = "budget";
+                } catch { blocked = "unavailable"; }
+                if (!blocked && await vpn(ip)) blocked = "vpn";
             }
             try { await balance.charge(account.id, searchId, criteria, { freeAllowed: blocked === null, ip, device }); return null; }
             catch (error) {
                 if (!(error instanceof NoSearchesLeftError)) throw error;
                 const reason = error.reason === "paused" ? blocked ?? "budget" : error.reason;
-                return { status: 402, body: { error: REFUSALS[reason], code: "NO_SEARCHES_LEFT", reason, nextFreeAt: new Date(error.nextFreeAt).toISOString() } };
+                return { status: reason === "unavailable" ? 503 : 402, body: { error: REFUSALS[reason], code: "NO_SEARCHES_LEFT", reason, nextFreeAt: new Date(error.nextFreeAt).toISOString() } };
             }
         },
         async refund(searchId) { if (required()) await balance.refund(searchId); },

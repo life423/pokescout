@@ -19,6 +19,7 @@ export function createAccountStore(file = path.join(DATA_DIR, "accounts", "accou
             const at = now().toISOString();
             const existing = Object.values(book.accounts).find(account => account.googleSubject === identity.subject);
             if (existing) {
+                if (existing.status === "blocked") return { ...existing };
                 Object.assign(existing, { email: identity.email, name: identity.name, lastSignInAt: at });
                 return { ...existing };
             }
