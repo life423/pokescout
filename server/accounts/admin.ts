@@ -3,7 +3,7 @@ import path from "node:path";
 import { aiSpending } from "../ai/spending.ts";
 import { jsonStore } from "../lib/json-store.ts";
 import { DATA_DIR } from "../lib/paths.ts";
-import { centralDay, type BalanceStore } from "./balance.ts";
+import { centralDay, usesFreeBudget, type BalanceStore } from "./balance.ts";
 import { isUnlimited } from "./unlimited.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { AccountStore, FlagEvent } from "./users.ts";
@@ -118,7 +118,7 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
             if (charge.kind === "paid") paidSearches++;
             const cost = await spending(id);
             settledUsd[charge.kind] += cost.settledUsd;
-            if (charge.kind === "free") freeHeldUsd += cost.heldUsd;
+            if (usesFreeBudget(charge.kind)) freeHeldUsd += cost.heldUsd;
         }
         const all = Object.values((await accounts.snapshot()).accounts);
         res.json({ totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches, refundsToday, legacyRefundsForSearchesStartedToday,

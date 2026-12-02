@@ -15,11 +15,21 @@ import { createBalanceStore } from "../../server/accounts/balance.ts";
 import { createAiSpendingGuard, estimateRequestUsd } from "../../server/ai/spending.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 
-test("competing free requests share a reservation limit", async () => {
+test("free and repeat searches share the spending reservation limit", async t => {
     const ids = [randomUUID(), randomUUID()];
     const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()) });
     const body = { model: "gpt-5.4-mini", max_output_tokens: 1000 };
-    guard.useFreeBudget(async () => ({ limit: estimateRequestUsd(body), searchIds: ids }));
+    const balance = createBalanceStore(path.join(isolatedDataDir, randomUUID()));
+    assert.equal(await balance.charge("member", ids[0], "card"), "free");
+    assert.equal(await balance.charge("member", ids[1], "card"), "repeat");
+    assert.deepEqual(await balance.freeSearchesToday(), ids);
+    const oldLimit = process.env.POKESCOUT_FREE_DAILY_USD;
+    process.env.POKESCOUT_FREE_DAILY_USD = String(estimateRequestUsd(body));
+    t.after(() => {
+        if (oldLimit === undefined) delete process.env.POKESCOUT_FREE_DAILY_USD;
+        else process.env.POKESCOUT_FREE_DAILY_USD = oldLimit;
+    });
+    guard.useFreeBudget(balance.freeBudgetFor);
     await guard.configure({ paused: false, perSearchCapUsd: null });
     const results = await Promise.allSettled(ids.map(searchId => guard.reserve(body, { searchId })));
     assert.equal(results.filter(r => r.status === "fulfilled").length, 1);

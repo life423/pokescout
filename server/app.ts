@@ -56,13 +56,7 @@ const balance = createBalanceStore();
 const searchAccess = createSearchAccess({ balance });
 const dependencies = defaultAccountDependencies();
 const accounts = accountRoutes({ ...dependencies, balance });
-aiSpending.useFreeBudget(async id => {
-    const { searches } = await balance.snapshot();
-    const charge = searches[id];
-    if (charge?.kind !== "free") return null;
-    return { limit: Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25),
-        searchIds: Object.keys(searches).filter(key => searches[key].kind === "free" && searches[key].day === charge.day) };
-});
+aiSpending.useFreeBudget(balance.freeBudgetFor);
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
 app.use("/api", accounts.requireSignIn);

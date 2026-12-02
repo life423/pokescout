@@ -109,7 +109,7 @@ export function AdminPanel({ onChange }: { onChange: () => void }) {
                     Accounts: `${summary.totalAccounts} · ${summary.newAccounts} new`, "Free searches": summary.freeSearches,
                     "Paid searches": summary.paidSearches, Refunds: summary.refundsToday,
                     "Provider spend": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0)),
-                    "Free budget used or reserved": money(summary.settledUsd.free + summary.freeHeldUsd) + " of " + money(summary.freeLimitUsd)
+                    "Free budget used or reserved": money(summary.settledUsd.free + summary.settledUsd.repeat + summary.freeHeldUsd) + " of " + money(summary.freeLimitUsd)
                 }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
                 <small>Provider spend by search type · {Object.entries(summary.settledUsd).map(([kind, value]) => kind + " " + money(value)).join(" · ")}</small>
             </section>

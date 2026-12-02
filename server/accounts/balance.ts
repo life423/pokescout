@@ -43,6 +43,12 @@ interface Charge { accountId: string; kind: SearchKind; day: string; criteria: s
 interface Day { networks: Record<string, number>; devices: Record<string, number> }
 // salt and days arrived after the first version; older files gain them on their next change.
 interface Adjustment { adminAccountId: string; targetAccountId: string; delta: number; paid: number; at: number }
+export function usesFreeBudget(kind: SearchKind) {
+    return kind === "free" || kind === "repeat";
+}
+function budgetSearchIds(book: Book, day: string) {
+    return Object.entries(book.searches).filter(([, charge]) => charge.day === day && usesFreeBudget(charge.kind)).map(([id]) => id);
+}
 interface Book { adjustments?: Record<string, Adjustment>; version: 1; salt?: string; accounts: Record<string, AccountBalance>; searches: Record<string, Charge>; days?: Record<string, Day> }
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
     !!(value as Book).accounts && !!(value as Book).searches;
@@ -130,10 +136,11 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             return true;
         }),
         owner: async (searchId: string) => (await store.read()).searches[searchId]?.accountId ?? null,
-        /** Today's free searches, for the daily free-search spending limit. */
-        freeSearchesToday: async () => {
-            const today = centralDay(now());
-            return Object.entries((await store.read()).searches).filter(([, c]) => c.kind === "free" && c.day === today).map(([id]) => id);
+        freeSearchesToday: async () => budgetSearchIds(await store.read(), centralDay(now())),
+        freeBudgetFor: async (id: string) => {
+            const book = await store.read(), charge = book.searches[id];
+            if (!charge || !usesFreeBudget(charge.kind)) return null;
+            return { limit: Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25), searchIds: budgetSearchIds(book, charge.day) };
         },
     };
 }
