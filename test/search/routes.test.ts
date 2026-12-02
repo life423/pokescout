@@ -5,6 +5,7 @@ import test from "node:test";
 import express from "express";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
 import { parseCardSearch, SearchInputError } from "../../server/search/card-search.ts";
+import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 import { localApi } from "../../server/lib/local-api.ts";
@@ -33,6 +34,19 @@ test("only the card-search server route assigns interactive Browse scope across 
     const outside = await fetch(`${base}/automation`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browseMode: "interactive-card-search" }) });
     assert.deepEqual(await outside.json(), { mode: null });
     assert.equal(getProviderContext().browseMode, undefined);
+});
+
+test("a first-page Browse rate limit explains why the search has no listings", async t => {
+    const app = express().use(express.json()).use(cardSearchRoutes({
+        search: async () => { throw new EbayError("Too many requests", 429); },
+    }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" }, body: "{}",
+    });
+    assert.equal(response.status, 429);
+    assert.match((await response.json()).error, /eBay is temporarily limiting listing searches/);
 });
 
 test("card chat and deal selection require same-origin headers and never return cached/private failures", async t => {

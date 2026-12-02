@@ -168,7 +168,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             console.error("Listing retrieval failed", { name: error instanceof Error ? error.name : "UnknownError",
                 message: error instanceof Error ? error.message : "Unknown search error", timeout: timeout.aborted });
             const reason = timeout.aborted ? "timeout" : error instanceof StorageUnavailableError ? "storage"
-                : ebayBudgetFailure(error) ? "ebay-budget" : error instanceof EbayError || error instanceof EbayAuthenticationError ? "ebay-page-failed" : "unknown";
+                : ebayRateLimited(error) ? "ebay-rate-limited" : ebayBudgetFailure(error) ? "ebay-budget" : error instanceof EbayError || error instanceof EbayAuthenticationError ? "ebay-page-failed" : "unknown";
             if (cancelled.signal.aborted || res.destroyed) return;
             if (res.headersSent) {
                 res.write(`${JSON.stringify({ type: "error", reason, error: "Listing retrieval could not finish. Earlier listings are retained." })}\n`);
@@ -178,6 +178,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             const budget = ebayBudgetFailure(error);
             const status = error instanceof SearchInputError ? 400 : (budget?.reason === "QUOTA" || ebayRateLimited(error)) ? 429 : 503;
             const message = error instanceof SearchInputError ? error.message : error instanceof EbayAuthenticationError ? "eBay search is not connected. Check the app’s eBay application credentials."
+                : ebayRateLimited(error) ? "eBay is temporarily limiting listing searches. Try again later."
                 : budget ? budget.message : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
                 : "eBay could not complete this search. Please try again shortly.";
             res.status(status).json({ error: message });

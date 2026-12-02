@@ -269,6 +269,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return outcome(data.partialReason || unusableAssessments.size || failedListings.size ? "partial" : "complete",
             failedListings.size ? `${failedListings.size} listing checks could not finish. These deals compare the completed reviews; saved work is retained.` :
             unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? " was" : "s were"} excluded because ${unusableAssessments.size === 1 ? "its photo assessment" : "their photo assessments"} could not be completed. These deals compare the completed reviews.`
+                : data.partialReason === "ebay-rate-limited" ? "eBay limited the search before all pages loaded. These deals compare the listings received."
                 : data.partialReason ? "Some listing checks could not finish. These deals compare the completed reviews." : "");
     } catch (error) {
         signal.throwIfAborted();

@@ -7,7 +7,7 @@ import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
-import { ebayGet, configuredShippingZip } from "../ebay/api.ts";
+import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
 import { getListingDetails, quotedShipping, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -382,7 +382,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             console.error("Listing page failed", { name: error instanceof Error ? error.name : "UnknownError",
                 message: error instanceof Error ? error.message : "Unknown page error", timeout: false });
             partial = true;
-            partialReason = error instanceof StorageUnavailableError ? "storage" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
+            partialReason = error instanceof StorageUnavailableError ? "storage" : ebayRateLimited(error) ? "ebay-rate-limited" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
             break;
         }
         signal?.throwIfAborted();

@@ -60,7 +60,7 @@ export interface CardSearchResponse {
     best: SearchListing | null;
     notice: string;
     /** Detail checks ended early; completed quotes remain usable within this sample. */
-    partialReason?: "detail-time-limit" | "provider-unavailable" | "ebay-page-failed" | "ebay-budget" | "timeout" | "storage" | "unknown" | "stream-ended-early";
+    partialReason?: "detail-time-limit" | "provider-unavailable" | "ebay-page-failed" | "ebay-rate-limited" | "ebay-budget" | "timeout" | "storage" | "unknown" | "stream-ended-early";
     priceRange?: { minPrice: number | null; maxPrice: number | null };
     /** Rows omitted because their total is unknown or outside the applied range. */
     priceExcluded?: number;

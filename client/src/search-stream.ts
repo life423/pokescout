@@ -18,7 +18,7 @@ export async function* searchBatches(response: Response, signal: AbortSignal): A
                 const event = JSON.parse(line);
                 if (event.type === "error") {
                     if (!last) throw new Error(event.error);
-                    yield { ...last, partialReason: ["ebay-page-failed", "ebay-budget", "timeout", "storage", "unknown"].includes(event.reason) ? event.reason : "unknown" }; complete = true; return;
+                    yield { ...last, partialReason: ["ebay-page-failed", "ebay-rate-limited", "ebay-budget", "timeout", "storage", "unknown"].includes(event.reason) ? event.reason : "unknown" }; complete = true; return;
                 }
                 if (!["batch", "complete"].includes(event.type) || !event.data?.searchId || !Array.isArray(event.data.candidates)) throw new Error("Invalid listing response.");
                 if (last && last.searchId !== event.data.searchId) throw new Error("The listing response changed searches.");
