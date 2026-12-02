@@ -10,6 +10,7 @@ import { getProviderContext } from "../../server/lib/provider-context.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
+import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
 
 const at = "2026-11-27T19:00:00.000Z", searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
@@ -648,4 +649,20 @@ test("every final pick gets exactly one second opinion, including copies that mo
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.equal(new Set(verified).size, verified.length, "no copy is checked twice");
     assert.ok(result.recommendations.every(row => verified.includes(row.listingId)), "every final pick had a second opinion");
+});
+
+test("a fresh eBay check with identical terms keeps an earlier graded offer in the comparison", async () => {
+    const f = fixture([listing()], [8]);
+    f.reviews.get(id(1))!.refreshedTerms!.checkedAt = "2026-11-27T18:46:00Z";
+    f.rows[0]!.retrievedAt = at;
+    assert.deepEqual((await f.evaluate(request([id(1)]))).evaluatedListingIds, [id(1)]);
+    f.rows[0]!.retrievedAt = "2026-11-27T18:51:00Z";
+    assert.deepEqual((await f.evaluate(request([id(1)]))).evaluatedListingIds, []);
+});
+test("an eBay rate limit cannot turn a partially refreshed pool into a best deal", async () => {
+    const f = fixture(undefined, undefined, { details: async (listingId: string) => {
+        if (listingId === id(2)) throw new EbayError("Too many requests", 429);
+        return listing();
+    }, select: async () => assert.fail("ranking an incomplete pool") });
+    await assert.rejects(f.evaluate(request()), EbayError);
 });

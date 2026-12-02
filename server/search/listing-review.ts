@@ -3,7 +3,7 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { createHash } from "node:crypto";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { getListingDetails, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, type ListingDetails } from "../ebay/listings.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
@@ -581,7 +581,7 @@ function reviewInput(input: unknown, allowMode = true) {
     return { criteria: parseCardSearch(input.criteria), listingId: input.listingId, searchId: input.searchId, mode: (input.mode ?? "initial") as ListingReviewMode };
 }
 
-export function createOfferRefresher({ details: readDetails = (id: string, signal?: AbortSignal) => getListingDetails(id, { maxAgeHours: 0, signal }), now = () => new Date(),
+export function createOfferRefresher({ details: readDetails = getCurrentOfferDetails, now = () => new Date(),
     readSaved = readReviewContext, save = saveReviewContext } = {}) {
     return async (input: unknown, signal?: AbortSignal): Promise<ListingOfferRefresh> => {
         const { listingId, searchId, criteria } = reviewInput(input, false);

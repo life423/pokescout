@@ -9,8 +9,8 @@ import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured } from "../ai/text.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { getListingDetails, type ListingDetails } from "../ebay/listings.ts";
-import { EbayAuthenticationError } from "../ebay/api.ts";
+import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, type ListingDetails } from "../ebay/listings.ts";
+import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -25,7 +25,6 @@ import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/re
 
 export const MARKET_CONTEXT_BUDGET_MS = 15_000;
 export const VERIFY_BUDGET_MS = 60_000, VERIFY_ROUNDS = 6;
-const MAX_QUOTE_AGE_MS = 5 * 60_000;
 const object = (value: unknown): value is Record<string, any> => value !== null && typeof value === "object" && !Array.isArray(value);
 export class DealEvaluationError extends Error {}
 type Candidate = { details: ListingDetails; review: ListingReview };
@@ -97,11 +96,12 @@ export function recommendable(review: ListingReview): boolean {
 }
 function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, now: number): boolean {
     const { details, review } = candidate, terms = review.refreshedTerms;
+    const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
     if (criteria.grader === "raw" && !recommendable(review)) return false;
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
-        !Number.isFinite(Date.parse(terms.checkedAt)) || now - Date.parse(terms.checkedAt) > MAX_QUOTE_AGE_MS || Date.parse(terms.checkedAt) > now + 30_000 ||
+        !Number.isFinite(quoteTime) || now - quoteTime > OFFER_QUOTE_MAX_AGE_MS || quoteTime > now + 30_000 ||
         details.price !== terms.price || details.shipping !== terms.shipping || terms.price === null || terms.shipping === null || terms.total === null ||
         !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || !Number.isFinite(terms.total) || terms.price <= 0 || terms.shipping < 0 ||
         Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total * 100) ||
@@ -245,7 +245,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
 let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: (id, signal) => getListingDetails(id, { maxAgeHours: 5 / 60, signal }), select: runDealSelectionStructured,
+        details: getCurrentOfferDetails, select: runDealSelectionStructured,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
@@ -269,7 +269,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         try { details = await deps.details(id, signal); }
                         catch (error) {
                             signal?.throwIfAborted();
-                            if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)) throw error;
+                            if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
                             // A removed/unavailable copy must not cancel comparison of other current copies.
                             continue;
                         }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
-import { EbayError, EbayAuthenticationError } from "../ebay/api.ts";
+import { EbayError, EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
@@ -66,9 +66,9 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
                 message: error instanceof Error ? error.message : "Unknown comparison error",
             });
             const invalid = error instanceof SearchInputError, guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
-            res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
+            res.status(signal.aborted ? 504 : invalid ? 400 : (budget?.reason === "QUOTA" || ebayRateLimited(error)) ? 429 : 503).json({ error: signal.aborted
                 ? "This analysis took too long. Your saved listing review is retained."
-                : invalid ? error.message : guard ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
+                : invalid ? error.message : ebayRateLimited(error) ? rateLimitMessage : guard ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
                 : budget ? budget.message : route === "/chat" ? "The card answer could not finish. Your review is unchanged. Try again shortly."
                 : "The deal comparison could not finish. Your reviewed listings remain available." });
         } finally { req.off("aborted", abort); res.off("close", abort); }
@@ -83,10 +83,10 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
             const invalid = error instanceof SearchInputError, budget = ebayBudgetFailure(error);
-            res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
+            res.status(signal.aborted ? 504 : invalid ? 400 : (budget?.reason === "QUOTA" || ebayRateLimited(error)) ? 429 : 503).json({ error: signal.aborted
                 ? "The listing check took too long. Your saved results are retained."
-                : invalid ? error.message : budget ? budget.message : "The current listing details could not be loaded. Try again shortly.",
-                failureScope: error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || budget ? "search" : "listing" });
+                : invalid ? error.message : ebayRateLimited(error) ? rateLimitMessage : budget ? budget.message : "The current listing details could not be loaded. Try again shortly.",
+                failureScope: ebayRateLimited(error) || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || budget ? "search" : "listing" });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });
     router.post("/review", async (req, res) => {
@@ -102,13 +102,13 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             // Log only classification and local identifiers; never provider bodies or credentials.
             console.error("Card review failed", { searchId: req.body?.searchId, listingId: req.body?.listingId,
                 mode: req.body?.mode, category: error instanceof Error ? error.name : "UnknownError", timeout: signal.aborted });
-            res.status(signal.aborted ? 504 : invalid ? 400 : budget?.reason === "QUOTA" ? 429 : 503).json({ error: signal.aborted
+            res.status(signal.aborted ? 504 : invalid ? 400 : (budget?.reason === "QUOTA" || ebayRateLimited(error)) ? 429 : 503).json({ error: signal.aborted
                 ? "This photo review took too long. Your search results are unchanged."
-                : invalid ? error.message : guard ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
+                : invalid ? error.message : ebayRateLimited(error) ? rateLimitMessage : guard ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
                 : budget ? budget.message : error instanceof ListingReviewError ? error.message
                 : error instanceof StorageUnavailableError ? "Saved evidence could not be read safely. Completed reviews are retained."
                 : "This listing could not be reviewed. Other listings can continue.",
-                failureScope: guard ? guard.scope ?? "search" : budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing" });
+                failureScope: guard ? guard.scope ?? "search" : ebayRateLimited(error) || budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing" });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });
     router.post("/interpret", async (req, res) => {
@@ -176,7 +176,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             }
             if (signal.aborted) { res.status(504).json({ error: "This search took too long. Try a more specific card name and number." }); return; }
             const budget = ebayBudgetFailure(error);
-            const status = error instanceof SearchInputError ? 400 : budget?.reason === "QUOTA" ? 429 : 503;
+            const status = error instanceof SearchInputError ? 400 : (budget?.reason === "QUOTA" || ebayRateLimited(error)) ? 429 : 503;
             const message = error instanceof SearchInputError ? error.message : error instanceof EbayAuthenticationError ? "eBay search is not connected. Check the app’s eBay application credentials."
                 : budget ? budget.message : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
                 : "eBay could not complete this search. Please try again shortly.";

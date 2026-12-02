@@ -213,6 +213,16 @@ function structuredCondition(item: EbayItem) {
     return { fields, cardCondition: fields["Card Condition"] ?? null, conditionNotes };
 }
 
+export const OFFER_QUOTE_MAX_AGE_MS = 5 * 60_000;
+
+/** A rewritten cache entry can be newer than the eBay quote it contains. */
+export async function getCurrentOfferDetails(id: string, signal?: AbortSignal): Promise<ListingDetails> {
+    const details = await getListingDetails(id, { maxAgeHours: OFFER_QUOTE_MAX_AGE_MS / 3_600_000, signal });
+    const age = Date.now() - Date.parse(details.retrievedAt ?? "");
+    if (age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS) return details;
+    return getListingDetails(id, { maxAgeHours: 0, signal });
+}
+
 export function getListingDetails(...args: Parameters<typeof getListingDetailsAtDestination>): Promise<ListingDetails> {
     return withShippingDestination(() => getListingDetailsAtDestination(...args));
 }

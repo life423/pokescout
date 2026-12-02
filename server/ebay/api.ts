@@ -14,6 +14,9 @@ export { configuredShippingZip } from "./shipping-destination.ts";
 
 const EBAY_API = "https://api.ebay.com";
 
+export const rateLimitMessage = "eBay is limiting listing checks. Completed photo reviews are saved. Continue analysis later to compare current offers.";
+export const ebayRateLimited = (error: unknown) => error instanceof EbayError && error.status === 429;
+
 type EbayEnvironment = "production" | "sandbox";
 const cachedTokens = new Map<EbayEnvironment, { token: string; expiresAt: number; fingerprint: string }>();
 const share = createSingleFlight();
