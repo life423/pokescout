@@ -68,19 +68,21 @@ export function ebayConnectionRoutes(connection: Connection, reconcileSandbox: (
         const browserKey = /(?:^|;\s*)pf_ebay_consent=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
         const { state, code, error } = req.query;
         let outcome = "failed";
+        let sandbox = false;
         if (browserKey && typeof state === "string" && state.length <= 256 &&
             ((typeof code === "string" && code.length > 0 && code.length <= 8192 && error === undefined) ||
                 (typeof error === "string" && code === undefined))) {
             try {
                 await trackSharedWork((async () => {
                     const env = await connection.complete(state, typeof code === "string" ? code : null, browserKey);
+                    sandbox = env === "sandbox";
                     if (code && env === "sandbox") await reconcileSandbox();
                     outcome = code ? "connected" : error === "access_denied" ? "declined" : "failed";
                     res.clearCookie(cookie, { path: callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure });
                 })());
             } catch { /* Only a generic outcome travels back to the UI. */ }
         }
-        res.redirect(303, `/?ebay_connection=${outcome}`);
+        res.redirect(303, `/?ebay_connection=${outcome}${sandbox ? "&auctionMode=sandbox" : ""}`);
     });
     return { api, callback };
 }

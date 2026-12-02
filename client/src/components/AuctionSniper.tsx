@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { DEFAULT_SNIPER_LEAD_SECONDS } from "../../../shared/sniper.ts";
-import type { SniperJob, SniperQuote } from "../../../shared/sniper.ts";
+import type { SniperJob, SniperMode, SniperQuote } from "../../../shared/sniper.ts";
 import { REMINDER_WINDOW_HOURS, withinReminderWindow } from "../../../shared/sniper.ts";
 import { MONEY_CONFIG } from "../../../shared/money.ts";
 import { acquisitionCost } from "../../../shared/money.ts";
-import { ApiRequestError, armSnipe, cancelSnipe, fetchAuctionReminders, previewSnipe } from "../api";
+import { ApiRequestError, armSnipe, cancelSnipe, fetchAuctionJobs, previewSnipe } from "../api";
 import { dollars } from "../../../shared/format.ts";
 import { useNow } from "../useNow";
 import { EbayBuyerAccount } from "./EbayBuyerAccount";
@@ -30,7 +30,7 @@ function reminderError(cause: unknown, fallback: string) {
     return cause instanceof ApiRequestError && cause.code === "AUCTION_INPUT" ? cause.message : fallback;
 }
 
-function PlanForm({ onSaved }: { onSaved: (job: SniperJob) => void }) {
+function PlanForm({ mode, onSaved }: { mode: SniperMode; onSaved: (job: SniperJob) => void }) {
     const [url, setUrl] = useState("");
     const [quote, setQuote] = useState<SniperQuote | null>(null);
     const [bid, setBid] = useState("");
@@ -40,11 +40,13 @@ function PlanForm({ onSaved }: { onSaved: (job: SniperJob) => void }) {
     const maxBid = Number(bid);
     const validBid = /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(bid) && maxBid > 0 && Number.isFinite(maxBid);
     const withinWindow = quote && withinReminderWindow({ buyingOption: "AUCTION", endTime: quote.endTime }, now);
-    const leadSeconds = DEFAULT_SNIPER_LEAD_SECONDS.reminder;
+    const [leadSeconds, setLeadSeconds] = useState<number>(DEFAULT_SNIPER_LEAD_SECONDS[mode]);
     const tooLate = quote && Date.parse(quote.endTime) - now <= leadSeconds * 1000;
     let blocked: string | null = null;
     if (quote) {
         if (!withinWindow) blocked = `Choose an active auction ending within ${REMINDER_WINDOW_HOURS} hours.`;
+        else if (mode === "sandbox" && quote.shipping === null) blocked = "Shipping must be confirmed before scheduling a test bid.";
+        else if (mode === "sandbox" && quote.highBidder) blocked = "This buyer already has the highest bid.";
         else if (tooLate) blocked = `The ${leadSeconds}-second scheduling deadline has passed.`;
         else if (quote.minimumBid == null || quote.minimumBid <= 0) blocked = "eBay hasn’t confirmed the next minimum bid. Check the auction again.";
         else if (validBid && maxBid < Math.max(quote.minimumBid, quote.currentBid ?? 0)) blocked = "The bid needed exceeds your limit.";
@@ -56,12 +58,12 @@ function PlanForm({ onSaved }: { onSaved: (job: SniperJob) => void }) {
         if (signal?.aborted) return;
         setWorking("preview"); setQuote(null); setBid(""); setError("");
         try {
-            const { quote: fresh } = await previewSnipe(value, "reminder", undefined, signal);
+            const { quote: fresh } = await previewSnipe(value, mode, undefined, signal);
             if (signal?.aborted) return;
             setQuote(fresh);
         } catch (cause) { if (!signal?.aborted) setError(reminderError(cause, "We couldn’t confirm the auction details with eBay. Check the listing and try again.")); }
         finally { if (!signal?.aborted) setWorking(null); }
-    }, []);
+    }, [mode]);
     function check(event: FormEvent) {
         event.preventDefault();
         if (!working && url.trim()) void preview(url.trim());
@@ -71,16 +73,16 @@ function PlanForm({ onSaved }: { onSaved: (job: SniperJob) => void }) {
         if (!canArm || !quote) return;
         setWorking("arm"); setError("");
         try {
-            const { job } = await armSnipe(quote, "reminder", maxBid, undefined);
+            const { job } = await armSnipe(quote, mode, maxBid, undefined, leadSeconds);
             onSaved(job); setQuote(null); setBid(""); setUrl("");
-        } catch (cause) { setError(reminderError(cause, "We couldn’t confirm the reminder. Check Your auctions before trying again.")); }
+        } catch (cause) { setError(reminderError(cause, "We couldn’t confirm the schedule. Check Your auctions before trying again.")); }
         finally { setWorking(null); }
     }
     return <section className={styles.planner} aria-label="Plan an auction">
         <h3>Plan an auction</h3>
         <form className={styles.lookup} onSubmit={check}>
-            <label>eBay auction link or item number
-                <input type="text" value={url} placeholder="Paste an eBay auction link" disabled={!!working}
+            <label>{mode === "sandbox" ? "eBay Sandbox auction link" : "eBay auction link or item number"}
+                <input type="text" value={url} placeholder={mode === "sandbox" ? "https://www.sandbox.ebay.com/itm/…" : "Paste an eBay auction link"} disabled={!!working}
                     onChange={event => { setUrl(event.target.value); resetPreview(); }} required />
             </label>
             <button className={styles.secondary} type="submit" disabled={!!working || !url.trim()}>{working === "preview" ? "Checking…" : "Check auction"}</button>
@@ -99,16 +101,22 @@ function PlanForm({ onSaved }: { onSaved: (job: SniperJob) => void }) {
                     onChange={event => setBid(event.target.value)} placeholder="0.00" />
             </label>
             {validBid && quote.shipping != null && <p>At your maximum, estimated total with shipping and tax is <strong>{dollars(acquisitionCost(maxBid, quote.shipping, MONEY_CONFIG.buying))}</strong>.</p>}
+            {mode === "sandbox" && <label className={styles.bid}>Submit test bid before close
+                <select value={leadSeconds} disabled={!!working} onChange={event => setLeadSeconds(Number(event.target.value))}>
+                    {[5, 10, 30, 60].map(seconds => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
+                </select>
+            </label>}
             {blocked && <p className={styles.caution}>{blocked}</p>}
             <div className={styles.confirm}>
-                <button className={styles.primary} type="submit" disabled={!canArm}>{working === "arm" ? "Scheduling…" : "Set reminder"}</button>
-                <p>Keep the app open for your one-minute reminder. You place the bid on eBay.</p>
+                <button className={styles.primary} type="submit" disabled={!canArm}>{working === "arm" ? "Scheduling…" : mode === "sandbox" ? "Schedule test bid" : "Set reminder"}</button>
+                <p>{mode === "sandbox" ? "Keep the local server running. It rechecks the auction before submitting your maximum bid." : "Keep the app open for your one-minute reminder. You place the bid on eBay."}</p>
             </div>
         </form>}
     </section>;
 }
 
-export function AuctionSniper({ returnNotice }: { returnNotice?: string }) {
+export function AuctionSniper({ returnNotice, allowSandbox }: { returnNotice?: string; allowSandbox: boolean }) {
+    const [mode, setMode] = useState<SniperMode>(() => allowSandbox && new URLSearchParams(location.search).get("auctionMode") === "sandbox" ? "sandbox" : "reminder");
     const [jobs, setJobs] = useState<SniperJob[] | null>(null);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
@@ -128,15 +136,16 @@ export function AuctionSniper({ returnNotice }: { returnNotice?: string }) {
         if (request.current && !request.current.signal.aborted) return;
         const controller = new AbortController(); request.current = controller;
         try {
-            const result = await fetchAuctionReminders(controller.signal);
+            const result = await fetchAuctionJobs(controller.signal, allowSandbox);
             if (!controller.signal.aborted) { setJobs(result.jobs); setError(""); }
         } catch { if (!controller.signal.aborted) setError("We couldn’t load your auction reminders. Try again."); }
         finally { if (request.current === controller) request.current = null; }
-    }, []);
+    }, [allowSandbox]);
     const now = Date.now();
     const nextCheck = (jobs ?? []).reduce((delay, job) => {
         const end = Date.parse(job.quote.endTime);
         if (job.status === "REMINDER" && end > now) return Math.min(delay, end - now + 100);
+        if (job.status === "SUBMITTING") return Math.min(delay, 1500);
         if (job.status !== "ARMED") return delay;
         const untilDue = end - job.leadSeconds * 1000 - now;
         return Math.min(delay, Math.max(1500, Math.min(60_000, untilDue + 250)));
@@ -172,9 +181,13 @@ export function AuctionSniper({ returnNotice }: { returnNotice?: string }) {
         </aside>, document.body)}
         {!needsLocalhost && <section className={styles.workspace} aria-labelledby="auction-sniper-heading">
             <header><h2 id="auction-sniper-heading">Auction sniper</h2>
-                <p>Set a reminder for an auction ending within {REMINDER_WINDOW_HOURS} hours. Keep the app open for the alert, then place your bid on eBay.</p></header>
-            <EbayBuyerAccount returnNotice={returnNotice} />
-            <PlanForm onSaved={update} />
+                <p>Plan an auction ending within {REMINDER_WINDOW_HOURS} hours.</p></header>
+            {allowSandbox && <div className={styles.confirm} role="group" aria-label="Auction mode">
+                <button type="button" className={styles.secondary} aria-pressed={mode === "reminder"} onClick={() => setMode("reminder")}>Live auction reminder</button>
+                <button type="button" className={styles.secondary} aria-pressed={mode === "sandbox"} onClick={() => setMode("sandbox")}>Sandbox test bid</button>
+            </div>}
+            <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
+            <PlanForm key={mode + "-form"} mode={mode} onSaved={update} />
             <section className={styles.roster} aria-labelledby="sniper-jobs"><h3 id="sniper-jobs">Your auctions</h3>
                 {notice && <p role="status">{notice}</p>}
                 {error && <div className={styles.error}><p role="alert">{error}</p><button type="button" className={styles.secondary} onClick={() => void refresh()}>Refresh auctions</button></div>}
@@ -185,11 +198,11 @@ export function AuctionSniper({ returnNotice }: { returnNotice?: string }) {
                     return aActive && bActive ? Date.parse(a.quote.endTime) - Date.parse(b.quote.endTime) : Number(bActive) - Number(aActive) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
                 }).map(job => <li key={job.id}>
                     <div className={styles.jobHead}><span className={styles.state} data-status={job.status}>{statusLabel[job.status]}</span>
-                        <span>eBay reminder</span></div>
+                        <span>{job.mode === "sandbox" ? "Sandbox test bid" : "eBay reminder"}</span></div>
                     <h4><a href={job.quote.url} target="_blank" rel="noreferrer">{job.quote.title} ↗</a></h4>
                     <div className={styles.jobFacts}><strong>Max bid {dollars(job.maxBid)}</strong><span>{job.status === "ARMED" ? <Countdown endTime={job.quote.endTime} /> : endDate.format(new Date(job.quote.endTime))}</span></div>
-                    {job.status === "SKIPPED" && <p>{job.message}</p>}
-                    {job.status === "ARMED" && <button className={styles.secondary} type="button" disabled={!!cancelling} onClick={() => void cancel(job.id)}>{cancelling === job.id ? "Cancelling…" : "Cancel reminder"}</button>}
+                    {["SKIPPED", "UNCERTAIN", "SUBMITTED"].includes(job.status) && <p>{job.message}</p>}
+                    {job.status === "ARMED" && <button className={styles.secondary} type="button" disabled={!!cancelling} onClick={() => void cancel(job.id)}>{cancelling === job.id ? "Cancelling…" : job.mode === "sandbox" ? "Cancel test bid" : "Cancel reminder"}</button>}
                 </li>)}</ul>}
             </section>
         </section>}

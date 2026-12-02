@@ -29,7 +29,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
-    const [view, setView] = useState<"search" | "auctions" | "admin">(ebayReturnNotice ? "auctions" : "search");
+    const [view, setView] = useState<"search" | "auctions" | "admin">(ebayReturnNotice || new URLSearchParams(window.location.search).get("view") === "sniper" ? "auctions" : "search");
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: false, available: false, account: null, searches: null }); }), []);
     useEffect(() => {
@@ -73,7 +73,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
                 {view === "admin" && account.isAdmin && <AdminPanel onChange={refreshAccount} />}
-                {view === "auctions" && !signedOut && <AuctionSniper returnNotice={ebayReturnNotice} />}
+                {view === "auctions" && !signedOut && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}
         </main>
         <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">

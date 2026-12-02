@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BuyerAccount } from "../../../shared/ebay-connection.ts";
+import type { BuyerAccount, BuyerEnvironment } from "../../../shared/ebay-connection.ts";
 import { disconnectBuyerAccount, fetchBuyerAccount, startBuyerConnection } from "../api";
 import styles from "./AuctionSniper.module.css";
 
-export function EbayBuyerAccount({ returnNotice }: { returnNotice?: string }) {
+export function EbayBuyerAccount({ returnNotice, environment }: { returnNotice?: string; environment: BuyerEnvironment }) {
     const [account, setAccount] = useState<BuyerAccount | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -14,12 +14,12 @@ export function EbayBuyerAccount({ returnNotice }: { returnNotice?: string }) {
         const controller = new AbortController();
         request.current = controller;
         try {
-            const result = await fetchBuyerAccount(controller.signal);
+            const result = await fetchBuyerAccount(controller.signal, environment);
             if (!controller.signal.aborted) { setAccount(result); setError(""); }
         } catch {
             if (!controller.signal.aborted) setError("We couldn’t check your eBay connection. Try again.");
         }
-    }, []);
+    }, [environment]);
     useEffect(() => {
         void refresh();
         return () => request.current?.abort();
@@ -31,12 +31,12 @@ export function EbayBuyerAccount({ returnNotice }: { returnNotice?: string }) {
         setBusy(true); setError(""); setNotice("");
         try {
             if (account.connected) {
-                const result = await disconnectBuyerAccount();
+                const result = await disconnectBuyerAccount(environment);
                 setAccount(result);
             } else {
-                const { authorizationUrl } = await startBuyerConnection("production");
+                const { authorizationUrl } = await startBuyerConnection(environment);
                 const url = new URL(authorizationUrl);
-                if (url.origin !== "https://auth.ebay.com" || url.pathname !== "/oauth2/authorize" || url.username || url.password) {
+                if (url.origin !== (environment === "sandbox" ? "https://auth.sandbox.ebay.com" : "https://auth.ebay.com") || url.pathname !== "/oauth2/authorize" || url.username || url.password) {
                     throw new Error("Invalid eBay authorization URL");
                 }
                 window.location.assign(url.href);
@@ -57,11 +57,11 @@ export function EbayBuyerAccount({ returnNotice }: { returnNotice?: string }) {
         {notice && <p role="status">{notice}</p>}
         <div className={styles.account}>
             <div>
-                <strong>eBay account</strong>
+                <strong>{environment === "sandbox" ? "eBay Sandbox account" : "eBay account"}</strong>
                 {account?.connected && <span className={styles.accountStatus}>Connected</span>}
                 {account && !account.connected && (account.configured
                     ? <p>Sign in securely on eBay to link your account.</p>
-                    : <p>eBay sign-in is unavailable. You can still set an auction reminder below.</p>)}
+                    : <p>Sign-in is unavailable for this eBay environment.</p>)}
             </div>
             {account && (account.connected || account.configured) && <button type="button" disabled={busy}
                 className={account.connected ? styles.secondary : styles.primary} onClick={() => void change()}>

@@ -22,20 +22,20 @@ export function saveShippingDestination(zip: string) {
     return request<{ zip: string }>("/api/shipping-destination", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zip }) });
 }
 
-export function fetchAuctionReminders(signal?: AbortSignal): Promise<{ jobs: SniperJob[] }> {
-    return request("/api/sniper?mode=reminder", { signal });
+export function fetchAuctionJobs(signal?: AbortSignal, includeSandbox = false): Promise<{ jobs: SniperJob[] }> {
+    return request(includeSandbox ? "/api/sniper" : "/api/sniper?mode=reminder", { signal });
 }
-export function fetchBuyerAccount(signal?: AbortSignal): Promise<BuyerAccount> {
-    return request("/api/ebay/connection?environment=production", { signal });
+export function fetchBuyerAccount(signal?: AbortSignal, environment: BuyerEnvironment = "production"): Promise<BuyerAccount> {
+    return request(`/api/ebay/connection?environment=${environment}`, { signal });
 }
 export function startBuyerConnection(environment: BuyerEnvironment): Promise<{ authorizationUrl: string }> {
     return request("/api/ebay/connection/start", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ environment }),
     });
 }
-export function disconnectBuyerAccount(): Promise<BuyerAccount> {
-    return request("/api/ebay/connection/disconnect?environment=production", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ environment: "production" }),
+export function disconnectBuyerAccount(environment: BuyerEnvironment = "production"): Promise<BuyerAccount> {
+    return request(`/api/ebay/connection/disconnect?environment=${environment}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ environment }),
     });
 }
 export function previewSnipe(url: string, mode: SniperMode, searchId?: string, signal?: AbortSignal): Promise<{ quote: SniperQuote }> {
@@ -43,10 +43,10 @@ export function previewSnipe(url: string, mode: SniperMode, searchId?: string, s
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, mode, searchId }), signal,
     });
 }
-export function armSnipe(quote: SniperQuote, mode: SniperMode, maxBid: number, searchId?: string): Promise<{ job: SniperJob }> {
+export function armSnipe(quote: SniperQuote, mode: SniperMode, maxBid: number, searchId?: string, leadSeconds?: number): Promise<{ job: SniperJob }> {
     return request("/api/sniper", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: quote.url, mode, maxBid, title: quote.title, endTime: quote.endTime, shipping: quote.shipping, buyerConnectionId: quote.buyerConnectionId, searchId }),
+        body: JSON.stringify({ url: quote.url, mode, maxBid, leadSeconds, title: quote.title, endTime: quote.endTime, shipping: quote.shipping, buyerConnectionId: quote.buyerConnectionId, searchId }),
     });
 }
 export function cancelSnipe(id: string): Promise<{ job: SniperJob }> {

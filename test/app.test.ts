@@ -33,6 +33,11 @@ test("local app exposes card search and sniper while rejecting retired workflows
     const queue = await fetch(base + "/api/sniper?mode=reminder", { headers });
     assert.equal(queue.status, 200);
     assert.deepEqual(await queue.json(), { jobs: [] });
+    const sandboxPreview = await fetch(base + "/api/sniper/preview", {
+        method: "POST", headers, body: JSON.stringify({ mode: "sandbox", url: "https://www.sandbox.ebay.com/itm/123456789012" }),
+    });
+    assert.equal(sandboxPreview.status, 401, "a signed-out browser cannot schedule against the shared Sandbox buyer");
+    assert.equal((await fetch(base + "/api/sniper", { headers })).status, 401);
     const invalid = await fetch(base + "/api/sniper/preview", {
         method: "POST", headers, body: JSON.stringify({ mode: "reminder", url: "https://example.com/123" }),
     });

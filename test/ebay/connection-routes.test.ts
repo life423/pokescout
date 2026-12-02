@@ -54,14 +54,14 @@ test("only the initiating browser can finish sign-in, and the redirect removes t
     assert.equal((await finish(query)).headers.get("location"), "/?ebay_connection=failed");
     const response = await finish(query, cookie);
     assert.equal(response.status, 303);
-    assert.equal(response.headers.get("location"), "/?ebay_connection=connected");
+    assert.equal(response.headers.get("location"), "/?ebay_connection=connected&auctionMode=sandbox");
     assert.equal(response.headers.get("referrer-policy"), "no-referrer");
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(reconciliations, 1);
     assert.equal((await finish(query, cookie)).headers.get("location"), "/?ebay_connection=failed");
     const again = await post("start", "sandbox");
     const declined = await finish("state=test&error=access_denied", again.headers.get("set-cookie")!.split(";")[0]);
-    assert.equal(declined.headers.get("location"), "/?ebay_connection=declined");
+    assert.equal(declined.headers.get("location"), "/?ebay_connection=declined&auctionMode=sandbox");
     assert.equal(grant, true);
     const disconnected = await post("disconnect", "sandbox");
     assert.equal((await disconnected.json()).sandbox.connected, false);

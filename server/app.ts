@@ -80,9 +80,23 @@ const auctionSniper = createSniperScheduler({
     submitSandbox: submitSandboxBid,
 });
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess }));
+// The local Sandbox buyer grant is shared by the installation. Only admins manage it.
+app.delete("/api/sniper/:id", async (req, res, next) => {
+    if ((await auctionSniper.list()).some(job => job.id === req.params.id && job.mode === "sandbox"))
+        return accounts.requireAdmin(req, res, next);
+    next();
+});
+app.use("/api/sniper", (req, res, next) => {
+    if (req.body?.mode === "sandbox" || req.method === "GET" && req.query.mode !== "reminder")
+        return accounts.requireAdmin(req, res, next);
+    next();
+});
 app.use("/api/sniper", sniperRoutes(auctionSniper, sniperCapabilities, readSniperQuote, () => shutdown.signal));
 const ebayConnection = ebayConnectionRoutes(buyerConnection, () => auctionSniper.reconcileBuyerJobs());
-app.use("/api/ebay/connection", ebayConnection.api);
+app.use("/api/ebay/connection", (req, res, next) => {
+    if (req.body?.environment === "sandbox" || req.query.environment === "sandbox") return accounts.requireAdmin(req, res, next);
+    next();
+}, ebayConnection.api);
 app.get("/ebay/connection/callback", (req, res, next) => {
     if (secondaryServer && req.socket.localPort === SECONDARY_PORT) {
         res.status(404).set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }).end();
@@ -170,7 +184,5 @@ server.listen(PORT, "127.0.0.1", () => {
         });
         secondaryServer.listen(SECONDARY_PORT, "127.0.0.1", () => console.log(`Same app available on http://localhost:${SECONDARY_PORT}`));
     }
-    if (process.env.POKEMON_FLIPPER_SEARCH_ONLY !== "1") {
-        void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
-    }
+    void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
 });
