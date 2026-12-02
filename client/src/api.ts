@@ -1,7 +1,7 @@
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
 import type { BuyerAccount, BuyerEnvironment } from "../../shared/ebay-connection.ts";
 export interface AccountState {
-    signInRequired: boolean; available: boolean;
+    isAdmin?: boolean; signInRequired: boolean; available: boolean;
     account: { email: string; name: string | null } | null;
     searches: { freeToday: boolean; paid: number; nextFreeAt: string; unlimited: boolean } | null;
 }
@@ -67,7 +67,7 @@ async function reach(url: string, init?: RequestInit): Promise<Response> {
     }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await reach(url, init);
     const body = await response.json().catch(() => {
         init?.signal?.throwIfAborted();
