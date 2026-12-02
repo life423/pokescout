@@ -175,6 +175,14 @@ export function runDealSelectionStructured(request: TextRequest, signal?: AbortS
 }
 
 const FLEX_TIMEOUT_MS = 45_000;
+const CONDITION_FLEX_TIMEOUT_MS = 65_000;
+
+async function flexCapacityRejection(response: Response): Promise<boolean> {
+    if (response.status !== 429) return false;
+    const reply = await response.clone().json().catch(() => null);
+    if (!reply?.error || reply.id != null || reply.status != null || reply.output != null || reply.usage != null) return false;
+    return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
+}
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
     const serialized = JSON.stringify(body);
     const hash = createHash("sha256").update(serialized).digest("hex");
@@ -191,6 +199,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         creditGate.check();
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);
+        let flexFallback: string | undefined, flexElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
             reservation = await aiSpending.reserve(body, getBudgetContext());
@@ -205,15 +214,23 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.
             if (body.service_tier === "default") {
+                const started = performance.now();
+                let reuseHold = false;
                 try {
-                    const flex = await send(JSON.stringify({ ...body, service_tier: "flex" }), FLEX_TIMEOUT_MS);
+                    const timeout = step === "Review listing condition" ? CONDITION_FLEX_TIMEOUT_MS : FLEX_TIMEOUT_MS;
+                    const flex = await send(JSON.stringify({ ...body, service_tier: "flex" }), timeout);
                     if (flex.ok) return flex;
+                    reuseHold = await flexCapacityRejection(flex);
+                    flexFallback = reuseHold ? "capacity" : `http-${flex.status}`;
                     await flex.body?.cancel().catch(() => {});
-                } catch (error) { if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error; }
+                } catch (error) {
+                    if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error;
+                    flexFallback = "timeout";
+                } finally { flexElapsedMs = Math.round(performance.now() - started); }
                 active.throwIfAborted();
+                // A confirmed capacity rejection is unbilled. Its outstanding hold covers the same standard-tier payload.
+                if (!reuseHold) reservation = await aiSpending.reserve(body, getBudgetContext());
             }
-            // A timed-out flex request can still be billed. Keep its hold and reserve the fallback separately.
-            if (body.service_tier === "default") reservation = await aiSpending.reserve(body, getBudgetContext());
             return send(serialized, 70_000);
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
@@ -222,7 +239,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
             try {
                 await appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, step, model: TEXT_MODEL,
-                    inputHash: hash, status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null }) + "\n");
+                    inputHash: hash, flexElapsedMs, flexFallback, status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null }) + "\n");
             } catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
         })), active);
         const result: any = await response.json();

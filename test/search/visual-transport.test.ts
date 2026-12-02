@@ -80,6 +80,21 @@ test("busy flex tier falls back once to the normal tier with the original body",
     assert.equal(reservations.mock.callCount(), 2);
 });
 
+test("a confirmed unbilled Flex capacity refusal uses one reservation for the standard fallback", async t => {
+    const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
+    const settlements = t.mock.method(aiSpending, "settle", async () => {});
+    const calls: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url, options) => {
+        const tier = JSON.parse(options.body).service_tier;
+        calls.push(tier);
+        return tier === "flex" ? Response.json({ error: { code: "resource_unavailable" } }, { status: 429 }) : reply();
+    });
+    await runTextStructured({ ...base, prompt: "capacity fixture" });
+    assert.deepEqual(calls, ["flex", "default"]);
+    assert.equal(reservations.mock.callCount(), 1);
+    assert.equal(settlements.mock.callCount(), 1);
+});
+
 test("flex answers are priced at half the standard rate", () => {
     const usage = { input_tokens: 1_000_000, output_tokens: 0 };
     assert.equal(reportedUsd("gpt-5.4-mini", { usage }), 0.75);
