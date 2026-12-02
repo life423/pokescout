@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import { parseAuctionLink } from "../../../shared/listing-link.ts";
 import { DEFAULT_SNIPER_LEAD_SECONDS } from "../../../shared/sniper.ts";
 import type { SniperJob, SniperMode, SniperQuote } from "../../../shared/sniper.ts";
 import { REMINDER_WINDOW_HOURS, withinReminderWindow } from "../../../shared/sniper.ts";
@@ -30,8 +31,12 @@ function reminderError(cause: unknown, fallback: string) {
     return cause instanceof ApiRequestError && cause.code === "AUCTION_INPUT" ? cause.message : fallback;
 }
 
-function PlanForm({ mode, onSaved }: { mode: SniperMode; onSaved: (job: SniperJob) => void }) {
-    const [url, setUrl] = useState("");
+function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
+    mode: SniperMode; url: string; setUrl: (url: string) => void; allowSandbox: boolean;
+    switchMode: (mode: SniperMode) => void; onSaved: (job: SniperJob) => void;
+}) {
+    const linkMode = parseAuctionLink(url)?.mode;
+    const otherMode = linkMode && linkMode !== mode ? linkMode : null;
     const [quote, setQuote] = useState<SniperQuote | null>(null);
     const [bid, setBid] = useState("");
     const [working, setWorking] = useState<"preview" | "arm" | null>(null);
@@ -66,7 +71,12 @@ function PlanForm({ mode, onSaved }: { mode: SniperMode; onSaved: (job: SniperJo
     }, [mode]);
     function check(event: FormEvent) {
         event.preventDefault();
-        if (!working && url.trim()) void preview(url.trim());
+        if (working || !url.trim()) return;
+        if (otherMode) {
+            if (otherMode === "reminder" || allowSandbox) switchMode(otherMode);
+            return;
+        }
+        void preview(url.trim());
     }
     async function arm(event: FormEvent) {
         event.preventDefault();
@@ -85,8 +95,11 @@ function PlanForm({ mode, onSaved }: { mode: SniperMode; onSaved: (job: SniperJo
                 <input type="text" value={url} placeholder={mode === "sandbox" ? "https://www.sandbox.ebay.com/itm/…" : "Paste an eBay auction link"} disabled={!!working}
                     onChange={event => { setUrl(event.target.value); resetPreview(); }} required />
             </label>
-            <button className={styles.secondary} type="submit" disabled={!!working || !url.trim()}>{working === "preview" ? "Checking…" : "Check auction"}</button>
+            <button className={styles.secondary} type="submit" disabled={!!working || !url.trim() || (otherMode === "sandbox" && !allowSandbox)}>{working === "preview" ? "Checking…" : otherMode === "reminder" ? "Use live auction reminder" : otherMode === "sandbox" && allowSandbox ? "Use Sandbox test bid" : "Check auction"}</button>
         </form>
+        {otherMode && <p role="status" className={styles.caution}>{otherMode === "reminder"
+            ? "This is a live eBay listing. Pokescout can remind you before it ends."
+            : allowSandbox ? "This link opens an eBay Sandbox test listing." : "Sandbox test bids require an administrator account."}</p>}
         {error && <p role="alert" className={styles.caution}>{error}</p>}
         {quote && <form className={styles.terms} onSubmit={arm}>
             <h4><a href={quote.url} target="_blank" rel="noreferrer">{quote.title} ↗</a></h4>
@@ -117,6 +130,7 @@ function PlanForm({ mode, onSaved }: { mode: SniperMode; onSaved: (job: SniperJo
 
 export function AuctionSniper({ returnNotice, allowSandbox }: { returnNotice?: string; allowSandbox: boolean }) {
     const [mode, setMode] = useState<SniperMode>(() => allowSandbox && new URLSearchParams(location.search).get("auctionMode") === "sandbox" ? "sandbox" : "reminder");
+    const [url, setUrl] = useState("");
     const [jobs, setJobs] = useState<SniperJob[] | null>(null);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
@@ -187,7 +201,7 @@ export function AuctionSniper({ returnNotice, allowSandbox }: { returnNotice?: s
                 <button type="button" className={styles.secondary} aria-pressed={mode === "sandbox"} onClick={() => setMode("sandbox")}>Sandbox test bid</button>
             </div>}
             <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
-            <PlanForm key={mode + "-form"} mode={mode} onSaved={update} />
+            <PlanForm key={mode + "-form"} mode={mode} url={url} setUrl={setUrl} allowSandbox={allowSandbox} switchMode={setMode} onSaved={update} />
             <section className={styles.roster} aria-labelledby="sniper-jobs"><h3 id="sniper-jobs">Your auctions</h3>
                 {notice && <p role="status">{notice}</p>}
                 {error && <div className={styles.error}><p role="alert">{error}</p><button type="button" className={styles.secondary} onClick={() => void refresh()}>Refresh auctions</button></div>}

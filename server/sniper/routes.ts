@@ -1,5 +1,5 @@
 import { Router, type ErrorRequestHandler, type Request, type Response } from "express";
-import { parseListingLink } from "../../shared/listing-link.ts";
+import { parseAuctionLink } from "../../shared/listing-link.ts";
 import { withinReminderWindow } from "../../shared/sniper.ts";
 import { cents } from "../../shared/money.ts";
 import { DEFAULT_SNIPER_LEAD_SECONDS, type SniperCapabilities, type SniperMode, type SniperQuote } from "../../shared/sniper.ts";
@@ -11,19 +11,11 @@ import { SniperError, type createSniperScheduler } from "./scheduler.ts";
 
 function auctionId(input: unknown, mode: SniperMode) {
     if (typeof input !== "string" || input.length > 8192) throw new SniperError("Paste an eBay auction link.", 400);
-    // Require an explicit sandbox URL for test bids. Never move an item between marketplaces.
-    const value = input.trim();
-    const isId = /^(?:\d{9,15}|v1\|\d{9,15}\|0)$/.test(value);
-    let source: URL | undefined;
-    if (!isId) {
-        try { source = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`); }
-        catch { throw new SniperError("Paste a valid eBay auction link.", 400); }
-    }
-    const sandboxUrl = !!source && ["sandbox.ebay.com", "www.sandbox.ebay.com"].includes(source.hostname);
-    if (sandboxUrl !== (mode === "sandbox")) throw new SniperError("Use an auction link from the selected eBay marketplace.", 400);
-    if (source && !sandboxUrl && !["ebay.com", "www.ebay.com", "m.ebay.com"].includes(source.hostname)) throw new SniperError("Use a US eBay listing link.", 400);
-    const link = parseListingLink(source?.href ?? value);
-    if (!link || !link.itemId.endsWith("|0")) throw new SniperError("Paste a single eBay auction item link.", 400);
+    const link = parseAuctionLink(input);
+    if (!link) throw new SniperError("Paste a single US eBay auction link or item number.", 400);
+    if (link.mode !== mode) throw new SniperError(mode === "sandbox"
+        ? "Use Live auction reminder for a real eBay listing or item number."
+        : "Choose Sandbox test bid for this eBay Sandbox link.", 400);
     return link.itemId;
 }
 

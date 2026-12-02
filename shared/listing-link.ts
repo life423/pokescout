@@ -25,3 +25,21 @@ export function parseListingLink(value: unknown): ListingLink | null {
     }
     return { itemId: `v1|${id}|${variation}`, url: `https://www.ebay.com/itm/${id}${variation !== "0" ? `?var=${variation}` : ""}` };
 }
+
+/** Bare item numbers identify live listings. Sandbox auctions require an explicit Sandbox URL. */
+export function parseAuctionLink(value: string) {
+    const input = value.trim();
+    if (input.length > 8192) return null;
+    let mode: "reminder" | "sandbox" = "reminder";
+    let listing = input;
+    if (!NUMBER.test(input) && !/^v1\|\d{9,15}\|0$/.test(input)) {
+        try {
+            const url = new URL(/^https?:\/\//i.test(input) ? input : "https://" + input);
+            if (["sandbox.ebay.com", "www.sandbox.ebay.com"].includes(url.hostname)) mode = "sandbox";
+            else if (!["ebay.com", "www.ebay.com", "m.ebay.com"].includes(url.hostname)) return null;
+            listing = url.href;
+        } catch { return null; }
+    }
+    const link = parseListingLink(listing);
+    return link?.itemId.endsWith("|0") ? { itemId: link.itemId, mode } : null;
+}
