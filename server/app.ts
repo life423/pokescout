@@ -64,7 +64,7 @@ aiSpending.useFreeBudget(async id => {
         searchIds: Object.keys(searches).filter(key => searches[key].kind === "free" && searches[key].day === charge.day) };
 });
 app.use("/api/account", accounts.api);
-app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts));
+app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
 app.use("/api", accounts.requireSignIn);
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api", async (_req, res, next) => {

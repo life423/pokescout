@@ -41,7 +41,7 @@ test("admin session required in either sign-in mode; grant retry repairs audit w
         exchange: async () => "", now: Date.now });
     const audit = path.join(dir, "audit.json");
     const server = express().use("/api", localApi, express.json())
-        .use("/api/admin", auth.requireAdmin, adminRoutes(balance, accounts, undefined, audit)).listen(0, "127.0.0.1");
+        .use("/api/admin", auth.requireAdmin, adminRoutes(balance, accounts, sessions, async () => ({ settledUsd: 0.25, heldUsd: 0.1 }), audit)).listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin`;
@@ -61,6 +61,39 @@ test("admin session required in either sign-in mode; grant retry repairs audit w
     assert.equal((await grant(ownerToken, 4)).status, 409);
     assert.equal((await balance.status(member.id)).paid, 3);
     assert.equal(Object.keys(JSON.parse(await fs.readFile(audit, "utf8"))).length, 1);
+    const route = (suffix: string, token: string, body?: object, header = true) => fetch(base + suffix, {
+        method: body ? "POST" : "GET", headers: { ...(header && { "X-Pokemon-Flipper": "1" }),
+            Cookie: "ps_session=" + token, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+        body: body && JSON.stringify(body)
+    });
+    const target = "/accounts/" + member.id;
+    for (const [url, body] of [["/accounts"], ["/summary"], ["/log"], [target + "/searches"],
+        [target + "/grant", { searches: 1 }], [target + "/revoke", { searches: 1 }],
+        [target + "/unlimited", { unlimited: true }], [target + "/block", { blocked: true }]] as const) {
+        assert.equal((await route(url, "", body)).status, 401);
+        assert.equal((await route(url, memberToken, body)).status, 403);
+        assert.equal((await route(url, ownerToken, body, false)).status, 403);
+    }
+    assert.equal(await balance.charge(member.id, "one", "first"), "free");
+    assert.equal(await balance.charge(member.id, "two", "second"), "paid");
+    assert.equal((await (await route(target + "/revoke", ownerToken, { searches: 500 })).json()).paid, 0);
+    assert.equal((await (await route("/summary", ownerToken)).json()).settledUsd.paid, 0.25);
+    assert.equal((await (await route(target + "/searches", ownerToken)).json()).length, 2);
+    for (const unlimited of [true, false]) {
+        assert.equal((await route(target + "/unlimited", ownerToken, { unlimited })).status, 200);
+        const rows = await (await route("/accounts?query=" + encodeURIComponent(member.email), ownerToken)).json();
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].unlimited, unlimited);
+    }
+    assert.equal((await route(target + "/block", ownerToken, { blocked: true, extra: true })).status, 400);
+    assert.equal((await route("/accounts/" + randomUUID() + "/block", ownerToken, { blocked: false })).status, 404);
+    assert.equal((await route("/accounts/" + owner.id + "/block", ownerToken, { blocked: true })).status, 409);
+    for (const blocked of [true, false]) {
+        assert.equal((await route(target + "/block", ownerToken, { blocked })).status, 200);
+        assert.equal((await route("/summary", memberToken)).status, 401);
+    }
+    assert.equal((await (await route("/log", ownerToken)).json()).length, 6);
+    assert.equal(Object.keys(JSON.parse(await fs.readFile(audit, "utf8"))).length, 6);
 });
 
 test("a next-day refund retains its timestamp and original spending attribution", async () => {

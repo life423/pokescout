@@ -41,7 +41,7 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
             let criteria: string;
             // An invalid request is refused by the search itself, without a charge.
             try { criteria = JSON.stringify(parseCardSearch(body)); } catch { return null; }
-            if (isUnlimited(account.email)) { await balance.charge(account.id, searchId, criteria, { unlimited: true }); return null; }
+            if (isUnlimited(account.email, undefined, account.unlimited)) { await balance.charge(account.id, searchId, criteria, { unlimited: true }); return null; }
             // Safety nets, checked only when a free search is on the table.
             let blocked: "budget" | "vpn" | "unavailable" | null = null;
             if ((await balance.status(account.id, { ip, device })).freeToday) {

@@ -35,9 +35,9 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
 
     async function signedIn(req: Request) {
         const token = cookieValue(req, sessionCookie);
-        const accountId = token ? await deps.sessions.accountId(token) : null;
-        const account = accountId ? await deps.accounts.find(accountId) : null;
-        return account?.status === "active" ? account : null;
+        const session = token ? await deps.sessions.session(token) : null;
+        const account = session ? await deps.accounts.find(session.accountId) : null;
+        return account?.status === "active" && (session?.version ?? 0) === (account.sessionVersion ?? 0) ? account : null;
     }
 
     /** Every other /api route sits behind this once sign-in is required. */
@@ -73,7 +73,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         const account = await signedIn(req);
         res.json({ isAdmin: !!account && adminEmail(account.email), signInRequired: deps.required(), available: deps.settings() !== null,
             account: account && { email: account.email, name: account.name },
-            searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email) } : null });
+            searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email, undefined, account.unlimited) } : null });
     });
     api.post("/google/start", (req, res) => {
         const settings = deps.settings();
@@ -108,7 +108,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
                     const identity = identityFromIdToken(await deps.exchange(settings, code, attempt.verifier, attempt.redirectUri), settings, attempt.nonce, deps.now());
                     const account = await deps.accounts.signIn(identity);
                     if (account.status === "active") {
-                        const token = await deps.sessions.start(account.id);
+                        const token = await deps.sessions.start(account.id, account.sessionVersion);
                         res.cookie(sessionCookie, token, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: SESSION_LIFETIME_MS });
                         outcome = "ok";
                     }
