@@ -69,7 +69,7 @@ test("text transport retains the original request body and cache identity", asyn
 
 test("busy flex tier falls back once to the normal tier with the original body", async t => {
     const tiers: string[] = [];
-    t.mock.method(aiSpending, "reserve", async () => reserve);
+    const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => {});
     t.mock.method(globalThis, "fetch", async (_url, options) => {
         const body = JSON.parse(options.body); tiers.push(body.service_tier);
@@ -77,6 +77,7 @@ test("busy flex tier falls back once to the normal tier with the original body",
     });
     assert.deepEqual(await runTextStructured({ ...base, prompt: "Listing title: Mew 8/102" }), { seen: true });
     assert.deepEqual(tiers, ["flex", "default"]);
+    assert.equal(reservations.mock.callCount(), 2);
 });
 
 test("flex answers are priced at half the standard rate", () => {

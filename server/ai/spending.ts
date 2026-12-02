@@ -1,3 +1,6 @@
+import { centralDay } from "../accounts/balance.ts";
+import { SHARED_DAILY_USD, spendingExempt } from "../accounts/provider-budget.ts";
+import { withFileLease } from "../lib/file-lease.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
@@ -45,15 +48,15 @@ const RATES: Record<string, { input: number; cached: number; write: number; outp
     "gpt-5.6-luna": { input: 0.2, cached: 0.02, write: 0.25, output: 1.2 },
     "gpt-6-luna": { input: 0.1, cached: 0.01, write: 0.125, output: 0.5 },
 };
-// Cautious upper bounds: a token is at least 3 characters of text, and one
-// inline photo at high detail costs no more than 3,000 input tokens.
-const CHARS_PER_TOKEN = 3, TOKENS_PER_IMAGE = 3000;
+// Reserve one text token per UTF-8 byte plus the image allowance.
+const TOKENS_PER_IMAGE = 3000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
 interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number> }
-interface Book { version: 2; searches: Record<string, Account> }
-export interface AiReservation { searchId: string; attemptId: string; model: string }
+interface DailyBudget { day: string; committedUsd: number }
+interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
+export interface AiReservation { searchId: string; attemptId: string; model: string; budgetDay?: string }
 
 const accounting = (message: string, cause?: unknown): never => { throw new AiSpendingError("AI_ACCOUNTING", message, { cause, scope: "search" }); };
 const money = (value: number) => Math.round(value * 1e9) / 1e9;
@@ -69,7 +72,7 @@ export function estimateRequestUsd(body: any): number {
         if (typeof value === "string" && value.startsWith("data:image/")) { images++; return ""; }
         return value;
     });
-    const inputTokens = Math.ceil(text.length / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE;
+    const inputTokens = Buffer.byteLength(text, "utf8") + images * TOKENS_PER_IMAGE;
     return money((inputTokens * Math.max(rates.input, rates.write) + output * rates.output) / 1e6);
 }
 /** Actual cost from OpenAI's reported usage, or null when the receipt is incomplete. */
@@ -84,7 +87,7 @@ export function reportedUsd(model: string, result: any): number | null {
     return money(tier * ((usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write + usage.output_tokens * rates.output) / 1e6);
 }
 
-export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: string } = {}) {
+export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: { directory?: string; now?: () => number } = {}) {
     const controlFile = path.join(directory, "ai-spending.json"), bookFile = path.join(directory, "ai-spending-v2.json");
     const serial = createLimiter(1);
     async function read<T>(file: string): Promise<T | null> {
@@ -104,9 +107,30 @@ export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: st
     const book = async (): Promise<Book> => (await read<Book>(bookFile)) ?? { version: 2, searches: {} };
     const account = (records: Book, searchId: string) => records.searches[searchId] ??= { spentUsd: 0, heldUsd: 0, attempts: 0, open: {} };
 
+    let openingSearches: (day: string) => Promise<string[]> = async () => [];
+    async function dailyBudget(records: Book): Promise<DailyBudget> {
+        const day = centralDay(now());
+        if (records.daily?.day === day) return records.daily;
+        let committedUsd = 0;
+        if (!records.daily) {
+            for (const id of await openingSearches(day)) {
+                const prior = records.searches[id];
+                if (prior) committedUsd += prior.spentUsd + prior.heldUsd;
+            }
+        }
+        return records.daily = { day, committedUsd: money(committedUsd) };
+    }
+    function updateLedger<T>(run: () => Promise<T>) {
+        return serial(() => withFileLease(bookFile, run, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }));
+    }
     type FreeBudget = { limit: number; searchIds: string[] };
     let freeBudgetFor: ((id: string) => Promise<FreeBudget | null>) | undefined;
     return {
+        useOpeningSearches(lookup: typeof openingSearches) { openingSearches = lookup; },
+        async sharedDailyBudget() {
+            const daily = await dailyBudget(await book());
+            return { ...daily, limitUsd: SHARED_DAILY_USD };
+        },
         useFreeBudget(lookup: (id: string) => Promise<FreeBudget | null>) { freeBudgetFor = lookup; },
         async status() {
             const value = await control();
@@ -136,7 +160,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: st
         },
         async reserve(body: unknown, context: AiUsageContext): Promise<AiReservation> {
             const estimate = estimateRequestUsd(body);
-            return serial(async () => {
+            return updateLedger(async () => {
                 const settings = await control();
                 if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
                 if (settings.paused) throw new AiSpendingError("AI_PAUSED", settings.pauseReason ?? "Paid AI is paused locally.");
@@ -156,20 +180,30 @@ export function createAiSpendingGuard({ directory = DATA_DIR }: { directory?: st
                     if (!Number.isFinite(budget.limit) || !Number.isFinite(committed) || money(committed) > budget.limit)
                         throw new AiSearchAllowanceError("The daily free-search spending limit was reached.");
                 }
+                const daily = await dailyBudget(records);
+                const budgetDay = spendingExempt() ? undefined : daily.day;
+                if (budgetDay) {
+                    const committed = money(daily.committedUsd + estimate);
+                    if (!Number.isFinite(committed) || committed > SHARED_DAILY_USD)
+                        throw new AiSearchAllowanceError("The shared $3 daily provider budget is used up. Try again after midnight Central.");
+                    daily.committedUsd = committed;
+                }
                 const attemptId = randomUUID();
                 current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
                 await writeJsonAtomic(bookFile, records);
-                return { searchId: context.searchId, attemptId, model: (body as { model: string }).model };
+                return { searchId: context.searchId, attemptId, budgetDay, model: (body as { model: string }).model };
             });
         },
         async settle(reservation: AiReservation | null, result: any) {
             if (!reservation) return;
-            await serial(async () => {
+            await updateLedger(async () => {
                 const records = await book(), current = records.searches[reservation.searchId];
                 const held = current?.open[reservation.attemptId];
                 if (!current || held === undefined) return;
                 // An incomplete receipt keeps the cautious estimate as the cost.
                 const actual = reportedUsd(reservation.model, result) ?? held;
+                if (records.daily && records.daily.day === reservation.budgetDay)
+                    records.daily.committedUsd = money(Math.max(0, records.daily.committedUsd - held + actual));
                 delete current.open[reservation.attemptId];
                 current.heldUsd = money(Math.max(0, current.heldUsd - held));
                 current.spentUsd = money(current.spentUsd + actual);

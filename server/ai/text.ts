@@ -196,6 +196,8 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 } catch (error) { if (!(error instanceof DOMException && error.name === "TimeoutError")) throw error; }
                 active.throwIfAborted();
             }
+            // A timed-out flex request can still be billed. Keep its hold and reserve the fallback separately.
+            if (body.service_tier === "default") reservation = await aiSpending.reserve(body, getBudgetContext());
             return send(serialized, 70_000);
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))

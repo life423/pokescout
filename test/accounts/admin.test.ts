@@ -13,7 +13,40 @@ import { accountRoutes } from "../../server/accounts/routes.ts";
 import { adminRoutes } from "../../server/accounts/admin.ts";
 import { createBalanceStore } from "../../server/accounts/balance.ts";
 import { createAiSpendingGuard, estimateRequestUsd } from "../../server/ai/spending.ts";
+import { withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
 import { localApi } from "../../server/lib/local-api.ts";
+
+test("daily spending is shared across sessions and processes, survives restart, and resets at midnight Central", async t => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    let at = Date.parse("2026-12-02T05:59Z");
+    const open = () => createAiSpendingGuard({ directory, now: () => at });
+    const a = open(), b = open();
+    const prior = process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS;
+    process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS = "first-owner,second-owner";
+    t.after(() => {
+        if (prior === undefined) delete process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS;
+        else process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS = prior;
+    });
+    await a.configure({ paused: false, perSearchCapUsd: null });
+    const body = { model: "gpt-5.4-mini", max_output_tokens: 400000 };
+    const reserve = (guard: typeof a, identity?: string) =>
+        withSpendingIdentity(identity, () => guard.reserve(body, { searchId: randomUUID() }));
+    const pair = await Promise.allSettled([reserve(a, "tester"), reserve(b, "other")]);
+    const held = pair.find(result => result.status === "fulfilled");
+    assert.ok(held?.status === "fulfilled");
+    assert.equal(pair.filter(result => result.status === "rejected" && result.reason.code === "AI_BUDGET").length, 1);
+    const reopened = open();
+    await assert.rejects(reserve(reopened), { code: "AI_BUDGET" });
+    for (const owner of ["FIRST-OWNER", "second-owner"]) await reserve(reopened, owner);
+    assert.equal((await reopened.sharedDailyBudget()).committedUsd, estimateRequestUsd(body));
+    await reopened.settle(held.value, { usage: { input_tokens: 0, output_tokens: 100000 } });
+    assert.equal((await reopened.sharedDailyBudget()).committedUsd, 0.45);
+    const late = await reserve(a);
+    at += 60000;
+    await reserve(b);
+    await a.settle(late, null);
+    assert.equal((await b.sharedDailyBudget()).committedUsd, estimateRequestUsd(body));
+});
 
 test("free and repeat searches share the spending reservation limit", async t => {
     const ids = [randomUUID(), randomUUID()];

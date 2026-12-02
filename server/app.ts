@@ -15,6 +15,7 @@ import { buyerConnection } from "./ebay/buyer-connection.ts";
 import { cardSearchRoutes } from "./search/routes.ts";
 import { accountRoutes, defaultAccountDependencies } from "./accounts/routes.ts";
 import { createSearchAccess } from "./accounts/search-access.ts";
+import { exemptFromDailyBudget, withSpendingIdentity } from "./accounts/provider-budget.ts";
 import { adminRoutes } from "./accounts/admin.ts";
 import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
@@ -56,10 +57,15 @@ const balance = createBalanceStore();
 const searchAccess = createSearchAccess({ balance });
 const dependencies = defaultAccountDependencies();
 const accounts = accountRoutes({ ...dependencies, balance });
+aiSpending.useOpeningSearches(async day => {
+    const [ledger, users] = await Promise.all([balance.snapshot(), dependencies.accounts.snapshot()]);
+    return Object.entries(ledger.searches).filter(([, charge]) =>
+        charge.day === day && !exemptFromDailyBudget(users.accounts[charge.accountId]?.email)).map(([id]) => id);
+});
 aiSpending.useFreeBudget(balance.freeBudgetFor);
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
-app.use("/api", accounts.requireSignIn);
+app.use("/api", accounts.requireSignIn, (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api", async (_req, res, next) => {
     try { await withShippingDestination(next); }

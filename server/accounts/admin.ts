@@ -121,7 +121,7 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
             if (usesFreeBudget(charge.kind)) freeHeldUsd += cost.heldUsd;
         }
         const all = Object.values((await accounts.snapshot()).accounts);
-        res.json({ totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches, refundsToday, legacyRefundsForSearchesStartedToday,
+        res.json({ sharedDailyBudget: await aiSpending.sharedDailyBudget(), totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches, refundsToday, legacyRefundsForSearchesStartedToday,
             settledUsd, freeHeldUsd, freeLimitUsd: Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25) });
     });
     return router;
