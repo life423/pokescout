@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { imageKind, photoEdition, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
-import { catalogPhotosForEdition } from "../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 
 const blastoise: CatalogChoice = { catalogId: "pkmnprices-2", name: "Blastoise", number: "2/102", set: "Base Set", year: 1999, finishes: ["holo"],
@@ -54,4 +54,11 @@ test("image type comes from the file's bytes, not the host's label", () => {
     assert.equal(imageKind(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d])), "png");
     assert.equal(imageKind(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 ")), "webp");
     assert.equal(imageKind(new TextEncoder().encode("<html>")), null);
+});
+
+test("Fossil holo Lapras Unlimited uses its inspected scan even with an old incorrect catalog label", () => {
+    const card = { ...blastoise, name: "Lapras", set: "Fossil", number: "10/62", imageEdition: "unlimited" as const };
+    assert.deepEqual(catalogPhotosForEdition(card, "unlimited"), [fossilLaprasUnlimitedPhoto]);
+    assert.deepEqual(catalogPhotosForEdition(card, "first-edition"), ["https://assets.tcgdex.net/en/base/base3/10/high.webp"]);
+    assert.deepEqual(catalogPhotosForEdition({ ...card, number: "25/62" }, "unlimited"), [card.image]);
 });

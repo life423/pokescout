@@ -1,4 +1,4 @@
-import { catalogPhotoConfirmed, catalogPhotosForEdition } from "../../../shared/catalog-photo.ts";
+import { catalogPhotoConfirmed, catalogPhotosForEdition, fossilLaprasUnlimitedPhoto } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
@@ -39,15 +39,15 @@ const time = (value: string) => new Date(value).toLocaleString([], { month: "sho
 const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => range.minPrice === null ? `Up to ${money(range.maxPrice)}`
     : range.maxPrice === null ? `${money(range.minPrice)} and up` : `${money(range.minPrice)}–${money(range.maxPrice)}`;
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
-/** Catalog reference photos are only taken from the two catalogs' own image hosts. */
+/** Catalog reference photos are restricted to catalog hosts and the individually verified reference scan. */
 function catalogPhoto(value: string | undefined): string | null {
+    if (value === fossilLaprasUnlimitedPhoto) return value;
     try {
         const url = new URL(value ?? "");
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
     } catch { return null; }
 }
 function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice; edition: string; pulled?: boolean }) {
-    // PKMNPrices first, then TCGdex's photo of the same card, then a designed tile.
     // Only catalog photos showing the selected edition; otherwise the designed tile.
     const sources = catalogPhotosForEdition(card, edition).map(catalogPhoto).filter((url): url is string => Boolean(url));
     const [attempt, setAttempt] = useState(0);
