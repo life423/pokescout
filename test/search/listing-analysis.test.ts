@@ -67,6 +67,10 @@ test("identity, source and byte changes invalidate shared analysis while private
     const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
     for (const changed of [{ ...request, images: [jpeg.replace("/9j/AA==", "/9j/AQ==")] }, { ...request, instructions: "public test prompt v2" }])
         assert.notEqual(hash(publicListingAnalysisBody(changed)), hash(body));
+    const changedMetadata = { ...request, prompt: JSON.stringify({ ...JSON.parse(request.prompt), sourceFingerprint: "0".repeat(64) }) };
+    assert.deepEqual(publicListingAnalysisBody(changedMetadata, false), publicListingAnalysisBody(request, false));
+    assert.notDeepEqual(publicListingAnalysisBody({ ...changedMetadata, images: [jpeg.replace("/9j/AA==", "/9j/AQ==")] }, false),
+        publicListingAnalysisBody(request, false));
     for (const key of ["criteria", "shippingDestination", "searchId", "budget", "chat"])
         assert.throws(() => publicListingAnalysisBody({ ...request, prompt: JSON.stringify({ ...JSON.parse(request.prompt), [key]: "private" }) }));
     const conditionRequest = { ...request, schemaName: "listing_condition_assessment_v1", prompt: JSON.stringify({ ...JSON.parse(request.prompt), analysisStage: "condition", analysisMode: "deep",

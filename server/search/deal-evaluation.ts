@@ -299,7 +299,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 result.marketComparisons = await deps.market(criteria, candidates.map(candidate => candidate.review), marketSignal);
                 marketUnavailable = marketSignal.aborted;
             } catch (error) {
-                if (error instanceof StorageUnavailableError || error instanceof PriceResearchBudgetError) throw error;
+                if (error instanceof StorageUnavailableError || (error instanceof PriceResearchBudgetError &&
+                    error.reason !== "LIMIT" && error.reason !== "ACCOUNT")) throw error;
                 signal?.throwIfAborted();
                 marketUnavailable = true;
             }

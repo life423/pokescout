@@ -333,6 +333,14 @@ test("recent sales are returned for display but never sent to the deal picker", 
     assert.doesNotMatch(result.recommendations[0]!.reason, /worth|median|certified|profit/);
 });
 
+test("an exhausted optional research budget still returns the current offers", async () => {
+    const f = fixture(undefined, undefined, { market: async () => { throw new PriceResearchBudgetError("Research limit reached", "LIMIT"); } });
+    const result = await f.evaluate(request());
+    assert.equal(result.status, "complete");
+    assert.ok(result.recommendations.length);
+    assert.match(result.notice, /context is unavailable/);
+});
+
 test("unavailable optional price data still permits the one current-listing comparison", async () => {
     let compared = 0;
     const f = fixture(undefined, undefined, {

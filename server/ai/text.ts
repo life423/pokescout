@@ -70,7 +70,7 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
 
 /** Only this bounded, publicly sourced listing shape may use the shared namespace.
  * User criteria, prices, destinations, chat and accounting context are never in its body. */
-export function publicListingAnalysisBody(request: VisualRequest): Record<string, unknown> {
+export function publicListingAnalysisBody(request: VisualRequest, includeSourceFingerprint = true): Record<string, unknown> {
     let prompt: any;
     try { prompt = JSON.parse(request.prompt); } catch { throw new Error("Invalid public listing evidence."); }
     const keys = ["listingId", "sourceFingerprint", "listingTitle", "itemSpecifics", "sellerCondition", "conditionNotes", "photoOrder", "analysisMode", "analysisStage", "identityEvidence"];
@@ -102,7 +102,7 @@ export function publicListingAnalysisBody(request: VisualRequest): Record<string
         return bytes > 4 * 1024 * 1024 || imageBytes > 20 * 1024 * 1024;
     })) throw new Error("Public listing photos exceed the bounded review payload.");
     // Rebuild in fixed order so incidental object insertion order cannot buy a duplicate analysis.
-    const publicPrompt = { listingId: prompt.listingId, sourceFingerprint: prompt.sourceFingerprint, listingTitle: prompt.listingTitle,
+    const publicPrompt = { listingId: prompt.listingId, ...(includeSourceFingerprint && { sourceFingerprint: prompt.sourceFingerprint }), listingTitle: prompt.listingTitle,
         itemSpecifics: Object.fromEntries(Object.entries(prompt.itemSpecifics).sort(([a], [b]) => a.localeCompare(b))),
         sellerCondition: prompt.sellerCondition, conditionNotes: prompt.conditionNotes, photoOrder: prompt.photoOrder, analysisMode: prompt.analysisMode,
         analysisStage: prompt.analysisStage, ...(prompt.analysisStage === "condition" && { identityEvidence: Object.fromEntries(
@@ -129,8 +129,24 @@ function publicListingStep(stage: string, schemaName?: string) {
 
 export async function runPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
     const body = publicListingAnalysisBody(request);
-    const stage = JSON.parse(request.prompt).analysisStage;
-    return runStructured(body, "public-listing-analysis:v1", publicListingStep(stage, request.schemaName), "Listing analysis", signal, publicListingDispatch);
+    const { analysisStage, analysisMode } = JSON.parse(request.prompt);
+    const step = analysisMode === "verify" ? "Verify finalist condition" : publicListingStep(analysisStage, request.schemaName);
+    // Keep the original dispatch identity so accepted answers and unresolved claims remain authoritative.
+    const content = publicListingAnalysisBody(request, false);
+    const hash = createHash("sha256").update(JSON.stringify(content)).digest("hex");
+    const key = `public-listing-analysis:v1:${hash}`;
+    return shared(key, async active => {
+        const prior = await readCache<{ version: number; output: unknown }>(key, Infinity);
+        if (prior !== null) {
+            if (prior.version !== 1 || !Object.hasOwn(prior, "output"))
+                throw new StorageUnavailableError("Saved listing analysis is invalid; it was retained.");
+            return prior.output;
+        }
+        const output = await runStructured(body, "public-listing-analysis:v1", step,
+            "Listing analysis", active, publicListingDispatch);
+        await writeCache(key, { version: 1, output });
+        return output;
+    }, signal);
 }
 
 /** Reuse accepted older identity output without buying its extraction again. */

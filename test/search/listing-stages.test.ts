@@ -16,7 +16,7 @@ process.env.POKEMON_FLIPPER_STORAGE = "file";
 process.env.POKEMON_FLIPPER_DATA_DIR = temporary;
 delete process.env.EBAY_SHIP_TO_ZIP;
 const { createListingReviewer, LISTING_IDENTITY_SCHEMA, validateListingReading } = await import("../../server/search/listing-review.ts");
-const { publicListingAnalysisBody, readCachedPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
+const { publicListingAnalysisBody, readCachedPublicListingAnalysis, runPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 const { saveReviewContext, readReviewContext } = await import("../../server/search/review-context.ts");
 const { parseCardSearch } = await import("../../server/search/card-search.ts");
@@ -227,6 +227,10 @@ test("saved public analysis reads are read-only", async () => {
     const hash = createHash("sha256").update(JSON.stringify(publicListingAnalysisBody(request))).digest("hex");
     await writeCache(`public-listing-analysis:v1:${hash}`, { version: 1, output: identity() });
     assert.deepEqual((await readCachedPublicListingAnalysis(request))?.output, identity());
+    assert.deepEqual(await runPublicListingAnalysis(request), identity());
+    const newMetadata = { ...request, prompt: JSON.stringify({ ...JSON.parse(request.prompt), sourceFingerprint: "b".repeat(64) }) };
+    assert.equal(await readCachedPublicListingAnalysis(newMetadata), null);
+    assert.deepEqual(await runPublicListingAnalysis(newMetadata), identity(), "the legacy response now covers the same photos and sanitized inputs");
 });
 
 
