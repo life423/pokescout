@@ -1,10 +1,29 @@
-import type { CardSearchRequest } from "./card-search.ts";
-import type { ListingReview } from "./listing-review.ts";
+import { labelGrades, type CardSearchRequest } from "./card-search.ts";
+import type { ListingOfferRefresh, ListingReview } from "./listing-review.ts";
+import { cents } from "./money.ts";
+
+type Slab = NonNullable<ListingReview["slabLabel"]>;
+export const GRADED_PICK_LIMIT = 3;
+export function sameSlabPrinting(a: Slab, b: Slab) {
+    return a.grader === b.grader && a.grade === b.grade && a.edition === b.edition && a.finish === b.finish;
+}
+
+/** Any edition broadens eligibility. Compare only equivalents of the cheapest
+ * supported copy, using the same tie order for scheduling and final results. */
+export function leadingGradedOffers(reviews: ListingReview[]): ListingReview[] {
+    const ordered = [...reviews].sort((a, b) => cents(a.refreshedTerms!.total!) - cents(b.refreshedTerms!.total!) ||
+        Number(Boolean(b.refreshedTerms?.authenticityGuarantee)) - Number(Boolean(a.refreshedTerms?.authenticityGuarantee)) ||
+        (b.refreshedTerms?.seller?.feedbackScore ?? 0) - (a.refreshedTerms?.seller?.feedbackScore ?? 0) ||
+        a.listingId.localeCompare(b.listingId));
+    const lead = ordered[0]?.slabLabel;
+    return lead ? ordered.filter(row => row.slabLabel && sameSlabPrinting(lead, row.slabLabel)) : [];
+}
 
 export interface DealEvaluationRequest { searchId: string; criteria: CardSearchRequest; listingIds: string[] }
 export interface DealRecommendation {
     listingId: string;
     label: "best-overall" | "good-deal";
+    alternative?: "next" | "third" | "tie" | "tie-second";
     /** Built from validated comparisons, never a model-generated monetary appraisal. */
     reason: string;
     sourceFingerprint: string;
@@ -50,6 +69,8 @@ export interface DealEvaluation {
     evaluatedListingIds: string[];
     excludedListingIds: string[];
     evidence: DealEvidenceSnapshot[];
+    /** Final eBay quotes used to rank graded copies, including withdrawals. */
+    gradedOffers?: ListingOfferRefresh[];
     /** Reviews whose grade the second-opinion check made stricter; the page replaces its copies. */
     verifiedReviews?: ListingReview[];
     verificationLimited?: boolean;
@@ -70,8 +91,15 @@ export function dealCriteriaKey(criteria: CardSearchRequest | null): string {
 export const conditionOrder = { damaged: 0, "heavily-played": 1, "moderately-played": 2, "lightly-played": 3, "near-mint": 4, mint: 5 };
 export function supportedQuality(review: ListingReview, criteria: CardSearchRequest | null): number | null {
     if (criteria?.grader && criteria.grader !== "raw") {
-        const grade = Number(criteria.grade);
-        return Number.isFinite(grade) && grade >= 1 && grade <= 10 ? grade : null;
+        const label = review.slabLabel;
+        if (review.certificate?.status === "conflict" || !label || label.grader !== criteria.grader || label.grade !== criteria.grade || !labelGrades(label.grader).includes(label.grade) ||
+            review.conditionStatus !== "not-required" || review.identityTriage === "rejected" ||
+            criteria.finish && criteria.finish !== "any" && label.finish !== criteria.finish ||
+            criteria.edition && criteria.edition !== "any" && label.edition !== criteria.edition ||
+            !review.photos.some(photo => photo.index === label.photoIndex) ||
+            !(["grader", "grade"] as const).every(field => review.resolvedIdentity?.some(item =>
+                item.field === field && item.source === "photo" && item.value === label[field] && item.photoIndices.includes(label.photoIndex)))) return null;
+        return Number(label.grade);
     }
     const c = review.conditionAssessment;
     if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) || c.grade === null || !Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10 ||
@@ -106,12 +134,21 @@ export function dealEvidenceKey(review: ListingReview): string {
     const terms = review.refreshedTerms;
     return JSON.stringify([review.listingId, review.sourceFingerprint, review.checkedAt, review.mode, review.analysisOutcome,
         review.verdict, review.eligibleForComparison, review.reviewStatus, review.reviewStage, review.identityStatus, review.conditionStatus, review.printingStatus, review.printingAssessment,
-        review.unresolvedFields, review.resolvedIdentity, review.observations, review.conditionAssessment, review.reviewedPhotoCount, review.availablePhotoCount, review.photoCoverage,
+        review.unresolvedFields, ...(review.slabLabel ? [review.slabLabel, review.certificate, terms?.seller, terms?.authenticityGuarantee] : []), review.resolvedIdentity, review.observations, review.conditionAssessment, review.reviewedPhotoCount, review.availablePhotoCount, review.photoCoverage,
         terms?.price, terms?.shipping, terms?.total,
         terms?.shippingDestination, terms?.availability]);
 }
 
 /** Seller gaps resolved by unchanged evidence must not return after a price check. */
+export function applyOfferRefresh(review: ListingReview, refresh: ListingOfferRefresh): { offerChecked: boolean; result: ListingReview } {
+    const sameEvidence = review.listingId === refresh.listingId && Boolean(review.sourceFingerprint) && review.sourceFingerprint === refresh.sourceFingerprint;
+    const concerns = !sameEvidence ? ["Seller details changed. Check this listing again before comparing this offer."] : unresolvedRefreshReasons(review, refresh.reasons);
+    return { offerChecked: sameEvidence && refresh.offerAvailable, result: { ...review, refreshedTerms: refresh.refreshedTerms,
+        ...(!sameEvidence && { conditionAssessment: undefined, reviewStatus: "insufficient-evidence" as const, photos: [] }),
+        eligibleForComparison: review.eligibleForComparison === true && sameEvidence && refresh.offerAvailable,
+        warnings: [...new Set([...review.warnings, ...concerns])], remainingQuestions: [...new Set([...(review.remainingQuestions ?? []), ...concerns])] } };
+}
+
 export function unresolvedRefreshReasons(review: ListingReview, reasons: string[]): string[] {
     const missingMetadata = /^(?:The exact card name is not confirmed in item specifics\.|English language is not confirmed in item specifics\.|The requested year is not confirmed in item specifics\.|The exact card number is not confirmed\.|The set is not confirmed in item specifics\.|The finish is not confirmed in item specifics\.|The selected printing is not confirmed\.|The grading company is not confirmed in item specifics\.|The exact grade is not confirmed in item specifics\.|The seller has not confirmed that the card is ungraded\.)$/;
     const resolved = new Set((review.resolvedQuestions ?? []).filter(answer => missingMetadata.test(answer.question) &&

@@ -196,3 +196,10 @@ test("photos raise the estimate, incomplete receipts keep it, and an unknown mod
     assert.equal(reportedUsd("gpt-5.4-mini", { usage: { input_tokens: 10 } }), null);
     assert.throws(() => estimateRequestUsd({ model: "unknown-model", max_output_tokens: 10 }), { code: "AI_INPUT_PREFLIGHT" });
 });
+
+test("a grade never supplies a missing collector number", () => {
+    const psa = reading({ grader: "PSA", grade: "8.5" });
+    assert.equal(validateInterpretation(psa, "Charizard PSA grade 8.5").criteria.grade, "8.5");
+    assert.throws(() => validateInterpretation({ ...psa, number: "8" }, "Charizard PSA 8.5"), /collector number/);
+    assert.equal(validateInterpretation({ ...psa, number: "4/102" }, "Charizard 4/102 PSA 8.5").criteria.number, "4/102");
+});

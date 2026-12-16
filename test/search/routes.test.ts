@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
+import { createGradedStream } from "../../server/search/graded-selection.ts";
 import { parseCardSearch, SearchInputError } from "../../server/search/card-search.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
@@ -12,6 +13,94 @@ import { localApi } from "../../server/lib/local-api.ts";
 import { AiSpendingError, SearchCostLimitError } from "../../server/ai/spending.ts";
 import { getBudgetContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
+
+test("graded streams check ownership, ignore client scheduling and stream provisional results before completion", async t => {
+    const id = "fa50dba1-f336-49c6-81d2-6324c83c50b7";
+    let runs = 0;
+    const gate = Promise.withResolvers<void>();
+    const app = express().use(express.json()).use(cardSearchRoutes({
+        access: { allowed: async (_res, value) => value === id } as any,
+        graded: async (search, emit) => {
+            runs++;
+            assert.equal(getProviderContext().searchId, id);
+            assert.equal(getProviderContext().browseMode, "interactive-card-search");
+            assert.equal(search, id);
+            emit({ type: "started", id: "one" });
+            await gate.promise;
+            return { status: "no-eligible", note: "", evaluation: null };
+        },
+    }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { gate.resolve(); server.closeAllConnections(); server.close(); });
+    const post = (body: object) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/graded`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) });
+    assert.equal((await post({ searchId: "other" })).status, 404);
+    assert.equal((await post({ searchId: id, listingIds: ["one"] })).status, 400);
+    assert.equal(runs, 0);
+    const response = await post({ searchId: id });
+    assert.match(response.headers.get("content-type")!, /ndjson/);
+    const reader = response.body!.getReader();
+    assert.equal(JSON.parse(new TextDecoder().decode((await reader.read()).value)).type, "started");
+    gate.resolve();
+    assert.equal(JSON.parse(new TextDecoder().decode((await reader.read()).value)).type, "complete");
+    assert.equal(runs, 1);
+});
+
+test("a second tab replays progress and shares one job until the last subscriber leaves", async () => {
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let runs = 0, cancelled = false;
+    const queue = createGradedStream(async (_id, emit, signal) => {
+        runs++;
+        emit({ type: "started", id: "one" });
+        signal.addEventListener("abort", () => { cancelled = true; });
+        started.resolve(); await finish.promise;
+        emit({ type: "comparing" });
+        return { status: "complete", note: "", evaluation: null };
+    });
+    const tab = new AbortController(), other = new AbortController();
+    const events: string[] = [];
+    const first = queue("same", () => {}, tab.signal);
+    await started.promise;
+    const second = queue("same", e => events.push(e.type), other.signal);
+    tab.abort(); await assert.rejects(first);
+    assert.equal(cancelled, false);
+    finish.resolve(); await second;
+    assert.equal(runs, 1);
+    assert.deepEqual(events, ["started", "comparing"]);
+});
+
+test("an immediate graded retry waits for an accepted label to save and never replays the abandoned stream", async () => {
+    const started = Promise.withResolvers<void>(), save = Promise.withResolvers<void>();
+    let runs = 0, paid = 0, saved = false;
+    const queue = createGradedStream(async (_id, emit, signal) => {
+        runs++;
+        if (!saved) {
+            paid++;
+            emit({ type: "started", id: "first" });
+            started.resolve();
+            await save.promise;
+            saved = true;
+            signal.throwIfAborted();
+        }
+        emit({ type: "comparing" });
+        return { status: "complete", note: "", evaluation: null };
+    });
+    const controller = new AbortController();
+    const first = queue("a", () => {}, controller.signal);
+    await started.promise;
+    controller.abort();
+    const events: string[] = [];
+    const retry = queue("a", event => events.push(event.type), new AbortController().signal);
+    await assert.rejects(first, { name: "AbortError" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(runs, 1);
+    save.resolve();
+    await retry;
+    assert.equal(runs, 2);
+    assert.equal(paid, 1);
+    assert.deepEqual(events, ["comparing"]);
+});
 
 test("search planning has a shared server budget and review caps are distinct from provider outages", async t => {
     const limited = async () => { throw new SearchCostLimitError(); };

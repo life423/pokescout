@@ -22,20 +22,33 @@ test("the stamp and the artwork shadow name the edition; only Base Set has Shado
     assert.equal(photoEdition(null, "Jungle"), null);
 });
 
-test("multi-edition sets get each photo's edition; other sets are left alone", async () => {
+test("only check stock images when the requested edition needs verification", async () => {
     const checked: string[] = [];
-    const reader = async (url: string) => { checked.push(url); return url.includes("pkmnprices") ? read("present", "absent") : read("absent", "present"); };
-    const [labeled] = await withCatalogPhotoEditions([blastoise], undefined, reader);
-    assert.equal(labeled!.imageEdition, "first-edition"); assert.equal(labeled!.fallbackImageEdition, "unlimited");
-    const modern = { ...blastoise, set: "151" };
-    assert.deepEqual(await withCatalogPhotoEditions([modern], undefined, reader), [modern]);
-    const [shadowless] = await withCatalogPhotoEditions([{ ...blastoise, set: "Base Set (Shadowless)", edition: "shadowless" }], undefined, reader);
-    assert.equal(shadowless!.fallbackImageEdition, "unlimited", "a Shadowless record's backup photo is checked too");
-    assert.equal(checked.length, 4);
+    const reader = async (url: string) => { checked.push(url); return read("absent", "present"); };
+    await withCatalogPhotoEditions([blastoise], undefined, reader, "any");
+    await withCatalogPhotoEditions([{ ...blastoise, set: "151" }], undefined, reader, "unlimited");
+    assert.deepEqual(checked, []);
+    const [card] = await withCatalogPhotoEditions([blastoise], undefined, reader, "unlimited");
+    assert.deepEqual(checked, [blastoise.image]);
+    assert.equal(card!.imageEdition, "unlimited");
+    assert.equal(card!.fallbackImageEdition, undefined);
+});
+
+test("a wrong or unreadable stock image checks its backup only after the primary", async () => {
+    for (const first of [read("present", "absent"), null]) {
+        const calls: string[] = [];
+        const primary = { ...blastoise, provider: "PKMNPrices" as const, fallbackImage: undefined };
+        const [card] = await withCatalogPhotoEditions([primary], undefined, async url => {
+            calls.push(url);
+            return url === blastoise.image ? first : read("absent", "present");
+        }, "unlimited", async () => { calls.push("catalog fallback"); return blastoise.fallbackImage; });
+        assert.deepEqual(calls, [blastoise.image, "catalog fallback", blastoise.fallbackImage]);
+        assert.deepEqual(catalogPhotosForEdition(card!, "unlimited"), [blastoise.fallbackImage]);
+    }
 });
 
 test("a failed check leaves the photo unlabeled instead of failing the search", async () => {
-    const [card] = await withCatalogPhotoEditions([blastoise], undefined, async () => { throw new Error("offline"); });
+    const [card] = await withCatalogPhotoEditions([blastoise], undefined, async () => { throw new Error("offline"); }, "unlimited");
     assert.equal(card!.imageEdition, undefined);
 });
 
@@ -71,4 +84,20 @@ test("Dark Blastoise shows the selected edition for both catalog spellings of ho
         assert.deepEqual(catalogPhotosForEdition(card, "first-edition"), ["https://assets.tcgdex.net/en/base/base5/3/high.webp"]);
         assert.deepEqual(catalogPhotosForEdition({ ...card, number: "20/82" }, "unlimited"), []);
     }
+});
+
+test("the Base Set Mewtwo scan is kept separate from Shadowless, first edition and Classic", () => {
+    const base = { name: "Mewtwo", number: "010/102", set: "Base Set" };
+    assert.match(catalogPhotosForEdition(base, "unlimited")[0]!, /images\.pricecharting\.com/);
+    assert.deepEqual(catalogPhotosForEdition(base, "shadowless"), []);
+    assert.deepEqual(catalogPhotosForEdition(base, "first-edition"), []);
+    assert.deepEqual(catalogPhotosForEdition({ ...base, set: "Trading Card Game Classic", number: "014/034" }, "unlimited"), []);
+});
+
+test("a reviewed Unlimited scan needs no AI call for catalog artwork", async () => {
+    const card = { ...blastoise, name: "Mewtwo", number: "10/102" };
+    let calls = 0;
+    const result = await withCatalogPhotoEditions([card], undefined, async () => { calls++; return null; }, "unlimited");
+    assert.deepEqual(result, [card]);
+    assert.equal(calls, 0);
 });

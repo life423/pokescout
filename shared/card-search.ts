@@ -15,6 +15,11 @@ export interface CardSearchRequest {
     maxPrice?: number | null;
 }
 
+// PSA awards half points through 8.5. CGC and BGS searches also accept 9.5.
+const halfPointGrades = Array.from({ length: 19 }, (_, i) => String(10 - i / 2));
+const psaGrades = halfPointGrades.filter(value => value !== "9.5");
+export const labelGrades = (grader: string): readonly string[] => grader === "PSA" ? psaGrades : halfPointGrades;
+
 export interface SearchListing {
     id: string;
     title: string;
@@ -24,6 +29,8 @@ export interface SearchListing {
     images?: string[];
     /** Legacy saved rows may omit these fields; a summary is never a refreshed offer. */
     detailStatus?: "summary" | "refreshed" | "timed-out" | "unavailable";
+    /** Before a label check, the offer must be active with a destination quote. */
+    gradedQuote?: "available" | "unavailable";
     detailsCheckedAt?: string | null;
     /** Public seller evidence version; excludes price, destination and user criteria. */
     sourceFingerprint?: string;

@@ -8,7 +8,7 @@ export interface CheckedPhoto { id: string; image: string; verdict: "busy" | "pa
 
 const HEADLINE: Record<SearchStage, string> = {
     understanding: "Finding your card in the catalog",
-    searching: "Searching eBay for every copy",
+    searching: "Searching eBay for matching copies",
     reviewing: "Confirming each listing is your card",
     assessing: "Checking condition from the seller photos",
     refreshing: "Confirming current prices and shipping",
@@ -41,13 +41,15 @@ function Count({ value, label }: { value: number; label: string }) {
 }
 
 /** Time left from the pace so far: each listing is confirmed once and, if it matches, checked once more. */
-function useTimeLeft(stage: SearchStage, planned: number, identified: number, matched: number, assessed: number) {
+function useTimeLeft(stage: SearchStage, planned: number, identified: number, matched: number, assessed: number, graded: boolean) {
     const firstWork = useRef<number | null>(null);
     const label = useRef<string | null>(null);
     const done = identified + assessed;
     if (done > 0 && firstWork.current === null) firstWork.current = performance.now();
     if (done === 0) firstWork.current = null;
     if (stage === "refreshing" || stage === "comparing") return "Almost done";
+    // The second matching delivered price determines how many labels we need.
+    if (graded) return null;
     if (stage !== "reviewing" && stage !== "assessing" || firstWork.current === null) return null;
     const seconds = (performance.now() - firstWork.current) / 1000;
     if (done < 8 || seconds < 4) return label.current;
@@ -62,29 +64,33 @@ function useTimeLeft(stage: SearchStage, planned: number, identified: number, ma
 /** eBay serves the same photo at several sizes; ask for a larger one for the preview. */
 const largerPhoto = (url: string) => /^https:\/\/i\.ebayimg\.com\//.test(url) ? url.replace(/\/s-l\d+(\.\w+)$/, "/s-l500$1") : url;
 
-export function SearchProgress({ stage, found, planned, identified, matched, assessed, photos, onStop }: {
-    stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[]; onStop: () => void;
+export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, onStop }: {
+    graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[]; onStop: () => void;
 }) {
     const current = STAGE_INDEX[stage];
-    const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed);
+    const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed, graded);
+    const headline = graded && stage === "reviewing" ? "Checking labels, lowest prices first"
+        : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
     const [preview, setPreview] = useState<{ image: string; left: number; note?: string } | null>(null);
     const show = (photo: CheckedPhoto, target: HTMLElement) => setPreview({ image: largerPhoto(photo.image), left: Math.max(100, target.offsetLeft + target.offsetWidth / 2),
         note: photo.verdict === "busy" ? "Checking photos" : photo.note });
     return <div className={styles.panel}>
-        <p className={styles.visuallyHidden} role="status">{HEADLINE[stage]}</p>
+        <p className={styles.visuallyHidden} role="status">{headline}</p>
         <ol className={styles.track} aria-label="Search progress">
             {STAGES.map(({ label, color }, index) => {
+                if (graded && index === 3) return null;
+                const text = graded && index === 2 ? "Check labels" : label;
                 const state = index < current && !(index === 2 && stillConfirming) ? "done" : index === current || index === 2 && stillConfirming ? "active" : "next";
-                return <li key={label} data-state={state} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{label}</span></li>;
+                return <li key={label} data-state={state} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{text}</span></li>;
             })}
         </ol>
-        <div className={styles.headline} aria-hidden="true"><h3>{HEADLINE[stage]}</h3>{timeLeft && <span className={styles.timeLeft}>{timeLeft}</span>}</div>
+        <div className={styles.headline} aria-hidden="true"><h3>{headline}</h3>{timeLeft && <span className={styles.timeLeft}>{timeLeft}</span>}</div>
         {found > 0 && <p className={styles.funnel}>
             <Count value={found} label="on eBay" />
-            {(stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="match your card" /></>}
-            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label="condition checked" /></>}
+            {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="match your card" /></>}
+            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label={graded ? "labels checked" : "condition checked"} /></>}
         </p>}
         {photos.length > 0 && <ul className={styles.sheet} aria-label="Seller photos being checked">
             {photos.map(photo => <li key={photo.id} data-verdict={photo.verdict} tabIndex={0} onMouseEnter={event => show(photo, event.currentTarget)} onFocus={event => show(photo, event.currentTarget)}

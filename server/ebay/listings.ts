@@ -59,6 +59,8 @@ interface EbayItem {
         shipToLocationUsedForEstimate?: { country?: string; postalCode?: string } }[];
     categories?: { categoryId: string }[];
     seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number };
+    authenticityGuarantee?: { description?: string; termsWebUrl?: string };
+    qualifiedPrograms?: string[];
     localizedAspects?: { name: string; value: string }[];
     conditionDescriptors?: { name: string; values?: { content: string; additionalInfo?: string[] }[] }[];
 }
@@ -86,6 +88,7 @@ export interface ListingDetails {
     bids: number;
     endTime: string | null;
     seller: Seller | null;
+    authenticityGuarantee?: boolean;
     // eBay's condition: "Ungraded" or "Graded".
     condition: string | null;
     // The seller's card condition for a raw card, and its notes.
@@ -293,6 +296,9 @@ async function fetchListingDetails(itemId: string, keepReserve: boolean, signal:
         ...(item.buyingOptions?.includes("AUCTION") ? { auctionBids: auctionBidTerms(item) } : {}),
         ...listingDates(item),
         seller: toSeller(item.seller),
+        // authenticityVerification refers to the seller, not an inspection of this card.
+        authenticityGuarantee: Boolean(item.qualifiedPrograms?.includes("AUTHENTICITY_GUARANTEE") ||
+            item.authenticityGuarantee?.description || item.authenticityGuarantee?.termsWebUrl),
         condition: item.condition ?? null,
         cardCondition,
         conditionNotes,

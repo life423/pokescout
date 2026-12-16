@@ -55,14 +55,15 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     if (r.set && !contains(input, r.set)) return fail("The interpretation added a set that you did not request.");
     const years = [...input.matchAll(/\b(?:19|20)\d{2}\b/g)].map(match => Number(match[0]));
     if (years.length > 1 || r.year !== (years[0] ?? null)) return fail("The interpretation changed the requested release year.");
-    const numbers = [...input.matchAll(/(?:#\s*([a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)|\b([a-z]{0,5}\d{1,4}[a-z]?\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?))/gi)].map(match => (match[1] ?? match[2]).replace(/\s+/g, "").toLowerCase());
-    if (r.number && (!numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase()) && !contains(input.replace(/\b(?:19|20)\d{2}\b/g, ""), r.number)) ||
+    const slab = /\b(PSA|CGC|BGS)(?:\s*(?:grade\s*)?(10|[1-9](?:\.5)?)(?![.\d/]))?\b/i.exec(input);
+    const cardText = slab ? input.replace(slab[0], " ") : input;
+    const numbers = [...cardText.matchAll(/(?:#\s*([a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)|\b([a-z]{0,5}\d{1,4}[a-z]?\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?))/gi)].map(match => (match[1] ?? match[2]).replace(/\s+/g, "").toLowerCase());
+    if (r.number && (!numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase()) && !contains(cardText.replace(/\b(?:19|20)\d{2}\b/g, ""), r.number)) ||
         numbers.length && (!r.number || !numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase())))
         return fail("The interpretation changed or invented a collector number.");
     const finish = /\breverse[ -]?(?:holo|holographic)?\b/i.test(input) ? "reverse-holo"
         : /\bnon[ -]?(?:holo|holographic)\b/i.test(input) ? "non-holo" : /\b(?:holo|holographic)\b/i.test(input) ? "holo" : null;
     const edition = /\b(?:1st|first)[ -]edition\b/i.test(input) ? "first-edition" : /\bshadowless\b/i.test(input) ? "shadowless" : /\bunlimited\b/i.test(input) ? "unlimited" : null;
-    const slab = /\b(PSA|CGC|BGS)(?:\s*(10|[1-9](?:\.5)?))?\b/i.exec(input);
     const grader = slab ? slab[1].toUpperCase() : /\b(?:raw|ungraded)\b/i.test(input) ? "raw" : null;
     const condition = /\b(?:near[ -]mint|nm)\b/i.test(input) ? "near-mint" : /\b(?:lightly[ -]played|lp)\b/i.test(input) ? "lightly-played" : null;
     if (r.finish !== finish || r.edition !== edition || r.grader !== grader || r.grade !== (slab?.[2] ?? null) || r.condition !== condition)

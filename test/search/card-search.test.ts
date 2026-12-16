@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
 import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
+import { planGradedBatch } from "../../shared/graded-queue.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
@@ -140,9 +141,77 @@ test("seller identity mistakes and related forms reach photos instead of winning
     }
 });
 
-test("slab searches ask eBay for Graded listings only", async () => {
+test("a single graded Browse request uses the short slab number and preserves the exact target even on zero results", async () => {
+    for (const [set, number, expected] of [["Base Set", "010/102", "#10"], ["Base Set", "#002/102", "#2"],
+        ["Trading Card Game Classic", "014/034", "#14"], ["Aquapolis", "H01/H32", "#H01"],
+        ["Crown Zenith", "GG44/GG70", "#GG44"]] as const) {
+        const target = parseCardSearch({ name: "Mewtwo", set, number, grader: "PSA", grade: "9", finish: "holo" });
+        const queries: string[] = [];
+        await runCardSearch(target, deps([], { search: async params => {
+            queries.push(params.get("q")!);
+            assert.equal(params.get("sort"), "price");
+            return { itemSummaries: [] };
+        }}).dependencies);
+        assert.deepEqual(queries, [`pokemon Mewtwo ${set} ${expected} PSA 9`]);
+        assert.equal(target.number, number);
+    }
+});
+
+test("short slab titles can enter photo review without losing exact criteria or duplicating a listing", async () => {
+    const target = parseCardSearch({ name: "Charizard", year: 1999, number: "004/102", set: "Base Set",
+        grader: "PSA", grade: "8", finish: "holo", edition: "unlimited", maxPrice: 1400 });
+    const calls: string[] = [];
+    const full = { ...summary(1, 1300), title: "1999 Pokemon TCG Charizard Base Set Holo 4/102 English PSA 8" };
+    const short = { ...summary(2, 1177.28), title: "Charizard - Pokemon Base Set #4 PSA 8" };
+    const result = await runCardSearch(target, deps([], { search: async params => {
+        calls.push(params.get("q")!);
+        assert.equal(params.get("sort"), "price");
+        assert.equal(params.get("offset"), "0");
+        assert.match(params.get("filter")!, /conditionIds:\{2750\},price:\[\.\.1400\.00\]/);
+        return { itemSummaries: [short, full, short] };
+    }}).dependencies);
+    assert.deepEqual(calls, ["pokemon Charizard Base Set #4 1999 PSA 8"]);
+    assert.equal(result.query, "Charizard 4/102 Base Set holo PSA 8");
+    assert.deepEqual(result.identityCandidateIds, [short.itemId, full.itemId]);
+    assert.equal(result.verified.length, 0);
+    assert.equal(result.searched, 2);
+    assert.equal(target.number, "004/102");
+    assert.equal(target.edition, "unlimited");
+    assert.equal(target.finish, "holo");
+    const quoted = gradedQuote(details(2, { title: short.title, condition: "Graded", aspects: {}, cardCondition: null,
+        price: 1177.28, shipping: 7.21, images: [short.image!.imageUrl] }), target, "60601", at);
+    const next = planGradedBatch({ pending: [result.candidates[1]!, quoted], accepted: [], now: at.getTime(), maxAge: 300_000 });
+    assert.equal(next.kind, "review");
+    assert.deepEqual(next.rows.map(row => [row.id, row.total]), [[short.itemId, 1184.49]]);
+});
+
+test("one price-sorted page bounds graded discovery even when eBay has more results", async () => {
+    const target = parseCardSearch({ ...input, grader: "CGC", grade: "9.5", edition: "first-edition" });
+    const f = deps(Array.from({ length: SEARCH_PAGE_SIZE }, (_, n) => summary(n)));
+    const result = await runCardSearch(target, f.dependencies);
+    assert.equal(f.searches(), 1);
+    assert.equal(result.searchesCompleted, 1);
+    assert.equal(result.totalFound, 900);
+    assert.equal(result.searched, SEARCH_PAGE_SIZE);
+    assert.match(result.notice, /1 eBay price-sorted page/);
+    assert.match(result.notice, /up to 200/);
+    assert.equal(result.identityCandidateIds?.length, SEARCH_PAGE_SIZE);
+});
+
+test("graded price checks require a current destination total and respect bounds without trusting seller identity", () => {
+    const target = parseCardSearch({ ...input, grader: "PSA", grade: "9", minPrice: 12, maxPrice: 12 });
+    const quote = (overrides: Partial<ListingDetails>) => gradedQuote(details(1, overrides), target, "60601", at);
+    assert.equal(quote({ title: "Eevee PSA 8", condition: "Graded" }).gradedQuote, "available");
+    for (const changes of [{ shipping: null }, { price: 9.99 }, { price: 10.01 }, { shippingDestination: "90210" },
+        { availability: "UNAVAILABLE" }, { availability: "UNKNOWN" }, { buyingOption: "AUCTION" },
+        { seller: { username: "fixture", feedbackPercentage: 94.9, feedbackScore: 50 } }] as Partial<ListingDetails>[])
+        assert.equal(quote(changes).gradedQuote, "unavailable");
+});
+
+test("exact slab searches ask eBay for Graded listings by lowest item plus shipping", async () => {
     let filter: string | null = null;
     await runCardSearch(parseCardSearch({ ...input, grader: "PSA", grade: "9" }), deps([], { search: async parameters => {
+        assert.equal(parameters.get("sort"), "price");
         filter = parameters.get("filter"); return { itemSummaries: [] };
     } }).dependencies);
     assert.equal(filter, "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{2750}");

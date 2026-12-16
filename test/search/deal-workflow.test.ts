@@ -9,6 +9,9 @@ import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../..
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
+import { rankSlabs } from "../../server/search/slab.ts";
+import { runGradedSelection } from "../../server/search/graded-selection.ts";
+import { planGradedBatch } from "../../shared/graded-queue.ts";
 
 const at = "2026-11-27T18:00:00.000Z", zip = "60601";
 const card = (changes: Partial<CatalogChoice> = {}): CatalogChoice => ({ catalogId: "neo3-66", name: "Shining Magikarp", number: "66/64",
@@ -72,6 +75,257 @@ function harness(cards: CatalogChoice[] = [card()], changes: Partial<CardSearchR
     };
     return { data, rows, services, events, completed, phases, calls, actualIdentityReadings: () => actualIdentityReadings };
 }
+
+function gradedFixture(totals: (number | null)[]) {
+    const target: CardSearchRequest = { ...exact(card()), grader: "PSA", grade: "9", edition: "unlimited" };
+    const f = harness(totals.map(() => card()), { mode: "comparison", detailChecks: 0 });
+    const visited: string[] = [], quotes: string[] = [];
+    const specs = f.rows.map((row, i) => {
+        const total = totals[i]!;
+        return { ...row, price: total, total, shipping: total === null ? null : 0,
+            gradedQuote: total === null ? "unavailable" : "available", detailStatus: "refreshed" } as SearchListing;
+    });
+    f.data.candidates = f.rows.map(row => ({ ...row, detailStatus: "summary", sourceFingerprint: undefined }));
+    const quote = async (row: SearchListing) => {
+        quotes.push(row.id);
+        return specs.find(q => q.id === row.id)!;
+    };
+    const clock = { now: Date.parse(at) };
+    f.services.graded = (data, criteria, emit, signal) => runGradedSelection(data, criteria, {
+        ...f.services, now: () => clock.now, quote,
+    }, emit, signal);
+    const readings = new Map<string, ListingReview>();
+    f.services.review = async (row, criteria, mode) => {
+        assert.equal(mode, "initial");
+        visited.push(row.id);
+        const result = identity(row, card(), criteria, true);
+        delete result.conditionAssessment;
+        const graded: ListingReview = { ...result, conditionStatus: "not-required", slabLabel: { grade: "9", grader: "PSA", edition: "unlimited", finish: "holo", photoIndex: 1 },
+            resolvedIdentity: (["grader", "grade"] as const).map(field => ({ field, source: "photo", value: criteria[field]!,
+                photoIndices: [1], evidence: "Test grading label", sellerCorrections: [] })) };
+        readings.set(row.id, graded);
+        return graded;
+    };
+    f.services.refresh = async row => ({ listingId: row.id, sourceFingerprint: row.sourceFingerprint!,
+        offerAvailable: true, reasons: [], refreshedTerms: readings.get(row.id)!.refreshedTerms! });
+    const compare = f.services.compare;
+    f.services.compare = async (criteria, ids, signal) => {
+        const result = await compare(criteria, ids, signal);
+        return { ...result!, recommendations: rankSlabs(ids.map(id => f.completed[id]!.result!)) };
+    };
+    return { ...f, visited, quotes, target, specs, clock, ids: specs.map(item => item.id) };
+}
+
+test("progressive quotes match the all-quotes cutoff and exhaustive picks on shuffled inventories", () => {
+    let seed = 5917;
+    const sample = (n: number) => Math.floor((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32 * n);
+    for (let trial = 0; trial < 200; trial++) {
+        const mixedEditions = trial % 3 !== 0, mixedFinishes = trial % 3 === 2;
+        const rows = Array.from({ length: 24 }, (_, i) => {
+            const price = 90 + sample(10), shipping = sample(6);
+            const quote: SearchListing = { ...listing(i + 1), price, shipping, total: price + shipping,
+                gradedQuote: sample(8) === 0 ? "unavailable" : "available" };
+            const review = identity(quote, card(), broad, true);
+            review.slabLabel = { grade: "9", grader: "PSA", photoIndex: 1,
+                edition: (["unlimited", "shadowless", "first-edition"] as const)[sample(mixedEditions ? 3 : 1)]!,
+                finish: mixedFinishes && sample(3) === 0 ? "non-holo" : "holo" };
+            review.refreshedTerms!.authenticityGuarantee = sample(3) === 0;
+            return { quote, review, matches: quote.gradedQuote === "available" && sample(4) !== 0 };
+        });
+        // Reference behavior with all shipping quotes known. Read through
+        // the last required price (including ties), or exhaust missing slots.
+        const exhaustive = rankSlabs(rows.filter(row => row.matches).map(row => row.review));
+        const limit = exhaustive[2]?.total ?? Infinity;
+        const expected = rows.filter(({ quote }) => quote.gradedQuote === "available" && quote.total! <= limit);
+        const pending = new Map<string, SearchListing>(rows.map(({ quote }) => [quote.id, {
+            ...quote, price: sample(5) ? quote.price : null, total: 999, shipping: 900, gradedQuote: undefined,
+        }]));
+        const accepted: ListingReview[] = [], visited: string[] = [];
+        for (;;) {
+            const batch = planGradedBatch({ pending: [...pending.values()], accepted, now: Date.parse(at), maxAge: 300_000 });
+            if (batch.kind === "done") break;
+            assert.ok(batch.rows.length > 0 && batch.rows.length <= 4);
+            for (const item of batch.rows) {
+                const row = rows.find(entry => entry.quote.id === item.id)!;
+                if (batch.kind === "quote") {
+                    assert.equal(item.gradedQuote, undefined);
+                    pending.set(item.id, row.quote);
+                } else {
+                    assert.ok(pending.delete(item.id));
+                    visited.push(item.id);
+                    if (row.matches) accepted.push(row.review);
+                }
+            }
+        }
+        assert.deepEqual(visited.sort(), expected.map(row => row.quote.id).sort(), `label cutoff, trial ${trial}`);
+        assert.deepEqual(rankSlabs(accepted).map(p => p.listingId), exhaustive.map(p => p.listingId), `ranking, trial ${trial}`);
+    }
+});
+
+test("graded price order waits for late pages, includes shipping and skips expensive and unquoted copies", async () => {
+    const f = gradedFixture([425, 449, 420, null, 400]);
+    Object.assign(f.specs[1]!, { price: 390, shipping: 59 });
+    const first = { ...f.data, candidates: f.data.candidates.slice(0, 2), identityCandidateIds: f.ids.slice(0, 2) };
+    async function* incoming() { yield f.data; yield f.data; }
+    const result = await runDealWorkflow(first, f.target, f.services, f.events, new AbortController().signal, { incoming: incoming() });
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(f.quotes, f.ids);
+    assert.deepEqual(f.visited, [f.ids[4], f.ids[2], f.ids[0]]);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => [p.total, p.alternative]), [[400, undefined], [420, "next"], [425, "third"]]);
+});
+
+test("wrong grades, a withdrawn copy and a higher refreshed shipping fee advance the price queue through ties", async () => {
+    const f = gradedFixture([100, 120, 140, 150, 160, 160, 170]);
+    const read = f.services.review, refresh = f.services.refresh;
+    f.services.review = async (...args) => {
+        const result = await read(...args);
+        if (result.listingId === f.ids[0]) result.slabLabel!.grade = "8";
+        return result;
+    };
+    f.services.refresh = async (...args) => {
+        const result = await refresh(...args);
+        if (result.listingId === f.ids[1]) result.offerAvailable = false;
+        if (result.listingId === f.ids[2]) result.refreshedTerms = { ...result.refreshedTerms, shipping: 30, total: 170 };
+        if (result.listingId === f.ids[5]) result.refreshedTerms.authenticityGuarantee = true;
+        return result;
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(f.visited, f.ids.slice(0, 6));
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.listingId), [f.ids[3], f.ids[5], f.ids[4]]);
+});
+
+test("a last-minute comparison rejection refills the top three without re-reading the first label", async () => {
+    const f = gradedFixture([400, 420, 425, 450]);
+    const compare = f.services.compare;
+    f.services.compare = (criteria, ids, signal) => compare(criteria, ids.filter(id => id !== f.ids[1]), signal);
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(f.visited, f.ids);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 425, 450]);
+});
+
+test("only a fresh item price can skip a quote, even when the summary includes expensive delivery", async () => {
+    const f = gradedFixture([400, 420, 410, 710, 750]);
+    for (const [i, row] of f.data.candidates.entries()) Object.assign(row, { price: [400, 420, 410, 710, null][i],
+        shipping: i === 2 ? 35 : 0, total: i === 2 ? 445 : f.specs[i]!.total });
+    const previews: number[][] = [];
+    f.events.preview = e => { if (e) previews.push(e.recommendations.map(p => p.total)); };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 410, 420]);
+    assert.ok(f.quotes.includes(f.ids[4]!), "unknown summary item prices must be quoted");
+    assert.ok(!f.quotes.includes(f.ids[3]!));
+    assert.deepEqual(f.visited, [f.ids[0], f.ids[2], f.ids[1]]);
+    assert.deepEqual(previews, [[400], [400, 410], [400, 410, 420]]);
+});
+
+test("an interrupted graded comparison retains the last three checked offers for the partial view", async () => {
+    const f = gradedFixture([400, 420, 425]);
+    f.services.compare = async () => { throw new Error("Connection interrupted"); };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "partial");
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 420, 425]);
+});
+
+test("a stale pending price drop after six minutes wins without rereading accepted labels", async () => {
+    const f = gradedFixture([400, 420, 430, 450]);
+    const compare = f.services.compare;
+    let count = 0;
+    f.services.compare = async (...args) => {
+        if (++count === 1) {
+            f.clock.now += 360_000;
+            f.specs[3] = { ...f.specs[3]!, price: 390, total: 390, checkedAt: new Date(f.clock.now).toISOString() };
+        }
+        return compare(...args);
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(count, 2);
+    assert.deepEqual(f.quotes, [...f.ids, f.ids[3]]);
+    assert.deepEqual(f.visited, f.ids);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [390, 400, 420]);
+});
+
+test("an edited winner receives one fresh review and a second edit cannot loop", async () => {
+    for (const editTwice of [false, true]) {
+        const f = gradedFixture([400, 420, 425]);
+        const compare = f.services.compare;
+        let calls = 0;
+        f.services.compare = async (criteria, ids, signal) => {
+            if (!ids.includes(f.ids[0]!) || ++calls > (editTwice ? 2 : 1)) return compare(criteria, ids, signal);
+            const winner = f.specs[0]!;
+            const decision = (await compare(criteria, ids.filter(id => id !== winner.id), signal))!;
+            f.specs[0] = { ...winner, title: "Edited title " + calls, sourceFingerprint: String(calls + 4).repeat(64),
+                checkedAt: new Date(f.clock.now + calls).toISOString() };
+            decision.gradedOffers = [{ listingId: winner.id, sourceFingerprint: f.specs[0].sourceFingerprint!,
+                refreshedTerms: f.completed[winner.id]!.result!.refreshedTerms!, offerAvailable: false, reasons: [] }];
+            return decision;
+        };
+        const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+        assert.equal(f.visited.filter(id => id === f.ids[0]).length, 2);
+        assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), editTwice ? [420, 425] : [400, 420, 425]);
+        assert.equal(result.status, editTwice ? "partial" : "complete");
+    }
+});
+
+test("Any edition stops after three matching offers and their price ties without pursuing expensive variants", async () => {
+    const f = gradedFixture([400, 425, 425, 425, 1756.13, 11019.98]);
+    f.target.edition = "any";
+    f.data.candidates = f.specs.map(row => ({ ...row, detailStatus: "summary", gradedQuote: undefined }));
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(f.quotes, f.ids.slice(0, 4));
+    assert.deepEqual(f.visited, f.ids.slice(0, 4));
+    assert.deepEqual(result.evaluation?.recommendations.map(p => [p.total, p.alternative]),
+        [[400, undefined], [425, "tie-second"], [425, "tie-second"]]);
+});
+
+test("Any edition skips other printings between the best deal and the next two equivalent offers", async () => {
+    const f = gradedFixture([400, 405, 410, 420, 425]);
+    f.target.edition = "any";
+    const read = f.services.review;
+    f.services.review = async (...args) => {
+        const result = await read(...args);
+        if (result.listingId === f.ids[1]) result.slabLabel!.edition = "shadowless";
+        if (result.listingId === f.ids[2]) result.slabLabel!.edition = "first-edition";
+        return result;
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(f.visited, f.ids);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 420, 425]);
+    const displayed = rankOffers(f.data, result.reviews, f.target, true, result.evaluation);
+    assert.deepEqual(displayed.recommendations.map(p => p.listing.total), [400, 420, 425]);
+    assert.ok(!displayed.rows.some(row => row.id === f.ids[1] || row.id === f.ids[2]));
+});
+
+test("an explicit Shadowless search still returns its own top three", async () => {
+    const f = gradedFixture([1756.13, 1800, 1950]);
+    f.target.edition = "shadowless";
+    const read = f.services.review;
+    f.services.review = async (...args) => {
+        const review = await read(...args);
+        review.slabLabel!.edition = "shadowless";
+        return review;
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [1756.13, 1800, 1950]);
+});
+
+test("a price increase during ranking reopens the queue without repeating photo checks", async () => {
+    const f = gradedFixture([400, 420, 425, 440, 460]);
+    const compare = f.services.compare;
+    f.services.compare = async (...args) => {
+        const evaluation = (await compare(...args))!;
+        const latest = args[1].map(id => structuredClone(f.completed[id]!.result!));
+        const old = latest.find(r => r.listingId === f.ids[0])!;
+        Object.assign(old.refreshedTerms!, { shipping: 50, total: 450 });
+        evaluation.gradedOffers = [{ listingId: old.listingId, sourceFingerprint: old.sourceFingerprint!,
+            refreshedTerms: old.refreshedTerms!, offerAvailable: true, reasons: [] }];
+        evaluation.evidence = latest.map(review => ({ listingId: review.listingId, key: dealEvidenceKey(review) }));
+        evaluation.recommendations = rankSlabs(latest);
+        return evaluation;
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(f.visited, f.ids.slice(0, 4));
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [420, 425, 440]);
+});
 
 test("real name-only Shining interpretation advances through automatic identity, condition and one supported comparison", async () => {
     let interpreted = 0;

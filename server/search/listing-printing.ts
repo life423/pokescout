@@ -1,4 +1,5 @@
-import type { PrintingAssessment } from "../../shared/listing-review.ts";
+import type { CardSearchRequest } from "../../shared/card-search.ts";
+import type { ListingReview, PrintingAssessment } from "../../shared/listing-review.ts";
 
 const RELEASES = ["original-base-set", "celebrations", "base-set-2", "evolutions", "other", "unknown"] as const;
 const FEATURES = ["anniversary-mark", "expansion-symbol", "copyright-line", "edition-stamp", "artwork-shadow", "front-layout"] as const;
@@ -78,7 +79,7 @@ export function validatePrintingAssessment(input: unknown, photoCount: number): 
 }
 
 /** A seller's 1999/Base Set claim is not visual evidence of the release. */
-export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string): { supported: boolean; conflict: boolean; reasons: string[] } {
+export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence = false): { supported: boolean; conflict: boolean; reasons: string[] } {
     const value = reading ?? unknownPrinting();
     const state = (feature: PrintingAssessment["observations"][number]["feature"]) => featureState(value, feature);
     const reprint = ["celebrations", "base-set-2", "evolutions", "other"].includes(value.release);
@@ -87,9 +88,14 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
         value.observations.some(item => ["anniversary-mark", "expansion-symbol"].includes(item.feature) && item.value === "present");
     if (conflict) return { supported: false, conflict: true, reasons: ["The seller photos show a different release from the original Base Set card."] };
     const copyright = value.observations.filter(item => item.feature === "copyright-line" && item.value === "present");
+    // A corroborated slab plus the complete Unlimited Nintendo years, shadow and stamp
+    // check can corroborate an original when only the first copyright line was read.
+    const corroborated = slabEvidence && value.confidence === "high" && copyrightPrint(value) === "unlimited" &&
+        copyright.some(item => /\b1995\s*,\s*96\s*,\s*98\s*,?\s*nintendo/i.test(item.evidence)) &&
+        state("artwork-shadow") === "present" && state("edition-stamp") === "absent";
     const original = value.release === "original-base-set" && value.confidence !== "low" && state("front-layout") === "present" && state("copyright-line") === "present" &&
         state("anniversary-mark") === "absent" && state("expansion-symbol") === "absent" &&
-        copyright.some(item => /\bwizards\b/i.test(item.evidence)) && !copyright.some(item => /\b20(?:0[1-9]|[1-9]\d)\b/.test(item.evidence));
+        (corroborated || copyright.some(item => /\bwizards\b/i.test(item.evidence))) && !copyright.some(item => /\b20(?:0[1-9]|[1-9]\d)\b/.test(item.evidence));
     if (!original) return { supported: false, conflict: false, reasons: ["The photos do not yet establish the original Base Set release."] };
     const observedEdition = observedBaseSetEdition(value);
     if (!observedEdition || value.edition && value.edition !== observedEdition)
@@ -105,7 +111,7 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
 
 /** Known lookalike releases must be checked in both directions. Their shared
  * name/artwork/collector number cannot let an original pass a reprint request. */
-export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string): ReturnType<typeof baseSetPrintingGate> | null {
+export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence = false): ReturnType<typeof baseSetPrintingGate> | null {
     const normalized = requestedSet.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (!normalized) return null;
     // The 25th (Celebrations, 2021) and 30th (30th Celebration, 2026) Classic Collections
@@ -119,7 +125,7 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
     // ordinary imperfect photos still answer it.
     if (!anniversary && reading?.observations.some(item => item.feature === "anniversary-mark") && mark === "unreadable")
         return { supported: false, conflict: false, reasons: ["No seller photo shows the card front clearly enough to rule out an anniversary reprint."] };
-    if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition);
+    if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition, slabEvidence);
     const expected = anniversary ? "celebrations"
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"
         : /^(?:xy )?evolutions$/.test(normalized) ? "evolutions" : null;
@@ -140,4 +146,19 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
     if (!expected) return null;
     return observed === expected ? { supported: true, conflict: false, reasons: [] }
         : { supported: false, conflict: false, reasons: ["The photos do not yet establish the selected reprint release."] };
+}
+
+export function photographedEdition(review: ListingReview): Exclude<CardSearchRequest["edition"], "any" | undefined> | null {
+    const fact = review.resolvedIdentity?.find(value => value.field === "edition" && value.source === "photo" && value.photoIndices.length > 0 &&
+        value.photoIndices.every(index => review.photos.some(photo => photo.index === index)));
+    const assessment = review.printingAssessment;
+    const visual = review.printingStatus === "supported" && assessment?.confidence !== "low" && assessment?.observations.some(observation =>
+        observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) ? assessment.edition : null;
+    // Outside the sets with a dedicated printing check, a clearly photographed edition stamp
+    // (present or absent) is the edition; an unreadable stamp leaves it unknown.
+    const stamp = review.printingStatus === "not-required" ? assessment?.observations.find(observation => observation.feature === "edition-stamp" &&
+        observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) : undefined;
+    const stamped = stamp?.value === "present" ? "first-edition" : stamp?.value === "absent" ? "unlimited" : null;
+    const value = fact?.value.toLowerCase().replace(/\s+/g, "-") ?? visual ?? stamped;
+    return value === "1st-edition" || value === "first-edition" ? "first-edition" : value === "unlimited" || value === "shadowless" ? value : null;
 }

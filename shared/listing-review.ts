@@ -91,6 +91,22 @@ export interface ListingReview {
     /** Stronger full-gallery identity evidence takes precedence over an ordinary
      * reading of the same unchanged listing; it is not a confidence score. */
     identityAnalysis?: "standard" | "full-photo-reasoning" | "full-photo-assessment";
+    /** Certificate records describe the number. They cannot authenticate the physical holder. */
+    certificate?: {
+        number: string;
+        source: "photo" | "seller";
+        status: "matched" | "unavailable" | "conflict" | "inconclusive";
+        checkedAt?: string;
+    };
+    /** Standard label read on the same seller photo. This is not an authentication check. */
+    slabLabel?: {
+        grader: "PSA" | "CGC" | "BGS";
+        grade: string;
+        photoIndex: number;
+        text?: string;
+        finish: "holo" | "reverse-holo" | "non-holo";
+        edition: "first-edition" | "shadowless" | "unlimited";
+    };
     conditionStatus?: "not-reviewed" | "not-required" | "screened" | "complete" | "insufficient-evidence" | "failed";
     /** A partial photo screen can advance a copy, never recommend it. */
     conditionScreening?: ConditionScreening;
@@ -121,6 +137,8 @@ export interface ListingReview {
         shippingDestination: string | null;
         checkedAt: string;
         availability: "ACTIVE" | "UNAVAILABLE" | "UNKNOWN";
+        seller?: import("./types.ts").Seller | null;
+        authenticityGuarantee?: boolean;
     };
 }
 

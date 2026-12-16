@@ -2,7 +2,7 @@
 .panel { position: relative; display: grid; gap: 14px; padding: 18px 20px; border-radius: 18px; background: var(--surface-panel); border: 1px solid var(--border-chosen); }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
 .track li { display: grid; gap: 8px; min-width: 0; }
 .bar { position: relative; height: 4px; border-radius: 999px; background: var(--border-soft); overflow: hidden; }
 .track li[data-state="done"] .bar { background: var(--stage); }

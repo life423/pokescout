@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
+import { sellerFeedbackNote, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
+test("graded seller history warning ends at 25 and a lower positive rate takes precedence", () => {
+    const note = (feedbackScore: number | null, feedbackPercentage: number | null = 100) =>
+        sellerFeedbackNote({ username: "fixture", feedbackScore, feedbackPercentage });
+    for (const score of [0, 11, 24, 25]) assert.equal(note(score), "Limited feedback history");
+    for (const score of [26, 74, 100]) assert.equal(note(score), null);
+    assert.equal(note(11, 97.9), "Check recent negative feedback");
+    assert.equal(note(74, 98), null);
+    assert.equal(note(null), "Seller feedback unavailable");
+    assert.equal(note(74, null), "Seller feedback unavailable");
+});
+
 const row = (n: number): SearchListing => ({ id: String(n), title: "Mewtwo", url: "https://www.ebay.com/itm/123456789012", image: "https://i.ebayimg.com/test.jpg",
     price: n, shipping: 0, total: n, condition: "NM", seller: null, checkedAt: "2026-11-27T19:00:00Z", match: "candidate", reasons: [] });
 const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fixture", query: "Mewtwo", checkedAt: "2026-11-27T19:00:00Z", shippingDestination: "76133", totalFound: rows.length,

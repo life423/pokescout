@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Extraction } from "./listing-review.ts";
+import type { SlabStatus } from "./slab.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingImage } from "./listing-images.ts";
@@ -15,6 +16,8 @@ export interface IdentityReceipt {
     sourceFingerprint: string;
     analysisVersion: string;
     extraction: Extraction;
+    slabStatus?: SlabStatus;
+    labelViews?: import("./slab-certificate.ts").LabelView[];
     photos: { url: string; hash: string }[];
     identityAnalysis: NonNullable<ListingReview["identityAnalysis"]>;
     identifiedCard?: CatalogChoice;
@@ -22,6 +25,21 @@ export interface IdentityReceipt {
 const locked = createKeyedLock();
 const key = (source: string, version: string) => `listing-identity-receipt:v1:${createHash("sha256").update(JSON.stringify([source, version])).digest("hex")}`;
 export const identityPhotoHash = (image: ListingImage) => createHash("sha256").update(image.dataUrl).digest("hex");
+
+// Previous releases keyed these receipts by the entire prompt. Freeze both
+// keys so edits to the shared raw-card instructions cannot orphan paid reads.
+const legacySlabKeys = new Map([
+    ["gpt-6-luna", ["684dcac4610cdeaef486760a411c3b2cde1b0443924c4acc15a1c3dded88a6e6",
+        "fcc7dcf1b57c829b94b3d55db03d3d853d7c6097916e5369a6b5161fa3ec6410"]],
+    ["gpt-5.4-mini", ["c70a231660731fbc1bb5bc74abf988054e40db41ad828db62379f191dd5da1e7",
+        "783e0d45012802d392b616a586514eb274a01b992788dc7391d3c4aab869c92d"]],
+]);
+// Bump only for an incompatible change in what a label reading means.
+export const SLAB_SCHEMA_NAME = "listing_slab_label_v2";
+export function slabReceiptVersions(model: string, customLegacyKeys: () => string[]) {
+    const current = createHash("sha256").update(JSON.stringify([model, SLAB_SCHEMA_NAME])).digest("hex");
+    return [current, ...(legacySlabKeys.get(model) ?? customLegacyKeys())] as const;
+}
 export const identityEvidenceStrength = (analysis: ListingReview["identityAnalysis"]) =>
     ["standard", "full-photo-reasoning", "full-photo-assessment"].indexOf(analysis ?? "standard");
 
@@ -31,6 +49,7 @@ export async function readIdentityReceipt(source: string, version: string): Prom
     if (saved.version !== 1 || saved.sourceFingerprint !== source || saved.analysisVersion !== version ||
         !Array.isArray(saved.extraction?.observations) || !Array.isArray(saved.extraction?.issues) || !Array.isArray(saved.photos) || !saved.photos.length ||
         saved.photos.some(photo => typeof photo.url !== "string" || !/^[a-f0-9]{64}$/.test(photo.hash)) ||
+        saved.labelViews !== undefined && (!Array.isArray(saved.labelViews) || saved.labelViews.some(view => !view || !Number.isInteger(view.photoIndex) || !saved.photos[view.photoIndex - 1])) ||
         !["standard", "full-photo-reasoning", "full-photo-assessment"].includes(saved.identityAnalysis))
         throw new StorageUnavailableError("Saved identity evidence is invalid. Its accepted analysis was retained.");
     return saved;

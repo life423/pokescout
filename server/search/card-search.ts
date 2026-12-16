@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
+import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { setKey } from "../../shared/sets.ts";
@@ -8,17 +8,18 @@ import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
-import { getListingDetails, quotedShipping, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, quotedShipping, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { identityCandidateIds, meetsSellerFeedbackFloor, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
-import { saveSearchWorkPlan } from "./search-work-plan.ts";
+import { usesGradedQueue } from "../../shared/graded-queue.ts";
+import { saveGradedInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 
-// Three relevance pages form the retrieval pool; price is judged after photo review.
+// Three Browse pages form the retrieval pool. Final prices need reviewed offers.
 // Every fresh request still goes through the existing daily-reserve guard.
 export const SEARCH_PAGE_SIZE = 200;
 export const SEARCH_QUERY_LIMIT = SEARCH_POOL_SIZE / SEARCH_PAGE_SIZE;
@@ -91,8 +92,8 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
     const condition = choice("condition", ["near-mint", "lightly-played", "any"], "any");
     const grader = choice("grader", ["raw", "PSA", "CGC", "BGS"], "raw");
     const edition = choice("edition", ["any", "unlimited", "first-edition", "shadowless"], "any");
-    if (grader !== "raw" && (!/^\d{1,2}(?:\.5)?$/.test(grade) || Number(grade) < 1 || Number(grade) > 10 || grader === "PSA" && !Number.isInteger(Number(grade)))) throw new SearchInputError("Choose a valid grade from 1 to 10.");
-    return { name, year, number, set, grade: grader === "raw" ? "" : grade, finish, condition, grader, edition, minPrice, maxPrice };
+    if (grader !== "raw" && !labelGrades(grader).includes(grade)) throw new SearchInputError(`Choose a ${grader} grade under Card type.`);
+    return { name, year, number, set, grade: grader === "raw" ? "" : grade, finish, condition: grader === "raw" ? condition : "any", grader, edition, minPrice, maxPrice };
 }
 
 function excludedTitle(title: string): boolean {
@@ -196,7 +197,7 @@ export function inspectDetailsForReview(details: ListingDetails, request: Requir
     const resolved = new Map<IdentityField, string>();
     for (const identity of resolvedIdentity) {
         if (!identity.value.trim() || !identity.evidence.trim() || !identity.photoIndices.length || identity.photoIndices.some(index => !Number.isInteger(index) || index < 1) ||
-            !(identity.source === "photo" && identity.field !== "year" || identity.source === "catalog" && ["year", "set"].includes(identity.field))) continue;
+            !(identity.source === "photo" && identity.field !== "year" || identity.source === "catalog" && ["year", "set", "finish"].includes(identity.field))) continue;
         const prior = resolved.get(identity.field);
         if (prior !== undefined && text(prior) !== text(identity.value)) return { excluded: true, reasons: ["The photo evidence conflicts about the card identity."] };
         resolved.set(identity.field, identity.value);
@@ -262,7 +263,9 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     } else reasons.push("Add the set to compare the same printing.");
     const declaredFinish = finishOf(identity("finish", "Finish")), titleFinish = has("finish") ? null : finishOf(details.title);
     if (declaredFinish && titleFinish && declaredFinish !== titleFinish) reasons.push("The title and item specifics disagree about the finish.");
-    if (request.finish === "any") reasons.push("Choose a finish to compare the same printing.");
+    if (request.finish === "any") {
+        if (request.grader === "raw" || !has("finish") || !declaredFinish) reasons.push("Choose a finish to compare the same printing.");
+    }
     else if (declaredFinish && declaredFinish !== request.finish && contradicts("finish")) return { excluded: true, reasons: [] };
     else if (!declaredFinish) reasons.push("The finish is not confirmed in item specifics.");
     const editions = (has("edition") ? [resolved!.get("edition")] : [aspect(details, "Edition"), aspect(details, "Features"), aspect(details, "Set"), details.title]).filter((value): value is string => Boolean(value)).map(editionOf).filter((value): value is NonNullable<typeof value> => value !== null);
@@ -326,14 +329,23 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const started = performance.now();
     signal?.throwIfAborted();
     const discovery = isDiscovery(request);
-    // eBay matches every keyword. Sellers rarely write the year or "unlimited", so those words hid
-    // up to 40% of real copies; the photo checks verify year and edition instead.
-    const query = [request.name, request.number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), ["any", "unlimited"].includes(request.edition) ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
-    // eBay requires every single card in this category to be listed as Graded (2750) or
-    // Ungraded (4000). That structured eBay field drops slabs from raw searches, and raw
-    // cards from slab searches, for free. A mislabeled slab still meets phase 1's photo check.
+    // Keep the full printed fraction and selected finish in the buyer's search description.
+    const number = normalizedSet(request.set) === "base set"
+        ? request.number.replace(/^#?0+(\d+)\s*\/\s*102$/, "$1/102") : request.number;
+    const query = [request.name, number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), ["any", "unlimited"].includes(request.edition) ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
+    // Slab labels and short titles often use "#4" instead of "4/102" and omit
+    // the finish and edition. Only shorten discovery. Photo review gets the full target.
+    const graded = usesGradedQueue(request);
+    const browseQuery = graded
+        ? [request.name, request.set, "#" + number.split("/")[0]!.trim().replace(/^#/, "").replace(/^0+(?=\d)/, ""),
+            request.year, request.grader, request.grade].filter(Boolean).join(" ")
+        : query;
     const holder = request.grader === "raw" ? "4000" : "2750";
-    const parameters = new URLSearchParams({ q: `pokemon ${query}`, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });
+    const parameters = new URLSearchParams({ q: `pokemon ${browseQuery}`, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });
+    // Browse orders by item + shipping with the destination header. Finish
+    // the full comparison because quotes and photographed grades can differ.
+    const lowestFirst = request.grader !== "raw" && !discovery;
+    if (lowestFirst) parameters.set("sort", "price");
     // Discovery must also admit omitted or incorrectly entered Language.
     // The photo identity stage establishes language before recommendation.
     const hasPriceRange = request.minPrice != null || request.maxPrice != null;
@@ -354,8 +366,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // obtains authoritative details, preflights them and only then calls AI.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay relevance page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
-        "Automatic review checks each eligible listing's current details, seller photos and condition before comparing deals.",
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${graded ? SEARCH_PAGE_SIZE : SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
+        request.grader === "raw" ? "Automatic review checks each eligible listing's current details, seller photos and condition before comparing deals."
+            : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
         "Summary prices are preliminary; recommendations require a current delivery quote and photo assessment.",
         partial ? "A later eBay page was unavailable; earlier listings were retained." : ""
@@ -369,7 +382,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         identityCandidateIds: identityCandidateIds(candidates, candidates.map(listing => listing.id)),
         ...(hasPriceRange && { priceRange: { minPrice: request.minPrice ?? null, maxPrice: request.maxPrice ?? null }, priceExcluded: 0 }) };
     };
-    for (let page = 0; page < SEARCH_QUERY_LIMIT; page++) {
+    const pageLimit = graded ? 1 : SEARCH_QUERY_LIMIT;
+    for (let page = 0; page < pageLimit; page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
         pageParameters.set("offset", String(page * SEARCH_PAGE_SIZE));
@@ -410,24 +424,42 @@ export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (bat
         } : undefined);
         signal?.throwIfAborted();
         await saveSearchWorkPlan(result, request, Boolean(onBatch));
+        await saveGradedInventory(result, request);
         return result;
     }));
+}
+
+/** Price discovery shares the same destination-scoped item cache with review
+ * and refresh. No image downloads, identity decisions or AI calls here. */
+export function gradedQuote(details: ListingDetails, criteria: Required<CardSearchRequest>, destination: string | null, now: Date): SearchListing {
+    const checked = inspectListingPreflight(details, criteria, now.getTime());
+    const scoped = details.shippingDestination === destination ? details : { ...details, shipping: null };
+    const listing = searchListingFromDetails(scoped, now.toISOString(), checked.reasons, criteria);
+    const available = !checked.excluded && details.availability === "ACTIVE" && meetsSellerFeedbackFloor(listing) &&
+        listing.price !== null && listing.price > 0 && listing.total !== null && Number.isSafeInteger(cents(listing.total)) &&
+        (criteria.minPrice === null || cents(listing.total) >= cents(criteria.minPrice)) &&
+        (criteria.maxPrice === null || cents(listing.total) <= cents(criteria.maxPrice));
+    return { ...listing, gradedQuote: available ? "available" : "unavailable" };
 }
 
 /** Opening any row can load its full gallery without starting an AI analysis. */
 export async function getSearchListingDetails(input: unknown, signal?: AbortSignal): Promise<SearchListing> {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Choose a listing from a current card search.");
     const body = input as Record<string, unknown>;
-    if (Object.keys(body).some(key => !["listingId", "searchId", "criteria"].includes(key)) || typeof body.listingId !== "string" || !validId(body.listingId) ||
+    if (Object.keys(body).some(key => !["listingId", "searchId", "criteria", "quoteOnly"].includes(key)) ||
+        body.quoteOnly !== undefined && body.quoteOnly !== true || typeof body.listingId !== "string" || !validId(body.listingId) ||
         typeof body.searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.searchId))
         throw new SearchInputError("Choose a listing from a current card search.");
     const criteria = parseCardSearch(body.criteria), listingId = body.listingId, searchId = body.searchId;
+    if (body.quoteOnly && criteria.grader === "raw") throw new SearchInputError("Choose a graded card for a label comparison.");
     signal?.throwIfAborted();
     return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => limitSearchDetails(async () => {
         signal?.throwIfAborted();
-        const details = await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
+        const details = body.quoteOnly ? await getCurrentOfferDetails(listingId, signal)
+            : await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
         signal?.throwIfAborted();
         if (details.id !== listingId) throw new SearchInputError("The returned listing did not match this offer.");
+        if (body.quoteOnly) return gradedQuote(details, criteria, configuredShippingZip(), new Date());
         const at = new Date(), inspected = inspectListingPreflight(details, criteria, at.getTime());
         const scoped = details.shippingDestination === configuredShippingZip() ? details : { ...details, shipping: null };
         const reasons = inspected.excluded ? ["This listing no longer matches the selected card or current offer requirements.", ...inspected.reasons] : inspected.reasons;

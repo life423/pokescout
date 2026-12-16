@@ -189,26 +189,41 @@ const pkmnResult = (): CatalogResolution => ({ status: "matched", truncated: fal
     image: "https://images.pkmnprices.com/cards/4521.jpg", sourceUrl: "https://api.pkmnprices.com/v1/cards/4521",
 }] });
 
-test("PKMNPrices identity gains TCGdex's release year and backup photo, then reuses saved evidence", async () => {
+test("complete PKMNPrices answers need no second catalog and reuse saved evidence", async () => {
     let preferredCalls = 0;
     const f = fixtures({ preferred: async () => { preferredCalls++; return pkmnResult(); } });
     const query = { name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" } as const;
     const result = await resolveCatalog(query, f.deps);
-    // The stock photo comes from TCGdex; PKMNPrices' photo becomes the backup and its details stay.
-    assert.deepEqual(result, { ...pkmnResult(), candidates: [{ ...pkmnResult().candidates[0]!, year: 1999,
-        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", fallbackImage: pkmnResult().candidates[0]!.image }] });
+    assert.deepEqual(result, pkmnResult());
+    assert.equal(f.calls.length, 0);
     const calls = f.calls.length;
     assert.deepEqual(await resolveCatalog(query, f.deps), result);
-    assert.equal(preferredCalls, 1); assert.equal(f.calls.length, calls); assert.equal(f.ready(), 2); // once per catalog
+    assert.equal(preferredCalls, 1); assert.equal(f.calls.length, calls); assert.equal(f.ready(), 1);
 });
 
-test("every PKMNPrices printing stays even when TCGdex knows only one of them", async () => {
+test("a missing primary image alone is enough to fetch an exact backup", async () => {
+    const primary = pkmnResult();
+    delete primary.candidates[0]!.image;
+    const f = fixtures({ preferred: async () => primary });
+    const result = await resolveCatalog({ name: "Charizard", number: "4/102" }, f.deps);
+    assert.equal(result.candidates[0]!.fallbackImage, "https://assets.tcgdex.net/en/base/base1/4/low.webp");
+    assert.equal(result.candidates[0]!.provider, "PKMNPrices");
+});
+
+test("complete PKMNPrices edition searches stay on the primary catalog", async () => {
+    const f = fixtures({ preferred: async () => pkmnResult() });
+    const result = await resolveCatalog({ name: "Charizard", edition: "unlimited" }, f.deps);
+    assert.equal(result.candidates[0]?.provider, "PKMNPrices");
+    assert.equal(f.calls.length, 0);
+});
+
+test("every compatible PKMNPrices printing stays on a complete ambiguous match", async () => {
     const primary = pkmnResult(); primary.status = "ambiguous";
     primary.candidates.push({ ...primary.candidates[0]!, catalogId: "pkmnprices-19037", set: "Base Set (Shadowless)", sourceUrl: "https://api.pkmnprices.com/v1/cards/19037" });
     const f = fixtures({ preferred: async () => structuredClone(primary) });
     const result = await resolveCatalog({ name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" }, f.deps);
     assert.equal(result.status, "ambiguous");
-    assert.deepEqual(result.candidates.map(card => [card.catalogId, card.year]), [["pkmnprices-4521", 1999], ["pkmnprices-19037", null]]);
+    assert.deepEqual(result.candidates.map(card => [card.catalogId, card.year]), [["pkmnprices-4521", null], ["pkmnprices-19037", null]]);
 });
 
 test("accepted TCGdex evidence is reused before making new paid catalog requests", async () => {
@@ -221,12 +236,12 @@ test("accepted TCGdex evidence is reused before making new paid catalog requests
     assert.equal(f.calls.length, calls);
 });
 
-test("an explicit release year is checked with TCGdex while retaining PKMNPrices details, with TCGdex's photo first", async () => {
+test("an explicit release year is checked with TCGdex while retaining PKMNPrices details, with PKMNPrices' photo first", async () => {
     const f = fixtures({ preferred: async () => pkmnResult() });
     const result = await resolveCatalog({ name: "Charizard", year: 1999, number: "4/102", set: "Base Set", finish: "holo" }, f.deps);
     assert.equal(result.status, "matched");
     assert.deepEqual(result.candidates[0], { ...pkmnResult().candidates[0], year: 1999,
-        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", fallbackImage: pkmnResult().candidates[0]!.image });
+        metadataSourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4", fallbackImage: "https://assets.tcgdex.net/en/base/base1/4/low.webp" });
     assert.equal(f.calls.length, 4);
 });
 
@@ -341,4 +356,35 @@ test("invalid cached edition labels fail closed before any provider work", async
     Object.assign(saved, { set: "Base Set (Shadowless)", edition: "unlimited" });
     await assert.rejects(resolveCatalog(query, f.deps), StorageUnavailableError);
     assert.equal(f.calls.length, callsBefore);
+});
+
+test("a name with Unlimited scopes the catalog before pagination and preserves other valid printings", async () => {
+    let broad = 0;
+    const f = fixtures({ preferred: async () => { broad++; return null; } }, [
+        ...Array.from({ length: 10 }, (_, i) => brief("modern-" + i, "Mewtwo", String(i))),
+        brief("base1-10", "Mewtwo", "10"), brief("gym2-14", "Rocket's Mewtwo", "14"),
+    ]);
+    const query = { name: "Mewtwo", edition: "unlimited" } as const;
+    const result = await resolveCatalog(query, f.deps);
+    assert.equal(result.status, "matched");
+    assert.deepEqual(result.candidates.map(c => [c.set, c.number, c.year, c.finishes]), [["Base Set", "10/102", 1999, ["holo"]]]);
+    assert.equal(broad, 1);
+    assert.match(f.calls[0]!.searchParams.get("set.id")!, /^eq:base1\|/);
+    assert.equal(f.calls.length, 3);
+    assert.deepEqual(await resolveCatalog({ ...query, edition: "first-edition" }, f.deps), result);
+    assert.equal(f.calls.length, 3);
+    await resolveCatalog({ ...query, edition: "shadowless" }, f.deps);
+    assert.equal(f.calls[3]!.searchParams.get("set.id"), "eq:base1");
+    await resolveCatalog({ name: "Mewtwo" }, f.deps);
+    assert.equal(broad, 3);
+});
+
+test("edition-only searches offer a choice across matching sets and stay specific for Shadowless", async () => {
+    const f = fixtures({}, [brief("base1-58", "Pikachu", "58"), brief("base2-60", "Pikachu", "60")],
+        [set(), set("base2", "Jungle", 1999, 64)]);
+    const result = await resolveCatalog({ name: "Pikachu", edition: "unlimited" }, f.deps);
+    assert.equal(result.status, "ambiguous");
+    assert.deepEqual(result.candidates.map(c => c.number), ["58/102", "60/64"]);
+    const shadowless = await resolveCatalog({ name: "Pikachu", edition: "shadowless" }, f.deps);
+    assert.deepEqual(shadowless.candidates.map(c => c.number), ["58/102"]);
 });

@@ -38,6 +38,22 @@ test("every eligible listing in the retrieved pool can reach identity beyond for
     assert.equal(unknown.seller.feedbackPercentage, null, "Unknown feedback is never upgraded to the threshold");
 });
 
+test("known graded plans admit only server batches and remember the single listing change retry", async () => {
+    const f = fixture();
+    const graded = parseCardSearch({ ...narrowed, grader: "PSA", grade: "9" });
+    await f.plans.save(f.result, graded);
+    const manual = () => f.plans.admit({ searchId, listingId: id(0), criteria: graded, mode: "initial" });
+    await assert.rejects(manual, /graded search/);
+    await assert.rejects(f.plans.schedule(searchId, [id(601)], []));
+    await f.plans.schedule(searchId, [id(0), id(1)], []);
+    await assert.rejects(manual, /graded search/);
+    await f.plans.schedule(searchId, [id(0)], [id(0)]);
+    await assert.rejects(f.plans.schedule(searchId, [id(0)], [id(0)]));
+    const plan = await f.plans.graded(searchId);
+    assert.deepEqual(plan.identityAdmittedIds, [id(0), id(1)]);
+    assert.deepEqual(plan.gradedRetryIds, [id(0)]);
+});
+
 test("arbitrary IDs, missing search receipts and changed user filters never authorize review", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(SEARCH_POOL_SIZE + 1), criteria }), /outside/);

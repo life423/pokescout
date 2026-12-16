@@ -3,6 +3,7 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { setKey } from "../../shared/sets.ts";
+import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { canonicalCatalogName, sameCatalogName } from "../identity/catalog-name.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { ProviderError, readBoundedText } from "../lib/http.ts";
@@ -165,17 +166,21 @@ function sameCatalogIdentity(first: CatalogChoice, second: CatalogChoice) {
         (first.edition ?? catalogEdition(first.set)) === (second.edition ?? catalogEdition(second.set));
 }
 
-/** Cached identity pages cover all editions. Apply the user's printing choice
- * after cache reuse, so changing the edition never buys the same catalog again. */
+// A broad name can have hundreds of modern printings. Apply the English
+// edition constraint before the catalog page limit, then verify each set locally.
+const editionSets = ["base1", "base2", "base3", "base5", "gym1", "gym2", "neo1", "neo2", "neo3", "neo4"];
+function editionScope(query: CatalogQuery) {
+    if (query.set || query.year || query.number || !query.edition || query.edition === "any") return undefined;
+    return query.edition === "shadowless" ? ["base1"] : editionSets;
+}
+
+/** Share identity pages between editions with the same set scope. */
 export async function resolveCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
-    const result = await resolveCatalogProviders({ ...query, edition: undefined }, options);
+    const scope = editionScope(query);
+    const result = await resolveCatalogProviders({ ...query, edition: undefined }, options, scope);
     const candidates = result.candidates.map(card => {
         const edition = card.edition ?? catalogEdition(card.set);
-        // Andrew's decision (Nov 30): the stock photo comes from TCGdex when it has one, and every
-        // other card detail from PKMNPrices. PKMNPrices' photo stays as the backup.
-        const photo = card.fallbackImage?.startsWith("https://assets.tcgdex.net/") && card.image?.startsWith("https://images.pkmnprices.com/")
-            ? { image: card.fallbackImage, fallbackImage: card.image } : {};
-        return { ...card, ...photo, ...(edition && { edition }) };
+        return { ...card, ...(edition && { edition }) };
     }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition)
         // One card per catalog ID, even when two TCGdex records point at the same printing.
         .filter((card, index, all) => all.findIndex(other => other.catalogId === card.catalogId) === index);
@@ -184,19 +189,15 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     return { ...result, status, candidates };
 }
 
-/** PKMNPrices is the catalog of record: card identity and the only source of photos.
- * TCGdex (free) answers year searches PKMNPrices cannot, and adds release years
- * and any missing finishes. No market value is involved in current-offer ranking.
- */
-async function resolveCatalogProviders(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
+/** PKMNPrices supplies catalog identity and artwork. Consult TCGdex only
+ * for a missing match, incomplete evidence or a requested release year. */
+async function resolveCatalogProviders(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal }, scope?: string[]): Promise<CatalogResolution> {
     const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
-    if (!preferred || !validQuery(query)) return resolveTcgDexCatalog(query, options);
+    if (!preferred || !validQuery(query)) return resolveTcgDexCatalog(query, options, scope);
     const dependencies = { ...defaults, ...options };
-    // Rebuild derived matches after including named Celebrations printings.
-    // The accounted transport retains and reuses accepted raw metadata; older
-    // derived pages may have omitted a valid second numbered release.
-    // v5: answers saved before PKMNPrices artwork came first are looked up once more.
-    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v5:");
+    // v5 stores primary artwork first. Reuse previously checked metadata.
+    const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v5:") +
+        (scope ? ":sets:" + scope.join(",") : "");
     const stored = await dependencies.read(key, 24);
     if (stored !== null) {
         if (!primaryCacheResult(stored) || !cachedNumbersMatchQuery(stored, query)) throw new StorageUnavailableError("Saved catalog evidence is invalid; no replacement catalog request was made.");
@@ -215,18 +216,30 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
         if (signal.aborted) return { status: "unavailable", candidates: [], truncated: false };
         primary = null; primaryFailed = true;
     }
-    // TCGdex is free; ask it for release years even when PKMNPrices answered alone.
-    const fallback = await resolveTcgDexCatalog(query, { ...options, signal, preferred: null })
+    if (primary && scope) {
+        const candidates = primary.candidates.filter(card => isTwoEditionSet(card.set) &&
+            (scope.length > 1 || /^base(?: set)?$/.test(setKey(card.set))));
+        primary = { ...primary, candidates, status: !candidates.length ? "not-found"
+            : candidates.length === 1 && !primary.truncated ? "matched" : "ambiguous" };
+    }
+    const complete = primary?.candidates.length && !primary.truncated && primary.candidates.every(card =>
+        card.image && card.finishes.length && (!query.year || card.year === query.year));
+    if (primary && complete) {
+        await dependencies.write(key, primary);
+        return primary;
+    }
+    const fallback = await resolveTcgDexCatalog(query, { ...options, signal, preferred: null }, scope)
         .catch(error => { if (error instanceof StorageUnavailableError) throw error; return { status: "unavailable", candidates: [], truncated: false } as CatalogResolution; });
     let resolved = fallback;
     if (primary?.candidates.length && fallback.candidates.length) {
-        // TCGdex adds the release year, any missing finish and its photo, which resolveCatalog shows first.
+        // Only borrow missing fields and backup artwork from the exact printing.
         const enrich = (card: CatalogChoice, reference: CatalogChoice): CatalogChoice => ({ ...card, year: reference.year,
             finishes: card.finishes.length ? card.finishes : reference.finishes, metadataSourceUrl: reference.sourceUrl,
             ...(reference.image && reference.image !== card.image && { fallbackImage: reference.image }) });
         // A year search is matched by TCGdex, the only catalog with release years. Otherwise
         // PKMNPrices is the catalog of record: every card it found stays, enriched where TCGdex agrees.
-        const combined = query.year ? fallback.candidates.flatMap(reference => {
+        const scopedFallback = scope && primary.truncated && !fallback.truncated;
+        const combined = query.year || scopedFallback ? fallback.candidates.flatMap(reference => {
             const matching = primary!.candidates.filter(card => sameCatalogIdentity(card, reference));
             return matching.length ? matching.map(card => enrich(card, reference)) : [reference];
         }) : primary.candidates.map(card => {
@@ -234,7 +247,7 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
             return reference ? enrich(card, reference) : card;
         });
         const candidates = combined.slice(0, MAX_CARDS);
-        const truncated = primary.truncated || (query.year ? fallback.truncated : false) || combined.length > MAX_CARDS;
+        const truncated = (!scopedFallback && primary.truncated) || Boolean(query.year && fallback.truncated) || combined.length > MAX_CARDS;
         resolved = { status: candidates.length === 1 && !truncated ? "matched" : "ambiguous", candidates, truncated };
     } else if (primary?.candidates.length && !query.year) {
         // TCGdex had nothing to add, so PKMNPrices' answer stands as it is.
@@ -245,11 +258,19 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
     return resolved;
 }
 
+/** Resolve backup artwork only after a primary image proves unusable. */
+export async function backupCatalogPhoto(card: CatalogChoice, signal?: AbortSignal, options: Partial<CatalogDependencies> = {}) {
+    if (card.provider !== "PKMNPrices") return undefined;
+    const answer = await resolveTcgDexCatalog({ name: card.name, set: card.set, number: card.number,
+        year: card.year ?? undefined }, { ...options, signal });
+    return answer.candidates.find(candidate => sameCatalogIdentity(card, candidate))?.image;
+}
+
 /** Resolve identity from catalog evidence only. No AI memory or pricing is used.
  * Public API reference: https://tcgdex.dev/rest/filtering-sorting-pagination
  * At most 2 lists + 8 card details + 8 set details, all within one 20s deadline.
  */
-async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}): Promise<CatalogResolution> {
+async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}, scope?: string[]): Promise<CatalogResolution> {
     const dependencies = { ...defaults, ...options };
     const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
     // A name alone is looked up once (TCGdex is free). Exactly one printing
@@ -257,7 +278,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
     // from the photographed listings instead of a forced catalog choice.
     const nameOnly = !query.year && !query.set && !query.number;
     if (!validQuery(query)) return empty("not-found");
-    const key = cacheKey(query);
+    const key = scope ? cacheKey(query) + ":sets:" + scope.join(",") : cacheKey(query);
     // Cache/storage errors deliberately escape. An unavailable owner database must
     // never be treated as a cache miss followed by replacement provider work.
     const saved = await dependencies.read(key, CACHE_HOURS);
@@ -272,7 +293,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
     try {
         signal.throwIfAborted();
         let truncated = false;
-        let setIds: string[] | undefined;
+        let setIds = scope;
         if (query.year || query.set) {
             const filters: Record<string, string> = {};
             if (query.year) filters.releaseDate = String(query.year);
@@ -296,9 +317,10 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
             const briefs = list(await dependencies.fetch(page("cards", filters, CARD_PAGE), signal));
             truncated ||= briefs.length >= CARD_PAGE;
             const matching = briefs.slice(0, CARD_PAGE).filter(card => text(card.localId, 30) && sameCatalogName(card.name, query.name) &&
+                (!scope || scope.some(id => card.id.startsWith(id + "-"))) &&
                 (!query.number || compareCardNumbers(query.number, card.localId) === true));
             truncated ||= matching.length > MAX_CARDS;
-            if (nameOnly && (matching.length !== 1 || truncated)) return empty("skipped");
+            if (nameOnly && !scope && (matching.length !== 1 || truncated)) return empty("skipped");
             const setDetails = new Map<string, Promise<RecordValue>>();
             const resolveSet = (id: string) => {
                 if (!setDetails.has(id)) setDetails.set(id, dependencies.fetch(`${BASE}sets/${encodeURIComponent(id)}`, signal).then(value => {
@@ -314,6 +336,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
                     if (!identity(card) || card.id !== brief.id || !text(card.localId, 30) || !identity(card.set)) throw new ProviderError("The card catalog returned invalid card details.");
                     if (!sameCatalogName(card.name, query.name) || setIds && !setIds.includes(card.set.id)) return null;
                     const set = await resolveSet(card.set.id);
+                    if (scope && (!isTwoEditionSet(set.name) || query.edition === "shadowless" && !/^base(?: set)?$/.test(setKey(set.name)))) return null;
                     const year = yearOf(set.releaseDate)!;
                     // TCG Pocket cards are digital and must not become eBay targets.
                     if (set.serie?.id === "tcgp" || /\/tcgp\//.test(String(card.image)) ||

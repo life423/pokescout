@@ -37,6 +37,18 @@ p.questions { padding-left: 0; }
 .conflictQuestions { color: var(--pass-text); }
 .info .error { margin-top: var(--space-3); font-size: var(--text-sm); }
 .price { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.dealBadge {
+    display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface-alt);
+    color: var(--text-soft); font-size: var(--text-xs); line-height: 1.4; font-weight: 600;
+    margin-bottom: var(--space-2); max-width: 100%; overflow-wrap: anywhere;
+}
+.dealBadge svg { flex: none; }
+.best .dealBadge {
+    color: color-mix(in srgb, var(--success) 68%, white);
+    background: color-mix(in srgb, var(--success) 12%, var(--surface));
+    border-color: color-mix(in srgb, var(--success) 38%, var(--surface));
+}
 .totalLabel, .breakdown, .tax { color: var(--text-muted); font-size: var(--text-xs); }
 .total { font-size: var(--text-xl); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .breakdown { text-align: right; }
@@ -122,6 +134,8 @@ p.questions { padding-left: 0; }
     .price { grid-column: 1/-1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 0 var(--space-3); border-top: 1px solid var(--border); padding-top: var(--space-3); }
     .totalLabel, .total, .breakdown, .tax { grid-column: 1; text-align: left; }.total { font-size: var(--text-lg); }.tax { margin: 0; }
     .ebayLink, .primaryLink { grid-column: 2; grid-row: 1/5; align-self: center; margin: 0; }
+    .dealBadge { grid-column: 1/-1; justify-self: start; }
+    .dealBadge ~ :is(.ebayLink, .primaryLink) { grid-row: 2/6; }
     .outcome { padding-inline: var(--space-4); }
     .actions { padding-inline: var(--space-4); gap: 0 var(--space-3); }
     .details { padding: var(--space-4); }.detailsGrid { grid-template-columns: minmax(0, 1fr); }
@@ -200,3 +214,8 @@ p.questions { padding-left: 0; }
 .verdict p { color: var(--text-soft); font-size: var(--text-sm); line-height: 1.6; }
 @media (max-width: 60rem) { .card[data-expanded="true"] .body { grid-template-columns: minmax(0, 1fr) 170px; } }
 @media (max-width: 40rem) { .card[data-expanded="true"] .body { grid-template-columns: minmax(0, 1fr); } }
+
+.cert, .sellerChecks { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); color: var(--text-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.cert a, .sellerChecks a { min-height: var(--tap); display: inline-flex; align-items: center; color: var(--action-text); text-decoration: underline; text-underline-offset: 3px; }
+.sellerWarning { color: var(--warning); }
+.sellerChecks span { padding-block: var(--space-1); }

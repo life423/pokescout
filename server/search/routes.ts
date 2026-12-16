@@ -12,7 +12,9 @@ import { reviewListing, ListingReviewError, refreshListingOffer } from "./listin
 import { askListingQuestion } from "./listing-chat.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { admitSearchReview } from "./search-work-plan.ts";
+import { admitSearchReview, loadGradedInventory } from "./search-work-plan.ts";
+import { selectGradedOffers } from "./graded-selection.ts";
+import type { GradedStreamEvent } from "../../shared/graded-queue.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
 
 // The HTTP deadline must finish even when a dependency does not reject on
@@ -33,7 +35,8 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
 }
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals,
-    admitReview = review === reviewListing ? admitSearchReview : undefined, access }: {
+    admitReview = review === reviewListing ? admitSearchReview : undefined, graded = selectGradedOffers, access }: {
+    graded?: typeof selectGradedOffers;
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
     details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals;
     admitReview?: typeof admitSearchReview; access?: SearchAccess } = {}) {
@@ -42,10 +45,45 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
     // select a quota policy; hard daily admission remains in the transport.
     router.use((_req, _res, next) => withProviderContext({ browseMode: "interactive-card-search" }, next));
     // Work on an existing search belongs to the account that started it.
-    router.use(["/chat", "/deals", "/details", "/refresh", "/review"], async (req, res, next) => {
+    router.use(["/chat", "/deals", "/details", "/refresh", "/review", "/graded"], async (req, res, next) => {
         try { if (!access || await access.allowed(res, req.body?.searchId)) { next(); return; } }
         catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); return; }
         res.status(404).json({ error: "This search isn't available. Start a new search." });
+    });
+    router.post(["/graded", "/graded/inventory"], async (req, res) => {
+        res.set("Cache-Control", "no-store");
+        const id = req.body?.searchId;
+        if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id) || Object.keys(req.body).length !== 1) {
+            res.status(400).json({ error: "Choose a saved graded search." }); return;
+        }
+        const cancelled = new AbortController();
+        const abort = () => { if (!res.writableEnded) cancelled.abort(); };
+        req.once("aborted", abort); res.once("close", abort);
+        const signal = shutdownSignal ? AbortSignal.any([cancelled.signal, shutdownSignal]) : cancelled.signal;
+        const send = (event: GradedStreamEvent) => {
+            if (!res.destroyed && !res.writableEnded && !signal.aborted) res.write(JSON.stringify(event) + "\n");
+        };
+        try {
+            if (req.path.endsWith("/inventory")) {
+                const { data, criteria } = await loadGradedInventory(id);
+                if (!res.destroyed) res.json({ data, criteria });
+                return;
+            }
+            res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+            const outcome = await withProviderContext({ searchId: id }, () => graded(id, send, signal));
+            send({ type: "complete", outcome });
+        } catch (error) {
+            if (signal.aborted || res.destroyed) return;
+            const invalid = error instanceof SearchInputError;
+            const message = invalid ? error.message : ebayRateLimited(error) ? rateLimitMessage :
+                ebayBudgetFailure(error)?.message ?? (aiSpendingFailure(error) ? "Photo checks paused by spending controls." :
+                    "The comparison was interrupted. Continue to reuse completed checks.");
+            if (res.headersSent) send({ type: "error", message });
+            else res.status(invalid ? 400 : 503).type("application/json").json({ error: message });
+        } finally {
+            req.off("aborted", abort); res.off("close", abort);
+            if (!res.destroyed && !res.writableEnded) res.end();
+        }
     });
     for (const [route, action] of [["/chat", chat], ["/deals", deals]] as const) router.post(route, async (req, res) => {
         res.set("Cache-Control", "no-store");

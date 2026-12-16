@@ -1,4 +1,4 @@
-// Offline visual QA only. No providers, credentials, storage or scheduler are imported.
+// Offline visual QA only. The real queue runs against loopback fixtures.
 // Build the client first; run: node --import tsx test/manual/card-search-preview.ts
 import express from "express";
 import path from "node:path";
@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import catalog from "../../client/src/popular-cards.json" with { type: "json" };
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ConditionAssessment, ListingOfferRefresh, ListingReview } from "../../shared/listing-review.ts";
+import { rankSlabs } from "../../server/search/slab.ts";
+import { runGradedSelection } from "../../server/search/graded-selection.ts";
 import { dealCriteriaKey, dealEvidenceKey, supportedReview, type DealEvaluation } from "../../shared/deals.ts";
 
 // Public photos previously observed in the local acceptance check. They are
@@ -48,7 +50,7 @@ function fixtureTerms(id: string): NonNullable<ListingReview["refreshedTerms"]> 
 
 const app = express();
 const dist = path.resolve(import.meta.dirname, "../../client/dist");
-const searches = new Map<string, { criteria: CardSearchRequest; reports: Map<string, ListingReview> }>();
+const searches = new Map<string, { criteria: CardSearchRequest; reports: Map<string, ListingReview>; data?: CardSearchResponse }>();
 let failNext = false;
 app.use(express.json({ limit: "4kb" }));
 app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
@@ -57,6 +59,10 @@ app.get("/api/shipping-destination", (_req, res) => res.json({ zip: "12345" }));
 app.get("/api/account", (_req, res) => res.json({ signInRequired: false, available: false, account: null, searches: null }));
 app.post("/api/card-search/details", async (req, res) => {
     const name = String(req.body.criteria?.name ?? "Mewtwo");
+    if (req.body.quoteOnly) {
+        const listing = fixtureListing(fixtureIndex(String(req.body.listingId)) + 1, name, true);
+        return res.json({ ...listing, gradedQuote: listing.total === null ? "unavailable" : "available" });
+    }
     if (/gallery error/i.test(name)) return res.status(503).json({ error: "TEST FIXTURE: gallery unavailable. Retry loading photos to test recovery." });
     await new Promise(resolve => setTimeout(resolve, /gallery slow/i.test(name) ? 5_000 : 650));
     if (!res.destroyed) res.json(fixtureListing(fixtureIndex(String(req.body.listingId)) + 1, name, true));
@@ -73,7 +79,8 @@ app.post("/api/card-search/review", async (req, res) => {
     const name = String(req.body.criteria?.name ?? "");
     const saved = searches.get(String(req.body.searchId));
     if (!saved) return res.status(404).json({ error: "TEST FIXTURE: run a search first." });
-    const deep = req.body.mode === "deep";
+    const graded = saved.criteria.grader && saved.criteria.grader !== "raw" ? saved.criteria.grader : null;
+    const deep = Boolean(graded) || req.body.mode === "deep";
     if (deep && /budget limit/i.test(name) && fixtureIndex(req.body.listingId) === 1)
         return res.status(409).json({ failureScope: "limit", error: "The photo review budget has been reached." });
     if (failNext || /review error/i.test(name) || deep && /condition error/i.test(name)) {
@@ -134,6 +141,17 @@ app.post("/api/card-search/review", async (req, res) => {
         ] : [],
         refreshedTerms: fixtureTerms(String(req.body.listingId)),
     };
+    if (graded) {
+        const grade = saved.criteria.grade!;
+        review.conditionStatus = "not-required";
+        delete review.conditionAssessment;
+        review.slabLabel = { grader: graded, grade, photoIndex: frontIndex, edition: "unlimited", finish: "holo" };
+        for (const field of ["grader", "grade"] as const) {
+            const value = review.slabLabel[field], evidence = "TEST FIXTURE grading label";
+            review.resolvedIdentity!.push({ field, value, evidence, source: "photo", photoIndices: [frontIndex], sellerCorrections: [] });
+            review.observations.push({ field, value, evidence, source: "photo", photoIndex: frontIndex, relation: "supports" });
+        }
+    }
     saved.reports.set(review.listingId, review);
     if (!res.destroyed) res.json(review);
 });
@@ -149,7 +167,7 @@ app.post("/api/card-search/deals", async (req, res) => {
     const picks = [...rows].sort((a, b) => order.indexOf(fixtureIndex(a.listingId)) - order.indexOf(fixtureIndex(b.listingId))).slice(0, 3);
     const decision: DealEvaluation = { status: picks.length ? "complete" : "insufficient-evidence", searchId: req.body.searchId,
         criteriaKey: dealCriteriaKey(saved.criteria), shippingDestination: "12345", checkedAt: new Date().toISOString(), basis: "current-offer-comparison",
-        recommendations: picks.map((report, index) => ({ listingId: report.listingId, label: index === 0 ? "best-overall" : "good-deal",
+        recommendations: saved.criteria.grader && saved.criteria.grader !== "raw" ? rankSlabs(rows) : picks.map((report, index) => ({ listingId: report.listingId, label: index === 0 ? "best-overall" : "good-deal",
             reason: `TEST FIXTURE: ${index === 0 ? "Little visible back-edge wear supports this balanced choice" : "A useful price and condition alternative"}. AI estimated ${report.conditionAssessment?.grade}/10 at $${report.refreshedTerms!.total!.toFixed(2)} total.`,
             sourceFingerprint: report.sourceFingerprint!, total: report.refreshedTerms!.total! })),
         evaluatedListingIds: rows.map(report => report.listingId), excludedListingIds: requested.filter(id => !rows.some(report => report.listingId === id)),
@@ -164,7 +182,7 @@ app.post("/api/card-search/chat", async (req, res) => {
     if (/error/i.test(question)) return res.status(503).json({ error: "TEST FIXTURE: the answer could not load. Please retry." });
     const back = report.photos.find(photo => photo.url === publicPhotos[1]);
     if (!res.destroyed) res.json({ listingId: report.listingId, sourceFingerprint: report.sourceFingerprint, checkedAt: report.checkedAt,
-        answer: report.conditionAssessment ? `TEST FIXTURE: the saved assessment estimates ${report.conditionAssessment.grade ?? "no supported number"}/10. The cited back photo shows the edge-wear finding used for this illustrative assessment.` : "TEST FIXTURE: the card identity is confirmed. Its condition has not been assessed yet.",
+        answer: report.slabLabel ? `TEST FIXTURE: The photographed label reads ${report.slabLabel.grader} ${report.slabLabel.grade}.` : report.conditionAssessment ? `TEST FIXTURE: the saved assessment estimates ${report.conditionAssessment.grade ?? "no supported number"}/10. The cited back photo shows the edge-wear finding used for this illustrative assessment.` : "TEST FIXTURE: the card identity is confirmed. Its condition has not been assessed yet.",
         photoIndices: [back?.index ?? report.photos[0]?.index].filter(Number.isInteger) });
 });
 app.post("/api/card-search/interpret", async (req, res) => {
@@ -215,6 +233,10 @@ app.post("/api/card-search", async (req, res) => {
     const hasBudget = minPrice !== null || maxPrice !== null;
     const within = (row: SearchListing) => !hasBudget || row.total !== null && (minPrice === null || row.total >= minPrice) && (maxPrice === null || row.total <= maxPrice);
     const offers = empty ? [] : [1, 2, 3].map(id => fixtureListing(id, query, true)).filter(within);
+    if (req.body.grader && req.body.grader !== "raw") for (const offer of offers) {
+        offer.title = `TEST FIXTURE · ${query} ${req.body.grader} ${req.body.grade}`;
+        offer.condition = "Graded";
+    }
     const verified: SearchListing[] = partial ? [{ ...fixtureListing(1, query, true), match: "verified" as const, reasons: [] }].filter(within) : [];
     const searchId = randomUUID();
     searches.set(searchId, { criteria: { ...req.body }, reports: new Map() });
@@ -230,7 +252,37 @@ app.post("/api/card-search", async (req, res) => {
         notice: "TEST FIXTURE ONLY. These invented prices exercise the interface. No real eBay listings were queried. Do not follow the placeholder listing links.",
     };
     result.identityCandidateIds = [...result.verified, ...result.candidates].filter(row => row.detailStatus === "refreshed").map(row => row.id);
+    searches.get(searchId)!.data = result;
     if (!res.destroyed) res.json(result);
+});
+app.post(["/api/card-search/graded", "/api/card-search/graded/inventory"], async (req, res) => {
+    const searchId = req.body.searchId;
+    const saved = searches.get(searchId);
+    if (!saved?.data) return res.status(404).json({ error: "TEST FIXTURE: run a search first." });
+    const { data, criteria } = saved;
+    if (req.path.endsWith("/inventory")) return res.json({ data, criteria });
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
+    const post = async (route: string, fields: object) => {
+        const response = await fetch(`http://127.0.0.1:${port}/api/card-search/${route}`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+            body: JSON.stringify({ searchId, criteria, ...fields }),
+        });
+        if (!response.ok) throw new Error("Fixture unavailable.");
+        return response.json();
+    };
+    res.type("application/x-ndjson");
+    const send = (event: object) => { if (!res.destroyed) res.write(JSON.stringify(event) + "\n"); };
+    try {
+        const outcome = await runGradedSelection(data, criteria, {
+            now: Date.now, quote: row => post("details", { listingId: row.id, quoteOnly: true }),
+            review: row => post("review", { listingId: row.id, mode: "initial" }),
+            refresh: row => post("refresh", { listingId: row.id }),
+            compare: (_criteria, listingIds) => post("deals", { listingIds }),
+        }, send, controller.signal);
+        send({ type: "complete", outcome });
+    } catch { send({ type: "error", message: "TEST FIXTURE: comparison interrupted." }); }
+    res.end();
 });
 app.use("/api", (_req, res) => res.status(404).json({ error: "TEST FIXTURE: endpoint not implemented." }));
 app.get("/", async (_req, res) => {

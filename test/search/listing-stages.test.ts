@@ -614,3 +614,332 @@ test("verify mode keeps the stricter of two grades and refuses an ungraded copy"
     const ungraded = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), save: saveReviewContext, readSaved: readReviewContext });
     await assert.rejects(ungraded({ ...input, searchId: "b33e726a-0323-442a-bd36-e57d5bed6015", mode: "verify" }), /Grade this copy/);
 });
+
+function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
+    const read = (field: string, value: string) => ({ field, value, source: "photo", photoIndex: 1, evidence: "The photographed label shows " + value });
+    return { ...identity(), slabStatus, unreadableFields: ["set", "year"],
+        observations: [...identity().observations, read("finish", "holo"), read("grader", grader), read("grade", grade)] };
+}
+
+test("one readable slab view replaces all raw grading and comparison calls, with refreshed shipped totals", async () => {
+    const { createOfferRefresher } = await import("../../server/search/listing-review.ts");
+    const { createDealEvaluator } = await import("../../server/search/deal-evaluation.ts");
+    const { searchListingFromDetails } = await import("../../server/search/card-search.ts");
+    const { runDealWorkflow } = await import("../../client/src/deal-workflow.ts");
+    const { runGradedSelection } = await import("../../server/search/graded-selection.ts");
+    const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9", condition: "near-mint" });
+    assert.equal(target.condition, "any");
+    const now = new Date(), searchId = "fea34cba-7e24-4669-8734-5cd6f8c64ce5";
+    const rows = [[80, 25], [91, 2], [89, 0], [110, 0]].map(([price, shipping], index): ListingDetails => ({
+        ...details, id: `v1|12000000000${index}|0`, images: details.images.slice(0, 1), price: price!, shipping: shipping!,
+        condition: "Graded", aspects: { ...details.aspects, "Professional Grader": "PSA", Grade: "9" }
+    }));
+    const byId = async (id: string) => rows.find(row => row.id === id)!;
+    const cache = analysisCache(request => {
+        assert.equal(request.schemaName, "listing_slab_label_v2");
+        assert.equal(request.images.length, 1);
+        publicListingAnalysisBody(request);
+        return slabReading();
+    });
+    const common = { details: byId, now: () => now, readSaved: readReviewContext, save: saveReviewContext };
+    const reviewer = createListingReviewer({ ...base, ...common, ...receiptStore(), ...cache,
+        images: async urls => urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,YWJj" })) });
+    const refresh = createOfferRefresher(common);
+    const evaluator = createDealEvaluator({ ready: async () => {}, now: () => now, details: byId, destination: () => null,
+        select: async () => assert.fail("No AI ranking"), verify: async () => assert.fail("No second opinion"),
+        market: async request => { assert.equal(request.grader, "PSA"); return []; } });
+    const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: null,
+        totalFound: rows.length, searched: rows.length, detailChecks: rows.length, identityCandidateIds: rows.map(row => row.id), excluded: 0, verified: [],
+        candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [], target)), best: null, notice: "" }, target, {
+        graded(data, criteria, emit, signal) {
+            return runGradedSelection(data, criteria, { ...this, now: () => +now,
+                quote: async row => ({ ...row, gradedQuote: "available" }) }, emit, signal);
+        },
+        review: (listing, criteria, mode) => {
+            assert.equal(mode, "initial");
+            return reviewer({ listingId: listing.id, searchId, criteria, mode });
+        },
+        refresh: (listing, criteria) => {
+            if (listing.id === rows[2]!.id) rows[2]!.shipping = 15;
+            return refresh({ listingId: listing.id, searchId, criteria });
+        },
+        compare: (criteria, listingIds) => evaluator({ searchId, criteria, listingIds }),
+    }, { phase: stage => assert.notEqual(stage, "assessing"), started() {}, reviewed() {}, resolved() {} }, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note + JSON.stringify(result.reviews[rows[0]!.id]?.result?.warnings));
+    assert.equal(cache.calls.length, 3, "the $110 copy cannot enter the top three");
+    assert.equal(result.evaluation?.evaluatedListingIds.length, 3);
+    assert.deepEqual(result.evaluation?.recommendations.map(pick => pick.total), [93, 104, 105]);
+    assert.equal(result.reviews[rows[3]!.id], undefined);
+    const [winner] = result.evaluation!.recommendations;
+    assert.equal(winner!.listingId, rows[1]!.id);
+    assert.equal(winner!.total, 93);
+    assert.match(winner!.reason, /\$11\.00/);
+    const repeated = await reviewer({ searchId, listingId: winner!.listingId, criteria: target, mode: "deep" });
+    assert.equal(cache.calls.length, 3);
+    assert.equal(repeated.conditionStatus, "not-required");
+    assert.equal(repeated.conditionAssessment, undefined);
+    assert.equal(repeated.slabLabel?.grade, "9");
+});
+
+test("a seller grade is never a substitute for an ordinary matching label in a single photo", async () => {
+    const target = parseCardSearch({ ...criteria, grader: "CGC", grade: "9.5" });
+    const copy = { ...details, condition: "Graded", aspects: { ...details.aspects, "Professional Grader": "CGC", Grade: "9.5" } };
+    const check = async (output: unknown) => createListingReviewer({ ...base, details: async () => copy, read: async () => output })({ ...input, criteria: target });
+    const good = slabReading("CGC", "9.5");
+    assert.equal((await check(good)).eligibleForComparison, true);
+    const split = { ...good, observations: good.observations.map(item => item.field === "grade" ? { ...item, photoIndex: 2 } : item) };
+    const missing = { ...good, observations: good.observations.filter(item => item.field !== "grade") };
+    for (const output of [split, missing, slabReading("PSA", "9"), slabReading("CGC", "9"), { ...good, issues: ["stock-photo"] },
+        ...["premium", "qualified", "unreadable", "damaged-holder", "different-copy", "ungraded"].map(slabStatus => ({ ...good, slabStatus }))]) {
+        const rejected = await check(output);
+        assert.equal(rejected.eligibleForComparison, false, JSON.stringify(output));
+        assert.equal(rejected.conditionAssessment, undefined);
+    }
+});
+
+test("graded offers separate editions and finishes, preserve ties and reject stale or absent label proof", async () => {
+    const { supportedReview } = await import("../../shared/deals.ts");
+    const { rankSlabs } = await import("../../server/search/slab.ts");
+    const target = parseCardSearch({ ...criteria, grade: "8.5", grader: "PSA", finish: "any", edition: "any" });
+    const review = await createListingReviewer({ ...base, read: async () => slabReading("psa", "8.5") })({ ...input, criteria: target });
+    assert.equal(supportedReview(review, target, true), true, JSON.stringify(review.warnings));
+    assert.equal(supportedReview({ ...review, slabLabel: undefined }, target, true), false);
+    assert.equal(supportedReview({ ...review, photos: [] }, target, true), false);
+    assert.equal(supportedReview(review, { ...target, grade: "9" }, true), false);
+    assert.equal(supportedReview(review, { ...target, grader: "BGS" }, true), false);
+    assert.equal(supportedReview(review, { ...target, edition: "first-edition" }, true), false);
+    assert.equal(supportedReview(review, { ...target, finish: "non-holo" }, true), false);
+    const row = (listingId: string, total: number, variation: Partial<NonNullable<ListingReview["slabLabel"]>> = {}) =>
+        ({ ...review, listingId, slabLabel: { ...review.slabLabel!, ...variation }, refreshedTerms: { ...review.refreshedTerms!, total } });
+    const picks = rankSlabs([row("b", 50), row("reverse", 52, { finish: "reverse-holo" }),
+        row("first", 70, { edition: "first-edition" }), row("a", 50), row("first-high", 76.25, { edition: "first-edition" })]);
+    assert.deepEqual(picks.map(pick => pick.listingId), ["a", "b"]);
+    assert.match(picks[0]!.reason, /Tied/);
+    assert.equal(picks[1]!.alternative, "tie");
+    const single = rankSlabs([row("unlimited", 50), row("first", 70, { edition: "first-edition" })]);
+    assert.deepEqual(single.map(pick => pick.listingId), ["unlimited"]);
+    assert.match(single[0]!.reason, /Only matching/);
+    const first = rankSlabs([row("first", 70, { edition: "first-edition" }), row("first-high", 76.25, { edition: "first-edition" })]);
+    assert.match(first[0]!.reason, /\$6\.25/);
+});
+
+test("PSA 1999 Pokemon Game label and photographed Unlimited features corroborate a partial copyright reading", async () => {
+    const { supportedReview } = await import("../../shared/deals.ts");
+    const { rankSlabs } = await import("../../server/search/slab.ts");
+    const target = parseCardSearch({ ...criteria, grade: "9", grader: "PSA" });
+    const vintage = { ...details, title: "Nintendo 1999 Pokemon Game Mewtwo Holo Rare #10 PSA 9 Graded",
+        condition: "Graded", aspects: { Set: "1999 Pokemon Game", "Card Number": "#10", "Professional Grader": "PSA", Grade: "9" } };
+    const label = { field: "set", value: "1999 Pokemon Game", source: "photo", photoIndex: 1, evidence: "Slab label reads 1999 POKEMON GAME." };
+    const reading = slabReading();
+    reading.observations = [...reading.observations.filter(item => item.source === "photo"), label];
+    reading.unreadableFields = ["year", "edition"];
+    reading.printingAssessment.observations.find(item => item.feature === "copyright-line")!.evidence = "Bottom strip reads ©1995, 96, 98 Nintendo.";
+    const review = (output: typeof reading) => createListingReviewer({ ...base, details: async () => vintage,
+        read: async () => structuredClone(output) })({ ...input, criteria: target });
+    const verified = await review(reading);
+    assert.equal(supportedReview(verified, target, true), true, JSON.stringify(verified.warnings));
+    assert.equal(verified.resolvedIdentity?.find(item => item.field === "set")?.value, "Base Set");
+    assert.match(rankSlabs([verified])[0]!.reason, /Only matching PSA 9/);
+    for (const feature of ["edition-stamp", "artwork-shadow", "anniversary-mark", "expansion-symbol", "copyright-line"]) {
+        const wrong = structuredClone(reading);
+        const observation = wrong.printingAssessment.observations.find(item => item.feature === feature)!;
+        observation.value = observation.value === "present" ? "absent" : "present";
+        assert.equal((await review(wrong)).eligibleForComparison, false, feature);
+    }
+    for (const [field, value] of [["number", "014/034"], ["grade", "8"], ["set", "Trading Card Game Classic"], ["language", "Japanese"]]) {
+        const other = structuredClone(reading);
+        other.observations.find(item => item.field === field)!.value = value!;
+        assert.equal((await review(other)).eligibleForComparison, false, field);
+    }
+    const sellerOnly = { ...reading, observations: reading.observations.filter(item => item.field !== "set"),
+        unreadableFields: [...reading.unreadableFields, "set"] };
+    assert.equal((await review(sellerOnly)).eligibleForComparison, false);
+});
+
+test("the same saved photos recover the holo-only printing and return two delivered prices without cert service", async () => {
+    const { supportedReview } = await import("../../shared/deals.ts");
+    const { rankSlabs } = await import("../../server/search/slab.ts");
+    const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
+    const observed = slabReading();
+    observed.observations = observed.observations.filter(item => item.field !== "edition" && item.field !== "finish");
+    observed.observations.push({ field: "set", value: "Base Set", source: "title", photoIndex: null, evidence: "Base Set" },
+        { field: "finish", value: "Holo", source: "item-specifics", photoIndex: null, evidence: "Finish: Holo" });
+    observed.unreadableFields = ["edition", "year"];
+    observed.printingAssessment.edition = null;
+    observed.printingAssessment.observations.find(o => o.feature === "copyright-line")!.evidence = "Bottom line reads ©1995, 96, 98 Nintendo.";
+    const row = async (suffix: number, price: number, shipping: number, value = observed, feedback = 100) => {
+        const copy = { ...details, seller: { ...details.seller!, feedbackPercentage: feedback }, condition: "Graded",
+            title: "Pokemon TCG PSA 9 Base Set Mewtwo Holo Rare Card 10/102 1999 English", price, shipping,
+            id: `v1|12345678901${suffix}|0`, aspects: { ...details.aspects, Finish: "Holo", Grade: "9", "Certification Number": "9990000" + suffix } };
+        return createListingReviewer({ ...base, details: async () => copy, read: async () => structuredClone(value) })({
+            ...input, listingId: copy.id, criteria: target });
+    };
+    const first = await row(2, 400, 0), second = await row(1, 420, 0), third = await row(3, 395, 30);
+    assert.ok(supportedReview(first, target, true), JSON.stringify(first.warnings));
+    assert.equal(first.resolvedIdentity?.find(f => f.field === "finish")?.source, "catalog");
+    assert.equal(first.certificate?.status, "unavailable");
+    assert.equal(first.certificate?.source, "seller");
+    const picks = rankSlabs([third, second, first]);
+    assert.deepEqual(picks.map(row => [row.total, row.alternative]), [[400, undefined], [420, "next"], [425, "third"]]);
+    assert.match(picks[2]!.reason, /\$25\.00 more than the best deal/);
+    assert.match(picks[0]!.reason, /\$20\.00/);
+    assert.equal(rankSlabs([first, await row(4, 385, 15)])[1]?.alternative, "tie");
+    assert.equal(rankSlabs([first, await row(5, 377, 2)])[0]!.total, 379);
+    assert.equal((await row(6, 350, 0, observed, 94)).eligibleForComparison, false);
+    const ambiguous = structuredClone(observed);
+    ambiguous.printingAssessment.confidence = "medium";
+    assert.equal((await row(6, 350, 0, ambiguous)).eligibleForComparison, false);
+    const wrong = structuredClone(observed);
+    wrong.printingAssessment.observations.find(o => o.feature === "anniversary-mark")!.value = "present";
+    assert.equal((await row(7, 355, 0, wrong)).eligibleForComparison, false);
+    const partial = (text: string, reading = observed) => ({ ...reading,
+        labelViews: text ? [{ photoIndex: 1, text, certificate: null }] : [] });
+    const gradeOnly = "MINT 9 PSA 12345678";
+    assert.ok(supportedReview(await row(8, 400, 0, partial(gradeOnly)), target, true));
+    for (const conflict of ["BASE SET 2", "LEGENDARY COLLECTION", "EVOLUTIONS", "CELEBRATIONS"])
+        assert.equal((await row(8, 400, 0, partial(gradeOnly + " " + conflict))).eligibleForComparison, false);
+    assert.equal((await row(8, 400, 0, partial(""))).eligibleForComparison, false);
+    assert.equal((await row(8, 400, 0, partial(gradeOnly, wrong))).eligibleForComparison, false);
+    assert.equal((await row(8, 400, 0, partial(gradeOnly, ambiguous))).eligibleForComparison, false);
+});
+
+test("label transcription, front and rear cert agreement, and PSA record conflicts", async () => {
+    const { parsePsaRecord } = await import("../../server/search/slab-certificate.ts");
+    const { supportedReview } = await import("../../shared/deals.ts");
+    const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
+    const photo = slabReading();
+    photo.observations = photo.observations.filter(item => item.field !== "finish");
+    photo.printingAssessment.observations.find(o => o.feature === "copyright-line")!.evidence = "©1995, 96, 98 Nintendo";
+    const front = { photoIndex: 1, text: "1999 POKEMON GAME #10 MEWTWO-HOLO MINT 9 PSA 01234567", certificate: "01234567" };
+    const back = { photoIndex: 2, text: "PSA 01234567", certificate: "01234567" };
+    const record = { IsValidRequest: true, ServerMessage: "Request successful", PSACert: {
+        CertNumber: front.certificate, CardGrade: "MINT 9", Subject: "MEWTWO-HOLO", CardNumber: "10", Brand: "POKEMON GAME", Year: "1999" } };
+    assert.equal(parsePsaRecord({ IsValidRequest: true, ServerMessage: "No data found" }, front.certificate), null);
+    assert.equal(parsePsaRecord(record, "91234567"), null);
+    const check = (views: import("../../server/search/slab-certificate.ts").LabelView[] = [front, back], overrides = {}, cert = front.certificate) => createListingReviewer({
+        ...base, details: async () => ({ ...details, condition: "Graded", aspects: { ...details.aspects, "Certification Number": cert } }),
+        read: async request => {
+            assert.equal(request.schemaName, "listing_slab_label_v2");
+            return { ...structuredClone(photo), labelViews: views };
+        },
+        certificate: async number => parsePsaRecord({ ...record, PSACert: { ...record.PSACert, ...overrides } }, number),
+    })({ ...input, criteria: target });
+    const good = await check();
+    assert.equal(good.slabLabel?.text, front.text);
+    assert.equal(good.certificate?.source, "photo");
+    assert.equal(good.certificate?.status, "matched");
+    assert.ok(supportedReview(good, target, true), JSON.stringify(good.warnings));
+    for (const fields of [{ CardGrade: "8" }, { CardNumber: "11" }, { Subject: "MEW-HOLO" }, { Brand: "Pokemon Base Set 2" }, { Year: "2023" }, { Variety: "1st Edition" }, { Qualifier: "OC" }]) {
+        const result = await check(undefined, fields);
+        assert.equal(result.certificate?.status, "conflict", JSON.stringify(fields));
+        assert.equal(supportedReview(result, target, true), false);
+    }
+    assert.equal((await check([front, { ...back, certificate: "01234568", text: "PSA 01234568" }])).eligibleForComparison, false);
+    const typo = await check([front], {}, "01234568");
+    assert.equal(typo.certificate?.number, front.certificate);
+    assert.ok(supportedReview(typo, target, true));
+    assert.match(typo.warnings.join(" "), /seller entered a different certificate/i);
+    const sellerOnly = await check([{ ...front, certificate: null, text: "1999 POKEMON GAME #10 MEWTWO-HOLO MINT 9" }], { Subject: "MEW" });
+    assert.equal(sellerOnly.certificate?.source, "seller");
+    assert.equal(sellerOnly.certificate?.status, "inconclusive");
+    assert.match(sellerOnly.warnings.join(" "), /different PSA record/);
+    assert.ok(supportedReview(sellerOnly, target, true));
+    assert.equal((await check([{ ...front, photoIndex: 10 }])).analysisOutcome, "invalid-response");
+    for (const text of [front.text + " 1ST EDITION", front.text + " (OC)", ...["MINT 8", "NM-MT+ 8.5", "NM 7", "EX 5", "VG-EX 4", "FR 1.5"]
+        .map(grade => front.text.replace("MINT 9", grade))])
+        assert.equal((await check([{ ...front, text }])).eligibleForComparison, false, text);
+});
+
+test("CGC and Beckett label text can corroborate English Base Set without a seller set or a full Wizards line", async () => {
+    const copy = { ...details, title: "Mewtwo 10/102", aspects: {}, condition: "Graded" };
+    for (const [grader, grade, phrase] of [["CGC", "7", "CGC 1999 Pokemon Base Set NM 7"],
+        ["CGC", "8.5", "CGC Pokemon Base Set NM/Mint+ 8.5"], ["BGS", "8.5", "BGS 1999 Pokemon Base NM-MT+ 8.5 Corners 9.5"]] as const) {
+        const reading = slabReading(grader, grade);
+        reading.observations = reading.observations.filter(item => item.source === "photo" && item.field !== "finish");
+        reading.printingAssessment.observations.find(o => o.feature === "copyright-line")!.evidence = "©1995, 96, 98 Nintendo";
+        const check = (text: string) => createListingReviewer({ ...base, details: async () => copy,
+            read: async () => ({ ...structuredClone(reading), labelViews: [{ photoIndex: 1, text: text + " MEWTWO-HOLO Unlimited", certificate: null }] })
+        })({ ...input, criteria: { ...criteria, grader, grade } });
+        const review = await check(phrase);
+        assert.equal(review.eligibleForComparison, true, phrase + JSON.stringify(review.warnings));
+        assert.equal(review.resolvedIdentity?.find(row => row.field === "set")?.value, "Base Set");
+        assert.equal(review.slabLabel?.finish, "holo");
+        assert.equal(review.slabLabel?.edition, "unlimited");
+        assert.equal((await check(phrase.replace(grade, "6"))).eligibleForComparison, false);
+        assert.equal((await check(phrase.replace(grader, "PSA"))).eligibleForComparison, false);
+        for (const wrong of ["BASE SET 2", "LEGENDARY COLLECTION", "Evolutions", "Celebrations"])
+            assert.equal((await check(phrase + " " + wrong)).eligibleForComparison, false, wrong);
+    }
+});
+
+test("graded receipt versions survive wording changes, require identical photo bytes and support both previous schemas", async () => {
+    const { slabReceiptVersions } = await import("../../server/search/identity-receipt.ts");
+    const [key, ...legacy] = slabReceiptVersions("gpt-6-luna", () => assert.fail());
+    assert.equal(key, createHash("sha256").update(JSON.stringify(["gpt-6-luna", "listing_slab_label_v2"])).digest("hex"));
+    assert.deepEqual(legacy.map(version => version.slice(0, 8)), ["684dcac4", "fcc7dcf1"]);
+    const target = { ...input, criteria: { ...criteria, grader: "PSA", grade: "9" } };
+    const saved: IdentityReceipt[] = [];
+    const reviewer = createListingReviewer({ ...base, read: async () => slabReading(), saveReceipt: async r => { saved.push(r); } });
+    await reviewer(target);
+    assert.equal(saved[0]?.analysisVersion, key);
+    for (const version of [key, ...legacy]) {
+        const old = structuredClone(saved[0]!);
+        old.analysisVersion = version;
+        if (version === legacy[1]) delete old.labelViews;
+        const reuse = createListingReviewer({ ...base, read: async () => assert.fail("unnecessary paid photo read"),
+            receipt: async (_, requested) => requested === version ? old : null });
+        assert.equal((await reuse(target)).eligibleForComparison, true);
+    }
+    const changed = createListingReviewer({ ...base, receipt: async () => saved[0]!,
+        images: async urls => urls.map(url => ({ url, dataUrl: "changed" })), read: async () => slabReading("PSA", "8") });
+    assert.equal((await changed(target)).eligibleForComparison, false);
+});
+
+test("grade and card identity come first, and an unreadable or partial serial cannot veto the label", async () => {
+    const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
+    const copy = { ...details, condition: "Graded", aspects: { ...details.aspects, "Certification Number": "12345" } };
+    const text = "PSA 1999 POKEMON GAME #10 MEWTWO-HOLO MINT 9";
+    const check = (labelText: string, certificate: string | null) => createListingReviewer({
+        ...base, details: async () => copy, certificate: async () => assert.fail("no readable number"),
+        read: async request => {
+            assert.match(request.instructions, /^Read the grading company and main numeric card grade FIRST/);
+            assert.doesNotMatch(request.instructions, /FIRST CHECK, before anything else|Transcribe ALL/);
+            assert.equal(Object.hasOwn(JSON.parse(request.prompt).itemSpecifics, "Certification Number"), false);
+            const reading = slabReading();
+            reading.observations = reading.observations.filter(o => o.field !== "grader" && o.field !== "grade");
+            return { ...reading, labelViews: [{ photoIndex: 1, text: labelText, certificate }] };
+        },
+    })({ ...input, criteria: target });
+    for (const serial of [null, "1234?", "91234567"]) {
+        const result = await check(text, serial);
+        assert.equal(result.eligibleForComparison, true, JSON.stringify(result.warnings));
+        assert.equal(result.slabLabel?.grade, "9");
+        assert.equal(result.certificate, undefined);
+    }
+    for (const ambiguous of ["PSA 10/102", "PSA Corners 9.5", "PSA AUTO MINT 9", "PSA NM 7", "MINT 9", "PSA 123456789"])
+        assert.equal((await check(ambiguous, null)).eligibleForComparison, false, ambiguous);
+});
+
+test("final graded offer pricing uses the fresh quote without accepting changed photos, expired terms or a different destination", async () => {
+    const { createDealEvaluator } = await import("../../server/search/deal-evaluation.ts");
+    const { dealEvidenceKey } = await import("../../shared/deals.ts");
+    const now = new Date();
+    const copy = { ...details, price: 400, shipping: 0, retrievedAt: now.toISOString(), condition: "Graded" };
+    const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9", maxPrice: 430 });
+    const review = await createListingReviewer({ ...base, details: async () => copy, read: async () => slabReading() })({ ...input, criteria: target });
+    const compare = (changes: Partial<ListingDetails>) => createDealEvaluator({ ready: async () => {}, destination: () => null,
+        now: () => now, context: async () => ({ version: 1, searchId: input.searchId, review, criteria: target }),
+        details: async () => ({ ...copy, ...changes }), market: async () => [],
+    })({ searchId: input.searchId, listingIds: [copy.id], criteria: target });
+    const cheaper = await compare({ price: 375, shipping: 5 });
+    assert.equal(cheaper.recommendations[0]?.total, 380);
+    assert.equal(cheaper.evidence[0]?.key, dealEvidenceKey({ ...review, refreshedTerms: cheaper.gradedOffers![0]!.refreshedTerms }));
+    assert.equal(review.refreshedTerms?.total, 400);
+    for (const change of [{ price: 410, shipping: 21 }, { images: [details.images[1]!] }, { shippingDestination: "12345" },
+        { retrievedAt: new Date(+now - 600_000).toISOString() }, { availability: "UNAVAILABLE" }, { shipping: null },
+        { seller: { ...copy.seller!, feedbackPercentage: 92 } }] as Partial<ListingDetails>[]) {
+        const result = await compare({ price: 380, ...change });
+        assert.equal(result.recommendations.length, 0, JSON.stringify(change));
+        assert.equal(result.gradedOffers![0]!.offerAvailable, false);
+    }
+});

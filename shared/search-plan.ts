@@ -33,5 +33,6 @@ export interface SearchPlan {
     requiresReview: boolean;
     catalogStatus: "skipped" | "matched" | "ambiguous" | "not-found" | "unavailable";
     choices: CatalogChoice[];
+    truncated?: boolean;
     notes: string[];
 }

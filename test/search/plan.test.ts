@@ -33,6 +33,36 @@ test("one catalog-confirmed card continues directly and preserves Any edition", 
     assert.equal(result.choices[0]?.image, card.image);
     assert.match(result.notes.join(" "), /Any edition compares/);
 });
+test("typed slab and edition replace older options, while a later chip edit still wins", async () => {
+    const input = "1999 Base Set Charizard PSA 8 Unlimited";
+    const prepare = createSearchPlanner({
+        interpret: createSearchInterpreter({ interpret: async () => ({
+            name: "Charizard", set: "Base Set", number: null, year: 1999, finish: null, edition: "unlimited",
+            grader: "PSA", grade: "8", condition: null, unsupported: [],
+        }) }),
+        catalog: async () => ({ status: "matched", candidates: [card], truncated: false }),
+        photoEditions: async choices => choices,
+    });
+    const defaults = { grader: "CGC", grade: "9", edition: "any", maxPrice: "1400" };
+    const result = await prepare({ input, defaults });
+    assert.deepEqual(result.criteria, { name: "Charizard", set: "Base Set", number: "4/102", year: 1999,
+        finish: "holo", edition: "unlimited", grader: "PSA", grade: "8", condition: "any", minPrice: null, maxPrice: 1400 });
+    const changed = await prepare({ input, defaults, overrides: { grade: "7", edition: "any" } });
+    assert.equal(changed.criteria.grade, "7");
+    assert.equal(changed.criteria.edition, "any");
+    assert.equal(changed.criteria.grader, "PSA");
+});
+test("a typed edition preserves a manually chosen grade when the description omits the grade", async () => {
+    const prepare = createSearchPlanner({
+        interpret: async () => ({ ...interpreted, criteria: { name: "Charizard", edition: "unlimited", set: "Base Set" } }),
+        catalog: async () => ({ status: "matched", candidates: [card], truncated: false }),
+        photoEditions: async choices => choices,
+    });
+    const result = await prepare({ input: "1999 Base Set Charizard Unlimited", defaults: { grader: "PSA", grade: "8", edition: "any" } });
+    assert.equal(result.criteria.edition, "unlimited");
+    assert.equal(result.criteria.grader, "PSA");
+    assert.equal(result.criteria.grade, "8");
+});
 test("explicit form fields override AI and invalid fields stop before AI", async () => {
     let calls = 0;
     const prepare = createSearchPlanner({ interpret: async () => { calls++; return interpreted; }, catalog: async query => {

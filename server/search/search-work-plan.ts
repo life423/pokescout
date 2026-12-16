@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import { SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
+import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
@@ -14,6 +15,7 @@ interface SearchWorkPlan {
     identityCandidateIds: string[];
     identityAdmittedIds: string[];
     conditionAdmittedIds: string[];
+    gradedRetryIds?: string[];
 }
 type Store = {
     read: (key: string) => Promise<SearchWorkPlan | null>;
@@ -70,6 +72,8 @@ export function createSearchWorkPlans(store: Store = {
             signal?.throwIfAborted();
             const plan = checked(await store.read(key(searchId)), searchId);
             if (!plan.identityCandidateIds.includes(listingId)) throw new SearchInputError("This listing is outside the search's automatic analysis plan.");
+            if (usesGradedQueue(plan.criteria))
+                throw new SearchInputError("Continue the graded search to check labels in price order.");
             const originalCriteria = JSON.stringify(criteria) === JSON.stringify(plan.criteria);
             const stage = body.mode === "screen" || body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
             // The original identity request is authorized by the saved search
@@ -89,9 +93,44 @@ export function createSearchWorkPlans(store: Store = {
             await store.write(key(searchId), { ...plan, [stage]: [...plan[stage], listingId] });
         });
     }
-    return { save, admit };
+    // Only the server's price planner can reserve a batch. Record its IDs once,
+    // even if the request is interrupted while the public evidence is saving.
+    async function graded(searchId: string) {
+        if (!validSearchId(searchId)) throw new SearchInputError("Choose a current graded search.");
+        const plan = checked(await store.read(key(searchId)), searchId);
+        if (!usesGradedQueue(plan.criteria) || plan.gradedRetryIds?.some(id => !plan.identityAdmittedIds.includes(id)))
+            throw new SearchInputError("This search has no graded comparison.");
+        return plan;
+    }
+    async function schedule(searchId: string, ids: string[], changed: string[]) {
+        await locked(key(searchId), async () => {
+            const plan = await graded(searchId);
+            if (!ids.length || ids.length > 4 || ids.some(id => !plan.identityCandidateIds.includes(id)) ||
+                changed.some(id => !ids.includes(id) || !plan.identityAdmittedIds.includes(id) || plan.gradedRetryIds?.includes(id)))
+                throw new SearchInputError("This batch is outside the graded search plan.");
+            const admitted = [...new Set([...plan.identityAdmittedIds, ...ids])];
+            if (admitted.length !== plan.identityAdmittedIds.length || changed.length)
+                await store.write(key(searchId), { ...plan, identityAdmittedIds: admitted, gradedRetryIds: [...(plan.gradedRetryIds ?? []), ...changed] });
+        });
+    }
+    return { save, admit, graded, schedule };
 }
 
 const plans = createSearchWorkPlans();
 export const saveSearchWorkPlan = plans.save;
 export const admitSearchReview = plans.admit;
+export const scheduleGradedBatch = plans.schedule;
+
+// Keep the immutable Browse snapshot separate from the small admission log.
+// The browser submits only a search ID, never prices, filters or candidate IDs.
+export async function saveGradedInventory(result: CardSearchResponse, criteria: CardSearchRequest) {
+    if (usesGradedQueue(criteria)) await writeCache(key(result.searchId) + ":inventory", result);
+}
+export async function loadGradedInventory(searchId: string) {
+    const plan = await plans.graded(searchId);
+    const data = await readCache<CardSearchResponse>(key(searchId) + ":inventory", 12);
+    if (!data || data.searchId !== searchId || !Array.isArray(data.candidates) || !Array.isArray(data.verified) ||
+        JSON.stringify(data.identityCandidateIds) !== JSON.stringify(plan.identityCandidateIds))
+        throw new SearchInputError("These listings have expired. Run the search again.");
+    return { data, criteria: plan.criteria, admitted: plan.identityAdmittedIds, retried: plan.gradedRetryIds ?? [] };
+}

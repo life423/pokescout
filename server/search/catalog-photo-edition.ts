@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto } from "../../shared/catalog-photo.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
+import { backupCatalogPhoto } from "./catalog.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 
 // Catalogs keep one photo per card even when the card was printed in 1st Edition, Unlimited
@@ -72,7 +73,8 @@ export function photoEdition(reading: PhotoReading | null, set: string): Edition
 /** Labels each catalog photo of a multi-edition card with the edition it shows. A failed check
  * leaves the photo unlabeled, and an unlabeled photo is never shown for a specific edition. */
 export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?: AbortSignal,
-    read: (url: string, signal?: AbortSignal) => Promise<PhotoReading | null> = readPhoto): Promise<CatalogChoice[]> {
+    read: (url: string, signal?: AbortSignal) => Promise<PhotoReading | null> = readPhoto,
+    edition?: string, backup = backupCatalogPhoto): Promise<CatalogChoice[]> {
     const label = async (set: string, url?: string) => {
         if (!url) return null;
         try { return photoEdition(await read(url, signal), set); } catch (error) {
@@ -82,10 +84,20 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
         }
     };
     return Promise.all(choices.map(async card => {
-        if (!isTwoEditionSet(card.set)) return card;
-        const [imageEdition, fallbackImageEdition] = await Promise.all([label(card.set, card.image), label(card.set, card.fallbackImage)]);
-        console.info(`Catalog photos for ${card.name} ${card.number} (${card.set}): main photo ${card.image ? imageEdition ?? "unconfirmed" : "none"}, ` +
-            `backup photo ${card.fallbackImage ? fallbackImageEdition ?? "unconfirmed" : "none"}`);
-        return { ...card, ...(imageEdition && { imageEdition }), ...(fallbackImageEdition && { fallbackImageEdition }) };
+        // An unrestricted search does not need a paid edition check at all.
+        if (!edition || edition === "any" || !isTwoEditionSet(card.set) ||
+            catalogPhotosForEdition(card, edition).some(isVerifiedCatalogPhoto)) return card;
+        signal?.throwIfAborted();
+        const imageEdition = card.imageEdition ?? await label(card.set, card.image);
+        signal?.throwIfAborted();
+        if (imageEdition === edition) return { ...card, imageEdition };
+        // The primary scan may be missing, unreadable, or show another edition.
+        // Reuse any exact fallback already acquired for a year or finish query.
+        const fallbackImage = card.fallbackImage ?? (card.provider === "PKMNPrices" && !card.metadataSourceUrl
+            ? await backup(card, signal) : undefined);
+        signal?.throwIfAborted();
+        const fallbackImageEdition = card.fallbackImageEdition ?? await label(card.set, fallbackImage);
+        return { ...card, ...(imageEdition && { imageEdition }), ...(fallbackImage && { fallbackImage }),
+            ...(fallbackImageEdition && { fallbackImageEdition }) };
     }));
 }

@@ -1,7 +1,13 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
-import type { ListingReview, ListingOfferRefresh } from "../../shared/listing-review.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
-import { dealCriteriaKey, dealEvidenceKey, supportedReview, unresolvedRefreshReasons, hasUnresolvedIdentityConflict, type DealEvaluation } from "../../shared/deals.ts";
+import { sameSlabPrinting, dealCriteriaKey, dealEvidenceKey, supportedReview, hasUnresolvedIdentityConflict, type DealEvaluation, type DealRecommendation } from "../../shared/deals.ts";
+
+export function sellerFeedbackNote(seller: SearchListing["seller"]) {
+    if (seller?.feedbackPercentage == null || seller.feedbackScore == null) return "Seller feedback unavailable";
+    if (seller.feedbackPercentage < 98) return "Check recent negative feedback";
+    return seller.feedbackScore <= 25 ? "Limited feedback history" : null;
+}
 
 /** Reinterpret the original intent while the selected identity is unchanged.
  * The form displays a normalized name after interpretation; using that name
@@ -69,6 +75,11 @@ export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; erro
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string } {
     const review = entry.result;
     if (!review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
+    if (review.conditionStatus === "not-required") {
+        const label = review.slabLabel;
+        return label && review.eligibleForComparison ? { verdict: "pass", note: `${label.grader} ${label.grade}` }
+            : { verdict: "fail", note: review.warnings[0] ?? "Outside your search" };
+    }
     if (!excludedReview(review)) return { verdict: "pass", note: "Your card" };
     const reprint = review.printingAssessment?.release === "celebrations" ||
         review.printingAssessment?.observations.some(item => item.feature === "anniversary-mark" && item.value === "present");
@@ -94,15 +105,8 @@ export function mergeListingSnapshot(original: SearchListing, snapshot: SearchLi
     return { ...original, ...snapshot };
 }
 
-export function applyOfferRefresh(review: ListingReview, refresh: ListingOfferRefresh): ReviewEntry {
-    const sameEvidence = review.listingId === refresh.listingId && Boolean(review.sourceFingerprint) && review.sourceFingerprint === refresh.sourceFingerprint;
-    const concerns = !sameEvidence ? ["Seller details changed. Check this listing again before comparing this offer."] : unresolvedRefreshReasons(review, refresh.reasons);
-    return { offerChecked: sameEvidence && refresh.offerAvailable, result: { ...review, refreshedTerms: refresh.refreshedTerms,
-        ...(!sameEvidence && { conditionAssessment: undefined, reviewStatus: "insufficient-evidence" as const, photos: [] }),
-        eligibleForComparison: review.eligibleForComparison === true && sameEvidence && refresh.offerAvailable,
-        warnings: [...new Set([...review.warnings, ...concerns])], remainingQuestions: [...new Set([...(review.remainingQuestions ?? []), ...concerns])] } };
-}
-export type Recommendation = { listing: SearchListing; label: "best-overall" | "good-deal"; reason: string };
+export { applyOfferRefresh } from "../../shared/deals.ts";
+export type Recommendation = { listing: SearchListing } & Pick<DealRecommendation, "label" | "reason" | "alternative">;
 export function rankOffers(result: CardSearchResponse, reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest | null,
     requireFreshOffer = true, evaluation?: DealEvaluation | null) {
     const bound = (value: unknown) => value == null || value === "" ? null : Number(value);
@@ -151,9 +155,17 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
         const listing = supported.find(row => row.id === pick.listingId), review = reviews[pick.listingId]?.result;
         return listing && review && pick.total === listing.total && pick.sourceFingerprint === review.sourceFingerprint &&
             evaluation.evaluatedListingIds.includes(pick.listingId) && pick.label === (index === 0 ? "best-overall" : "good-deal")
-            ? [{ listing, label: pick.label, reason: pick.reason }] : [];
+            ? [{ listing, label: pick.label, reason: pick.reason, ...(pick.alternative && { alternative: pick.alternative }) }] : [];
     }) : [];
     // Never partially apply a stale decision or substitute a cheap card for a rejected winner.
     if (evaluation && recommendations.length !== evaluation.recommendations.length || new Set(recommendations.map(pick => pick.listing.id)).size !== recommendations.length) recommendations.length = 0;
-    return { rows, provisional, recommendations, best: recommendations[0]?.listing ?? null, candidate: null };
+    const best = recommendations[0]?.listing ?? null;
+    const lead = best && reviews[best.id]?.result?.slabLabel;
+    // A different edition checked on the way to the winner is neither an
+    // equivalent alternative nor a failed listing.
+    const visibleRows = lead ? rows.filter(item => {
+        const label = reviews[item.id]?.result?.slabLabel;
+        return !label || sameSlabPrinting(lead, label);
+    }) : rows;
+    return { rows: visibleRows, provisional, recommendations, best, candidate: null };
 }
