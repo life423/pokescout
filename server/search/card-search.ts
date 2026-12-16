@@ -330,15 +330,21 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     signal?.throwIfAborted();
     const discovery = isDiscovery(request);
     // Keep the full printed fraction and selected finish in the buyer's search description.
-    const number = normalizedSet(request.set) === "base set"
+    const baseSet = normalizedSet(request.set) === "base set";
+    const number = baseSet
         ? request.number.replace(/^#?0+(\d+)\s*\/\s*102$/, "$1/102") : request.number;
     const query = [request.name, number, request.set, request.finish === "any" ? "" : request.finish.replace("-", " "), ["any", "unlimited"].includes(request.edition) ? "" : request.edition.replace("first-edition", "1st edition"), request.grader === "raw" ? "" : `${request.grader} ${request.grade}`].filter(Boolean).join(" ");
     // Slab labels and short titles often use "#4" instead of "4/102" and omit
     // the finish and edition. Only shorten discovery. Photo review gets the full target.
     const graded = usesGradedQueue(request);
+    // Sellers often transcribe "1999 Pokemon Game" from the original English
+    // Base Set slab without naming the set. Browse accepts comma-separated
+    // alternatives in parentheses. Keep the name, short number, grader and grade.
+    const baseLabel = baseSet && (!request.year || request.year === 1999);
+    const printing = baseLabel ? "(Base Set,1999)" : request.set;
     const browseQuery = graded
-        ? [request.name, request.set, "#" + number.split("/")[0]!.trim().replace(/^#/, "").replace(/^0+(?=\d)/, ""),
-            request.year, request.grader, request.grade].filter(Boolean).join(" ")
+        ? [request.name, printing, "#" + number.split("/")[0]!.trim().replace(/^#/, "").replace(/^0+(?=\d)/, ""),
+            !baseLabel && request.year, request.grader, request.grade].filter(Boolean).join(" ")
         : query;
     const holder = request.grader === "raw" ? "4000" : "2750";
     const parameters = new URLSearchParams({ q: `pokemon ${browseQuery}`, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });

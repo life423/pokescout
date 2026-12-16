@@ -152,7 +152,7 @@ test("a single graded Browse request uses the short slab number and preserves th
             assert.equal(params.get("sort"), "price");
             return { itemSummaries: [] };
         }}).dependencies);
-        assert.deepEqual(queries, [`pokemon Mewtwo ${set} ${expected} PSA 9`]);
+        assert.deepEqual(queries, [`pokemon Mewtwo ${set === "Base Set" ? "(Base Set,1999)" : set} ${expected} PSA 9`]);
         assert.equal(target.number, number);
     }
 });
@@ -170,7 +170,7 @@ test("short slab titles can enter photo review without losing exact criteria or 
         assert.match(params.get("filter")!, /conditionIds:\{2750\},price:\[\.\.1400\.00\]/);
         return { itemSummaries: [short, full, short] };
     }}).dependencies);
-    assert.deepEqual(calls, ["pokemon Charizard Base Set #4 1999 PSA 8"]);
+    assert.deepEqual(calls, ["pokemon Charizard (Base Set,1999) #4 PSA 8"]);
     assert.equal(result.query, "Charizard 4/102 Base Set holo PSA 8");
     assert.deepEqual(result.identityCandidateIds, [short.itemId, full.itemId]);
     assert.equal(result.verified.length, 0);
@@ -183,6 +183,27 @@ test("short slab titles can enter photo review without losing exact criteria or 
     const next = planGradedBatch({ pending: [result.candidates[1]!, quoted], accepted: [], now: at.getTime(), maxAge: 300_000 });
     assert.equal(next.kind, "review");
     assert.deepEqual(next.rows.map(row => [row.id, row.total]), [[short.itemId, 1184.49]]);
+});
+
+test("one Base Set query admits both a printed fraction and a 1999 label title without weakening the photo target", async () => {
+    const target = parseCardSearch({ name: "Mewtwo", number: "010/102", set: "Base Set", finish: "holo", grader: "PSA", grade: "9" });
+    const rows = [
+        { ...summary(1, 400, 0), title: "Pokemon TCG PSA 9 Base Set Mewtwo Holo Rare Card 10/102 1999 English" },
+        { ...summary(2, 420, 0), title: "Nintendo 1999 Pokemon Game Mewtwo Holo Rare #10 PSA 9 Graded" },
+    ];
+    const calls: string[] = [];
+    const result = await runCardSearch(target, deps([], { search: async params => {
+        calls.push(params.get("q")!);
+        assert.equal(params.get("sort"), "price");
+        return { itemSummaries: rows };
+    } }).dependencies);
+    assert.deepEqual(calls, ["pokemon Mewtwo (Base Set,1999) #10 PSA 9"]);
+    assert.deepEqual(result.identityCandidateIds, rows.map(row => row.itemId));
+    assert.equal(result.verified.length, 0);
+    assert.equal(target.year, 0);
+    assert.equal(target.set, "Base Set");
+    assert.equal(target.number, "010/102");
+    assert.equal(target.edition, "any");
 });
 
 test("one price-sorted page bounds graded discovery even when eBay has more results", async () => {
