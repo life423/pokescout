@@ -64,19 +64,21 @@ function useTimeLeft(stage: SearchStage, planned: number, identified: number, ma
 /** eBay serves the same photo at several sizes; ask for a larger one for the preview. */
 const largerPhoto = (url: string) => /^https:\/\/i\.ebayimg\.com\//.test(url) ? url.replace(/\/s-l\d+(\.\w+)$/, "/s-l500$1") : url;
 
-export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, onStop }: {
-    graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[]; onStop: () => void;
+/** hasPicks: provisional picks are already shown below, so the panel says the search is still looking past them. */
+export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, hasPicks = false, onStop }: {
+    graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[]; hasPicks?: boolean; onStop: () => void;
 }) {
     const current = STAGE_INDEX[stage];
     const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed, graded);
-    const headline = graded && stage === "reviewing" ? "Checking labels, lowest prices first"
+    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Best price so far is below · confirming prices and shipping" : "Best price so far is below · still checking for a lower one"
+        : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
     const [preview, setPreview] = useState<{ image: string; left: number; note?: string } | null>(null);
     const show = (photo: CheckedPhoto, target: HTMLElement) => setPreview({ image: largerPhoto(photo.image), left: Math.max(100, target.offsetLeft + target.offsetWidth / 2),
         note: photo.verdict === "busy" ? "Checking photos" : photo.note });
-    return <div className={styles.panel}>
+    return <div className={styles.panel} data-has-picks={hasPicks || undefined}>
         <p className={styles.visuallyHidden} role="status">{headline}</p>
         <ol className={styles.track} aria-label="Search progress">
             {STAGES.map(({ label, color }, index) => {
@@ -90,7 +92,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         {found > 0 && <p className={styles.funnel}>
             <Count value={found} label="on eBay" />
             {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="match your card" /></>}
-            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label={graded ? "labels checked" : "condition checked"} /></>}
+            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
         </p>}
         {photos.length > 0 && <ul className={styles.sheet} aria-label="Seller photos being checked">
             {photos.map(photo => <li key={photo.id} data-verdict={photo.verdict} tabIndex={0} onMouseEnter={event => show(photo, event.currentTarget)} onFocus={event => show(photo, event.currentTarget)}
@@ -100,6 +102,6 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
             <img src={preview.image} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => { if (!event.currentTarget.dataset.fallback) { event.currentTarget.dataset.fallback = "1"; event.currentTarget.src = photos.find(photo => largerPhoto(photo.image) === preview.image)?.image ?? preview.image; } }} />
             {preview.note && <span className={styles.previewNote}>{preview.note}</span>}
         </span>}
-        <button type="button" className={styles.stop} onClick={onStop}>Stop and show what's found</button>
+        <button type="button" className={styles.stop} onClick={onStop}>{hasPicks ? "Stop checking" : "Stop and show what's found"}</button>
     </div>;
 }

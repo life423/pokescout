@@ -7,6 +7,7 @@ import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoVie
 import styles from "./SearchListingCard.module.css";
 import { sellerConditionClass } from "../../../shared/condition-wording.ts";
 import { excludedReview, sellerFeedbackNote } from "../search-workflow.ts";
+import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
 
 const gradedLabels: Record<NonNullable<DealRecommendation["alternative"]>, string> = {
     next: "Next best deal", third: "Third best deal", tie: "Tied for best deal", "tie-second": "Tied for second",
@@ -219,6 +220,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const slabCard = slab && (["name", "number", "set"] as const).map(field =>
         report?.resolvedIdentity?.find(fact => fact.field === field && (fact.source === "photo" || fact.source === "catalog"))?.value);
     const displayTitle = slabCard?.every(Boolean) ? slabCard.join(" · ") : photographedCard || listing.title;
+    // Editions only exist for the WOTC sets that were printed in more than one; elsewhere "Unlimited" says nothing.
+    const slabPrinting = slab && [...(slab.edition !== "unlimited" || !slabCard?.[2] || isTwoEditionSet(slabCard[2]) ? [valueLabel("edition", slab.edition)] : []), valueLabel("finish", slab.finish)].join(" · ");
+    // The single-offer reason is written for a finished search; while checking continues it is not final.
+    const pickReason = provisional && whyThisPick?.endsWith(" No second offer to compare.") ? whyThisPick.replace(/ No second offer to compare\.$/, " No other matching offer yet. Still checking.") : whyThisPick;
     const eligible = report ? report.eligibleForComparison === true && !conflict : false;
     const resolved = report?.resolvedQuestions ?? [];
     const answered = new Set(resolved.map(item => item.question));
@@ -349,7 +354,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                         <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}</p>}
                 {slab && <dl className={styles.aiCondition}>
                     <div><dt>Grade on label</dt><dd>{slab.grader} {slab.grade}</dd></div>
-                    <div><dt>Printing</dt><dd>{valueLabel("edition", slab.edition)} · {valueLabel("finish", slab.finish)}</dd></div>
+                    <div><dt>Printing</dt><dd>{slabPrinting}</dd></div>
                 </dl>}
                 {slab?.holderWarning && <p className={styles.holderWarning}>
                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -367,7 +372,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     ? `Assessment unavailable — processing failed. ${assessment.summary}`
                     : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
                     : `Assessment confidence: ${assessment.confidence}.`}</p>}
-                {showBest && whyThisPick && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{whyThisPick}</p>}
+                {showBest && pickReason && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{pickReason}</p>}
                 {seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · Feedback score ${seller.feedbackScore.toLocaleString()}` : ""}</p>}
                 {slab && <div className={styles.sellerChecks}>
                     {feedbackNote && <span className={styles.sellerWarning}>{feedbackNote}</span>}
@@ -409,7 +414,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {report && !review?.loading && review?.state?.stopped && <p className={styles.reviewNotice} role="status">The latest assessment was stopped. Your saved assessment is still shown.</p>}
                 </div>
                 <div className={styles.detailInfo}>
-                    {showBest && whyThisPick && <section className={styles.verdict}><h4>Why this pick</h4><p>{whyThisPick}</p></section>}
+                    {showBest && pickReason && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
                     {slab?.text && <section className={styles.verdict}><h4>Label in photo {slab.photoIndex}</h4><p>{slab.text}</p></section>}
                     {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
                         <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>

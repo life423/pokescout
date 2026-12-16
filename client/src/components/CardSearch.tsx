@@ -634,13 +634,9 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         </section>}
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeGraded()}>Resume graded search</button>}
-        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy && !showingProgressPicks ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
-            {showingProgressPicks ? <>
-                <div><strong role="status">{phase === "comparing" ? "Confirming prices and shipping" : "Checking more listings"}</strong>
-                <p>{assessedCount} {assessedCount === 1 ? "label" : "labels"} checked</p></div>
-                <button type="button" className={styles.quietButton} onClick={cancel}>Stop checking</button>
-            </> : busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
+        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
+            {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
+                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} hasPicks={showingProgressPicks} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
