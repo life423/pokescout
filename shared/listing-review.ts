@@ -107,6 +107,8 @@ export interface ListingReview {
         editionLine?: "printed" | "blank" | "unreadable";
         finish: "holo" | "reverse-holo" | "non-holo";
         edition: "first-edition" | "shadowless" | "unlimited";
+        /** Advisory only. Cosmetic holder wear does not alter the printed grade or price. */
+        holderWarning?: string;
     };
     conditionStatus?: "not-reviewed" | "not-required" | "screened" | "complete" | "insufficient-evidence" | "failed";
     /** A partial photo screen can advance a copy, never recommend it. */

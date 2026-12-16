@@ -2,6 +2,8 @@
 
 ## Graded copies
 
+The label check can report significant wear on the plastic with a photo number and side. Older saved readings remain usable without this observation. The server also checks seller disclosures separately. It shows one attributed warning for the strongest evidence and asks buyers to inspect the photos when wear obscures the card. Cosmetic marks leave eligibility, grade and price order unchanged. A reported crack, opened holder or tampering prevents a recommendation. This check adds no AI request.
+
 For a known graded set and number, the server makes one price-sorted Browse search for up to 200 listings. For example, the target 1999 Charizard 004/102 Base Set Unlimited Holo PSA 8 yields `pokemon Charizard (Base Set,1999) #4 PSA 8`. The alternatives cover both set names and sellers transcribing the original English slab label. The server does not infer a year for verification from an eBay keyword. Keep prefixes such as H and GG. A short seller title can reach the label check, which still requires evidence for the full target. The page is a sample and other offers may exist outside it.
 
 The server saves the final Browse snapshot and the approved candidate IDs. The browser starts `POST /api/card-search/graded` with just the search ID. The server recovers the criteria and destination and streams quotes, label checks, provisional picks and a final comparison. It rejects direct label requests for this plan.

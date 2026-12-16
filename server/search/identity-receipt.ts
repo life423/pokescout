@@ -4,6 +4,7 @@ import type { SlabStatus } from "./slab.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingImage } from "./listing-images.ts";
+import type { PhotoWear } from "../ebay/holder.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
@@ -17,6 +18,7 @@ export interface IdentityReceipt {
     analysisVersion: string;
     extraction: Extraction;
     slabStatus?: SlabStatus;
+    holderWear?: PhotoWear;
     labelViews?: import("./slab-certificate.ts").LabelView[];
     photos: { url: string; hash: string }[];
     identityAnalysis: NonNullable<ListingReview["identityAnalysis"]>;

@@ -622,6 +622,60 @@ function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
         observations: [...identity().observations, read("finish", "holo"), read("grader", grader), read("grade", grade)] };
 }
 
+test("a seller's deep scratch disclosure survives a saved label replay at the same grade and price", async () => {
+    const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
+    const offer = { ...details, condition: "Graded", conditionNotes: [
+        "Seller description: Slab has micro scratches on the surface but there is a deeper scratch on the back pictured",
+        "Seller description: No cracks or bad damage to the slab besides the scratch on the back",
+    ] };
+    const cache = analysisCache(request => {
+        assert.deepEqual(JSON.parse(request.prompt).conditionNotes, []);
+        assert.doesNotMatch(request.prompt, /scratch/i);
+        assert.match(request.instructions, /holderWear/);
+        return slabReading(); // Existing label receipts predate holder observations.
+    });
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => offer });
+    for (let i = 0; i < 2; i++) {
+        cache.accepted.clear();
+        const review = await reviewer(target);
+        assert.equal(review.eligibleForComparison, true);
+        assert.equal(review.slabLabel?.grade, "9");
+        assert.equal(review.refreshedTerms?.total, 29);
+        assert.equal(review.slabLabel?.holderWarning, "Seller reports a deep scratch on the back of the holder.");
+    }
+    assert.equal(cache.calls.length, 1);
+});
+
+test("a holder observation uses the label call and keeps its source photo on replay", async () => {
+    const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
+    const cache = analysisCache(() => ({ ...slabReading(), holderWear: { kind: "obscured", side: "front", photoIndex: 2 } }));
+    let swap = false;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, images: async urls =>
+        base.images(swap ? [urls[1]!, urls[0]!, ...urls.slice(2)] : urls) });
+    const first = await reviewer(target);
+    assert.equal(first.eligibleForComparison, true);
+    assert.equal(first.slabLabel?.holderWarning, "Photo 2 shows wear on the front of the holder that obscures the card. Check the photos.");
+    swap = true;
+    cache.accepted.clear();
+    assert.match((await reviewer(target)).slabLabel?.holderWarning ?? "", /^Photo 1 shows/);
+    assert.equal(cache.calls.length, 1);
+    const invalid = await createListingReviewer({ ...base, ...receiptStore(), read: async () =>
+        ({ ...slabReading(), holderWear: { kind: "scuff", side: "front", photoIndex: 80 } }) })(target);
+    assert.equal(invalid.eligibleForComparison, true);
+    assert.equal(invalid.slabLabel?.holderWarning, undefined);
+});
+
+test("a cracked holder prevents a pick without mistaking the disclosure for a change in grade", async () => {
+    const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
+    const seller = await createListingReviewer({ ...base, details: async () => ({ ...details, conditionNotes: ["The holder has a crack."] }),
+        read: async () => slabReading() })(target);
+    assert.equal(seller.slabLabel?.grade, "9");
+    assert.equal(seller.eligibleForComparison, false);
+    assert.match(seller.summary, /holder/);
+    const photographed = await createListingReviewer({ ...base, read: async () => slabReading("PSA", "9", "damaged-holder") })(target);
+    assert.equal(photographed.eligibleForComparison, false);
+});
+
 function fossilReading(stamp: "present" | "absent" | "unreadable", line: "printed" | "blank" | "unreadable", extra = "") {
     const printing = originalPrinting();
     printing.release = "other";

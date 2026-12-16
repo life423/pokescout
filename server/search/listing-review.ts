@@ -4,6 +4,7 @@ import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { createHash } from "node:crypto";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { getCurrentOfferDetails, getListingDetails, type ListingDetails } from "../ebay/listings.ts";
+import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
@@ -86,13 +87,18 @@ This stage identifies the card and printing only. Do not assess condition or pro
 // Primary reference: CGC, "How to Tell if a Pokemon Card is a First Edition"
 // https://www.cgcgrading.com/news/articles/pokemon-first-editions-3RuIuDcH5mM8koeRHgmzrx/
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
-const SLAB_SCHEMA = { ...LISTING_IDENTITY_SCHEMA, required: ["labelViews", "slabStatus", ...LISTING_IDENTITY_SCHEMA.required], properties: {
+const SLAB_SCHEMA = { ...LISTING_IDENTITY_SCHEMA, required: ["labelViews", "slabStatus", "holderWear", ...LISTING_IDENTITY_SCHEMA.required], properties: {
     labelViews: { type: "array", maxItems: 10, items: { type: "object", additionalProperties: false,
         required: ["photoIndex", "text", "editionLine", "certificate"], properties: {
             photoIndex: { type: "integer" }, text: { type: "string", maxLength: 360 },
             editionLine: { type: "string", enum: EDITION_LINES }, certificate: { type: ["string", "null"] },
         } } },
     slabStatus: { type: "string", enum: SLAB_STATUSES },
+    holderWear: { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false,
+        required: ["kind", "side", "photoIndex"], properties: {
+            kind: { type: "string", enum: wearKinds }, side: { type: "string", enum: holderSides },
+            photoIndex: { type: "integer", minimum: 1 },
+        } }] },
     ...LISTING_IDENTITY_SCHEMA.properties,
     observations: { ...LISTING_IDENTITY_SCHEMA.properties.observations, maxItems: 16 },
 } };
@@ -985,13 +991,22 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         schemaName: SLAB_SCHEMA_NAME, schema: SLAB_SCHEMA,
                         images: images.map(image => image.dataUrl) }, signal);
                 signal?.throwIfAborted();
-                let reading: Extraction, status: SlabStatus, views: LabelView[];
+                let reading: Extraction, status: SlabStatus, views: LabelView[], wear: PhotoWear | undefined;
                 try {
                     if (!object(output) || !SLAB_STATUSES.includes(output.slabStatus as SlabStatus)) throw new ListingReviewError("Missing slab status.");
-                    const { slabStatus, labelViews, ...observations } = output;
+                    const { slabStatus, labelViews, holderWear, ...observations } = output;
                     status = slabStatus as SlabStatus;
-                    const transcript = reusedReading ? receipt!.labelViews?.map(view => ({ ...view, photoIndex: images.findIndex(image =>
-                        normalizedPhoto(image.url) === normalizedPhoto(receipt!.photos[view.photoIndex - 1]!.url)) + 1 })) : labelViews;
+                    const remap = (index: number) => images.findIndex(image => normalizedPhoto(image.url) ===
+                        normalizedPhoto(receipt!.photos[index - 1]?.url ?? "")) + 1;
+                    const transcript = reusedReading ? receipt!.labelViews?.map(view => ({ ...view, photoIndex: remap(view.photoIndex) })) : labelViews;
+                    // This optional observation never invalidates a paid label reading.
+                    const mark = reusedReading ? receipt!.holderWear : holderWear;
+                    if (object(mark) && wearKinds.includes(mark.kind as PhotoWear["kind"]) &&
+                        holderSides.includes(mark.side as PhotoWear["side"]) && Number.isInteger(mark.photoIndex)) {
+                        const photoIndex = reusedReading ? remap(Number(mark.photoIndex)) : Number(mark.photoIndex);
+                        if (photos.some(photo => photo.index === photoIndex))
+                            wear = { kind: mark.kind as PhotoWear["kind"], side: mark.side as PhotoWear["side"], photoIndex };
+                    }
                     // Only saved readings predating label transcriptions can omit them.
                     const predatesTranscript = reusedReading && transcript === undefined && receipt!.analysisVersion !== analysisVersion;
                     views = parseLabelViews(predatesTranscript ? [] : transcript, images.length) ?? fail();
@@ -1019,9 +1034,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 identityTriage = rejected || !result.slabLabel ? "rejected" : "plausible";
                 if (rejected) result.eligibleForComparison = false;
                 if (!reusedReading) await dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
-                    extraction: reading, slabStatus: status, labelViews: views, photos: photoEvidence.photos, identityAnalysis });
+                    extraction: reading, slabStatus: status, labelViews: views, holderWear: wear, photos: photoEvidence.photos, identityAnalysis });
                 if (result.slabLabel) {
-                    const conflict = await checkCertificate(result, views, details.aspects, dependencies.certificate, signal);
+                    // Keep seller disclosures out of the photo reading and the card grade.
+                    const disclosure = sellerHolderIssue([details.title, ...details.conditionNotes]);
+                    const warning = holderWarning(disclosure, wear);
+                    if (warning) result.slabLabel.holderWarning = warning;
+                    const conflict = disclosure?.kind === "structural" ? warning :
+                        await checkCertificate(result, views, details.aspects, dependencies.certificate, signal);
                     if (conflict) {
                         result.eligibleForComparison = false;
                         result.summary = conflict;

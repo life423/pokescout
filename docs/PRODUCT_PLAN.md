@@ -5,6 +5,8 @@ Saved November 27, 2026. This is the durable product roadmap, not a claim that t
 
 ## December 16, 2026 · Graded copies
 
+Show significant holder scratches and scuffs below the printed grade. Identify the seller disclosure or the relevant photo. Ignore minor surface marks. Keep cosmetic wear separate from card condition and rank eligible copies by delivered price as before. Hold back cracked, opened or tampered holders. Use the existing label check and never buy an extra reading for holder wear.
+
 The server schedules known graded printings. Keep the original search ID and spending limits across retries and tabs. Fetch quotes only when the item price could affect the outcome, and revisit skipped prices older than five minutes. Recheck an edited listing once. Stream verified matches while work continues. Label the leader **Best deal so far** during an incomplete comparison and **Best deal** at completion. Show **Next best deal** and **Third best deal** below the winner for the same printing and grade. Keep other printings out of the result cards. Keep equal delivered totals visibly tied.
 
 For a known set and number, compare item price plus destination shipping before buying label reviews. Verify the three lowest eligible offers, including ties at the third price. Move to the next price if a label fails, a quote changes, or the final comparison loses an offer. A different edition or finish cannot fill an open slot. Retain the ungraded quality assessment and the broader discovery path.

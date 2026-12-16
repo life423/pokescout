@@ -8,6 +8,7 @@ import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
 import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
 import { sellerImageUrls } from "./image-urls.ts";
+import { sellerHolderIssue } from "./holder.ts";
 
 // Preserve the existing cache lifetime and destination-specific keys.
 export const DETAILS_MAX_AGE_HOURS = 24 * 7;
@@ -190,7 +191,8 @@ function sellerDescriptionNotes(item: EbayItem): string[] {
             const note = part.replace(/\s+/g, " ").trim();
             if (!note || note.length > 600 || /\b(?:refund|returns?|policy|during (?:shipping|transit)|in transit|shipping damage|prevent damage|protect(?:ed|ion)? (?:against|from))\b/i.test(note)) continue;
             const hasCardSubject = /\b(?:card|copy)\b/i.test(note);
-            if (!conditionField && (!/\b(?:creas\w*|dent(?:ed|s)?|scratch\w*|whiten\w*|(?:corner|edge|surface) wear|chipping|scuff\w*|tear|torn|damag\w*)\b/i.test(note) ||
+            const holderDisclosure = !includesGuide && (item.conditionId === "2750" || /^graded$/i.test(item.condition ?? "")) && sellerHolderIssue([note]);
+            if (!conditionField && !holderDisclosure && (!/\b(?:creas\w*|dent(?:ed|s)?|scratch\w*|whiten\w*|(?:corner|edge|surface) wear|chipping|scuff\w*|tear|torn|damag\w*)\b/i.test(note) ||
                 /\b(?:may|might|could|possible|possibly|if|guidelines?|some cards|all cards|cards (?:can|have))\b/i.test(note) ||
                 !hasCardSubject && (includesGuide || /\b(?:sleeve|holder|case|toploader|packaging)\b/i.test(note)))) continue;
             notes.add(`Seller description: ${note}`);
