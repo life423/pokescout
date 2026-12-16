@@ -19,6 +19,7 @@ import { exemptFromDailyBudget, withSpendingIdentity } from "./accounts/provider
 import { adminRoutes } from "./accounts/admin.ts";
 import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
+import { createFavorites } from "./favorites.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -62,7 +63,6 @@ aiSpending.useOpeningSearches(async day => {
     return Object.entries(ledger.searches).filter(([, charge]) =>
         charge.day === day && !exemptFromDailyBudget(users.accounts[charge.accountId]?.email)).map(([id]) => id);
 });
-aiSpending.useFreeBudget(balance.freeBudgetFor);
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
 app.use("/api", accounts.requireSignIn, (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
@@ -109,6 +109,16 @@ app.use(accounts.callback);
 // Anything else under /api is a mistake, not a page.
 app.use("/api", (req, res) => {
     res.status(404).json({ error: "Not found" });
+});
+
+const favorites = await createFavorites();
+app.get("/favorites/catalog.json", (_req, res) => {
+    res.set("Cache-Control", "no-cache").json(favorites.catalog());
+});
+app.get("/favorites/:id.png", (req, res, next) => {
+    const scan = favorites.photo(req.params.id);
+    if (!scan) { next(); return; } // The original 200 are regular static files.
+    res.set("Cache-Control", "public, max-age=86400").type("png").send(scan);
 });
 
 if (isProduction) {
@@ -178,6 +188,7 @@ catch (error) {
 server.listen(PORT, "127.0.0.1", () => {
     const address = server.address();
     console.log(`Server listening on http://localhost:${typeof address === "object" && address ? address.port : PORT}`);
+    if (!process.env.CI && !process.env.NODE_TEST_CONTEXT) favorites.start(shutdown.signal);
     if (secondaryServer && !shutdown.signal.aborted) {
         secondaryServer.on("error", error => {
             console.error(`Secondary app port ${SECONDARY_PORT} unavailable: ${error.message}. The app remains available on port ${PORT}.`);

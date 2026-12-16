@@ -166,7 +166,7 @@ test("search stages reserve room for ranking and share concurrent holds across r
         const guard = createAiSpendingGuard({ directory });
         await guard.configure({ paused: false, perSearchCapUsd: null });
         const search = { searchId: "2279715a-0714-413d-b4f5-04cbd8775d59" };
-        const plan = { searchId: "16a90c9a-94be-4665-aa6f-af308af74245" };
+        const plan = search;
         const body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
         await guard.reserve(body(16000), plan, "prepare");
         await assert.rejects(guard.reserve(body(5000), plan, "prepare"), SearchCostLimitError);
@@ -180,7 +180,7 @@ test("search stages reserve room for ranking and share concurrent holds across r
         for (const stage of ["compare", "chat", "verify", "review"] as const)
             await assert.rejects(reopened.reserve(body(30000), search, stage), SearchCostLimitError);
         assert.ok((await reopened.summary()).committedUsd <= 0.25);
-        assert.equal((await reopened.summary(search.searchId)).attempts, 5);
+        assert.equal((await reopened.summary(search.searchId)).attempts, 6);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 

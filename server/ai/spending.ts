@@ -1,5 +1,5 @@
 import { centralDay } from "../accounts/balance.ts";
-import { SHARED_DAILY_USD, spendingExempt } from "../accounts/provider-budget.ts";
+import { dailyAiLimit, spendingExempt } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -31,18 +31,15 @@ export class SearchCostLimitError extends AiSearchAllowanceError {
     constructor() { super("This search has reached its review budget."); }
 }
 
-// Interpretation can end at a catalog picker, before a listing search exists.
-// All catalog checks share one preparation account. The remaining allowance
-// covers one listing search, including retries, verification and comparison.
-const PREPARATION_USD = 0.01;
-const SEARCH_USD = 0.25 - PREPARATION_USD;
+// Preparation and the resulting listing search share one ledger entry.
+// All ceilings are cumulative, including outstanding reservations.
 export type SearchSpendStage = "prepare" | "review" | "verify" | "compare" | "chat";
 const STAGE_CEILINGS = {
-    prepare: PREPARATION_USD,
-    review: 0.19,
-    verify: 0.22,
-    compare: SEARCH_USD,
-    chat: SEARCH_USD,
+    prepare: 0.01,
+    review: 0.20,
+    verify: 0.23,
+    compare: 0.25,
+    chat: 0.25,
 };
 export function aiSpendingFailure(error: unknown): AiSpendingError | null {
     const seen = new Set<unknown>();
@@ -136,7 +133,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
     let openingSearches: (day: string) => Promise<string[]> = async () => [];
     async function dailyBudget(records: Book): Promise<DailyBudget> {
         const day = centralDay(now());
-        if (records.daily?.day === day) return records.daily;
+        if (records.daily?.day === day) {
+            if (!Number.isFinite(records.daily.committedUsd) || records.daily.committedUsd < 0)
+                return accounting("Daily spending could not be verified.");
+            return records.daily;
+        }
         let committedUsd = 0;
         if (!records.daily) {
             for (const id of await openingSearches(day)) {
@@ -149,15 +150,12 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
     function updateLedger<T>(run: () => Promise<T>) {
         return serial(() => withFileLease(bookFile, run, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }));
     }
-    type FreeBudget = { limit: number; searchIds: string[] };
-    let freeBudgetFor: ((id: string) => Promise<FreeBudget | null>) | undefined;
     return {
         useOpeningSearches(lookup: typeof openingSearches) { openingSearches = lookup; },
         async sharedDailyBudget() {
             const daily = await dailyBudget(await book());
-            return { ...daily, limitUsd: SHARED_DAILY_USD };
+            return { ...daily, limitUsd: dailyAiLimit() };
         },
-        useFreeBudget(lookup: (id: string) => Promise<FreeBudget | null>) { freeBudgetFor = lookup; },
         async status() {
             const value = await control();
             if (!value) return { enabled: true, configured: false, paused: true, perSearchCapUsd: null as number | null,
@@ -198,22 +196,12 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
                 if (settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
                     throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
                 // Check the shared budget inside the same queue that persists the hold.
-                const budget = await freeBudgetFor?.(context.searchId);
-                if (budget) {
-                    let committed = estimate;
-                    for (const id of budget.searchIds) {
-                        const entry = records.searches[id];
-                        if (entry) committed += entry.spentUsd + entry.heldUsd;
-                    }
-                    if (!Number.isFinite(budget.limit) || !Number.isFinite(committed) || money(committed) > budget.limit)
-                        throw new AiSearchAllowanceError("The daily free-search spending limit was reached.");
-                }
                 const daily = await dailyBudget(records);
                 const budgetDay = spendingExempt() ? undefined : daily.day;
                 if (budgetDay) {
                     const committed = money(daily.committedUsd + estimate);
-                    if (!Number.isFinite(committed) || committed > SHARED_DAILY_USD)
-                        throw new AiSearchAllowanceError("The shared $3 daily provider budget is used up. Try again after midnight Central.");
+                    if (!Number.isFinite(committed) || committed > dailyAiLimit())
+                        throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
                     daily.committedUsd = committed;
                 }
                 const attemptId = randomUUID();

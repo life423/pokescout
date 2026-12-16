@@ -7,7 +7,11 @@ Saved November 27, 2026. This is the durable product roadmap, not a claim that t
 
 Target $0.10–$0.25 in AI usage for a typical ungraded search with any condition. Keep photo-based identity and condition checks, refreshed offers, comparison, finalist checks and listing chat. For new requests the default model is `gpt-6-luna`. Reuse accepted answers when the underlying evidence and instructions match.
 
-One preparation request allows up to $0.01 for interpretation and catalog checks. The listing search has a separate $0.24 allowance. Within that allowance, cumulative estimated spending including pending requests can reach $0.19 during photo review and $0.22 during finalist checks. Comparison and chat can use the remainder. Stricter account controls still apply. These are limits on estimated AI spend. New searches have new allowances.
+One server-issued ID follows the search from interpretation through the listing comparison. Unsubmitted edits, retries and catalog choices share a $0.01 preparation allowance per account until a search starts or the Central day changes. Only the owning account can redeem a preparation, once. Interpretation checks eligibility but does not debit a search credit. The listing request still controls free searches, paid credits, repeats and refunds. The server admits up to six interpretation attempts per account and 18 per public network in a rolling minute.
+
+Cumulative AI reservations, including preparation, can reach $0.20 during photo review, $0.23 during finalist checks and $0.25 for comparison and chat. Stricter local caps still apply. These are limits on estimated spending. A refund restores the search credit while actual provider costs stay recorded.
+
+Admin, search admission and every paid dispatch read one shared daily AI budget. `POKESCOUT_DAILY_AI_USD` defaults to $3 and resets at midnight Central. A lower legacy `POKESCOUT_FREE_DAILY_USD` setting is honored when the new setting is absent. Zero or invalid values pause shared spending. Exemption from this budget is separate from unlimited search credits.
 
 If photo work reaches its limit, let active checks finish, compare supported copies and indicate limited coverage. Keep every eligible assessment in the comparison. Shorten the details only when at least five cheaper copies of the same printing already meet or exceed the assessed quality.
 
@@ -17,7 +21,9 @@ Offline check only. At [Luna rates](https://developers.openai.com/api/docs/model
 
 On each fresh visit, show three cards drawn from the 200 highest-ranked searchable English printings on [Pooka's popularity chart](https://pooka.app/list/cards/popularity?language=en&category=popular). Popularity reflects interest from Pooka collectors. It does not establish sales volume or value. Exclude entries without usable numbers, including letter-only variants listed as zero. Use [TCGdex](https://api.tcgdex.net/v2/en/sets) for printed set sizes where available.
 
-Keep the suggestions stable during edits. Shuffle replaces all three names without changing the search. Selecting a card fills the form with its printing, keeps price limits and waits for submission. Only the three visible thumbnails load. The client uses a dated snapshot and local scans, so views and shuffles spend no API credits. To update the snapshot, run `node scripts/refresh-favorites.mjs` manually, review the changes, test and rebuild.
+Keep the suggestions stable during edits. Shuffle replaces all three names without changing the search. Selecting a card fills the form with its printing, keeps price limits and waits for submission. Only the three visible thumbnails load. Views and shuffles use the local server and spend no provider credits.
+
+The running app checks the ranking date on startup and hourly. It refreshes once per Central day, including on the next launch after downtime. It loads public rankings and set metadata, downloads only missing scans, and publishes a complete snapshot atomically in the app data directory. A failed refresh leaves the last complete ranking available until the next automatic attempt. The bundled snapshot covers first use offline. Refreshing needs no rebuild or manual command.
 
 **Current revision, acceptance pending:** three automatic AI stages—lightweight triage, closer identity and condition assessment, then deal comparison—with listing chat retained and no optional Deep dive or extra review click. Up to three relevance pages supply up to 600 unique listings; the former 40-identity and 12-condition quotas are removed. The historical Blastoise run predates this revision. New Shining Magikarp, Ampharos Aquapolis and Blastoise acceptance, rendered results, elapsed time and actual provider cost still need verification in [CARD_SEARCH.md](CARD_SEARCH.md).
 

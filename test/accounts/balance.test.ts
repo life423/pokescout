@@ -10,6 +10,8 @@ import { centralDay, createBalanceStore, networkOf, nextCentralMidnight, NoSearc
 import { createVpnCheck } from "../../server/accounts/vpn-check.ts";
 import { createSearchAccess } from "../../server/accounts/search-access.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
+import { getBudgetContext } from "../../server/ai/usage-context.ts";
+import { createAiSpendingGuard } from "../../server/ai/spending.ts";
 
 const fresh = (clock: { now: number }) => createBalanceStore(path.join(isolatedDataDir, `balance-${Math.random()}.json`), () => clock.now);
 const criteria = (name: string) => JSON.stringify({ name });
@@ -47,18 +49,24 @@ test("one free search a day; a repeat within 12 hours is free; a refund gives th
 async function serve(t: test.TestContext, search: (body: any, signal?: AbortSignal, onBatch?: any, options?: { searchId?: string }) => Promise<any>, spentUsd = async () => 0, vpn = async () => false) {
     const clock = { now: Date.parse("2026-12-01T18:00:00Z") };
     const balance = fresh(clock);
-    const access = createSearchAccess({ required: () => true, balance, freeDailyUsd: () => 10, spentUsd, vpn });
+    const access = createSearchAccess({ required: () => true, balance,
+        daily: async () => ({ limitUsd: 10, committedUsd: await spentUsd() }), vpn });
+    const planned: string[] = [];
     const seen: string[] = [];
     const app = express().use(express.json());
     app.use((req, res, next) => { const id = req.get("x-account") ?? "a"; res.locals.account = { id, email: `${id}@example.com`, status: "active" }; next(); });
-    app.use("/api/card-search", cardSearchRoutes({ access, search: async (body, signal, onBatch, options) => { seen.push(options!.searchId!); return search(body, signal, onBatch, options); },
+    app.use("/api/card-search", cardSearchRoutes({ access, prepare: async () => {
+        planned.push(getBudgetContext().searchId!);
+        return { input: "Lugia", year: null, criteria: { name: "Lugia" }, choices: [], source: "ai",
+            notes: [], requiresReview: true, catalogStatus: "ambiguous" };
+    }, search: async (body, signal, onBatch, options) => { seen.push(options!.searchId!); return search(body, signal, onBatch, options); },
         review: async () => ({ reviewed: true }) as any, deals: async () => ({ status: "complete", recommendations: [] }) as any }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
     const post = (route: string, body: unknown, account = "a", device = `device-${account}`) => fetch(base + route, { method: "POST",
         headers: { "Content-Type": "application/json", "x-account": account, cookie: `ps_device=${device}` }, body: JSON.stringify(body) });
-    return { post, seen, balance };
+    return { post, seen, balance, planned };
 }
 const card = (name: string) => ({ name, number: "2/102", set: "Base Set", grader: "raw" });
 const found = { candidates: [{ id: "v1|123456789|0" }] };
@@ -90,11 +98,67 @@ test("searches that find nothing, fail, or end with no recommendation are given 
     assert.equal((await post("", card("Celebi"))).status, 200, "a comparison with nothing to recommend refunds the search");
 });
 
-test("free searches pause for everyone once today's free searches reach the daily spending limit", async t => {
-    const { post } = await serve(t, async () => found, async () => 12);
+test("the same daily limit stops both interpretation and retrieval before any charge", async t => {
+    let spent = 0;
+    const { post, balance, planned } = await serve(t, async () => found, async () => spent);
     assert.equal((await post("", card("Blastoise"), "a")).status, 200);
+    spent = 10;
+    assert.equal((await post("/interpret", { input: "Ampharos" }, "b")).status, 402);
     const paused = await post("", card("Ampharos"), "b");
     assert.equal(paused.status, 402, "the first account's free search already spent past the $10 test limit");
+    assert.equal(planned.length, 0);
+    assert.equal((await balance.status("b")).freeToday, true);
+});
+
+test("preparation, edits and a catalog choice share a single server ID and one charge", async t => {
+    const { post, seen, planned, balance } = await serve(t, async () => found);
+    const plan = await (await post("/interpret", { input: "Lugia", searchId: "client-controlled" })).json();
+    const id = plan.preparationId;
+    assert.ok(id && id !== "client-controlled");
+    assert.equal((await balance.status("a")).freeToday, true);
+    assert.equal((await post("/review", { searchId: id })).status, 404);
+    assert.equal((await (await post("/interpret", { input: "Lugia holo" })).json()).preparationId, id);
+    assert.deepEqual(planned, [id, id]);
+    const request = { ...card("Lugia"), preparationId: id };
+    assert.equal((await post("", request, "b")).status, 409);
+    assert.equal((await balance.status("b")).freeToday, true);
+    const both = await Promise.all([post("", request), post("", request)]);
+    assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+    assert.deepEqual(seen, [id]);
+    assert.equal((await post("", { preparationId: id }, "b")).status, 400);
+    assert.equal((await balance.status("a")).freeToday, false);
+    assert.equal((await post("/interpret", { input: "Ampharos" })).status, 402);
+    assert.equal(planned.length, 2, "without a credit a new request never reaches AI");
+    const repeat = await (await post("/interpret", { input: "Lugia holo" })).json();
+    assert.ok(repeat.preparationId && repeat.preparationId !== id);
+    assert.equal((await post("", { ...request, preparationId: repeat.preparationId })).status, 200);
+    assert.equal((await balance.snapshot()).searches[repeat.preparationId].kind, "repeat");
+});
+
+test("a burst of edits stops before the seventh interpretation reaches a provider", async t => {
+    const { post, planned } = await serve(t, async () => found);
+    const replies = await Promise.all(Array.from({ length: 8 }, (_, i) => post("/interpret", { input: "Card " + i })));
+    assert.equal(replies.filter(r => r.status === 429).length, 2);
+    assert.equal(planned.length, 6);
+    assert.equal(new Set(planned).size, 1);
+});
+
+test("two app instances share the same pending cent, rate history and search debit", async () => {
+    const file = path.join(isolatedDataDir, "parallel-plans.json");
+    const now = Date.parse("2026-12-01T19:00:00Z");
+    const open = () => createBalanceStore(file, () => now);
+    const prepare = (account: string) => open().prepare(account, "Dragonite", { ip: "203.0.113.1" }, false);
+    const [id, other] = await Promise.all([prepare("a"), prepare("a")]);
+    assert.equal(id, other);
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, "planning-guard") });
+    await guard.configure({ paused: false, perSearchCapUsd: null });
+    const request = { model: "gpt-6-luna", max_output_tokens: 12000 };
+    await guard.reserve(request, {searchId: id}, "prepare");
+    await assert.rejects(guard.reserve(request, {searchId: await prepare("a")}, "prepare"), { code: "AI_BUDGET" });
+    for (let i = 0; i < 15; i++) await prepare("member-" + i);
+    await assert.rejects(prepare("another"));
+    const duplicate = await Promise.allSettled([open(), open()].map(b => b.charge("a", id, criteria("Dragonite"), { prepared: true })));
+    assert.equal(duplicate.filter(item => item.status === "fulfilled").length, 1);
 });
 
 test("networks are whole IPv4 addresses or IPv6 /64s; local addresses have none", () => {
@@ -169,8 +233,8 @@ test("accounts on the unlimited list search without limits and still own their s
     const previous = process.env.POKESCOUT_UNLIMITED_EMAILS;
     process.env.POKESCOUT_UNLIMITED_EMAILS = " Owner@Example.com , staff@example.com";
     t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_UNLIMITED_EMAILS; else process.env.POKESCOUT_UNLIMITED_EMAILS = previous; });
-    const { post, seen, balance } = await serve(t, async () => found, async () => 99, async () => true);
-    for (const name of ["Blastoise", "Ampharos", "Lugia"]) assert.equal((await post("", card(name), "owner")).status, 200, "no daily, budget or VPN limit");
+    const { post, seen, balance } = await serve(t, async () => found, async () => 0, async () => true);
+    for (const name of ["Blastoise", "Ampharos", "Lugia"]) assert.equal((await post("", card(name), "owner")).status, 200, "no search-credit or VPN limit");
     assert.equal((await post("/review", { searchId: seen[2] }, "owner")).status, 200);
     assert.equal((await post("/review", { searchId: seen[2] }, "someone")).status, 404);
     assert.equal((await balance.status("owner")).freeToday, true, "unlimited searches don't use up the free search");
@@ -178,8 +242,10 @@ test("accounts on the unlimited list search without limits and still own their s
 });
 
 test("unreadable provider costs pause free searches even after a refund", async t => {
-    const { post } = await serve(t, async () => ({ candidates: [] }), async () => { throw new Error("unavailable"); });
+    let failed = false;
+    const { post } = await serve(t, async () => ({ candidates: [] }), async () => { if (failed) throw new Error("unavailable"); return 0; });
     assert.equal((await post("", card("Lugia"))).status, 200);
+    failed = true;
     const refused = await post("", card("Ampharos"));
     assert.equal(refused.status, 503);
     assert.equal((await refused.json()).reason, "unavailable");

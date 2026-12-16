@@ -13,7 +13,7 @@ import { accountRoutes } from "../../server/accounts/routes.ts";
 import { adminRoutes } from "../../server/accounts/admin.ts";
 import { createBalanceStore } from "../../server/accounts/balance.ts";
 import { createAiSpendingGuard, estimateRequestUsd } from "../../server/ai/spending.ts";
-import { withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
+import { dailyAiLimit, withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 
 test("daily spending is shared across sessions and processes, survives restart, and resets at midnight Central", async t => {
@@ -48,21 +48,29 @@ test("daily spending is shared across sessions and processes, survives restart, 
     assert.equal((await b.sharedDailyBudget()).committedUsd, estimateRequestUsd(body));
 });
 
-test("free and repeat searches share the spending reservation limit", async t => {
+test("the daily AI limit stays conservative for older or invalid configurations", () => {
+    assert.equal(dailyAiLimit({}), 3);
+    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "25" }), 3);
+    assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "1" }), 1);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "2", POKESCOUT_FREE_DAILY_USD: "25" }), 2);
+    for (const input of ["broken", "-1", "", "0", "Infinity"])
+        assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: input }), 0);
+});
+
+test("free and repeat searches use the same daily limit as reported in Admin", async t => {
     const ids = [randomUUID(), randomUUID()];
     const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()) });
     const body = { model: "gpt-5.4-mini", max_output_tokens: 1000 };
     const balance = createBalanceStore(path.join(isolatedDataDir, randomUUID()));
     assert.equal(await balance.charge("member", ids[0], "card"), "free");
     assert.equal(await balance.charge("member", ids[1], "card"), "repeat");
-    assert.deepEqual(await balance.freeSearchesToday(), ids);
-    const oldLimit = process.env.POKESCOUT_FREE_DAILY_USD;
-    process.env.POKESCOUT_FREE_DAILY_USD = String(estimateRequestUsd(body));
+    const oldLimit = process.env.POKESCOUT_DAILY_AI_USD;
+    process.env.POKESCOUT_DAILY_AI_USD = String(estimateRequestUsd(body));
     t.after(() => {
-        if (oldLimit === undefined) delete process.env.POKESCOUT_FREE_DAILY_USD;
-        else process.env.POKESCOUT_FREE_DAILY_USD = oldLimit;
+        if (oldLimit === undefined) delete process.env.POKESCOUT_DAILY_AI_USD;
+        else process.env.POKESCOUT_DAILY_AI_USD = oldLimit;
     });
-    guard.useFreeBudget(balance.freeBudgetFor);
+    assert.equal((await guard.sharedDailyBudget()).limitUsd, estimateRequestUsd(body));
     await guard.configure({ paused: false, perSearchCapUsd: null });
     const results = await Promise.allSettled(ids.map(searchId => guard.reserve(body, { searchId })));
     assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
@@ -144,7 +152,7 @@ test("a next-day refund retains its timestamp and original spending attribution"
     const balance = createBalanceStore(path.join(isolatedDataDir, randomUUID()), () => at);
     await balance.charge("owner", "search", "criteria");
     await balance.refund("search");
-    assert.deepEqual(await balance.freeSearchesToday(), ["search"]);
+    assert.equal((await balance.snapshot()).searches.search.refunded, true);
     await balance.charge("owner", "later", "other");
     at += 120000;
     await balance.refund("later");

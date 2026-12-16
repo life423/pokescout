@@ -3,7 +3,7 @@ import path from "node:path";
 import { aiSpending } from "../ai/spending.ts";
 import { jsonStore } from "../lib/json-store.ts";
 import { DATA_DIR } from "../lib/paths.ts";
-import { centralDay, usesFreeBudget, type BalanceStore } from "./balance.ts";
+import { centralDay, type BalanceStore } from "./balance.ts";
 import { isUnlimited } from "./unlimited.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { AccountStore, FlagEvent } from "./users.ts";
@@ -13,7 +13,7 @@ type Audit = Record<string, Receipt | FlagEvent>;
 function describeCriteria(raw: string): string {
     try {
         const c = JSON.parse(raw);
-        return [c.name, c.set, c.number && `#${c.number}`, c.year, c.finish, c.grader, c.grade].filter(Boolean).join(" Â· ") || raw;
+        return [c.name, c.set, c.number && `#${c.number}`, c.year, c.finish, c.grader, c.grade].filter(Boolean).join(" · ") || raw;
     } catch { return raw; }
 }
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -108,7 +108,7 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
     router.get("/summary", async (_req, res) => {
         const day = centralDay(Date.now()), { searches } = await balance.snapshot();
         const settledUsd = { free: 0, paid: 0, unlimited: 0, repeat: 0 };
-        let freeHeldUsd = 0, refundsToday = 0, legacyRefundsForSearchesStartedToday = 0;
+        let refundsToday = 0, legacyRefundsForSearchesStartedToday = 0;
         let freeSearches = 0, paidSearches = 0;
         for (const [id, charge] of Object.entries(searches)) {
             if (charge.refundedAt !== undefined && centralDay(charge.refundedAt) === day) refundsToday++;
@@ -118,11 +118,10 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
             if (charge.kind === "paid") paidSearches++;
             const cost = await spending(id);
             settledUsd[charge.kind] += cost.settledUsd;
-            if (usesFreeBudget(charge.kind)) freeHeldUsd += cost.heldUsd;
         }
         const all = Object.values((await accounts.snapshot()).accounts);
         res.json({ sharedDailyBudget: await aiSpending.sharedDailyBudget(), totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches, refundsToday, legacyRefundsForSearchesStartedToday,
-            settledUsd, freeHeldUsd, freeLimitUsd: Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25) });
+            settledUsd });
     });
     return router;
 }

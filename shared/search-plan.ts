@@ -24,6 +24,8 @@ export interface CatalogChoice {
 }
 
 export interface SearchPlan {
+    /** Server-issued, account-bound, consumed once when listing retrieval begins. */
+    preparationId?: string;
     input: string;
     criteria: CardSearchRequest;
     year: number | null;

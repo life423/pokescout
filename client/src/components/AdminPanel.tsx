@@ -9,7 +9,7 @@ interface Member {
 interface Summary {
     sharedDailyBudget: { committedUsd: number; limitUsd: number };
     totalAccounts: number; newAccounts: number; freeSearches: number; paidSearches: number; refundsToday: number;
-    searchStartDay: string; settledUsd: Record<string, number>; freeHeldUsd: number; freeLimitUsd: number;
+    searchStartDay: string; settledUsd: Record<string, number>;
 }
 interface Entry { operationId: string; targetAccountId: string; action: string; details: number | boolean; at: number }
 interface Search { searchId: string; kind: string; day: string; criteria: string; refunded: boolean; providerUsd: number }
@@ -107,11 +107,10 @@ export function AdminPanel({ onChange }: { onChange: () => void }) {
         {data && summary && <>
             <section><h3>Today <small>{summary.searchStartDay} · Central</small></h3>
                 <dl className={styles.cards}>{Object.entries({
-                    "Shared daily budget used or reserved": money(summary.sharedDailyBudget.committedUsd) + " of " + money(summary.sharedDailyBudget.limitUsd),
+                    "Daily AI budget used or reserved": money(summary.sharedDailyBudget.committedUsd) + " of " + money(summary.sharedDailyBudget.limitUsd),
                     Accounts: `${summary.totalAccounts} · ${summary.newAccounts} new`, "Free searches": summary.freeSearches,
                     "Paid searches": summary.paidSearches, Refunds: summary.refundsToday,
-                    "Provider spend": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0)),
-                    "Free budget used or reserved": money(summary.settledUsd.free + summary.settledUsd.repeat + summary.freeHeldUsd) + " of " + money(summary.freeLimitUsd)
+                    "Settled search costs": money(Object.values(summary.settledUsd).reduce((a, b) => a + b, 0))
                 }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
                 <small>Provider spend by search type · {Object.entries(summary.settledUsd).map(([kind, value]) => kind + " " + money(value)).join(" · ")}</small>
             </section>

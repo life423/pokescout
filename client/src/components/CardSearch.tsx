@@ -233,6 +233,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         const current = ++seq.current;
         setBusy(true); setError(""); setLimitNote(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
+        let preparationId = selection?.plan.preparationId;
         setSubmitted(JSON.stringify(input));
         requestAnimationFrame(() => statusPanel.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
         try {
@@ -246,8 +247,13 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
                     body: JSON.stringify({ input: interpretationText(originalIntent.current, body.name), overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
+                if (understood.status === 402 && current === seq.current && !request.signal.aborted) {
+                    setLimitNote(prepared.error || "No searches are available right now.");
+                    return;
+                }
                 if (!understood.ok) throw new Error(prepared.error || "Could not understand this card description. Your search details are preserved; try again.");
                 if (current !== seq.current || request.signal.aborted) return;
+                preparationId = prepared.preparationId;
                 originalIntent.current = { input: prepared.input, name: prepared.criteria.name };
                 const next = { ...initial, ...prepared.criteria, grade: prepared.criteria.grade || initial.grade,
                     minPrice: Object.hasOwn(prepared.criteria, "minPrice") ? prepared.criteria.minPrice == null ? "" : String(prepared.criteria.minPrice) : form.minPrice,
@@ -269,7 +275,9 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 body = { ...next, year: prepared.year ?? 0 };
             }
             setPhase("searching");
-            const response = await fetch("/api/card-search", { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Pokemon-Flipper": "1" }, body: JSON.stringify(body), signal: request.signal });
+            // Switching printings after retrieval starts needs a new search, not a replay of this permit.
+            if (preparationId) setPlan(previous => previous && { ...previous, preparationId: undefined });
+            const response = await fetch("/api/card-search", { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Pokemon-Flipper": "1" }, body: JSON.stringify({ ...body, preparationId }), signal: request.signal });
             gate?.onSearchSent();
             // Out of searches for today is a calm note, not an error.
             if (response.status === 402) {

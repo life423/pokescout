@@ -4,6 +4,7 @@ import express from "express";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import catalog from "../../client/src/popular-cards.json" with { type: "json" };
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ConditionAssessment, ListingOfferRefresh, ListingReview } from "../../shared/listing-review.ts";
 import { dealCriteriaKey, dealEvidenceKey, supportedReview, type DealEvaluation } from "../../shared/deals.ts";
@@ -168,6 +169,9 @@ app.post("/api/card-search/chat", async (req, res) => {
 });
 app.post("/api/card-search/interpret", async (req, res) => {
     const input = String(req.body?.input ?? "");
+    if (input === "Daily limit") return res.status(402).json({ reason: "budget", error: "Today's AI budget is used up. Searches resume at midnight Central." });
+    if (input === "Plan check") return res.json({ input, criteria: { name: input }, preparationId: "offline-plan", year: null,
+        source: "local", requiresReview: false, catalogStatus: "skipped", choices: [], notes: [] });
     if (input === "AI error") return res.status(503).json({ error: "TEST FIXTURE: AI unavailable. Your search details are preserved; try again." });
     if (input.startsWith("Slow AI")) await new Promise(resolve => setTimeout(resolve, 5_000));
     if (/blastoise/i.test(input)) {
@@ -193,6 +197,8 @@ app.post("/api/card-search/interpret", async (req, res) => {
         notes: review ? ["TEST FIXTURE: Set and card number checked against the catalog.", "Base Set has different editions. Choose Unlimited, Shadowless or 1st Edition to compare the same printing."] : [] });
 });
 app.post("/api/card-search", async (req, res) => {
+    if (req.body.name === "Plan check") return res.status(req.body.preparationId === "offline-plan" ? 402 : 409)
+        .json({ error: req.body.preparationId === "offline-plan" ? "TEST FIXTURE: Preparation linked to listing search." : "TEST FIXTURE: Missing preparation." });
     const query = typeof req.body?.name === "string" ? req.body.name.trim() : "Pikachu";
     if (query.toLowerCase() === "error") {
         res.status(503).json({ error: "TEST FIXTURE: eBay is unavailable. Try again shortly. No provider was called." });
@@ -231,6 +237,7 @@ app.get("/", async (_req, res) => {
     const html = await readFile(path.join(dist, "index.html"), "utf8");
     res.type("html").send(html.replace("<body>", '<body><div style="padding:12px;background:#fcdf70;color:#171717;text-align:center;font:700 14px system-ui">OFFLINE TEST FIXTURES · no real listings or purchases</div>'));
 });
+app.get("/favorites/catalog.json", (_req, res) => res.json(catalog));
 app.use(express.static(dist));
 const port = Number(process.env.POKESCOUT_PREVIEW_PORT || 3020);
 app.listen(port, "127.0.0.1", () => console.log(`Offline TEST FIXTURE preview: http://localhost:${port}/ (Blastoise / Mewtwo / Image fail / Error / Empty / Slow / Search partial scenarios)`));

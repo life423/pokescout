@@ -1,5 +1,6 @@
 import path from "node:path";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { withFileLease } from "../lib/file-lease.ts";
 import { isIP } from "node:net";
 import { DATA_DIR } from "../lib/paths.ts";
 import { jsonStore } from "../lib/json-store.ts";
@@ -38,18 +39,21 @@ export type SearchKind = "free" | "paid" | "repeat" | "unlimited";
 /** Why the free search was not given: the account used it, its browser or network did, or free searches are paused. */
 export type FreeRefusal = "used" | "shared" | "paused";
 export interface SearchOrigin { ip?: string | null; device?: string | null }
-interface AccountBalance { freeDay: string | null; paid: number; recent: Record<string, number> }
-interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; refunded: boolean; refundedAt?: number; network?: string; device?: string }
+interface AccountBalance {
+    freeDay: string | null; paid: number; recent: Record<string, number>;
+    pending?: { id: string; day: string; input: string };
+}
+interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; refunded: boolean; refundedAt?: number; network?: string; device?: string; input?: string }
 interface Day { networks: Record<string, number>; devices: Record<string, number> }
 // salt and days arrived after the first version; older files gain them on their next change.
 interface Adjustment { adminAccountId: string; targetAccountId: string; delta: number; paid: number; at: number }
-export function usesFreeBudget(kind: SearchKind) {
-    return kind === "free" || kind === "repeat";
+interface Book {
+    adjustments?: Record<string, Adjustment>; version: 1; salt?: string;
+    accounts: Record<string, AccountBalance>; searches: Record<string, Charge>; days?: Record<string, Day>;
+    planning?: { at: number; accountId: string; network?: string }[];
 }
-function budgetSearchIds(book: Book, day: string) {
-    return Object.entries(book.searches).filter(([, charge]) => charge.day === day && usesFreeBudget(charge.kind)).map(([id]) => id);
-}
-interface Book { adjustments?: Record<string, Adjustment>; version: 1; salt?: string; accounts: Record<string, AccountBalance>; searches: Record<string, Charge>; days?: Record<string, Day> }
+export class PlanningBusyError extends Error {}
+export class InvalidPlanError extends Error {}
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
     !!(value as Book).accounts && !!(value as Book).searches;
 
@@ -60,6 +64,9 @@ export class NoSearchesLeftError extends Error {
 export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balance.json"), now = () => Date.now(),
     freePerNetwork = () => Number(process.env.POKESCOUT_FREE_PER_NETWORK ?? 3)) {
     const store = jsonStore<Book>(file, () => ({ version: 1, salt: randomBytes(16).toString("hex"), accounts: {}, searches: {}, days: {} }), validBook);
+    // Separate app instances must agree on one preparation and one debit.
+    const change = <R>(edit: (book: Book) => R) => withFileLease(file, () => store.change(edit),
+        { timeoutError: () => new Error("Account balances are busy.") });
     const account = (book: Book, id: string) => book.accounts[id] ??= { freeDay: null, paid: 0, recent: {} };
     // Addresses and browser ids are kept only as salted hashes.
     const hashed = (book: Book, kind: string, value: string | null) => value && book.salt ? createHash("sha256").update(`${book.salt}:${kind}:${value}`).digest("hex").slice(0, 32) : undefined;
@@ -73,7 +80,7 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
     }
     return {
         // Persist the adjustment and its audit receipt in the same atomic write.
-        adjustPaid: (operationId: string, adminAccountId: string, targetAccountId: string, delta: number) => store.change(book => {
+        adjustPaid: (operationId: string, adminAccountId: string, targetAccountId: string, delta: number) => change(book => {
             if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(operationId) ||
                 !Number.isSafeInteger(delta) || !delta || Math.abs(delta) > 500) throw new Error("Invalid adjustment");
             const receipts = book.adjustments ??= {};
@@ -93,11 +100,37 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             return { freeToday: freeState(book, accountId, origin, at) === null, paid: book.accounts[accountId]?.paid ?? 0,
                 nextFreeAt: new Date(nextCentralMidnight(at)).toISOString() };
         },
+        // Edits, retries and abandoned pickers share a single preparation allowance.
+        // The client never gets a fresh budget by reloading or sending its own ID.
+        prepare: (accountId: string, input: string, origin: SearchOrigin, unlimited: boolean) => change(book => {
+            const at = now(), day = centralDay(at), balance = account(book, accountId);
+            book.salt ??= randomBytes(16).toString("hex");
+            const fingerprint = hashed(book, "input", input.trim().toLowerCase().replace(/\s+/g, " "))!;
+            if (!unlimited && !balance.paid) {
+                const refusal = freeState(book, accountId, origin, at);
+                if (refusal && !Object.values(book.searches).some(s => s.accountId === accountId &&
+                    s.input === fingerprint && !s.refunded && Object.hasOwn(balance.recent, s.criteria) &&
+                    at - balance.recent[s.criteria] < REPEAT_WINDOW_MS))
+                    throw new NoSearchesLeftError(nextCentralMidnight(at), refusal);
+            }
+            const { network } = keys(book, origin);
+            const recent = (book.planning ?? []).filter(item => at - item.at < 60_000);
+            if (recent.filter(item => item.accountId === accountId).length >= 6 ||
+                network && recent.filter(item => item.network === network).length >= 18) throw new PlanningBusyError();
+            recent.push({ at, accountId, network });
+            book.planning = recent;
+            const id = balance.pending?.day === day ? balance.pending.id : randomUUID();
+            balance.pending = { id, day, input: fingerprint };
+            return id;
+        }),
         /** Charges a search before it runs. A repeat of the same search within 12 hours is free. */
-        charge: (accountId: string, searchId: string, criteria: string, { freeAllowed = true, unlimited = false, ...origin }: SearchOrigin & { freeAllowed?: boolean; unlimited?: boolean } = {}) => store.change(book => {
+        charge: (accountId: string, searchId: string, criteria: string, { freeAllowed = true, unlimited = false, prepared = false, ...origin }: SearchOrigin & { freeAllowed?: boolean; unlimited?: boolean; prepared?: boolean } = {}) => change(book => {
             const at = now(), today = centralDay(at), balance = account(book, accountId);
+            if (book.searches[searchId] || prepared && (balance.pending?.id !== searchId || balance.pending.day !== today))
+                throw new InvalidPlanError();
+            const input = prepared ? balance.pending?.input : undefined;
+            if (prepared) delete balance.pending;
             // Unlimited accounts are recorded only so their searches stay theirs.
-            if (unlimited) { book.searches[searchId] = { accountId, kind: "unlimited", day: today, criteria, at, refunded: false }; return "unlimited" as SearchKind; }
             book.salt ??= randomBytes(16).toString("hex");
             const days = book.days ??= {};
             for (const [key, when] of Object.entries(balance.recent)) if (at - when >= REPEAT_WINDOW_MS) delete balance.recent[key];
@@ -106,7 +139,8 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             const refusal = freeAllowed ? freeState(book, accountId, origin, at) : "paused";
             const { network, device } = keys(book, origin);
             let kind: SearchKind;
-            if (balance.recent[criteria] !== undefined) kind = "repeat";
+            if (unlimited) kind = "unlimited";
+            else if (balance.recent[criteria] !== undefined) kind = "repeat";
             else if (refusal === null) {
                 kind = "free"; balance.freeDay = today;
                 const day = days[today] ??= { networks: {}, devices: {} };
@@ -115,12 +149,12 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             }
             else if (balance.paid > 0) { balance.paid--; kind = "paid"; }
             else throw new NoSearchesLeftError(nextCentralMidnight(at), refusal);
-            if (kind !== "repeat") balance.recent[criteria] = at;
-            book.searches[searchId] = { accountId, kind, day: today, criteria, at, refunded: false, ...(kind === "free" && { network, device }) };
+            if (kind === "paid" || kind === "free") balance.recent[criteria] = at;
+            book.searches[searchId] = { accountId, kind, day: today, criteria, at, refunded: false, input, ...(kind === "free" && { network, device }) };
             return kind;
         }),
         /** Gives a failed or empty search back. Safe to call more than once. */
-        refund: (searchId: string) => store.change(book => {
+        refund: (searchId: string) => change(book => {
             const charge = book.searches[searchId];
             if (!charge || charge.refunded) return false;
             charge.refunded = true;
@@ -136,12 +170,6 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             return true;
         }),
         owner: async (searchId: string) => (await store.read()).searches[searchId]?.accountId ?? null,
-        freeSearchesToday: async () => budgetSearchIds(await store.read(), centralDay(now())),
-        freeBudgetFor: async (id: string) => {
-            const book = await store.read(), charge = book.searches[id];
-            if (!charge || !usesFreeBudget(charge.kind)) return null;
-            return { limit: Number(process.env.POKESCOUT_FREE_DAILY_USD ?? 25), searchIds: budgetSearchIds(book, charge.day) };
-        },
     };
 }
 export type BalanceStore = ReturnType<typeof createBalanceStore>;

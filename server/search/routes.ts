@@ -129,8 +129,14 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         req.once("aborted", abort); res.once("close", abort);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(45_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
         try {
-            const result = await waitForRoute(signal, () => withAiUsageContext({ searchId: randomUUID() }, () => prepare(req.body, signal)));
-            if (!res.destroyed) res.json(result);
+            const input = req.body?.input;
+            if (access && (typeof input !== "string" || !input.trim() || input.length > 240))
+                throw new SearchInputError("Describe your card in 240 characters or fewer.");
+            const permit = access ? await access.prepare(req, res, input) : randomUUID();
+            if (typeof permit !== "string") { res.status(permit.status).json(permit.body); return; }
+            signal.throwIfAborted();
+            const result = await waitForRoute(signal, () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal)));
+            if (!res.destroyed) res.json({ ...result, ...(access && { preparationId: permit }) });
         }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
@@ -138,6 +144,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             const invalid = error instanceof SearchInputError;
             const message = signal.aborted ? "Understanding this search took too long. Your details are preserved; try again."
                 : invalid ? error.message
+                : guard instanceof SearchCostLimitError ? "The card lookup limit has been reached. Choose a previously matched card or try again after midnight Central."
                 : guard ? "Search is paused by the app’s spending controls. Your search details are preserved."
                 : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
                 : error instanceof SearchInterpretationError ? error.message
@@ -154,12 +161,22 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const timeout = AbortSignal.timeout(120_000);
         const signal = AbortSignal.any([cancelled.signal, timeout, ...(shutdownSignal ? [shutdownSignal] : [])]);
         const streaming = req.accepts(["application/x-ndjson", "application/json"]) === "application/x-ndjson" && req.get("Accept")?.includes("application/x-ndjson");
-        const searchId = randomUUID();
+        const preparationId: unknown = access && req.body?.preparationId;
+        const prepared = typeof preparationId === "string";
+        const searchId = prepared ? preparationId : randomUUID();
         let foundCopies = false;
         try {
-            const refusal = await access?.begin(req, res, searchId, req.body);
-            if (refusal) { res.status(refusal.status).json(refusal.body); return; }
-        } catch { res.status(503).json({ error: "Your searches could not be checked. Try again in a moment." }); return; }
+            const refusal = await access?.begin(req, res, searchId, req.body, prepared);
+            if (refusal) {
+                req.off("aborted", abort); res.off("close", abort);
+                res.status(refusal.status).json(refusal.body);
+                return;
+            }
+        } catch {
+            req.off("aborted", abort); res.off("close", abort);
+            res.status(503).json({ error: "Your searches could not be checked. Try again in a moment." });
+            return;
+        }
         const emit = async (value: unknown) => {
             signal.throwIfAborted();
             // Headers go out with the first batch; setting them again throws.

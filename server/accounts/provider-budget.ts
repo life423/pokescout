@@ -1,6 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export const SHARED_DAILY_USD = 3;
+/** One ceiling for all non-exempt AI spending. Never let a legacy free-only
+ * setting silently raise the former $3 shared ceiling. Zero pauses spending. */
+export function dailyAiLimit(env: NodeJS.ProcessEnv = process.env) {
+    const configured = env.POKESCOUT_DAILY_AI_USD;
+    const raw = configured ?? env.POKESCOUT_FREE_DAILY_USD;
+    if (raw === undefined) return 3;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) return 0;
+    return configured === undefined ? Math.min(3, value) : value;
+}
 const exemptRequest = new AsyncLocalStorage<boolean>();
 
 export function exemptFromDailyBudget(email?: string | null) {

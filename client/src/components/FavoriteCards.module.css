@@ -16,7 +16,9 @@
 }
 .shuffle:hover { color: var(--text); }
 .shuffle:active { color: var(--accent); }
+.shuffle[aria-disabled="true"] { cursor: progress; color: var(--text-muted); }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.placeholder { height: 116px; background: var(--surface-panel); border-radius: var(--radius-card); }
 .card {
     display: flex;
     align-items: center;
@@ -40,6 +42,7 @@
 .card img { flex: none; width: 64px; height: auto; aspect-ratio: 5 / 7; object-fit: contain; }
 .card img[hidden] { display: none; }
 @media (max-width: 60rem) {
+    .placeholder { height: 99px; }
     .card { gap: var(--space-3); }
     .card img { width: 52px; }
 }
