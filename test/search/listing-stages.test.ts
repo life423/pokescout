@@ -14,6 +14,7 @@ import { originalPrinting } from "./printing-fixture.ts";
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "pokescout-stage-tests-"));
 process.env.POKEMON_FLIPPER_STORAGE = "file";
 process.env.POKEMON_FLIPPER_DATA_DIR = temporary;
+process.env.OPENAI_TEXT_MODEL = "gpt-6-luna";
 delete process.env.EBAY_SHIP_TO_ZIP;
 const { createListingReviewer, LISTING_IDENTITY_SCHEMA, validateListingReading } = await import("../../server/search/listing-review.ts");
 const { publicListingAnalysisBody, readCachedPublicListingAnalysis, runPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
@@ -217,6 +218,20 @@ test("known seller feedback or availability failures stop before buying identity
     }
 });
 
+
+test("the new photo model reads matching mini receipts without rebuying them", async t => {
+    t.mock.method(globalThis, "fetch", () => assert.fail("an accepted photo answer must stay offline"));
+    const request = { prompt: JSON.stringify({ listingId: details.id, sourceFingerprint: "f".repeat(64), listingTitle: details.title, itemSpecifics: {},
+        sellerCondition: "", conditionNotes: [], photoOrder: [1], analysisStage: "identity", analysisMode: "initial" }),
+        images: ["data:image/jpeg;base64,/9j/AA=="], instructions: "unchanged photo instructions", schemaName: "listing_identity_reading_v2", schema: {} };
+    const { model, service_tier, prompt_cache_options, ...rest } = publicListingAnalysisBody(request, false);
+    assert.equal(model, "gpt-6-luna");
+    const old = { model: "gpt-5.4-mini", service_tier, prompt_cache_key: "pokescout:Confirm listing identity", ...rest };
+    const hash = createHash("sha256").update(JSON.stringify(old)).digest("hex");
+    await writeCache(`public-listing-analysis:v1:${hash}`, { version: 1, output: identity() });
+    assert.deepEqual(await runPublicListingAnalysis(request), identity());
+    assert.equal(await readCachedPublicListingAnalysis({ ...request, images: ["data:image/jpeg;base64,/9j/AQ=="] }), null);
+});
 
 test("saved public analysis reads are read-only", async () => {
     const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 0]).toString("base64")}`;

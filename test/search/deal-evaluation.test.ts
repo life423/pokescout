@@ -57,6 +57,23 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
     return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
 }
 
+test("only five strictly better equivalents allow a compact comparison entry", async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => listing(i + 1, 100 + i));
+    const f = fixture(rows, [8, 8, 8, 8, 8, 8, 9], {
+        select: async ({ prompt }: { prompt: string }) => {
+            const offers = JSON.parse(prompt).candidates;
+            assert.equal(offers.length, 7);
+            assert.deepEqual(offers.filter((row: { contextOnly?: boolean }) => row.contextOnly)
+                .map((row: { listingId: string }) => row.listingId), [id(6)]);
+            assert.ok(offers[6].condition.findings.length);
+            return { picks: [pick(id(7), "quality-for-price", id(1))] };
+        },
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.evaluatedListingIds.length, 7);
+    assert.equal(result.recommendations[0]?.listingId, id(7));
+});
+
 test("an unavailable final detail lookup retains other supported deals", async () => {
     const rows = [listing(1), listing(2)];
     const f = fixture(rows, [8, 8], { details: async (listingId: string) => {

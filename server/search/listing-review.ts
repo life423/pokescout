@@ -7,7 +7,7 @@ import { getCurrentOfferDetails, getListingDetails, type ListingDetails } from "
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { runPublicListingAnalysis, readCachedPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL } from "../ai/text.ts";
+import { runPublicListingAnalysis, readCachedPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { blocksOfferComparison, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
@@ -624,7 +624,7 @@ export const refreshListingOffer = createOfferRefresher();
 export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const dependencies: Dependencies = { ready: async () => {
         await assertSqlStorageReady();
-        const status = await aiSpending.summary();
+        const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
     }, details: (id, signal) => limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: 5 / 60, signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
         cachedRead: overrides.read && !overrides.cachedRead ? async () => null : readCachedPublicListingAnalysis,
@@ -662,8 +662,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 freshTerms.availability === "UNAVAILABLE" || !withinPriceRange;
             const listingSnapshot = searchListingFromDetails({ ...details, price: freshTerms.price, shipping: freshTerms.shipping }, at, [...preflightReasons], criteria);
             if (preflightExcluded) listingSnapshot.match = "candidate";
-            const analysisVersion = createHash("sha256").update(JSON.stringify([TEXT_MODEL, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY, LISTING_IDENTITY_SCHEMA])).digest("hex");
-            const receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
+            const versionFor = (model: string) => createHash("sha256").update(JSON.stringify([model, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY, LISTING_IDENTITY_SCHEMA])).digest("hex");
+            const analysisVersion = versionFor(TEXT_MODEL);
+            let receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
+            if (!preflightExcluded && !receipt && TEXT_MODEL === "gpt-6-luna")
+                receipt = await dependencies.receipt(sourceFingerprint, versionFor(PREVIOUS_MODEL));
             const savedContext = preflightExcluded ? null : await dependencies.readSaved(searchId, listingId);
             // The receipt keeps the photo reading; card details always come from the catalog (it saves its own
             // answers), so a card stored with an old receipt cannot keep stale artwork or numbering.

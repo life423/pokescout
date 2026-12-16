@@ -12,14 +12,25 @@ export const isTwoEditionSet = Object.assign((set: string) =>
 // scans for Fossil 10/62 show the 1st Edition stamp, including the TCGdex image.
 export const fossilLaprasUnlimitedPhoto = "https://storage.googleapis.com/images.pricecharting.com/842b6e20c60479650ecb94efcab7876f6536a1d64bbe4622bc99454c284af7b9/1600.jpg";
 
+// Reviewed against the English Team Rocket holo 3/82 scan on PriceCharting.
+export const darkBlastoiseUnlimitedPhoto = "https://storage.googleapis.com/images.pricecharting.com/orltrwvm77p5pnwm/1600.jpg";
+
+const verifiedPhotos: Record<string, { unlimited: string; first: string }> = {
+    "fossil/lapras/10/62": { unlimited: fossilLaprasUnlimitedPhoto, first: "https://assets.tcgdex.net/en/base/base3/10/high.webp" },
+    "team rocket/dark blastoise/3/82": { unlimited: darkBlastoiseUnlimitedPhoto, first: "https://assets.tcgdex.net/en/base/base5/3/high.webp" },
+};
+
 const EDITIONS = ["first-edition", "unlimited", "shadowless"];
 
 /** The catalog photos worth showing, best first. For a multi-edition card and a selected
  * edition, only photos confirmed to show that edition qualify; otherwise the card tile shows. */
-export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition">, edition: string): string[] {
-    if (setKey(card.set) === "fossil" && card.name.toLowerCase() === "lapras" && card.number === "10/62") {
-        if (edition === "unlimited") return [fossilLaprasUnlimitedPhoto];
-        if (edition === "first-edition") return ["https://assets.tcgdex.net/en/base/base3/10/high.webp"];
+export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition">, edition: string): string[] {
+    const number = card.number.replace(/^0+(?=\d)/, "");
+    const verified = verifiedPhotos[[setKey(card.set), card.name.trim().toLowerCase(), number].join("/")];
+    const selected = edition === "any" ? card.edition ?? "any" : edition;
+    if (verified) {
+        if (selected === "unlimited" || selected === "any") return [verified.unlimited];
+        if (selected === "first-edition") return [verified.first];
     }
     const strict = EDITIONS.includes(edition) && isTwoEditionSet(card.set);
     return ([[card.image, card.imageEdition], [card.fallbackImage, card.fallbackImageEdition]] as const)

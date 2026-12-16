@@ -9,8 +9,33 @@ import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 import { localApi } from "../../server/lib/local-api.ts";
-import { AiSpendingError } from "../../server/ai/spending.ts";
+import { AiSpendingError, SearchCostLimitError } from "../../server/ai/spending.ts";
+import { getBudgetContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
+
+test("search planning has a shared server budget and review caps are distinct from provider outages", async t => {
+    const limited = async () => { throw new SearchCostLimitError(); };
+    const prepare = async () => {
+        const id = getBudgetContext().searchId;
+        assert.ok(id);
+        await Promise.resolve();
+        assert.equal(getBudgetContext().searchId, id);
+        return { input: "Ampharos", criteria: { name: "Ampharos" }, year: null, source: "ai" as const,
+            requiresReview: false, catalogStatus: "skipped" as const, choices: [], notes: [id] };
+    };
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ prepare, review: limited, deals: limited }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const post = (route: string) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/${route}`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"searchId":"client"}' });
+    const plan = await (await post("interpret")).json();
+    assert.ok(plan.notes[0] && plan.notes[0] !== "client");
+    for (const route of ["review", "deals"]) {
+        const response = await post(route);
+        assert.equal(response.status, 409);
+        assert.equal((await response.json()).failureScope, "limit");
+    }
+});
 
 test("only the card-search server route assigns interactive Browse scope across asynchronous nested work", async t => {
     const modes: unknown[] = [];

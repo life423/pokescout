@@ -5,7 +5,7 @@ import { getAiUsageContext, withAiUsageContext, getAiDispatchSignal, withAiDispa
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createAiSpendingGuard, estimateRequestUsd, reportedUsd } from "../../server/ai/spending.ts";
+import { createAiSpendingGuard, estimateRequestUsd, reportedUsd, SearchCostLimitError } from "../../server/ai/spending.ts";
 
 const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard", set: null, number: null, year: null,
     finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [], ...changes });
@@ -158,6 +158,36 @@ test("one spending guard: pause, per-search cap, cautious estimate, then the rep
         await guard.configure({ paused: true, perSearchCapUsd: null, pauseReason: "Paused by me" });
         await assert.rejects(guard.reserve(body, { searchId }), /Paused by me/);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("search stages reserve room for ranking and share concurrent holds across restarts", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
+    try {
+        const guard = createAiSpendingGuard({ directory });
+        await guard.configure({ paused: false, perSearchCapUsd: null });
+        const search = { searchId: "2279715a-0714-413d-b4f5-04cbd8775d59" };
+        const plan = { searchId: "16a90c9a-94be-4665-aa6f-af308af74245" };
+        const body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
+        await guard.reserve(body(16000), plan, "prepare");
+        await assert.rejects(guard.reserve(body(5000), plan, "prepare"), SearchCostLimitError);
+        const attempts = await Promise.allSettled(Array.from({ length: 4 }, () => guard.reserve(body(100000), search, "review")));
+        assert.equal(attempts.filter(r => r.status === "fulfilled").length, 3);
+        const reopened = createAiSpendingGuard({ directory });
+        await assert.rejects(reopened.reserve(body(100000), search, "review"), SearchCostLimitError);
+        await reopened.reserve(body(100000), search, "verify");
+        await assert.rejects(reopened.reserve(body(50000), search, "verify"), SearchCostLimitError);
+        await reopened.reserve(body(60000), search, "compare");
+        for (const stage of ["compare", "chat", "verify", "review"] as const)
+            await assert.rejects(reopened.reserve(body(30000), search, stage), SearchCostLimitError);
+        assert.ok((await reopened.summary()).committedUsd <= 0.25);
+        assert.equal((await reopened.summary(search.searchId)).attempts, 5);
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("Luna preflight and settlement include long-context rates and actual Flex tier", () => {
+    const usage = { input_tokens: 300000, output_tokens: 2000, input_tokens_details: { cached_tokens: 10000, cache_write_tokens: 20000 } };
+    assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "flex" }), 0.03035);
+    assert.ok(estimateRequestUsd({ model: "gpt-6-luna", max_output_tokens: 2000, input: "x".repeat(300000) }) > 0.076);
 });
 
 test("photos raise the estimate, incomplete receipts keep it, and an unknown model is refused", () => {

@@ -88,14 +88,16 @@ function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
         } catch (cause) { setError(reminderError(cause, "We couldn’t confirm the schedule. Check Your auctions before trying again.")); }
         finally { setWorking(null); }
     }
-    return <section className={styles.planner} aria-label="Plan an auction">
-        <h3>Plan an auction</h3>
+    return <section className={styles.planner} aria-labelledby="auction-setup">
+        <h3 id="auction-setup">{mode === "sandbox" ? "Set up a test snipe" : "Set up a live auction reminder"}</h3>
+        <p>{mode === "sandbox" ? "Paste a Sandbox auction link, then preview it to choose your maximum bid and timing."
+            : "Paste a live auction link to set a reminder. You place the bid yourself on eBay."}</p>
         <form className={styles.lookup} onSubmit={check}>
             <label>{mode === "sandbox" ? "eBay Sandbox auction link" : "eBay auction link or item number"}
                 <input type="text" value={url} placeholder={mode === "sandbox" ? "https://www.sandbox.ebay.com/itm/…" : "Paste an eBay auction link"} disabled={!!working}
                     onChange={event => { setUrl(event.target.value); resetPreview(); }} required />
             </label>
-            <button className={styles.secondary} type="submit" disabled={!!working || !url.trim() || (otherMode === "sandbox" && !allowSandbox)}>{working === "preview" ? "Checking…" : otherMode === "reminder" ? "Use live auction reminder" : otherMode === "sandbox" && allowSandbox ? "Use Sandbox test bid" : "Check auction"}</button>
+            <button className={quote ? styles.secondary : styles.primary} type="submit" disabled={!!working || !url.trim() || (otherMode === "sandbox" && !allowSandbox)}>{working === "preview" ? "Checking…" : otherMode === "reminder" ? "Use live auction reminder" : otherMode === "sandbox" && allowSandbox ? "Use Sandbox test bid" : "Preview auction"}</button>
         </form>
         {otherMode && <p role="status" className={styles.caution}>{otherMode === "reminder"
             ? "This is a live eBay listing. Pokescout can remind you before it ends."
@@ -119,6 +121,7 @@ function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
                     {[5, 10, 30, 60].map(seconds => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
                 </select>
             </label>}
+            {mode === "sandbox" && canArm && <p role="status">Pokescout will attempt a test bid of up to <strong>{dollars(maxBid)}</strong> with {leadSeconds} seconds left.</p>}
             {blocked && <p className={styles.caution}>{blocked}</p>}
             <div className={styles.confirm}>
                 <button className={styles.primary} type="submit" disabled={!canArm}>{working === "arm" ? "Scheduling…" : mode === "sandbox" ? "Schedule test bid" : "Set reminder"}</button>
@@ -195,13 +198,13 @@ export function AuctionSniper({ returnNotice, allowSandbox }: { returnNotice?: s
         </aside>, document.body)}
         {!needsLocalhost && <section className={styles.workspace} aria-labelledby="auction-sniper-heading">
             <header><h2 id="auction-sniper-heading">Auction sniper</h2>
-                <p>Plan an auction ending within {REMINDER_WINDOW_HOURS} hours.</p></header>
+                <p>Eligible auctions end within {REMINDER_WINDOW_HOURS} hours.{allowSandbox && " Automatic bidding is available in eBay Sandbox."}</p></header>
             {allowSandbox && <div className={styles.confirm} role="group" aria-label="Auction mode">
                 <button type="button" className={styles.secondary} aria-pressed={mode === "reminder"} onClick={() => setMode("reminder")}>Live auction reminder</button>
-                <button type="button" className={styles.secondary} aria-pressed={mode === "sandbox"} onClick={() => setMode("sandbox")}>Sandbox test bid</button>
+                <button type="button" className={styles.secondary} aria-pressed={mode === "sandbox"} onClick={() => setMode("sandbox")}>Automatic test snipe</button>
             </div>}
-            <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
             <PlanForm key={mode + "-form"} mode={mode} url={url} setUrl={setUrl} allowSandbox={allowSandbox} switchMode={setMode} onSaved={update} />
+            <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
             <section className={styles.roster} aria-labelledby="sniper-jobs"><h3 id="sniper-jobs">Your auctions</h3>
                 {notice && <p role="status">{notice}</p>}
                 {error && <div className={styles.error}><p role="alert">{error}</p><button type="button" className={styles.secondary} onClick={() => void refresh()}>Refresh auctions</button></div>}

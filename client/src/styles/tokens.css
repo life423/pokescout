@@ -49,8 +49,10 @@
     /* Neutral gray (no lavender tint) so it never competes with --action-text. 6.9:1 on --surface. */
     --quiet-action: #a19fab;
     --quiet-action-hover: var(--text);
-    /* The wordmark and the hero headline: teal into green into lavender. */
-    --brand-gradient: linear-gradient(90deg, #5eead4 0%, #4ade80 30%, #a78bfa 75%, #c4b5fd 100%);
+    /* Shared by the Pokescout wordmark and search headline. */
+    --brand-teal: #5eead4;
+    --identity-gradient: linear-gradient(90deg, var(--brand-teal), #4ade80 30%, color-mix(in srgb, var(--accent-strong) 35%, var(--accent)) 70%, var(--action-text));
+    --brand-gradient: linear-gradient(90deg, var(--accent), var(--action-text));
 
     --font: Archivo, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 

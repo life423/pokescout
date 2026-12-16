@@ -3,6 +3,22 @@
 **Approved direction - implementation in progress**
 Saved November 27, 2026. This is the durable product roadmap, not a claim that the planned features are complete. The private main-branch checkpoint before this work is `0def122`. Update implementation status and evidence as each phase lands.
 
+## December 16, 2026 · Search cost and coverage
+
+Target $0.10–$0.25 in AI usage for a typical ungraded search with any condition. Keep photo-based identity and condition checks, refreshed offers, comparison, finalist checks and listing chat. For new requests the default model is `gpt-6-luna`. Reuse accepted answers when the underlying evidence and instructions match.
+
+One preparation request allows up to $0.01 for interpretation and catalog checks. The listing search has a separate $0.24 allowance. Within that allowance, cumulative estimated spending including pending requests can reach $0.19 during photo review and $0.22 during finalist checks. Comparison and chat can use the remainder. Stricter account controls still apply. These are limits on estimated AI spend. New searches have new allowances.
+
+If photo work reaches its limit, let active checks finish, compare supported copies and indicate limited coverage. Keep every eligible assessment in the comparison. Shorten the details only when at least five cheaper copies of the same printing already meet or exceed the assessed quality.
+
+Offline check only. At [Luna rates](https://developers.openai.com/api/docs/models/gpt-6-luna), the same token counts and service tiers across 11 historical searches would average about $0.22 before limits, down from $1.50. In recorded completion order, the $0.19 photo allowance would reach 10 previous first picks and miss the Base Set Blastoise first pick. Actual coverage, photo accuracy, ranking and billed cost still need validation before release.
+
+## Search workflow
+
+On each fresh visit, show three cards drawn from the 200 highest-ranked searchable English printings on [Pooka's popularity chart](https://pooka.app/list/cards/popularity?language=en&category=popular). Popularity reflects interest from Pooka collectors. It does not establish sales volume or value. Exclude entries without usable numbers, including letter-only variants listed as zero. Use [TCGdex](https://api.tcgdex.net/v2/en/sets) for printed set sizes where available.
+
+Keep the suggestions stable during edits. Shuffle replaces all three names without changing the search. Selecting a card fills the form with its printing, keeps price limits and waits for submission. Only the three visible thumbnails load. The client uses a dated snapshot and local scans, so views and shuffles spend no API credits. To update the snapshot, run `node scripts/refresh-favorites.mjs` manually, review the changes, test and rebuild.
+
 **Current revision, acceptance pending:** three automatic AI stages—lightweight triage, closer identity and condition assessment, then deal comparison—with listing chat retained and no optional Deep dive or extra review click. Up to three relevance pages supply up to 600 unique listings; the former 40-identity and 12-condition quotas are removed. The historical Blastoise run predates this revision. New Shining Magikarp, Ampharos Aquapolis and Blastoise acceptance, rendered results, elapsed time and actual provider cost still need verification in [CARD_SEARCH.md](CARD_SEARCH.md).
 
 The November 27 recovery pass streams each retrieved page into four shared review workers. Plausible copies can enter condition review while other copies are being identified; the eight-dispatch global limit is unchanged. Ordinary listing failures retain accepted evidence and allow other copies to finish. Storage, account-wide spending and quota failures still stop further work. Tentative broad printing ambiguity defers further condition work until the intended printing is selected. No additional paid stage is introduced.
@@ -34,7 +50,7 @@ Matching the requested card stays an internal eligibility requirement. Do not di
 - Automatic identity reviews then worked through candidates by quoted total and stopped when the remaining checked quotes could not improve the supported offer. The current quality-for-money workflow supersedes that early-stop behavior.
 - The earlier review read at most three seller photos. That historical analysis cap was never the intended gallery limit.
 - Invalid accepted AI evidence becomes an unconfirmed, ineligible listing. Provider, storage and accounting failures still stop further work while preserving completed results.
-- The current model is `gpt-5.4-mini`. No stronger model has yet been validated for this workflow.
+- The baseline used `gpt-5.4-mini`.
 
 The November 27 live Mewtwo check reached seven automatic reviews and found a supported $26 offer. Coverage was partial: 200 summaries and 12 detail attempts before the deadline. The old counter did not distinguish attempts from completed refreshes; correcting that is part of this work. This is a dated acceptance example, not a standing price or exhaustive eBay search.
 

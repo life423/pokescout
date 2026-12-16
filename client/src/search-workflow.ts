@@ -35,12 +35,13 @@ export class ListingReviewFailure extends Error {
 export async function autoReviewListings(items: SearchListing[], review: (item: SearchListing) => Promise<ListingReview>,
     onResult: (item: SearchListing, result: ListingReview, completed: number) => void,
     onStart: (item: SearchListing, completed: number) => void, signal: AbortSignal,
-    onFailure?: (item: SearchListing, error: unknown, completed: number) => void): Promise<number> {
+    onFailure?: (item: SearchListing, error: unknown, completed: number) => void,
+    stopAssigning?: () => boolean): Promise<number> {
     let completed = 0, cursor = 0;
     let failure: ListingReviewFailure | null = null;
     const queue = items;
     async function worker() {
-        while (!signal.aborted && !failure && cursor < queue.length) {
+        while (!signal.aborted && !failure && !stopAssigning?.() && cursor < queue.length) {
             const item = queue[cursor++]!;
             onStart(item, completed);
             try {

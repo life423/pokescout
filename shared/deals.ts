@@ -52,6 +52,7 @@ export interface DealEvaluation {
     evidence: DealEvidenceSnapshot[];
     /** Reviews whose grade the second-opinion check made stricter; the page replaces its copies. */
     verifiedReviews?: ListingReview[];
+    verificationLimited?: boolean;
     marketComparisons: MarketComparison[];
     notice: string;
 }

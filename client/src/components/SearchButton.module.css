@@ -4,21 +4,18 @@
     border: 0; border-radius: 12px; font-size: 1.0625rem; font-weight: 700; cursor: pointer;
     transition: background-color 400ms var(--ease-out), color 300ms ease, box-shadow 300ms ease, padding 220ms var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 
-/* At rest: green with a soft teal sheen, and a sweep of light on hover. */
-.action[data-state="idle"] .button { color: #06210f; background: linear-gradient(135deg, #34d399 0%, #22c55e 45%, #16a34a 100%); box-shadow: 0 8px 24px -10px rgb(34 197 94 / .7); }
-.action[data-state="idle"] .button::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / .35) 50%, transparent 65%); transform: translateX(-110%); }
-.action[data-state="idle"] .button:hover::after { transition: transform 700ms ease; transform: translateX(110%); }
-.action[data-state="idle"] .button:hover { box-shadow: 0 10px 30px -8px rgb(52 211 153 / .75); }
+.action[data-state="idle"] .button { color: var(--on-success); background: var(--success); }
+.action[data-state="idle"] .button:hover { background: var(--buy-hover); }
 
 /* Searching: a dark button that fills, left to right, in the colour of the current stage. */
-.action[data-state="busy"] .button { color: var(--text); background: #171a29; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stage) 55%, transparent); cursor: progress; }
+.action[data-state="busy"] .button { color: var(--text); background: var(--surface-chosen); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stage) 55%, transparent); cursor: progress; }
 .fill { position: absolute; inset: 0; z-index: -1; transform-origin: left; transform: scaleX(var(--fill, 0)); transition: transform 120ms linear;
-    background: linear-gradient(90deg, color-mix(in srgb, var(--stage) 18%, transparent), color-mix(in srgb, var(--stage) 48%, transparent)); }
+    background: linear-gradient(90deg, color-mix(in srgb, var(--stage) 18%, transparent), color-mix(in srgb, var(--stage) 26%, transparent)); }
 /* A bright leading edge, and fine ribbing drifting backwards, which reads as faster. */
 .action[data-state="busy"] .fill { transition: transform 120ms linear, background 600ms ease;
     background: linear-gradient(90deg, transparent calc(100% - 3px), var(--stage) calc(100% - 3px)),
         repeating-linear-gradient(115deg, transparent 0 10px, rgb(255 255 255 / .05) 10px 20px),
-        linear-gradient(90deg, color-mix(in srgb, var(--stage) 18%, transparent), color-mix(in srgb, var(--stage) 48%, transparent));
+        linear-gradient(90deg, color-mix(in srgb, var(--stage) 18%, transparent), color-mix(in srgb, var(--stage) 26%, transparent));
     background-size: 100% 100%, 200% 100%, 100% 100%; animation: drift 2.4s linear infinite; }
 @keyframes drift { from { background-position: 0 0, 0 0, 0 0; } to { background-position: 0 0, 46px 0, 0 0; } }
 .label { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
@@ -33,11 +30,11 @@
 .stop svg { fill: currentColor; }
 .action:hover .stop, .stop:focus-visible { opacity: 1; transform: none; }
 .action[data-state="busy"]:hover .button, .action[data-state="busy"]:focus-within .button { padding-right: 64px; }
-.stop:hover { color: #fca5a5; }
+.stop:hover { color: var(--text); }
 
 /* Done: the fill completes in green, a check draws in, then the way to your deals rises up. */
-.action[data-state="done"] .button { color: #06210f; background: #22c55e; box-shadow: 0 10px 30px -10px rgb(74 222 128 / .8); }
-.action[data-state="done"] .fill { background: linear-gradient(90deg, #5eead4, #4ade80); }
+.action[data-state="done"] .button { color: var(--on-success); background: var(--success); }
+.action[data-state="done"] .fill { background: var(--success); }
 .check { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .button[data-finishing] .fill { animation: complete 380ms var(--ease-out) both; }
 @keyframes complete { from { transform: scaleX(.95); } to { transform: scaleX(1); } }

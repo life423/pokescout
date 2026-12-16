@@ -54,14 +54,14 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     } : undefined;
 
     return <div className={styles.shell}>
-        <header className={styles.header}><div className={styles.brand}>
-            <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="none" stroke="#5eead4" strokeWidth="2" /><path d="M1.5 14h25" stroke="#5eead4" strokeWidth="2" /><circle cx="14" cy="14" r="4" fill="var(--bg)" stroke="#a78bfa" strokeWidth="2" /></svg>
+        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home">
+            <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="none" stroke="var(--brand-teal)" strokeWidth="2" /><path d="M1.5 14h25" stroke="var(--brand-teal)" strokeWidth="2" /><circle cx="14" cy="14" r="4" fill="var(--bg)" stroke="var(--accent)" strokeWidth="2" /></svg>
             <h1 className={styles.title}>Pokescout</h1>
-        </div>
+        </a>
         {account && <nav className={styles.nav} aria-label="Workspace">
             {signedOut ? <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
                 <button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button>
-                <button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Auction tools</button>
+                <button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Sniper</button>
                 {account.isAdmin && <button type="button" className={styles.navButton} aria-current={view === "admin" ? "page" : undefined} onClick={() => setView("admin")}>Admin</button>}
                 <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
                 {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}

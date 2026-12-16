@@ -1,8 +1,10 @@
-import { catalogPhotoConfirmed, catalogPhotosForEdition, fossilLaprasUnlimitedPhoto } from "../../../shared/catalog-photo.ts";
+import { catalogPhotoConfirmed, catalogPhotosForEdition, darkBlastoiseUnlimitedPhoto, fossilLaprasUnlimitedPhoto } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import styles from "./CardSearch.module.css";
+import { FavoriteCards } from "./FavoriteCards";
+import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import { SearchProgress, type CheckedPhoto } from "./SearchProgress";
 import { SearchButton } from "./SearchButton";
@@ -27,12 +29,6 @@ function fieldsFor(criteria: CardSearchRequest): SearchInput {
     return { ...initial, ...criteria, number: criteria.number ?? "", set: criteria.set ?? "", grade: criteria.grade || initial.grade,
         minPrice: criteria.minPrice == null ? "" : String(criteria.minPrice), maxPrice: criteria.maxPrice == null ? "" : String(criteria.maxPrice) } as SearchInput;
 }
-const examples = [
-    // Stock card images come from TCGdex, the same catalog host as the card-picker photos.
-    { name: "Pikachu", number: "173/165", set: "151", finish: "holo", label: "Pikachu", subtitle: "151 · 173/165", image: "https://assets.tcgdex.net/en/sv/sv03.5/173/low.webp" },
-    { name: "Charizard ex", number: "199/165", set: "151", finish: "holo", label: "Charizard ex", subtitle: "151 · 199/165", image: "https://assets.tcgdex.net/en/sv/sv03.5/199/low.webp" },
-    { name: "Umbreon VMAX", number: "215/203", set: "Evolving Skies", finish: "holo", label: "Umbreon VMAX", subtitle: "Evolving Skies · 215/203", image: "https://assets.tcgdex.net/en/swsh/swsh7/215/low.webp" },
-];
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const finishLabels = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
 const time = (value: string) => new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -41,7 +37,7 @@ const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => rang
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
 /** Catalog reference photos are restricted to catalog hosts and the individually verified reference scan. */
 function catalogPhoto(value: string | undefined): string | null {
-    if (value === fossilLaprasUnlimitedPhoto) return value;
+    if (value === fossilLaprasUnlimitedPhoto || value === darkBlastoiseUnlimitedPhoto) return value;
     try {
         const url = new URL(value ?? "");
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
@@ -190,11 +186,23 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         if (["name", "number", "set"].includes(key)) { setPlan(null); setSelectedCatalogId(null); setChoicesOpen(true); }
         setForm(previous => {
             const next = { ...previous, [key]: value };
-            if (key === "name" && plan) for (const field of ["number", "set", "finish", "edition", "grader", "grade", "condition"] as const) {
+            // A new name also replaces an unsubmitted favorite's automatic printing.
+            if (key === "name") for (const field of ["number", "set", "finish", "edition", "grader", "grade", "condition"] as const) {
                 if (!manualFields.current.has(field)) next[field] = initial[field];
             }
             return next;
         });
+    }
+    function chooseFavorite({ name, number, set, finish }: Favorite) {
+        clearReviews();
+        setPlan(null);
+        setSelectedCatalogId(null);
+        setOpenOption(null);
+        setError("");
+        originalIntent.current = null;
+        manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice"));
+        setForm(({ minPrice, maxPrice }) => ({ ...initial, name, number, set, finish, minPrice, maxPrice }));
+        searchField.current?.focus();
     }
     function chooseCard(card: CatalogChoice) {
         if (!plan) return;
@@ -291,7 +299,8 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         const response = await fetch("/api/card-search/review", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
             body: JSON.stringify({ listingId: listing.id, searchId, criteria, mode }), signal });
         const data = await response.json();
-        if (!response.ok) throw new SearchRequestFailure(data.error || "This listing could not be assessed.", data.failureScope === "search" ? "search" : "listing");
+        if (!response.ok) throw new SearchRequestFailure(data.error || "This listing could not be assessed.",
+            data.failureScope === "limit" || data.failureScope === "search" ? data.failureScope : "listing");
         if (data.listingId !== listing.id || data.listingSnapshot && data.listingSnapshot.id !== listing.id || !["likely-match", "conflicting-evidence", "unclear"].includes(data.verdict) || !Array.isArray(data.observations) || !Array.isArray(data.warnings) || !Array.isArray(data.photos))
             throw new Error("The photo check returned an unexpected result. The listing is unchanged.");
         return data;
@@ -308,6 +317,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         const response = await fetch("/api/card-search/deals", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
             body: JSON.stringify({ searchId: data.searchId, criteria, listingIds }), signal });
         const evaluation = await response.json();
+        if (!response.ok && evaluation.failureScope === "limit") throw new SearchRequestFailure(evaluation.error, "limit");
         if (!response.ok || evaluation.searchId !== data.searchId || !Array.isArray(evaluation.recommendations)) throw new Error(evaluation.error || "The deal comparison could not finish. Reviewed listings remain available.");
         return evaluation;
     }
@@ -467,7 +477,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     return <section className={styles.root} aria-label="Pokémon card search">
         <div className={styles.intro}>
             <h2>Find your card. Find the best deal.</h2>
-            <p className={styles.description}>Every copy on eBay, checked photo by photo, ranked by condition for the price you'd actually pay.</p>
+            <p className={styles.description}>Compare eBay listings by the condition visible in seller photos and the price with shipping.</p>
         </div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
             <div ref={searchBar} className={styles.searchRow}><span className={styles.orbitGlow} aria-hidden="true" />
@@ -567,7 +577,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
-                : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
+                : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && !dealEvaluation || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
@@ -599,7 +609,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
-        {!result && !busy && !plan && <div className={styles.starters}><div className={styles.starterHeading}><h3>Start with a favorite</h3><span>Or search for any card above</span></div><div className={styles.exampleGrid}>{examples.map((example, index) => <button type="button" key={example.name} className={styles.example} onClick={() => { clearReviews(); setPlan(null); originalIntent.current = null; manualFields.current = new Set([...manualFields.current].filter(field => field === "minPrice" || field === "maxPrice")); setForm(previous => ({ ...initial, name: example.name, number: example.number, set: example.set, finish: example.finish, minPrice: previous.minPrice, maxPrice: previous.maxPrice })); searchField.current?.focus(); }}><span className={`${styles.cardMark} ${styles[`mark${index}`]}`} aria-hidden="true">{catalogPhoto(example.image) && <img className={styles.cardMarkPhoto} src={catalogPhoto(example.image)!} alt="" width="40" height="56" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</span><span><strong>{example.label}</strong><small>{example.subtitle}</small></span></button>)}</div></div>}
+        {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} />}
         <details className={styles.searchCoverage}><summary>About condition estimates</summary><p>Condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p></details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>
     </section>;

@@ -451,6 +451,32 @@ test("condition assessment overlaps remaining identification and later page arri
 });
 
 
+test("reaching the photo limit drains active work and compares only fully assessed offers", async () => {
+    const f = harness(Array.from({ length: 30 }, () => card()));
+    const review = f.services.review;
+    let attempts = 0;
+    f.services.review = async (...args) => {
+        if (args[2] === "deep" && ++attempts > 2) throw new SearchRequestFailure("Review limit", "limit");
+        return review(...args);
+    };
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "limited");
+    assert.match(outcome.note, /budget/);
+    assert.equal(outcome.evaluation?.evaluatedListingIds.length, 2);
+    assert.equal(outcome.evaluation?.recommendations.length, 1);
+    assert.ok(attempts <= 6);
+    assert.equal(f.calls.filter(call => call.stage === "compare").length, 1);
+});
+
+test("a comparison that cannot fit in the budget neither invents a pick nor requests a retry", async () => {
+    const f = harness();
+    f.services.compare = async () => { throw new SearchRequestFailure("Comparison limit", "limit"); };
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "limited");
+    assert.equal(outcome.evaluation, null);
+    assert.equal(outcome.reviews[f.rows[0]!.id]?.result?.conditionStatus, "complete");
+});
+
 test("search-wide spending and storage failures stop dispatch rather than becoming isolated listing errors", async () => {
     const f = harness(Array.from({ length: 12 }, () => card()));
     let attempts = 0;

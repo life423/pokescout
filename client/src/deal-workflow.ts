@@ -7,7 +7,7 @@ import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, type ReviewEntry } from "./search-workflow.ts";
 
 export type WorkflowPhase = "reviewing" | "assessing" | "refreshing" | "comparing";
-export type WorkflowStatus = "complete" | "partial" | "needs-selection" | "no-eligible" | "no-listings";
+export type WorkflowStatus = "complete" | "partial" | "limited" | "needs-selection" | "no-eligible" | "no-listings";
 export interface PrintingGroup { key: string; card: CatalogChoice; criteria: CardSearchRequest; listingIds: string[] }
 export interface WorkflowOutcome {
     status: WorkflowStatus; note: string; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry>;
@@ -66,8 +66,14 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const unusableAssessments = new Set<string>();
     const failedListings = new Set<string>();
     const attemptedConditions = new Set<string>();
+    let reviewLimited = false;
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
+        if (error instanceof SearchRequestFailure && error.scope === "limit") {
+            reviewLimited = true;
+            events.reviewed(listing.id, reviews[listing.id] ?? {}, completed);
+            return;
+        }
         if (error instanceof SearchRequestFailure && error.scope === "search") throw error;
         if (error instanceof Error && error.cause instanceof SearchRequestFailure && error.cause.scope === "search") throw error.cause;
         failedListings.add(listing.id);
@@ -80,10 +86,19 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         else unusableAssessments.delete(report.listingId);
         return report;
     };
-    const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => ({
-        status: status === "no-eligible" && (failedListings.size || unusableAssessments.size) ? "partial" : status,
-        note: status === "no-eligible" && (failedListings.size || unusableAssessments.size) ? "Some listing reviews could not finish. Completed evidence is retained; continue analysis to retry the unfinished work." : note,
-        groups, criteria, reviews, evaluation });
+    const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
+        if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
+            const message = evaluation?.recommendations.length
+                ? "These picks compare the copies reviewed within the search budget."
+                : "The search reached its budget before a deal could be confirmed. Try a narrower price range or printing.";
+            return { status: "limited", note: message, groups, criteria, reviews, evaluation };
+        }
+        if (status === "no-eligible" && (failedListings.size || unusableAssessments.size)) {
+            status = "partial";
+            note = "Some listing reviews could not finish. Completed evidence is retained; continue analysis to retry the unfinished work.";
+        }
+        return { status, note, groups, criteria, reviews, evaluation };
+    };
     let all = [...data.verified, ...data.candidates];
     if (!all.length && !options.incoming) return outcome("no-listings", "No listings met this search and price range. Try another printing or adjust your filters.");
     const identify = async (queue: SearchListing[], rescope = false) => {
@@ -96,7 +111,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             trackAssessmentOutcome(report);
             reviews[listing.id] = { result: report };
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited);
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
         const pending = queue.filter(listing => {
@@ -116,7 +131,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }, (listing, report, completed) => {
             reviews[listing.id] = { result: report };
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited);
     };
     // Four shared slots process ready work. Discovery remains open until the
     // last page arrives; condition work can overlap triage for a known target.
@@ -138,7 +153,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             finally { producerDone = true; wake(); }
         })();
         const worker = async () => {
-            while (!signal.aborted && !fatal) {
+            while (!signal.aborted && !fatal && !reviewLimited) {
                 const condition = conditions.length > 0 && (nextCondition || !identities.length);
                 const listing = condition ? conditions.shift() : identities.shift();
                 if (!listing) {
@@ -273,6 +288,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 : data.partialReason ? "Some listing checks could not finish. These deals compare the completed reviews." : "");
     } catch (error) {
         signal.throwIfAborted();
+        if (error instanceof SearchRequestFailure && error.scope === "limit")
+            return { status: "limited", note: error.message, groups: [], criteria, reviews, evaluation: null };
         return outcome("partial", `${error instanceof Error ? error.message : "Analysis could not finish."} Completed reviews are retained. Retry to continue.`);
     }
 }

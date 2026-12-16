@@ -5,23 +5,43 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
-import { aiSpending } from "./spending.ts";
+import { aiSpending, type SearchSpendStage } from "./spending.ts";
 import { sqlAiDispatch, createSqlAiDispatch } from "./sql-dispatch.ts";
 import { withStructuredAiSlot } from "./concurrency.ts";
 import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "./usage-context.ts";
 import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
 
-export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-5.4-mini";
+export const PREVIOUS_MODEL = "gpt-5.4-mini";
+export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });
 
 interface TextRequest { prompt: string; instructions: string; schema: Record<string, unknown>; schemaName: string }
 interface VisualRequest extends TextRequest { images: string[] }
-/** The long instructions repeat on every call. Grouping calls by step lets OpenAI reuse them at its cached-input price. */
-const promptCache = (step: string) => TEXT_MODEL === "gpt-5.4-mini"
-    ? { prompt_cache_key: `pokescout:${step}` } : { prompt_cache_options: { mode: "explicit", ttl: "30m" } };
+/** Preserve mini's original request keys. For Luna, avoid cache writes on one-off seller photos. */
+const promptCache = (step: string) => TEXT_MODEL === PREVIOUS_MODEL
+    ? { prompt_cache_key: `pokescout:${step}` } : { prompt_cache_options: { mode: "explicit" } };
+
+const responseKey = (prefix: string, body: Record<string, unknown>) =>
+    `${prefix}:${createHash("sha256").update(JSON.stringify(body)).digest("hex")}`;
+
+/** Only the model and its cache settings changed. Rebuild the original key in
+ * its exact property order, including the original image bytes and schema. */
+async function readAnswer(prefix: string, body: Record<string, unknown>, key: string) {
+    type Answer = { version: number; output: unknown };
+    let saved = await readCache<Answer>(key, Infinity);
+    if (saved === null && body.model === "gpt-6-luna") {
+        const { model, service_tier, prompt_cache_options, ...rest } = body;
+        const step = (rest.metadata as { app_step: string }).app_step;
+        const previous = { model: PREVIOUS_MODEL, service_tier, prompt_cache_key: `pokescout:${step}`, ...rest };
+        saved = await readCache<Answer>(responseKey(prefix, previous), Infinity);
+    }
+    if (saved !== null && (saved.version !== 1 || !Object.hasOwn(saved, "output")))
+        throw new StorageUnavailableError("Saved AI evidence is invalid. No replacement analysis was started.");
+    return saved;
+}
 
 /** A paid response was saved, but it did not contain a usable assessment.
  * This is a per-listing evidence failure, never a budget or transport failure. */
@@ -47,7 +67,7 @@ export async function runTextStructured(request: TextRequest, signal?: AbortSign
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } },
     };
-    return runStructured(body, "card-search-interpretation:v1", "Interpret card search", "Search interpretation", signal);
+    return runStructured(body, "card-search-interpretation:v1", "Interpret card search", "Search interpretation", "prepare", signal);
 }
 
 /** Inline bytes keep exact token counting, dispatch and cached evidence identical. */
@@ -65,7 +85,7 @@ export async function runVisualStructured(request: VisualRequest, signal?: Abort
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } },
     };
-    return runStructured(body, "card-listing-photo-review:v1", "Review listing photos", "Listing photo review", signal);
+    return runStructured(body, "card-listing-photo-review:v1", "Review listing photos", "Listing photo review", "prepare", signal);
 }
 
 /** Only this bounded, publicly sourced listing shape may use the shared namespace.
@@ -133,17 +153,13 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
     const step = analysisMode === "verify" ? "Verify finalist condition" : publicListingStep(analysisStage, request.schemaName);
     // Keep the original dispatch identity so accepted answers and unresolved claims remain authoritative.
     const content = publicListingAnalysisBody(request, false);
-    const hash = createHash("sha256").update(JSON.stringify(content)).digest("hex");
-    const key = `public-listing-analysis:v1:${hash}`;
+    const prefix = "public-listing-analysis:v1";
+    const key = responseKey(prefix, content);
     return shared(key, async active => {
-        const prior = await readCache<{ version: number; output: unknown }>(key, Infinity);
-        if (prior !== null) {
-            if (prior.version !== 1 || !Object.hasOwn(prior, "output"))
-                throw new StorageUnavailableError("Saved listing analysis is invalid; it was retained.");
-            return prior.output;
-        }
-        const output = await runStructured(body, "public-listing-analysis:v1", step,
-            "Listing analysis", active, publicListingDispatch);
+        const prior = await readAnswer(prefix, content, key);
+        if (prior !== null) return prior.output;
+        const output = await runStructured(body, prefix, step, "Listing analysis",
+            analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch);
         await writeCache(key, { version: 1, output });
         return output;
     }, signal);
@@ -152,12 +168,11 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
 /** Reuse accepted older identity output without buying its extraction again. */
 export async function readCachedPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<{ output: unknown } | null> {
     signal?.throwIfAborted();
-    const hash = createHash("sha256").update(JSON.stringify(publicListingAnalysisBody(request))).digest("hex");
-    const saved = await readCache<{ version: number; output: unknown }>(`public-listing-analysis:v1:${hash}`, Infinity);
+    const body = publicListingAnalysisBody(request);
+    const prefix = "public-listing-analysis:v1";
+    const saved = await readAnswer(prefix, body, responseKey(prefix, body));
     signal?.throwIfAborted();
-    if (saved === null) return null;
-    if (saved.version !== 1 || !Object.hasOwn(saved, "output")) throw new StorageUnavailableError("Saved listing analysis is invalid; it was retained.");
-    return { output: saved.output };
+    return saved === null ? null : { output: saved.output };
 }
 
 function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
@@ -168,10 +183,10 @@ function privateTextBody(request: TextRequest, step: string, maximum: number, ef
 }
 /** Listing conversations are private, never sent through publicListingDispatch. */
 export function runListingChatStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
-    return runStructured(privateTextBody(request, "Ask about a card", 1200), "private-listing-chat:v1", "Ask about a card", "Card answer", signal);
+    return runStructured(privateTextBody(request, "Ask about a card", 1200), "private-listing-chat:v1", "Ask about a card", "Card answer", "chat", signal);
 }
 export function runDealSelectionStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
-    return runStructured(privateTextBody(request, "Compare card offers", 4000, "low"), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", signal);
+    return runStructured(privateTextBody(request, "Compare card offers", 4000, "low"), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", "compare", signal);
 }
 
 const FLEX_TIMEOUT_MS = 45_000;
@@ -183,17 +198,14 @@ async function flexCapacityRejection(response: Response): Promise<boolean> {
     if (!reply?.error || reply.id != null || reply.status != null || reply.output != null || reply.usage != null) return false;
     return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
 }
-async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
+async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
     const serialized = JSON.stringify(body);
     const hash = createHash("sha256").update(serialized).digest("hex");
     const key = `${prefix}:${hash}`;
     signal?.throwIfAborted();
     const answer = await shared(key, async active => {
-        const saved = await readCache<{ version: number; output: unknown }>(key, Infinity);
-        if (saved !== null) {
-            if (saved.version !== 1 || !Object.hasOwn(saved, "output")) throw new StorageUnavailableError(`Saved ${label.toLowerCase()} is invalid; it was retained.`);
-            return saved.output;
-        }
+        const saved = await readAnswer(prefix, body, key);
+        if (saved !== null) return saved.output;
         active.throwIfAborted();
         requireLiveProvider("OPENAI");
         creditGate.check();
@@ -202,7 +214,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         let flexFallback: string | undefined, flexElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
-            reservation = await aiSpending.reserve(body, getBudgetContext());
+            reservation = await aiSpending.reserve(body, getBudgetContext(), stage);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
@@ -229,7 +241,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 } finally { flexElapsedMs = Math.round(performance.now() - started); }
                 active.throwIfAborted();
                 // A confirmed capacity rejection is unbilled. Its outstanding hold covers the same standard-tier payload.
-                if (!reuseHold) reservation = await aiSpending.reserve(body, getBudgetContext());
+                if (!reuseHold) reservation = await aiSpending.reserve(body, getBudgetContext(), stage);
             }
             return send(serialized, 70_000);
         }, active, async (reply, result) => {

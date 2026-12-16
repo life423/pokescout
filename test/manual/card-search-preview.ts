@@ -53,6 +53,7 @@ app.use(express.json({ limit: "4kb" }));
 app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 app.get("/qa/fail-next", (_req, res) => { failNext = true; res.json({ ok: true, fixture: true }); });
 app.get("/api/shipping-destination", (_req, res) => res.json({ zip: "12345" }));
+app.get("/api/account", (_req, res) => res.json({ signInRequired: false, available: false, account: null, searches: null }));
 app.post("/api/card-search/details", async (req, res) => {
     const name = String(req.body.criteria?.name ?? "Mewtwo");
     if (/gallery error/i.test(name)) return res.status(503).json({ error: "TEST FIXTURE: gallery unavailable. Retry loading photos to test recovery." });
@@ -72,6 +73,8 @@ app.post("/api/card-search/review", async (req, res) => {
     const saved = searches.get(String(req.body.searchId));
     if (!saved) return res.status(404).json({ error: "TEST FIXTURE: run a search first." });
     const deep = req.body.mode === "deep";
+    if (deep && /budget limit/i.test(name) && fixtureIndex(req.body.listingId) === 1)
+        return res.status(409).json({ failureScope: "limit", error: "The photo review budget has been reached." });
     if (failNext || /review error/i.test(name) || deep && /condition error/i.test(name)) {
         failNext = false; return res.status(503).json({ error: "TEST FIXTURE: this assessment could not finish. Saved evidence and the listing are retained." });
     }
@@ -168,7 +171,7 @@ app.post("/api/card-search/interpret", async (req, res) => {
     if (input === "AI error") return res.status(503).json({ error: "TEST FIXTURE: AI unavailable. Your search details are preserved; try again." });
     if (input.startsWith("Slow AI")) await new Promise(resolve => setTimeout(resolve, 5_000));
     if (/blastoise/i.test(input)) {
-        return res.json({ input, criteria: { name: /mislabeled/i.test(input) ? "Blastoise mislabeled" : "Blastoise", year: 1999, number: "2/102", set: "Base Set", edition: "unlimited", finish: "holo", grader: "raw", ...req.body.overrides },
+        return res.json({ input, criteria: { name: /budget limit/i.test(input) ? "Blastoise budget limit" : /mislabeled/i.test(input) ? "Blastoise mislabeled" : "Blastoise", year: 1999, number: "2/102", set: "Base Set", edition: "unlimited", finish: "holo", grader: "raw", ...req.body.overrides },
             source: "local", year: 1999, requiresReview: false, catalogStatus: "matched", notes: [], choices: [{ catalogId: "base1-2", name: "Blastoise", number: "2/102", set: "Base Set", year: 1999, finishes: ["holo"], edition: "unlimited",
                 image: "https://assets.tcgdex.net/en/base/base1/2/high.png", provider: "TCGdex", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-2" }] });
     }

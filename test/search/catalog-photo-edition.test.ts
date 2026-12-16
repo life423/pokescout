@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { imageKind, photoEdition, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
-import { catalogPhotosForEdition, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, darkBlastoiseUnlimitedPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 
 const blastoise: CatalogChoice = { catalogId: "pkmnprices-2", name: "Blastoise", number: "2/102", set: "Base Set", year: 1999, finishes: ["holo"],
@@ -61,4 +61,14 @@ test("Fossil holo Lapras Unlimited uses its inspected scan even with an old inco
     assert.deepEqual(catalogPhotosForEdition(card, "unlimited"), [fossilLaprasUnlimitedPhoto]);
     assert.deepEqual(catalogPhotosForEdition(card, "first-edition"), ["https://assets.tcgdex.net/en/base/base3/10/high.webp"]);
     assert.deepEqual(catalogPhotosForEdition({ ...card, number: "25/62" }, "unlimited"), [card.image]);
+});
+
+test("Dark Blastoise shows the selected edition for both catalog spellings of holo 3/82", () => {
+    for (const number of ["3/82", "03/82"]) {
+        const card = { ...blastoise, name: "Dark Blastoise", set: "Team Rocket", number };
+        assert.deepEqual(catalogPhotosForEdition(card, "any"), [darkBlastoiseUnlimitedPhoto]);
+        assert.deepEqual(catalogPhotosForEdition(card, "unlimited"), [darkBlastoiseUnlimitedPhoto]);
+        assert.deepEqual(catalogPhotosForEdition(card, "first-edition"), ["https://assets.tcgdex.net/en/base/base5/3/high.webp"]);
+        assert.deepEqual(catalogPhotosForEdition({ ...card, number: "20/82" }, "unlimited"), []);
+    }
 });

@@ -6,7 +6,8 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
 import { SearchInterpretationError } from "./interpret.ts";
-import { aiSpendingFailure } from "../ai/spending.ts";
+import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
+import { withAiUsageContext } from "../ai/usage-context.ts";
 import { reviewListing, ListingReviewError, refreshListingOffer } from "./listing-review.ts";
 import { askListingQuestion } from "./listing-chat.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
@@ -61,6 +62,12 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
+            if (!signal.aborted && aiSpendingFailure(error) instanceof SearchCostLimitError) {
+                res.status(409).json({ failureScope: "limit", error: route === "/chat"
+                    ? "This search has reached its spending limit. Your saved findings are still available."
+                    : "The remaining search budget could not cover the final comparison." });
+                return;
+            }
             if (route === "/deals") console.error("Deal comparison failed", {
                 name: error instanceof Error ? error.constructor.name : "UnknownError",
                 message: error instanceof Error ? error.message : "Unknown comparison error",
@@ -99,6 +106,10 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
             const invalid = error instanceof SearchInputError, guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
+            if (!signal.aborted && guard instanceof SearchCostLimitError) {
+                res.status(409).json({ failureScope: "limit", error: "The photo review budget has been reached." });
+                return;
+            }
             // Log only classification and local identifiers; never provider bodies or credentials.
             console.error("Card review failed", { searchId: req.body?.searchId, listingId: req.body?.listingId,
                 mode: req.body?.mode, category: error instanceof Error ? error.name : "UnknownError", timeout: signal.aborted });
@@ -117,7 +128,10 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const abort = () => { if (!res.writableEnded) cancelled.abort(); };
         req.once("aborted", abort); res.once("close", abort);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(45_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        try { const result = await waitForRoute(signal, () => prepare(req.body, signal)); if (!res.destroyed) res.json(result); }
+        try {
+            const result = await waitForRoute(signal, () => withAiUsageContext({ searchId: randomUUID() }, () => prepare(req.body, signal)));
+            if (!res.destroyed) res.json(result);
+        }
         catch (error) {
             if (cancelled.signal.aborted || res.destroyed) return;
             const guard = aiSpendingFailure(error);

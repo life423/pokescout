@@ -8,6 +8,7 @@ import { MIN_SELLER_FEEDBACK, SEARCH_POOL_SIZE } from "../../shared/search-candi
 import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured } from "../ai/text.ts";
+import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, type ListingDetails } from "../ebay/listings.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -122,26 +123,31 @@ const cgcGradeOf = (candidate: Candidate): number | null => {
 };
 const gradeOf = (candidate: Candidate, criteria: CardSearchRequest) => criteria.grader && criteria.grader !== "raw"
     ? Number(criteria.grade) : candidate.review.conditionAssessment!.grade!;
-function strongerLowerPricedCopy(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number): Candidate[] {
+    const better: Candidate[] = [];
     const edition = photographedEdition(candidate.review);
     const printing = edition && marketPrinting({ ...criteria, edition }, candidate.review);
     const feedback = candidate.details.seller?.feedbackPercentage;
-    if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return undefined;
-    return candidates.find(other => {
+    if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return better;
+    for (const other of candidates) {
+        if (other.review.refreshedTerms!.total! >= candidate.review.refreshedTerms!.total! || gradeOf(other, criteria) < gradeOf(candidate, criteria)) continue;
         const otherEdition = photographedEdition(other.review);
         const otherPrinting = otherEdition && marketPrinting({ ...criteria, edition: otherEdition }, other.review), otherFeedback = other.details.seller?.feedbackPercentage;
         const cgc = cgcGradeOf(candidate), otherCgc = cgcGradeOf(other);
         const usesCgc = [candidate, other].some(row => row.review.identityAnalysis === "full-photo-assessment" || Object.hasOwn(row.review.conditionAssessment ?? {}, "cgcGrade"));
         // Two company estimates may order these copies differently. Neither a
         // worse CGC estimate nor a missing one establishes automatic dominance.
-        if (criteria.grader === "raw" && usesCgc && (cgc === null || otherCgc === null || otherCgc < cgc)) return false;
-        return other !== candidate && otherPrinting && otherFeedback != null && Number.isFinite(otherFeedback) && otherFeedback >= MIN_SELLER_FEEDBACK &&
+        if (criteria.grader === "raw" && usesCgc && (cgc === null || otherCgc === null || otherCgc < cgc)) continue;
+        if (otherPrinting && otherFeedback != null && Number.isFinite(otherFeedback) && otherFeedback >= MIN_SELLER_FEEDBACK &&
             printing.edition === otherPrinting.edition && printing.finish === otherPrinting.finish &&
             setKey(printing.set) === setKey(otherPrinting.set) && sameCatalogName(printing.name, otherPrinting.name) &&
             compareCardNumbers(printing.number, otherPrinting.number) === true &&
-            other.review.refreshedTerms!.total! < candidate.review.refreshedTerms!.total! && gradeOf(other, criteria) >= gradeOf(candidate, criteria) &&
-            (criteria.grader !== "raw" || conditionOrder[other.review.conditionAssessment!.condition!] >= conditionOrder[candidate.review.conditionAssessment!.condition!]);
-    });
+            (criteria.grader !== "raw" || conditionOrder[other.review.conditionAssessment!.condition!] >= conditionOrder[candidate.review.conditionAssessment!.condition!])) {
+            better.push(other);
+            if (better.length === limit) break;
+        }
+    }
+    return better;
 }
 
 function buyingAdvantage(candidate: Candidate, comparison: Candidate, criteria: CardSearchRequest, findingIndex: unknown): string {
@@ -230,7 +236,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
     const ordered: DealRecommendation[] = [], placed = new Set<string>();
     const place = (candidate: Candidate) => {
         if (placed.has(candidate.details.id)) return;
-        const stronger = strongerLowerPricedCopy(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria);
+        const [stronger] = strongerLowerPricedCopies(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria, 1);
         if (stronger) place(stronger);
         placed.add(candidate.details.id);
         const total = candidate.review.refreshedTerms!.total!;
@@ -308,23 +314,40 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // Phase 3: choose the picks from a pool of assessed copies.
             const choose = async (pool: Candidate[]) => {
                 const targetCount = Math.min(5, pool.length);
+                // Keep every assessed copy in the comparison. Once five strictly cheaper
+                // equivalents outrank a copy, only its price and grade are needed for context.
+                // Recompute after each round of grade corrections.
+                let hasContextOnly = false;
+                const offers = pool.map(candidate => {
+                    const { details, review } = candidate;
+                    const better = strongerLowerPricedCopies(candidate, pool, criteria, targetCount);
+                    const [stronger] = better;
+                    if (better.length === targetCount) {
+                        hasContextOnly = true;
+                        return { listingId: details.id, total: review.refreshedTerms!.total, winnerEligible: false,
+                            contextOnly: true, strongerLowerPricedListingId: stronger!.details.id, edition: photographedEdition(review),
+                            grade: gradeOf(candidate, criteria), cgcGrade: cgcGradeOf(candidate), condition: review.conditionAssessment?.condition };
+                    }
+                    return {
+                        listingId: details.id, winnerEligible: !stronger,
+                        strongerLowerPricedListingId: stronger?.details.id ?? null,
+                        resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
+                        total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
+                        gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
+                        condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
+                            confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
+                            ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
+                            ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
+                            findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
+                        printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
+                        materialConcerns: review.remainingQuestions ?? [] };
+                });
                 const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
                     picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
-                const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS,
+                const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS +
+                    (hasContextOnly ? "\nNever select contextOnly copies. At least five cheaper equivalent offers rank ahead of each." : ""),
                     prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
-                        candidates: pool.map(({ details, review }) => ({ listingId: details.id,
-                            winnerEligible: !strongerLowerPricedCopy({ details, review }, pool, criteria),
-                            strongerLowerPricedListingId: strongerLowerPricedCopy({ details, review }, pool, criteria)?.details.id ?? null,
-                            resolvedIdentity: (review.resolvedIdentity ?? []).map(({ field, value, source, sellerCorrections }) => ({ field, value, source, sellerCorrections })),
-                            total: review.refreshedTerms!.total, price: review.refreshedTerms!.price, shipping: review.refreshedTerms!.shipping,
-                            gradeBasis: criteria.grader === "raw" ? "photo estimate" : "certified label",
-                            condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
-                                confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
-                                ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
-                                ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
-                                findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
-                            printing: review.printingAssessment && { release: review.printingAssessment.release, edition: review.printingAssessment.edition },
-                            materialConcerns: review.remainingQuestions ?? [] })) }) }, signal);
+                        candidates: offers }) }, signal);
                 signal?.throwIfAborted();
                 return recommendations(output, pool, criteria);
             };
@@ -341,7 +364,13 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     if (!fresh.length) break;
                     fresh.forEach(id => checked.add(id));
                     const corrected = (await Promise.all(fresh.map(listingId => deps.verify({ searchId, listingId, criteria, mode: "verify" }, budget)
-                        .catch(error => { if (signal?.aborted) throw error; return null; }))))
+                        .catch(error => {
+                            if (signal?.aborted) throw error;
+                            const guard = aiSpendingFailure(error);
+                            if (guard instanceof SearchCostLimitError) result.verificationLimited = true;
+                            else if (guard) throw guard;
+                            return null;
+                        }))))
                         .filter((review): review is ListingReview => Boolean(review) && JSON.stringify(review!.conditionAssessment) !==
                             JSON.stringify(pool.find(row => row.details.id === review!.listingId)?.review.conditionAssessment));
                     signal?.throwIfAborted();

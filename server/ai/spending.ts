@@ -25,6 +25,25 @@ export class AiSpendingError extends Error {
 export class AiSearchAllowanceError extends AiSpendingError {
     constructor(message: string) { super("AI_BUDGET", message); }
 }
+/** A local search limit still permits comparing completed reviews. A provider
+ * or account-wide stop must halt the whole workflow instead. */
+export class SearchCostLimitError extends AiSearchAllowanceError {
+    constructor() { super("This search has reached its review budget."); }
+}
+
+// Interpretation can end at a catalog picker, before a listing search exists.
+// All catalog checks share one preparation account. The remaining allowance
+// covers one listing search, including retries, verification and comparison.
+const PREPARATION_USD = 0.01;
+const SEARCH_USD = 0.25 - PREPARATION_USD;
+export type SearchSpendStage = "prepare" | "review" | "verify" | "compare" | "chat";
+const STAGE_CEILINGS = {
+    prepare: PREPARATION_USD,
+    review: 0.19,
+    verify: 0.22,
+    compare: SEARCH_USD,
+    chat: SEARCH_USD,
+};
 export function aiSpendingFailure(error: unknown): AiSpendingError | null {
     const seen = new Set<unknown>();
     for (let current = error; current && typeof current === "object" && !seen.has(current);) {
@@ -39,7 +58,7 @@ export function aiSpendingFailure(error: unknown): AiSpendingError | null {
     return null;
 }
 
-/** Highest per-search cap the control file may set. Null means uncapped. */
+/** A configured limit can further restrict the built-in search allowances. */
 export const AI_SEARCH_HARD_CAP_USD = 5;
 // USD per million tokens for the models this app calls.
 const RATES: Record<string, { input: number; cached: number; write: number; output: number }> = {
@@ -61,6 +80,10 @@ export interface AiReservation { searchId: string; attemptId: string; model: str
 const accounting = (message: string, cause?: unknown): never => { throw new AiSpendingError("AI_ACCOUNTING", message, { cause, scope: "search" }); };
 const money = (value: number) => Math.round(value * 1e9) / 1e9;
 
+function longContext(model: string, inputTokens: number) {
+    return model === "gpt-6-luna" && inputTokens > 272_000;
+}
+
 /** Worst-case cost of one request in USD, from its size. No network call. */
 export function estimateRequestUsd(body: any): number {
     const rates = typeof body?.model === "string" ? RATES[body.model] : undefined;
@@ -73,7 +96,8 @@ export function estimateRequestUsd(body: any): number {
         return value;
     });
     const inputTokens = Buffer.byteLength(text, "utf8") + images * TOKENS_PER_IMAGE;
-    return money((inputTokens * Math.max(rates.input, rates.write) + output * rates.output) / 1e6);
+    const long = longContext(body.model, inputTokens);
+    return money((inputTokens * Math.max(rates.input, rates.write) * (long ? 2 : 1) + output * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
 /** Actual cost from OpenAI's reported usage, or null when the receipt is incomplete. */
 export function reportedUsd(model: string, result: any): number | null {
@@ -81,10 +105,12 @@ export function reportedUsd(model: string, result: any): number | null {
     if (!rates || !Number.isSafeInteger(usage?.input_tokens) || !Number.isSafeInteger(usage?.output_tokens)) return null;
     const details = usage.input_tokens_details ?? {};
     const cached = Number.isSafeInteger(details.cached_tokens) ? details.cached_tokens : 0, writes = Number.isSafeInteger(details.cache_write_tokens) ? details.cache_write_tokens : 0;
-    if (cached + writes > usage.input_tokens) return null;
+    if (cached < 0 || writes < 0 || usage.output_tokens < 0 || cached + writes > usage.input_tokens) return null;
     // Flex (lower-priority processing) is billed at half the standard rates.
     const tier = result?.service_tier === "flex" ? 0.5 : 1;
-    return money(tier * ((usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write + usage.output_tokens * rates.output) / 1e6);
+    const long = longContext(model, usage.input_tokens);
+    const input = (usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write;
+    return money(tier * (input * (long ? 2 : 1) + usage.output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
 
 export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: { directory?: string; now?: () => number } = {}) {
@@ -158,7 +184,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
                 await writeJsonAtomic(controlFile, { version: 1, ...update });
             });
         },
-        async reserve(body: unknown, context: AiUsageContext): Promise<AiReservation> {
+        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage): Promise<AiReservation> {
             const estimate = estimateRequestUsd(body);
             return updateLedger(async () => {
                 const settings = await control();
@@ -167,7 +193,9 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
                 if (!context.searchId || !UUID.test(context.searchId))
                     throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
                 const records = await book(), current = account(records, context.searchId);
-                if (settings.perSearchCapUsd !== null && current.spentUsd + current.heldUsd + estimate > settings.perSearchCapUsd)
+                const projected = money(current.spentUsd + current.heldUsd + estimate);
+                if (stage && projected > STAGE_CEILINGS[stage]) throw new SearchCostLimitError();
+                if (settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
                     throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
                 // Check the shared budget inside the same queue that persists the hold.
                 const budget = await freeBudgetFor?.(context.searchId);

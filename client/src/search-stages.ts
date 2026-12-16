@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 
-// The five stages of a search, shared by the search button and the progress bar so they
-// always agree. Each stage has one colour, from the cool half of the palette; amber and
-// red stay out because they mean "watch" and "pass" in this app.
+// Labels and position distinguish search stages. Lavender means work is in progress.
 export type SearchStage = "understanding" | "searching" | "reviewing" | "assessing" | "refreshing" | "comparing";
 export const STAGES = [
-    { label: "Find card", busyLabel: "Finding your card", color: "#5eead4" },
-    { label: "Search eBay", busyLabel: "Searching eBay", color: "#67e8f9" },
-    { label: "Confirm cards", busyLabel: "Confirming cards", color: "#c4b5fd" },
-    { label: "Check condition", busyLabel: "Checking condition", color: "#8b5cf6" },
-    { label: "Pick deals", busyLabel: "Picking your deals", color: "#4ade80" },
+    { label: "Find card", busyLabel: "Finding your card", color: "var(--tone-running)" },
+    { label: "Search eBay", busyLabel: "Searching eBay", color: "var(--tone-running)" },
+    { label: "Confirm cards", busyLabel: "Confirming cards", color: "var(--tone-running)" },
+    { label: "Check condition", busyLabel: "Checking condition", color: "var(--tone-running)" },
+    { label: "Pick deals", busyLabel: "Picking your deals", color: "var(--tone-running)" },
 ] as const;
 export const STAGE_INDEX: Record<SearchStage, number> = { understanding: 0, searching: 1, reviewing: 2, assessing: 3, refreshing: 4, comparing: 4 };
 

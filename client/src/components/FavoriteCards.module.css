@@ -1,0 +1,52 @@
+.favorites { padding: var(--space-6) 0 var(--space-7); }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.heading h3 { font-size: .9375rem; font-weight: 650; }
+.shuffle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--tap);
+    padding: 0 var(--space-1);
+    border: 0;
+    background: none;
+    color: var(--action-text);
+    cursor: pointer;
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+.shuffle:hover { color: var(--text); }
+.shuffle:active { color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.card {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    min-width: 0;
+    padding: var(--space-3);
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border-soft);
+    background: none;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.card:hover, .card:focus-visible { border-color: var(--border-control); background: var(--surface); }
+.card:active { background: var(--surface-chosen); }
+.card > span { min-width: 0; overflow-wrap: anywhere; }
+.card strong { display: block; font-size: .9375rem; font-weight: 650; }
+.card small { display: block; margin-top: var(--space-1); color: var(--quiet-action); font-size: .8125rem; }
+.card small span { white-space: nowrap; }
+.card small span::before { content: "· "; }
+.card img { flex: none; width: 64px; height: auto; aspect-ratio: 5 / 7; object-fit: contain; }
+.card img[hidden] { display: none; }
+@media (max-width: 60rem) {
+    .card { gap: var(--space-3); }
+    .card img { width: 52px; }
+}
+@media (max-width: 46rem) {
+    .grid { grid-template-columns: 1fr; gap: var(--space-2); }
+}
+@media (46rem < width <= 60rem), (max-width: 23rem) {
+    .card small span { display: block; }
+    .card small span::before { content: none; }
+}
