@@ -366,8 +366,11 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const candidates = all.filter(item => summaryEligible(item, at.getTime()))
-        .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping)).filter(meetsSellerFeedbackFloor);
+    const summaries = all.filter(item => summaryEligible(item, at.getTime()))
+        .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
+    const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);
+    const admitted = new Set(ids);
+    const candidates = summaries.filter(item => admitted.has(item.id));
     // Return discovery immediately. The existing four-worker review coordinator
     // obtains authoritative details, preflights them and only then calls AI.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
@@ -385,7 +388,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         ...(partial && { partialReason }),
         timings: { summariesMs, detailsMs: 0, totalMs: Math.round(performance.now() - started) },
         excluded: all.length - candidates.length, verified: [], candidates, best: null, notice,
-        identityCandidateIds: identityCandidateIds(candidates, candidates.map(listing => listing.id)),
+        identityCandidateIds: ids,
         ...(hasPriceRange && { priceRange: { minPrice: request.minPrice ?? null, maxPrice: request.maxPrice ?? null }, priceExcluded: 0 }) };
     };
     const pageLimit = graded ? 1 : SEARCH_QUERY_LIMIT;

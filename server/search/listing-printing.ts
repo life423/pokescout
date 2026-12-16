@@ -148,6 +148,16 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
         : { supported: false, conflict: false, reasons: ["The photos do not yet establish the selected reprint release."] };
 }
 
+/** Keep opposing stamp readings separate so a conflict cannot become a pick. */
+export function editionStamps(assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) {
+    return (assessment?.observations ?? []).flatMap(item => {
+        if (item.feature !== "edition-stamp" || item.value === "unreadable") return [];
+        const value = item.value === "present" ? "first-edition" as const : "unlimited" as const;
+        return item.photoIndices.filter(index => photos.some(photo => photo.index === index))
+            .map(photoIndex => ({ value, photoIndex, evidence: item.evidence }));
+    });
+}
+
 export function photographedEdition(review: ListingReview): Exclude<CardSearchRequest["edition"], "any" | undefined> | null {
     const fact = review.resolvedIdentity?.find(value => value.field === "edition" && value.source === "photo" && value.photoIndices.length > 0 &&
         value.photoIndices.every(index => review.photos.some(photo => photo.index === index)));
@@ -156,9 +166,8 @@ export function photographedEdition(review: ListingReview): Exclude<CardSearchRe
         observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) ? assessment.edition : null;
     // Outside the sets with a dedicated printing check, a clearly photographed edition stamp
     // (present or absent) is the edition; an unreadable stamp leaves it unknown.
-    const stamp = review.printingStatus === "not-required" ? assessment?.observations.find(observation => observation.feature === "edition-stamp" &&
-        observation.photoIndices.some(index => review.photos.some(photo => photo.index === index))) : undefined;
-    const stamped = stamp?.value === "present" ? "first-edition" : stamp?.value === "absent" ? "unlimited" : null;
-    const value = fact?.value.toLowerCase().replace(/\s+/g, "-") ?? visual ?? stamped;
-    return value === "1st-edition" || value === "first-edition" ? "first-edition" : value === "unlimited" || value === "shadowless" ? value : null;
+    const stamps = review.printingStatus === "not-required" ? editionStamps(assessment, review.photos) : [];
+    const value = fact?.value.toLowerCase().replace(/\s+/g, "-").replace(/^1st-/, "first-") ?? visual ?? stamps[0]?.value;
+    if (stamps.some(stamp => stamp.value !== value)) return null;
+    return value === "first-edition" || value === "unlimited" || value === "shadowless" ? value : null;
 }

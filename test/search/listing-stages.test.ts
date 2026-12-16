@@ -618,8 +618,90 @@ test("verify mode keeps the stricter of two grades and refuses an ungraded copy"
 function slabReading(grader = "PSA", grade = "9", slabStatus = "standard") {
     const read = (field: string, value: string) => ({ field, value, source: "photo", photoIndex: 1, evidence: "The photographed label shows " + value });
     return { ...identity(), slabStatus, unreadableFields: ["set", "year"],
+        labelViews: [{ photoIndex: 1, text: grader + " " + grade, certificate: null, editionLine: "unreadable" }],
         observations: [...identity().observations, read("finish", "holo"), read("grader", grader), read("grade", grade)] };
 }
+
+function fossilReading(stamp: "present" | "absent" | "unreadable", line: "printed" | "blank" | "unreadable", extra = "") {
+    const printing = originalPrinting();
+    printing.release = "other";
+    printing.edition = null;
+    Object.assign(printing.observations.find(o => o.feature === "edition-stamp")!, { value: stamp, evidence: "Stamp area below artwork: " + stamp });
+    Object.assign(printing.observations.find(o => o.feature === "expansion-symbol")!, { value: "present", evidence: "Fossil symbol" });
+    return { slabStatus: "standard", printingAssessment: printing, issues: [], unreadableFields: ["edition", "year"],
+        observations: Object.entries({ name: "Gengar", set: "Fossil", number: "5/62", language: "English", finish: "holo", grade: "9", grader: "PSA" })
+            .map(([field, value]) => ({ field, value, photoIndex: 1, evidence: "Photo shows " + value, source: "photo" })),
+        labelViews: [{ photoIndex: 1, certificate: null, text: "1999 POKEMON FOSSIL / GENGAR-HOLO / " + extra + " #5 MINT 9", editionLine: line }] };
+}
+const fossil = parseCardSearch({ name: "Gengar", number: "5/62", set: "Fossil", finish: "holo", grader: "PSA", grade: "9", edition: "unlimited" });
+const fossilOffer = async () => ({ ...details, title: "Gengar Fossil PSA 9", condition: "Graded", aspects: {} });
+
+test("the initial graded check reads the third label line and reconciles it with the card before ranking", async () => {
+    const review = (reading: ReturnType<typeof fossilReading>, edition = fossil.edition) =>
+        createListingReviewer({ ...base, details: fossilOffer, ...receiptStore(), read: async request => {
+            assert.match(request.instructions, /third PSA row/);
+            assert.match(request.instructions, /read every visible label line again/);
+            assert.equal(request.schemaName, "listing_slab_label_v3");
+            return reading;
+        } })({ ...input, criteria: { ...fossil, edition } });
+    for (const mark of ["1ST EDITION", "1st Ed.", "1STEDITION", "FIRST EDITION"]) {
+        const first = fossilReading("unreadable", "printed", mark);
+        assert.equal((await review(first)).eligibleForComparison, false);
+        assert.equal((await review(first, "first-edition")).slabLabel?.edition, "first-edition");
+    }
+    assert.equal((await review(fossilReading("unreadable", "blank"))).eligibleForComparison, true);
+    assert.equal((await review(fossilReading("unreadable", "unreadable"))).eligibleForComparison, false);
+    assert.equal((await review(fossilReading("absent", "unreadable"))).eligibleForComparison, true);
+    assert.equal((await review(fossilReading("present", "unreadable"), "first-edition")).eligibleForComparison, true);
+    assert.equal((await review(fossilReading("absent", "printed", "1ST EDITION"), "any")).eligibleForComparison, false);
+    assert.equal((await review(fossilReading("present", "blank"), "any")).eligibleForComparison, false);
+    const partial = fossilReading("unreadable", "printed", "1ST EDITION");
+    partial.labelViews.push({ photoIndex: 2, text: "PSA", editionLine: "unreadable", certificate: null });
+    const retained = await review(partial, "first-edition");
+    assert.equal(retained.eligibleForComparison, true);
+    assert.equal(retained.slabLabel?.photoIndex, 1);
+    assert.equal(retained.slabLabel?.edition, "first-edition");
+    partial.labelViews[1]!.text = "PSA 9 UNLIMITED";
+    partial.labelViews[1]!.editionLine = "printed";
+    assert.equal((await review(partial, "any")).eligibleForComparison, false);
+    const cropped = fossilReading("unreadable", "blank");
+    cropped.labelViews[0]!.text = "MINT 9";
+    assert.equal((await review(cropped)).eligibleForComparison, false);
+    const noTranscript = fossilReading("absent", "unreadable");
+    noTranscript.labelViews = [];
+    assert.equal((await review(noTranscript)).eligibleForComparison, false);
+    const firstEight = fossilReading("present", "printed", "1ST EDITION");
+    firstEight.labelViews[0]!.text = "1999 POKEMON FOSSIL #5 / GENGAR-HOLO NM-MT / 1ST EDITION 8";
+    firstEight.observations.find(x => x.field === "grade")!.value = "8";
+    assert.equal((await review(firstEight)).eligibleForComparison, false);
+    const correctGrade = await createListingReviewer({ ...base, ...receiptStore(), details: fossilOffer, read: async () => firstEight })({
+        ...input, criteria: { ...fossil, grade: "8", edition: "first-edition" } });
+    assert.equal(correctGrade.eligibleForComparison, true);
+    assert.equal(correctGrade.slabLabel?.editionLine, "printed");
+    const wrongNumber = fossilReading("absent", "blank");
+    wrongNumber.labelViews[0]!.text = "1999 POKEMON FOSSIL GENGAR #20 MINT 9";
+    assert.equal((await review(wrongNumber)).eligibleForComparison, false);
+    const wrongGrade = fossilReading("absent", "blank");
+    wrongGrade.labelViews[0]!.text = "1999 POKEMON FOSSIL GENGAR-HOLO #5 NM-MT 8";
+    assert.equal((await review(wrongGrade)).eligibleForComparison, false);
+});
+
+test("only a previously unresolved Fossil edition needs a new reading and its replacement is reused", async () => {
+    const { slabReceiptVersions } = await import("../../server/search/identity-receipt.ts");
+    const [, old] = slabReceiptVersions("gpt-6-luna");
+    for (const stamp of ["unreadable", "absent", "present"] as const) {
+        const store = receiptStore();
+        const request = { ...input, criteria: fossil };
+        await createListingReviewer({ ...base, ...store, details: fossilOffer, read: async () => fossilReading(stamp, "unreadable"),
+            saveReceipt: async receipt => store.saveReceipt({ ...receipt, analysisVersion: old }) })(request);
+        const cache = analysisCache(() => fossilReading("absent", "blank"));
+        const reviewer = createListingReviewer({ ...base, ...store, ...cache, details: fossilOffer });
+        assert.equal((await reviewer(request)).eligibleForComparison, stamp !== "present");
+        cache.accepted.clear();
+        assert.equal((await reviewer(request)).eligibleForComparison, stamp !== "present");
+        assert.equal(cache.calls.length, stamp === "unreadable" ? 1 : 0);
+    }
+});
 
 test("one readable slab view replaces all raw grading and comparison calls, with refreshed shipped totals", async () => {
     const { createOfferRefresher } = await import("../../server/search/listing-review.ts");
@@ -636,7 +718,7 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     }));
     const byId = async (id: string) => rows.find(row => row.id === id)!;
     const cache = analysisCache(request => {
-        assert.equal(request.schemaName, "listing_slab_label_v2");
+        assert.equal(request.schemaName, "listing_slab_label_v3");
         assert.equal(request.images.length, 1);
         publicListingAnalysisBody(request);
         return slabReading();
@@ -751,7 +833,10 @@ test("PSA 1999 Pokemon Game label and photographed Unlimited features corroborat
         other.observations.find(item => item.field === field)!.value = value!;
         assert.equal((await review(other)).eligibleForComparison, false, field);
     }
-    const sellerOnly = { ...reading, observations: reading.observations.filter(item => item.field !== "set"),
+    // A readable grade transcript would corroborate the full front in the
+    // next test. Here the only set claim must come from the seller.
+    const sellerOnly = { ...reading, labelViews: reading.labelViews.map(view => ({ ...view, text: "PSA" })),
+        observations: reading.observations.filter(item => item.field !== "set"),
         unreadableFields: [...reading.unreadableFields, "set"] };
     assert.equal((await review(sellerOnly)).eligibleForComparison, false);
 });
@@ -819,7 +904,7 @@ test("label transcription, front and rear cert agreement, and PSA record conflic
     const check = (views: import("../../server/search/slab-certificate.ts").LabelView[] = [front, back], overrides = {}, cert = front.certificate) => createListingReviewer({
         ...base, details: async () => ({ ...details, condition: "Graded", aspects: { ...details.aspects, "Certification Number": cert } }),
         read: async request => {
-            assert.equal(request.schemaName, "listing_slab_label_v2");
+            assert.equal(request.schemaName, "listing_slab_label_v3");
             return { ...structuredClone(photo), labelViews: views };
         },
         certificate: async number => parsePsaRecord({ ...record, PSACert: { ...record.PSACert, ...overrides } }, number),
@@ -872,11 +957,12 @@ test("CGC and Beckett label text can corroborate English Base Set without a sell
     }
 });
 
-test("graded receipt versions survive wording changes, require identical photo bytes and support both previous schemas", async () => {
+test("graded receipt versions survive wording changes, require identical photo bytes and support previous schemas", async () => {
     const { slabReceiptVersions } = await import("../../server/search/identity-receipt.ts");
-    const [key, ...legacy] = slabReceiptVersions("gpt-6-luna", () => assert.fail());
-    assert.equal(key, createHash("sha256").update(JSON.stringify(["gpt-6-luna", "listing_slab_label_v2"])).digest("hex"));
-    assert.deepEqual(legacy.map(version => version.slice(0, 8)), ["684dcac4", "fcc7dcf1"]);
+    const [key, ...legacy] = slabReceiptVersions("gpt-6-luna");
+    assert.equal(key, createHash("sha256").update(JSON.stringify(["gpt-6-luna", "listing_slab_label_v3"])).digest("hex"));
+    assert.equal(legacy[0], createHash("sha256").update(JSON.stringify(["gpt-6-luna", "listing_slab_label_v2"])).digest("hex"));
+    assert.deepEqual(legacy.slice(1).map(version => version.slice(0, 8)), ["684dcac4", "fcc7dcf1"]);
     const target = { ...input, criteria: { ...criteria, grader: "PSA", grade: "9" } };
     const saved: IdentityReceipt[] = [];
     const reviewer = createListingReviewer({ ...base, read: async () => slabReading(), saveReceipt: async r => { saved.push(r); } });
@@ -885,7 +971,7 @@ test("graded receipt versions survive wording changes, require identical photo b
     for (const version of [key, ...legacy]) {
         const old = structuredClone(saved[0]!);
         old.analysisVersion = version;
-        if (version === legacy[1]) delete old.labelViews;
+        if (version === legacy.at(-1)) delete old.labelViews;
         const reuse = createListingReviewer({ ...base, read: async () => assert.fail("unnecessary paid photo read"),
             receipt: async (_, requested) => requested === version ? old : null });
         assert.equal((await reuse(target)).eligibleForComparison, true);

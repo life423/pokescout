@@ -1,4 +1,5 @@
 import type { CardSearchRequest, SearchListing } from "./card-search.ts";
+import { usesGradedQueue } from "./graded-queue.ts";
 
 /** Three Browse pages, not an independent AI-stage quota. */
 export const SEARCH_POOL_SIZE = 600;
@@ -13,7 +14,10 @@ export function meetsSellerFeedbackFloor(listing: Pick<SearchListing, "seller">)
 /** Admission is for detail inspection followed by identity, not proof of a match.
  * Summary photos and quotes can be missing or stale; fresh per-listing preflight
  * applies those requirements before any AI work. Preserve provider relevance. */
-export function identityCandidateIds(listings: readonly SearchListing[], relevanceOrder: readonly string[], _criteria?: CardSearchRequest): string[] {
-    const eligible = new Set(listings.filter(listing => /^v1\|\d{9,15}\|0$/.test(listing.id) && meetsSellerFeedbackFloor(listing)).map(listing => listing.id));
+export function identityCandidateIds(listings: readonly SearchListing[], relevanceOrder: readonly string[], criteria?: CardSearchRequest): string[] {
+    // The graded queue gets fresh seller data with shipping before sending photos.
+    const quoteFirst = criteria && usesGradedQueue(criteria);
+    const eligible = new Set(listings.filter(listing => /^v1\|\d{9,15}\|0$/.test(listing.id) &&
+        (quoteFirst && listing.detailStatus === "summary" || meetsSellerFeedbackFloor(listing))).map(listing => listing.id));
     return [...new Set(relevanceOrder)].filter(id => eligible.has(id)).slice(0, SEARCH_POOL_SIZE);
 }

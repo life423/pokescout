@@ -42,7 +42,3 @@ export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "numb
         .filter(([url, shown]) => Boolean(url) && (!strict || shown === edition))
         .map(([url]) => url!);
 }
-
-/** True when a shown catalog photo is confirmed to be the selected edition (or any edition is fine). */
-export const catalogPhotoConfirmed = (card: Pick<CatalogChoice, "set">, edition: string) =>
-    !EDITIONS.includes(edition) || isTwoEditionSet(card.set);

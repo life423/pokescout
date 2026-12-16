@@ -104,6 +104,7 @@ export interface ListingReview {
         grade: string;
         photoIndex: number;
         text?: string;
+        editionLine?: "printed" | "blank" | "unreadable";
         finish: "holo" | "reverse-holo" | "non-holo";
         edition: "first-edition" | "shadowless" | "unlimited";
     };

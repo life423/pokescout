@@ -34,11 +34,11 @@ const legacySlabKeys = new Map([
     ["gpt-5.4-mini", ["c70a231660731fbc1bb5bc74abf988054e40db41ad828db62379f191dd5da1e7",
         "783e0d45012802d392b616a586514eb274a01b992788dc7391d3c4aab869c92d"]],
 ]);
-// Bump only for an incompatible change in what a label reading means.
-export const SLAB_SCHEMA_NAME = "listing_slab_label_v2";
-export function slabReceiptVersions(model: string, customLegacyKeys: () => string[]) {
-    const current = createHash("sha256").update(JSON.stringify([model, SLAB_SCHEMA_NAME])).digest("hex");
-    return [current, ...(legacySlabKeys.get(model) ?? customLegacyKeys())] as const;
+// V3 distinguishes a clearly blank edition line from a cropped or unreadable one.
+export const SLAB_SCHEMA_NAME = "listing_slab_label_v3";
+export function slabReceiptVersions(model: string) {
+    const version = (schema: string) => createHash("sha256").update(JSON.stringify([model, schema])).digest("hex");
+    return [version(SLAB_SCHEMA_NAME), version("listing_slab_label_v2"), ...(legacySlabKeys.get(model) ?? [])] as const;
 }
 export const identityEvidenceStrength = (analysis: ListingReview["identityAnalysis"]) =>
     ["standard", "full-photo-reasoning", "full-photo-assessment"].indexOf(analysis ?? "standard");

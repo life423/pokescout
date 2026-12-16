@@ -36,6 +36,19 @@ test("listing chat answers only from trusted saved evidence with bounded photo c
     await assert.rejects(ask({ ...input, history: [{ role: "assistant", text: "a".repeat(2401) }] }), /Ask a question/);
 });
 
+test("graded follow-ups use the full saved label and edition line", async () => {
+    const slabLabel = { grader: "PSA", grade: "9", photoIndex: 1, text: "1999 POKEMON GAME MEWTWO-HOLO #10 MINT 9",
+        editionLine: "blank", edition: "unlimited", finish: "holo" } as const;
+    const ask = createListingChat({ context: async () => ({ criteria: { ...criteria, grader: "PSA", grade: "9" },
+        review: { ...report, slabLabel, conditionAssessment: undefined } }), details: async () => details,
+        read: async request => {
+            assert.deepEqual(JSON.parse(request.prompt).analysis.slabLabel, slabLabel);
+            assert.match(request.instructions, /complete saved label transcription/);
+            return { answer: "The PSA label shows MINT 9.", photoIndices: [] };
+        } });
+    await ask({ ...input, question: "What does the label say?" });
+});
+
 test("missing and changed listing evidence stop chat before any model call", async () => {
     const read = async () => { throw new Error("Must not call paid AI"); };
     await assert.rejects(createListingChat({ context: async () => null, read })(input), /Review this listing/);

@@ -98,7 +98,7 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         !/^v1\|\d{9,15}\|0$/.test(prompt.listingId) || !/^[a-f0-9]{64}$/.test(prompt.sourceFingerprint) ||
         typeof prompt.listingTitle !== "string" || prompt.listingTitle.length > 500 ||
         !(["initial", "deep"].includes(prompt.analysisMode) || prompt.analysisMode === "verify" && prompt.analysisStage === "condition") || !["identity", "condition", "front-identity", "identity-escalation"].includes(prompt.analysisStage) ||
-        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v1", "listing_slab_label_v2"] : [])] : prompt.analysisStage === "condition" ?
+        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v3"] : [])] : prompt.analysisStage === "condition" ?
             ["listing_condition_assessment_v1", ...(prompt.analysisMode === "initial" ? ["listing_condition_screen_v1"] : ["listing_full_assessment_v2"])] :
             [prompt.analysisStage === "identity-escalation" ? "listing_identity_escalation_v1" : "listing_front_identity_v1"]).includes(request.schemaName) ||
         prompt.analysisStage === "identity-escalation" && prompt.analysisMode !== "deep" ||

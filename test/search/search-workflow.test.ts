@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerFeedbackNote, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
+import { listingChatReady, sellerFeedbackNote, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
@@ -18,6 +18,16 @@ test("graded seller history warning ends at 25 and a lower positive rate takes p
 
 const row = (n: number): SearchListing => ({ id: String(n), title: "Mewtwo", url: "https://www.ebay.com/itm/123456789012", image: "https://i.ebayimg.com/test.jpg",
     price: n, shipping: 0, total: n, condition: "NM", seller: null, checkedAt: "2026-11-27T19:00:00Z", match: "candidate", reasons: [] });
+test("chat opens on a verified graded pick while other offers are pending, but rejects stale evidence", () => {
+    const card = { ...row(1), sourceFingerprint: "current" };
+    const saved = { ...review(card.id), sourceFingerprint: card.sourceFingerprint };
+    const result: ListingReview = { ...saved, slabLabel: { grader: "PSA", grade: "9", edition: "unlimited", finish: "holo", photoIndex: 1 } };
+    assert.ok(listingChatReady(card, { result, offerChecked: true }, true));
+    assert.equal(listingChatReady(card, { result, offerChecked: false }, true), false);
+    assert.equal(listingChatReady(card, { result: saved, offerChecked: true }, true), false);
+    assert.equal(listingChatReady({ ...card, sourceFingerprint: "changed" }, { result, offerChecked: true }, true), false);
+    assert.ok(listingChatReady(card, { result: saved }, false));
+});
 const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fixture", query: "Mewtwo", checkedAt: "2026-11-27T19:00:00Z", shippingDestination: "76133", totalFound: rows.length,
     identityCandidateIds: rows.map(row => row.id), searched: rows.length, detailChecks: rows.length, excluded: 0, verified: [], candidates: rows, best: null, notice: "Fixture" });
 const review = (id: string, total: number | null = 10): ListingReview => ({ listingId: id, checkedAt: "2026-11-27T19:00:00Z", verdict: "likely-match", summary: "Fixture", observations: [],

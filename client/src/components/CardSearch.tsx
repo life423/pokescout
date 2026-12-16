@@ -1,4 +1,4 @@
-import { catalogPhotoConfirmed, catalogPhotosForEdition, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
@@ -9,7 +9,7 @@ import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import { SearchProgress, type CheckedPhoto } from "./SearchProgress";
 import { SearchButton } from "./SearchButton";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
-import { rankOffers, selectedReference, interpretationText, excludedReview, photoCheckNote, type ReviewEntry } from "../search-workflow";
+import { listingChatReady, rankOffers, selectedReference, interpretationText, excludedReview, photoCheckNote, type ReviewEntry } from "../search-workflow";
 import { runDealWorkflow, applyListingSnapshot, type PrintingGroup, type WorkflowStatus } from "../deal-workflow.ts";
 import { SearchRequestFailure } from "../../../shared/search-failure.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
@@ -46,7 +46,7 @@ function catalogPhoto(value: string | undefined): string | null {
     } catch { return null; }
 }
 function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice; edition: string; pulled?: boolean }) {
-    // Only catalog photos showing the selected edition; otherwise the designed tile.
+    // Catalog artwork is a reference. Seller photos determine the actual printing.
     const sources = catalogPhotosForEdition(card, edition).map(catalogPhoto).filter((url): url is string => Boolean(url))
         .flatMap(url => url.startsWith("https://assets.tcgdex.net/") && url.endsWith("/low.webp")
             ? [url.replace("/low.webp", "/high.webp"), url] : [url]);
@@ -57,7 +57,7 @@ function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setAttempt(value => value + 1)} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
-        {image && <figcaption>{catalogPhotoConfirmed(card, edition) ? "Catalog photo. Seller photos show the actual copy." : "Catalog photo. Its edition may differ from yours; seller photos show the actual copy."}</figcaption>}
+        {image && <figcaption>Catalog photo. Edition may vary.</figcaption>}
     </figure>;
 }
 
@@ -660,7 +660,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 {!busy && priceOnlyCount > 0 && <p>We checked prices and shipping for {priceOnlyCount} other {priceOnlyCount === 1 ? "listing" : "listings"} without reviewing the photos.</p>}
             </details>
             {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
-            <div className={styles.otherListings}>{recommendations.map(({ listing, label, reason, alternative }) => <ListingCard key={listing.id} listing={listing} provisional={busy || searchStopped || completion === "partial" || completion === "limited"} recommendation={label} alternative={alternative} whyThisPick={reason} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || busy || reviewBusyIds.includes(listing.id) || !reviewStates[listing.id]?.result || listing.sourceFingerprint !== reviewStates[listing.id]?.result?.sourceFingerprint} />)}</div>
+            <div className={styles.otherListings}>{recommendations.map(({ listing, label, reason, alternative }) => <ListingCard key={listing.id} listing={listing} provisional={busy || searchStopped || completion === "partial" || completion === "limited"} recommendation={label} alternative={alternative} whyThisPick={reason} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || !listingChatReady(listing, reviewStates[listing.id], busy)} chatDisabledReason="Waiting for this listing’s current details." />)}</div>
             {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
                 <summary>Recent sales for this printing</summary>
                 <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Ungraded sales are separate from graded sales. A photo estimate is not a certified grade."}</p>
@@ -672,7 +672,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                     <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
                 </section>)}
             </details>}
-            {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || busy || reviewBusyIds.includes(item.id) || !reviewStates[item.id]?.result || item.sourceFingerprint !== reviewStates[item.id]?.result?.sourceFingerprint} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
+            {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || !listingChatReady(item, reviewStates[item.id], busy)} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
             {!busy && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>{graded ? "These listings lacked a usable label, did not match the printing or fell outside your search settings." : "Not your card, not fully checked, or outside your search settings."}</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{graded && reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
             {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}

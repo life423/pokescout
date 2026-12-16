@@ -174,6 +174,16 @@ test("graded price order waits for late pages, includes shipping and skips expen
     assert.deepEqual(result.evaluation?.recommendations.map(p => [p.total, p.alternative]), [[400, undefined], [420, "next"], [425, "third"]]);
 });
 
+test("graded seller feedback is settled at the shipping quote before photo review", async () => {
+    const f = gradedFixture([100, 110, 120]);
+    for (const row of f.data.candidates) row.seller = { username: "fixture", feedbackPercentage: 0, feedbackScore: 2 };
+    f.specs[1]!.seller = { username: "fixture", feedbackPercentage: 94, feedbackScore: 200 };
+    f.specs[2]!.seller = null;
+    const outcome = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(f.visited, [f.ids[0]]);
+    assert.equal(outcome.evaluation?.recommendations[0]?.total, 100);
+});
+
 test("wrong grades, a withdrawn copy and a higher refreshed shipping fee advance the price queue through ties", async () => {
     const f = gradedFixture([100, 120, 140, 150, 160, 160, 170]);
     const read = f.services.review, refresh = f.services.refresh;

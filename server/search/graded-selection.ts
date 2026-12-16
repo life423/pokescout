@@ -34,7 +34,8 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     emit: Emit, signal: AbortSignal): Promise<GradedOutcome> {
     const criteria = parseCardSearch(input);
     const allowed = new Set(data.identityCandidateIds);
-    const pending = new Map([...data.verified, ...data.candidates].filter(row => allowed.has(row.id) && meetsSellerFeedbackFloor(row))
+    const pending = new Map([...data.verified, ...data.candidates].filter(row => allowed.has(row.id) &&
+        (!row.gradedQuote && row.detailStatus === "summary" || meetsSellerFeedbackFloor(row)))
         .map(row => [row.id, row]));
     const accepted = new Map<string, ListingReview>();
     const retried = new Set(services.retried), changed = new Set<string>(), failures = new Set<string>();
@@ -120,7 +121,8 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
                     signal.throwIfAborted();
                     if (listing.id !== row.id || !listing.gradedQuote || quoteExpired(listing, services.now(), OFFER_QUOTE_MAX_AGE_MS))
                         throw new Error("Unusable listing quote.");
-                    if (meetsSellerFeedbackFloor(listing)) pending.set(row.id, listing);
+                    // A poor summary score needs an explicit correction in the detailed offer.
+                    if (meetsSellerFeedbackFloor(listing.seller?.feedbackPercentage == null ? row : listing)) pending.set(row.id, listing);
                     emit({ type: "quote", listing });
                 } catch (error) {
                     signal.throwIfAborted();

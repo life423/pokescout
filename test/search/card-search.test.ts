@@ -219,6 +219,14 @@ test("one price-sorted page bounds graded discovery even when eBay has more resu
     assert.equal(result.identityCandidateIds?.length, SEARCH_PAGE_SIZE);
 });
 
+test("graded comparisons keep a low summary score for the detail check before applying the feedback floor", async () => {
+    const target = parseCardSearch({ ...input, grader: "PSA", grade: "9" });
+    const listing = { ...summary(1), seller: { username: "fixture", feedbackScore: 2, feedbackPercentage: "0.0" } };
+    const result = await runCardSearch(target, deps([listing]).dependencies);
+    assert.deepEqual(result.identityCandidateIds, [listing.itemId]);
+    assert.equal(result.candidates[0]?.seller?.feedbackPercentage, 0);
+});
+
 test("graded price checks require a current destination total and respect bounds without trusting seller identity", () => {
     const target = parseCardSearch({ ...input, grader: "PSA", grade: "9", minPrice: 12, maxPrice: 12 });
     const quote = (overrides: Partial<ListingDetails>) => gradedQuote(details(1, overrides), target, "60601", at);

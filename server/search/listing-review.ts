@@ -16,13 +16,14 @@ import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT } from
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, copyrightPrint } from "./listing-printing.ts";
+import { PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, copyrightPrint, editionStamps } from "./listing-printing.ts";
+import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { readReviewContext, saveReviewContext, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
-import { checkSlab, labelConflict, readLabelText, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./slab.ts";
-import { checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./slab-certificate.ts";
+import { checkSlab, labelEdition, readLabelText, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./slab.ts";
+import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./slab-certificate.ts";
 import { readIdentityReceipt, saveIdentityReceipt, reuseIdentityReceipt, identityPhotoHash, SLAB_SCHEMA_NAME, slabReceiptVersions } from "./identity-receipt.ts";
 
 const FIELDS: IdentityField[] = ["name", "number", "set", "language", "finish", "edition", "year", "grader", "grade"];
@@ -85,23 +86,16 @@ This stage identifies the card and printing only. Do not assess condition or pro
 // Primary reference: CGC, "How to Tell if a Pokemon Card is a First Edition"
 // https://www.cgcgrading.com/news/articles/pokemon-first-editions-3RuIuDcH5mM8koeRHgmzrx/
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
-const SLAB_SCHEMA_V1 = { ...LISTING_IDENTITY_SCHEMA, required: [...LISTING_IDENTITY_SCHEMA.required, "slabStatus"],
-    properties: { ...LISTING_IDENTITY_SCHEMA.properties, slabStatus: { type: "string", enum: SLAB_STATUSES } } };
-// The old prompts only reconstruct legacy receipt keys for custom models.
-const SLAB_INSTRUCTIONS_V1 = `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}
-Inspect all supplied views of the card and its holder. Read the slab label once. Never regrade the card. Cite the same photo for grader (PSA, CGC or BGS) and grade (numeric score only, including half points). Use the main card grade, never a subgrade, autograph grade or certification number. A title or item specific cannot substitute for a photographed label. Read the set and finish from the label or card. Check edition marks and record clear absence of a first edition stamp when visible.
-Set slabStatus to standard only for one consistent, readable, ordinary numeric label. Use qualified for qualifiers, alterations, signed or authentic-only labels, premium for special tiers including CGC Pristine or Perfect and BGS Black Label, damaged-holder for cracks or tampering, different-copy for conflicting labels, different cards or stock images, ungraded for loose cards or top loaders, and unreadable when unsure. Do not authenticate. Keep citations concise.`;
-const SLAB_SCHEMA = { ...SLAB_SCHEMA_V1, required: [...SLAB_SCHEMA_V1.required, "labelViews"], properties: {
-    ...SLAB_SCHEMA_V1.properties,
-    observations: { ...SLAB_SCHEMA_V1.properties.observations, maxItems: 16 },
+const SLAB_SCHEMA = { ...LISTING_IDENTITY_SCHEMA, required: ["labelViews", "slabStatus", ...LISTING_IDENTITY_SCHEMA.required], properties: {
     labelViews: { type: "array", maxItems: 10, items: { type: "object", additionalProperties: false,
-        required: ["photoIndex", "text", "certificate"], properties: {
-            photoIndex: { type: "integer" }, text: { type: "string", maxLength: 360 }, certificate: { type: ["string", "null"] },
+        required: ["photoIndex", "text", "editionLine", "certificate"], properties: {
+            photoIndex: { type: "integer" }, text: { type: "string", maxLength: 360 },
+            editionLine: { type: "string", enum: EDITION_LINES }, certificate: { type: ["string", "null"] },
         } } },
+    slabStatus: { type: "string", enum: SLAB_STATUSES },
+    ...LISTING_IDENTITY_SCHEMA.properties,
+    observations: { ...LISTING_IDENTITY_SCHEMA.properties.observations, maxItems: 16 },
 } };
-const LEGACY_SLAB_INSTRUCTIONS_V2 = SLAB_INSTRUCTIONS_V1 + `
-For each readable front or back holder label include one labelViews entry. Transcribe ALL visible lines exactly, including year, release, subject, finish, edition, card number, grade, qualifiers and cert. Copy the certificate digits as a string with leading zeros only when legible in that view, otherwise null. Never copy them from seller text or guess. Different certs mean different-copy. Mark a cracked, opened or tampered slab damaged-holder even when its label reads well.
-In observations prioritize the photos. Always record the set and finish as photo observations when readable on the label even if repeated by the seller. "1999 POKEMON GAME" is a set reading. "MEWTWO-HOLO" includes the finish. Skip redundant seller claims, which are collected separately.`;
 const FULL_ASSESSMENT_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS.replace("This stage identifies the card and printing only. Do not assess condition or produce an estimated grade. Output only the identity schema.", "Put the independent identity reading in identityReading, separate from the condition assessment.")}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}
 This is the authoritative full-gallery assessment. Examine every supplied distinct seller view. Independently identify the actual photographed card; no requested target or earlier AI conclusion is supplied. Read clearer full-resolution views to correct incomplete or mistaken first impressions. Do not merge uncertain guesses into clear photographic evidence. Retain seller identity mistakes as separate seller observations. Report identityConcerns only for concrete contradictory photos of different cards/releases or copies, or a substitute stock image; cite actual photoIndices and short evidence. Otherwise use an empty array.
 In conditionAssessment inspect the actual front, back, corners, edges, surface and centering. Distinguish scratches and card wear from glare, sleeves, holders and blur. Use six concise findings when these areas are assessable (maximum eighteen), each with actual photoIndices, severity and detail at most 220 characters. Include front and back findings explicitly. Coverage is true only for a useful view of that area. Seller adjectives and asking price are not condition evidence. ${DUAL_GRADE_CONDITION_INSTRUCTIONS}
@@ -437,6 +431,10 @@ function labelRelease(transcript: string) {
     return null;
 }
 
+// Base Set also has Shadowless. A blank edition line or bare stamp check
+// cannot distinguish that printing from Unlimited.
+const twoPrintings = (set: string) => isTwoEditionSet(set) && !/^base(?: set)?$/.test(isTwoEditionSet.key(set));
+
 function withSlabTranscript(reading: Extraction, views: LabelView[]): Extraction {
     if (!views.length) return reading;
     const observations = [...reading.observations];
@@ -454,9 +452,24 @@ function withSlabTranscript(reading: Extraction, views: LabelView[]): Extraction
         if (release) quote("set", release);
         const finish = normalizeObservedFinish(text);
         if (finish) quote("finish", finish);
-        if (/\b(1st|first) ed(?:ition)?\b/.test(text)) quote("edition", "first-edition");
-        else if (/\bshadowless\b/.test(text)) quote("edition", "shadowless");
-        else if (/\bunlimited\b/.test(text)) quote("edition", "unlimited");
+        const number = view.text.match(/#\s*(\d{1,4}[a-z]?)\b/i)?.[1];
+        if (number && reading.observations.some(item => item.field === "number" && item.source === "photo" &&
+            compareCardNumbers(number, item.value) === false)) quote("number", number);
+        const edition = labelEdition(view.text);
+        if (edition) quote("edition", edition);
+        else if (view.editionLine === "blank") {
+            // Only a fully visible PSA front can positively establish an empty
+            // third line. A partial or older transcript has no such evidence.
+            const field = (key: IdentityField) => reading.observations.find(item =>
+                item.source === "photo" && item.photoIndex === view.photoIndex && item.field === key)?.value;
+            const set = field("set"), name = field("name");
+            if (field("grader") === "PSA" && field("grade") && field("language")?.toLowerCase() === "english" &&
+                set && twoPrintings(set) && text.includes(isTwoEditionSet.key(set)) && name && text.includes(norm(name)) &&
+                compareCardNumbers(number, field("number")) === true && main && grade === field("grade")) {
+                observations.push({ field: "edition", value: "unlimited", source: "photo", photoIndex: view.photoIndex,
+                    evidence: "The complete PSA label shows a blank edition line below the card name." });
+            }
+        }
     }
     return { ...reading, observations };
 }
@@ -512,6 +525,10 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
                 reading.printingAssessment.observations.find(item => item.feature === "copyright-line" && item.value === "present")!;
             stated.push({ field: "edition", value: observedEdition, source: "photo", photoIndex: edition.photoIndices[0]!, evidence: edition.evidence });
         }
+    }
+    if (!printing && criteria.grader !== "raw" && twoPrintings(criteria.set)) {
+        for (const stamp of editionStamps(reading.printingAssessment, photos))
+            stated.push({ field: "edition", source: "photo", ...stamp });
     }
     const matchingKnownReprint = Boolean(printing?.supported && reading.printingAssessment &&
         ["celebrations", "base-set-2", "evolutions"].includes(reading.printingAssessment.release));
@@ -773,9 +790,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const graded = criteria.grader !== "raw";
             const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
             const rawVersion = (model: string) => hash(model, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY, LISTING_IDENTITY_SCHEMA);
-            const [analysisVersion, ...priorVersions] = graded ? slabReceiptVersions(TEXT_MODEL, () => [
-                hash(TEXT_MODEL, LEGACY_SLAB_INSTRUCTIONS_V2, SLAB_SCHEMA), hash(TEXT_MODEL, SLAB_INSTRUCTIONS_V1, SLAB_SCHEMA_V1),
-            ]) : [rawVersion(TEXT_MODEL), ...(TEXT_MODEL === "gpt-6-luna" ? [rawVersion(PREVIOUS_MODEL)] : [])] as const;
+            const [analysisVersion, ...priorVersions] = graded ? slabReceiptVersions(TEXT_MODEL) : [rawVersion(TEXT_MODEL), ...(TEXT_MODEL === "gpt-6-luna" ? [rawVersion(PREVIOUS_MODEL)] : [])] as const;
             let receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
             if (!graded && !preflightExcluded && !receipt && priorVersions[0])
                 receipt = await dependencies.receipt(sourceFingerprint, priorVersions[0]);
@@ -942,6 +957,17 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     if (reusedReading) break;
                 }
             }
+            // Re-read only an older, otherwise matching PSA label that left the
+            // edition unresolved. V3 records the third line even when blank.
+            if (reusedReading && receipt?.analysisVersion !== analysisVersion && receipt?.slabStatus === "standard" &&
+                criteria.grader === "PSA" && twoPrintings(criteria.set) && !reusedReading.issues.length &&
+                independentValue(reusedReading, "grader") === "PSA" && independentValue(reusedReading, "grade") === criteria.grade &&
+                same("set", independentValue(reusedReading, "set") ?? "", criteria.set) &&
+                same("name", independentValue(reusedReading, "name") ?? "", criteria.name) &&
+                same("number", independentValue(reusedReading, "number") ?? "", criteria.number) &&
+                !reusedReading.observations.some(item => item.field === "edition" && item.source === "photo") &&
+                !receipt.labelViews?.some(view => labelEdition(view.text)) &&
+                !editionStamps(reusedReading.printingAssessment, photos).length) reusedReading = null;
             if (reusedReading) {
                 const identityOnly = { ...reusedReading }; delete identityOnly.conditionAssessment;
                 try { reusedReading = validateListingReading(identityOnly, details, images.length, true, true); }
@@ -959,24 +985,17 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         schemaName: SLAB_SCHEMA_NAME, schema: SLAB_SCHEMA,
                         images: images.map(image => image.dataUrl) }, signal);
                 signal?.throwIfAborted();
-                let reading: Extraction, status: SlabStatus, views: LabelView[], hasTranscript: boolean;
+                let reading: Extraction, status: SlabStatus, views: LabelView[];
                 try {
                     if (!object(output) || !SLAB_STATUSES.includes(output.slabStatus as SlabStatus)) throw new ListingReviewError("Missing slab status.");
                     const { slabStatus, labelViews, ...observations } = output;
                     status = slabStatus as SlabStatus;
-                    const savedViews = receipt?.labelViews?.map(view => ({ ...view, photoIndex: images.findIndex(image =>
-                        normalizedPhoto(image.url) === normalizedPhoto(receipt!.photos[view.photoIndex - 1]!.url)) + 1 }));
-                    const transcript = reusedReading ? savedViews : labelViews;
-                    hasTranscript = transcript !== undefined;
-                    views = parseLabelViews(hasTranscript ? transcript : [], images.length) ?? fail();
-                    if (hasTranscript && status === "standard" && !views.some(view => view.text.trim())) status = "unreadable";
-                    // Some legacy answers repeated all nine seller fields. Drop only exact
-                    // duplicates we derive from the original item specifics, never a photo.
-                    if (Array.isArray(observations.observations) && observations.observations.length > 16) {
-                        const seller = sellerReadings(details, criteria);
-                        observations.observations = observations.observations.filter(item => !object(item) || item.source !== "item-specifics" ||
-                            !seller.some(fact => fact.field === item.field && fact.value === item.value));
-                    }
+                    const transcript = reusedReading ? receipt!.labelViews?.map(view => ({ ...view, photoIndex: images.findIndex(image =>
+                        normalizedPhoto(image.url) === normalizedPhoto(receipt!.photos[view.photoIndex - 1]!.url)) + 1 })) : labelViews;
+                    // Only saved readings predating label transcriptions can omit them.
+                    const predatesTranscript = reusedReading && transcript === undefined && receipt!.analysisVersion !== analysisVersion;
+                    views = parseLabelViews(predatesTranscript ? [] : transcript, images.length) ?? fail();
+                    if (!predatesTranscript && status === "standard" && !views.some(view => view.text)) status = "unreadable";
                     reading = reusedReading ?? validateListingReading(observations, details, images.length, true);
                 } catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
@@ -996,16 +1015,13 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 }
                 const result = await reconcile(withSlabTranscript(reading, views), photos, views);
                 const rejected = photographicConflict(result, reading);
-                identityTriage = rejected || status !== "standard" ? "rejected" : "plausible";
-                checkSlab(result, status, resolvedCriteria);
+                checkSlab(result, status, resolvedCriteria, views);
+                identityTriage = rejected || !result.slabLabel ? "rejected" : "plausible";
                 if (rejected) result.eligibleForComparison = false;
                 if (!reusedReading) await dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
-                    extraction: reading, slabStatus: status, ...(hasTranscript && { labelViews: views }), photos: photoEvidence.photos, identityAnalysis });
+                    extraction: reading, slabStatus: status, labelViews: views, photos: photoEvidence.photos, identityAnalysis });
                 if (result.slabLabel) {
-                    const view = views.find(view => view.photoIndex === result.slabLabel!.photoIndex);
-                    if (view) result.slabLabel.text = view.text;
-                    const conflict = labelConflict(result.slabLabel, views) ??
-                        await checkCertificate(result, views, details.aspects, dependencies.certificate, signal);
+                    const conflict = await checkCertificate(result, views, details.aspects, dependencies.certificate, signal);
                     if (conflict) {
                         result.eligibleForComparison = false;
                         result.summary = conflict;

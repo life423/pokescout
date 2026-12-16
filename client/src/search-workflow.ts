@@ -71,6 +71,13 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
 }
 
 export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; error?: string };
+
+/** A verified graded offer can answer questions while other labels are pending. */
+export function listingChatReady(listing: SearchListing, entry: ReviewEntry | undefined, busy: boolean) {
+    const report = entry?.result;
+    return Boolean(report?.sourceFingerprint && report.listingId === listing.id && report.sourceFingerprint === listing.sourceFingerprint &&
+        (!busy || entry?.offerChecked && report.slabLabel && report.eligibleForComparison));
+}
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string } {
     const review = entry.result;

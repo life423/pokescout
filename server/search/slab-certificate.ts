@@ -6,7 +6,13 @@ import { readBoundedText } from "../lib/http.ts";
 import { createSingleFlight } from "../lib/single-flight.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 
-export interface LabelView { photoIndex: number; text: string; certificate: string | null }
+export const EDITION_LINES = ["printed", "blank", "unreadable"] as const;
+export interface LabelView {
+    photoIndex: number;
+    text: string;
+    certificate: string | null;
+    editionLine?: typeof EDITION_LINES[number];
+}
 export interface CertRecord {
     number: string; grade: string; name: string; card: string; set: string; year: string; variety: string; checkedAt: string;
 }
@@ -25,7 +31,9 @@ export function parseLabelViews(input: unknown, count: number): LabelView[] | nu
         // A partial serial must never invalidate an otherwise usable grading label.
         const digits = certDigits(item.certificate);
         const certificate = digits && new RegExp("\\b" + [...digits].join("[\\s-]*") + "\\b").test(item.text) ? digits : null;
-        result.push({ photoIndex: item.photoIndex, certificate, text: item.text.replace(/\s+/g, " ").trim() });
+        if (item.editionLine !== undefined && !EDITION_LINES.includes(item.editionLine)) return null;
+        result.push({ photoIndex: item.photoIndex, certificate, text: item.text.replace(/\s+/g, " ").trim(),
+            ...(item.editionLine && { editionLine: item.editionLine }) });
     }
     return result;
 }
