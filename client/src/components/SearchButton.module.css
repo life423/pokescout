@@ -46,3 +46,8 @@
 
 @media (max-width: 40rem) { .action { flex: 1 1 100%; }.button { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .fill, .label, .check path, .doneText, .label::after { animation: none !important; } }
+
+@media (orientation: landscape) and (min-width: 34rem) and (max-width: 40rem) and (max-height: 27rem) {
+    .action { flex: 0 1 auto; }
+    .button { min-width: 9rem; }
+}
