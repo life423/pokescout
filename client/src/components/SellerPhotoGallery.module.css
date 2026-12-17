@@ -64,3 +64,23 @@
 .views button span { color: var(--quiet-action); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .views button:hover { color: var(--text); border-color: var(--border-control); }
 .views button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); background: var(--surface-chosen); }
+
+/* A short landscape phone has room beside the photo for the viewer controls. */
+@media (orientation: landscape) and (max-height: 27rem) and (max-width: 59rem) {
+    .lightbox { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+    .modalLayout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 13rem;
+        grid-template-rows: auto auto 1fr;
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+        padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+        overflow-y: auto;
+    }
+    .viewport { grid-column: 1; grid-row: 1 / 4; min-width: 0; }
+    .modalHeader, .modalToolbar, .hint { grid-column: 2; padding: var(--space-2); }
+    .modalHeader { gap: var(--space-1); }
+    .modalToolbar { justify-content: center; row-gap: 0; }
+    .modalToolbar .navigation { flex: 1 0 100%; gap: var(--space-1); }
+    .modalToolbar .navigation button > span { display: none; }
+    .modalToolbar > a { width: 100%; justify-content: center; }
+}
