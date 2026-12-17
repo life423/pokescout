@@ -1,5 +1,9 @@
 // Offline visual QA only. The real queue runs against loopback fixtures.
 // Build the client first; run: node --import tsx test/manual/card-search-preview.ts
+// Gallery rotation regression: open a fixture listing's enlarged photo at 320 x 568.
+// Zoom to 300% and drag a recognizable detail near the top left into view.
+// Rotate to 568 x 320 and back without touching Fit. The same detail should stay
+// in view at 300%, both axes should still pan, and Fit should show the whole photo.
 import express from "express";
 import path from "node:path";
 import { readFile } from "node:fs/promises";

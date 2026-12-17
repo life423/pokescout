@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { normalizedPhoto } from "../../../shared/listing-evidence.ts";
 import styles from "./SellerPhotoGallery.module.css";
 
@@ -100,10 +100,26 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
         observer.observe(element);
         return () => observer.disconnect();
     }, [open]);
-    useEffect(() => {
+    // Store the center of the visible crop in photo-relative coordinates.
+    const focalPoint = useRef({ x: 0.5, y: 0.5, url, zoom });
+    useLayoutEffect(() => {
         const element = viewport.current;
-        if (element) { element.scrollLeft = Math.max(0, (element.scrollWidth - element.clientWidth) / 2); element.scrollTop = Math.max(0, (element.scrollHeight - element.clientHeight) / 2); }
-    }, [zoom, url, fitWidth, fitHeight, viewportSize.width, viewportSize.height]);
+        if (!open || !element || !viewportSize.width || !viewportSize.height) return;
+        const point = focalPoint.current;
+        if (point.url !== url || point.zoom !== zoom) {
+            Object.assign(point, { x: 0.5, y: 0.5, url, zoom });
+        }
+        element.scrollLeft = point.x * element.scrollWidth - element.clientWidth / 2;
+        element.scrollTop = point.y * element.scrollHeight - element.clientHeight / 2;
+        function rememberCrop() {
+            // Ignore scroll events from an intermediate layout during rotation.
+            if (!element || element.clientWidth !== viewportSize.width || element.clientHeight !== viewportSize.height) return;
+            point.x = (element.scrollLeft + element.clientWidth / 2) / element.scrollWidth;
+            point.y = (element.scrollTop + element.clientHeight / 2) / element.scrollHeight;
+        }
+        element.addEventListener("scroll", rememberCrop);
+        return () => element.removeEventListener("scroll", rememberCrop);
+    }, [open, zoom, url, fitWidth, fitHeight, viewportSize]);
     const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
         if (zoom <= 1 || event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return;
         const element = event.currentTarget;
