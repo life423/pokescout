@@ -56,7 +56,7 @@ test("text transport retains the original request body and cache identity", asyn
     t.mock.method(globalThis, "fetch", async (_url, options) => {
         calls++;
         assert.deepEqual(JSON.parse(options.body), {
-            model: "gpt-5.4-mini", service_tier: "flex", prompt_cache_key: "pokescout:Interpret card search", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
+            model: "gpt-5.4-mini", service_tier: "default", prompt_cache_key: "pokescout:Interpret card search", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
             metadata: { app_step: "Interpret card search" }, instructions: base.instructions,
             input: [{ role: "user", content: [{ type: "input_text", text: base.prompt }] }],
             text: { format: { type: "json_schema", name: base.schemaName, strict: true, schema: base.schema } },
@@ -67,6 +67,18 @@ test("text transport retains the original request body and cache identity", asyn
     assert.equal(calls, 1, "photo and text cache namespaces must not collide");
 });
 
+test("the request reading and the graded photo check go straight to the standard tier", async t => {
+    const tiers: string[] = [];
+    const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async (_url, options) => { tiers.push(JSON.parse(options.body).service_tier); return reply(); });
+    await runTextStructured({ ...base, prompt: "standard tier fixture" });
+    await runVisualStructured({ ...base, prompt: "graded photo fixture", images: [image] }, undefined, "Check listing photo");
+    assert.deepEqual(tiers, ["default", "default"]);
+    // Photo checks run once per listing, so they spend against the review ceiling, not the $0.01 one for preparing.
+    assert.deepEqual(reservations.mock.calls.map(call => call.arguments[2]), ["prepare", "review"]);
+});
+
 test("busy flex tier falls back once to the normal tier with the original body", async t => {
     const tiers: string[] = [];
     const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
@@ -75,7 +87,7 @@ test("busy flex tier falls back once to the normal tier with the original body",
         const body = JSON.parse(options.body); tiers.push(body.service_tier);
         return body.service_tier === "flex" ? new Response(JSON.stringify({ error: { type: "rate_limit_exceeded" } }), { status: 429 }) : reply();
     });
-    assert.deepEqual(await runTextStructured({ ...base, prompt: "Listing title: Mew 8/102" }), { seen: true });
+    assert.deepEqual(await runVisualStructured({ ...base, prompt: "Listing title: Mew 8/102", images: [image] }), { seen: true });
     assert.deepEqual(tiers, ["flex", "default"]);
     assert.equal(reservations.mock.callCount(), 2);
 });
@@ -89,7 +101,7 @@ test("a confirmed unbilled Flex capacity refusal uses one reservation for the st
         calls.push(tier);
         return tier === "flex" ? Response.json({ error: { code: "resource_unavailable" } }, { status: 429 }) : reply();
     });
-    await runTextStructured({ ...base, prompt: "capacity fixture" });
+    await runVisualStructured({ ...base, prompt: "capacity fixture", images: [image] });
     assert.deepEqual(calls, ["flex", "default"]);
     assert.equal(reservations.mock.callCount(), 1);
     assert.equal(settlements.mock.callCount(), 1);

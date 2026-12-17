@@ -120,6 +120,10 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
         }
         const candidates: CatalogChoice[] = [];
         const buckets = setIds ?? [undefined];
+        // The catalog lists a name in its own id order, not by release, and only the first
+        // page fits: "Lugia" has 56 cards and Neo Genesis is 31st. A holo search with no set
+        // or number asks for holo rares first, where the classic printings are.
+        const holoFirst = query.finish === "holo" && !query.set && !query.number;
         const perPage = Math.max(1, Math.floor(MAX_CARDS / buckets.length));
         for (const setId of buckets) {
             const params = new URLSearchParams({ name: query.name, language: "English", per_page: String(perPage), page: "1" });
@@ -129,7 +133,13 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
                 params.set("number", parts[0]!.replace(/^0+(?=\d)/, ""));
                 if (parts[1]) params.set("total_set_number", parts[1].replace(/^0+(?=\d)/, ""));
             }
-            const listed = page(await get("/cards?" + params), perPage);
+            if (holoFirst) params.set("rarity", "Holo Rare");
+            let listed = page(await get("/cards?" + params), perPage);
+            // A holo the catalog labels with another rarity is still found by name alone.
+            if (holoFirst && !listed.rows.length) {
+                params.delete("rarity");
+                listed = page(await get("/cards?" + params), perPage);
+            }
             truncated ||= listed.truncated;
             for (const brief of listed.rows) {
                 if (!card(brief)) throw new ProviderError("The card catalog returned invalid card identity.");

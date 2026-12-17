@@ -22,7 +22,7 @@ test("free searches reset at midnight Central, through daylight saving changes",
     assert.equal(new Date(nextCentralMidnight(Date.parse("2026-07-01T04:30:00Z"))).toISOString(), "2026-07-01T05:00:00.000Z", "CDT is UTC-5");
 });
 
-test("one free search a day; a repeat within 12 hours is free; a refund gives the search back", async () => {
+test("one free search a day; a repeat within 12 hours is free", async () => {
     const clock = { now: Date.parse("2026-12-01T19:00:00Z") };
     const balance = fresh(clock);
     assert.equal((await balance.status("a")).freeToday, true);
@@ -34,14 +34,11 @@ test("one free search a day; a repeat within 12 hours is free; a refund gives th
     assert.equal(await balance.owner("s2"), null, "a refused search belongs to nobody");
     assert.equal(await balance.charge("b", "s4", criteria("Ampharos")), "free", "each account has its own free search");
 
-    assert.equal(await balance.refund("s1"), true);
-    assert.equal(await balance.refund("s1"), false, "refunds happen once");
-    assert.equal((await balance.status("a")).freeToday, true);
-    assert.equal(await balance.charge("a", "s5", criteria("Ampharos")), "free");
+    await assert.rejects(balance.charge("a", "s5", criteria("Ampharos")), NoSearchesLeftError);
 
     clock.now = Date.parse("2026-12-02T06:00:00Z");
     assert.equal((await balance.status("a")).freeToday, true, "midnight Central brings a new free search");
-    assert.equal(await balance.charge("a", "s6", criteria("Ampharos")), "repeat", "still within 12 hours of the last Ampharos search");
+    assert.equal(await balance.charge("a", "s6", criteria("Blastoise")), "repeat", "still within 12 hours of the last Blastoise search");
     assert.equal(await balance.charge("a", "s7", criteria("Magikarp")), "free");
     await assert.rejects(balance.charge("b", "s8", criteria("Lugia"), { freeAllowed: false }), NoSearchesLeftError, "no free search while free searches are paused");
 });
@@ -85,17 +82,17 @@ test("the search route charges once, refuses the second free search, and checks 
     assert.equal((await post("/review", { searchId: "made-up" })).status, 404);
 });
 
-test("searches that find nothing, fail, or end with no recommendation are given back", async t => {
+test("every started search counts, including failed, empty and no-pick searches", async t => {
     let mode: "empty" | "fail" | "found" = "empty";
     const { post, seen } = await serve(t, async () => { if (mode === "fail") throw new Error("eBay down"); return mode === "empty" ? { candidates: [] } : found; });
     assert.equal((await post("", card("Blastoise"))).status, 200);
-    mode = "fail";
-    assert.equal((await post("", card("Ampharos"))).status, 503);
+    assert.equal((await post("/deals", { searchId: seen[0] })).status, 200);
     mode = "found";
-    assert.equal((await post("", card("Lugia"))).status, 200, "the free search is still available after an empty and a failed search");
-    assert.equal((await post("", card("Celebi"))).status, 402);
-    assert.equal((await post("/deals", { searchId: seen[2] })).status, 200);
-    assert.equal((await post("", card("Celebi"))).status, 200, "a comparison with nothing to recommend refunds the search");
+    assert.equal((await post("", card("Lugia"))).status, 402, "an empty search and a comparison with no picks keep their charge");
+    mode = "fail";
+    assert.equal((await post("", card("Ampharos"), "b")).status, 503);
+    mode = "found";
+    assert.equal((await post("", card("Lugia"), "b")).status, 402, "a failed search keeps its charge too");
 });
 
 test("the same daily limit stops both interpretation and retrieval before any charge", async t => {
@@ -178,8 +175,6 @@ test("extra Google accounts don't multiply free searches on one network or one b
     await assert.rejects(balance.charge("d", "s-d", criteria("d"), { ip: home, device: "browser-d" }), (error: NoSearchesLeftError) => error.reason === "shared");
     assert.equal(await balance.charge("d", "s-d2", criteria("d"), { ip: "198.51.100.7", device: "browser-d" }), "free", "another network still works");
     await assert.rejects(balance.charge("e", "s-e", criteria("e"), { ip: "192.0.2.44", device: "browser-d" }), (error: NoSearchesLeftError) => error.reason === "shared", "same browser, new account and new network");
-    await balance.refund("s-a");
-    assert.equal(await balance.charge("f", "s-f", criteria("f"), { ip: home, device: "browser-f" }), "free", "a refund gives the network's free search back");
     clock.now = Date.parse("2026-12-02T06:00:00Z");
     assert.equal(await balance.charge("d", "s-d3", criteria("d2"), { ip: home, device: "browser-d" }), "free", "midnight clears the network and browser counts");
 });
@@ -241,7 +236,7 @@ test("accounts on the unlimited list search without limits and still own their s
     assert.equal((await post("", card("Celebi"), "someone")).status, 402, "everyone else keeps the normal limits");
 });
 
-test("unreadable provider costs pause free searches even after a refund", async t => {
+test("unreadable provider costs pause free searches", async t => {
     let failed = false;
     const { post } = await serve(t, async () => ({ candidates: [] }), async () => { if (failed) throw new Error("unavailable"); return 0; });
     assert.equal((await post("", card("Lugia"))).status, 200);

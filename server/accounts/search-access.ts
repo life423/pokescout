@@ -12,7 +12,6 @@ interface Refusal { status: number; body: Record<string, unknown> }
 export interface SearchAccess {
     prepare(req: Request, res: Response, input: string): Promise<string | Refusal>;
     begin(req: Request, res: Response, searchId: string, body: unknown, prepared: boolean): Promise<Refusal | null>;
-    refund(searchId: string): Promise<void>;
     allowed(res: Response, searchId: unknown): Promise<boolean>;
 }
 
@@ -77,7 +76,6 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
                 return null;
             });
         },
-        async refund(searchId) { await balance.refund(searchId); },
         async allowed(res, searchId) {
             if (!required()) return true;
             const account = accountOf(res);

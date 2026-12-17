@@ -176,3 +176,17 @@ test("invalid price overrides stop before AI and blank bounds remain unbounded",
     assert.equal(result.criteria.minPrice, null);
     assert.equal(result.criteria.maxPrice, null);
 });
+test("a graded search never starts without one exact printing: a miss asks for the set and number", async () => {
+    for (const status of ["not-found", "unavailable"] as const) {
+        const prepare = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => ({ status, candidates: [], truncated: false }) });
+        const missed = await prepare({ input: interpreted.input, defaults: { grader: "PSA", grade: "9" } });
+        assert.equal(missed.requiresReview, true);
+        assert.match(missed.notes.join(" "), /set and card number/);
+        const typed = await prepare({ input: interpreted.input, defaults: { grader: "PSA", grade: "9" }, overrides: { set: "Base Set", number: "4/102" } });
+        assert.equal(typed.requiresReview, false);
+        const raw = await prepare({ input: interpreted.input });
+        assert.equal(raw.requiresReview, false);
+    }
+    const ambiguous = createSearchPlanner({ interpret: async () => interpreted, catalog: async () => ({ status: "ambiguous", candidates: [card, { ...card, catalogId: "base2-4", set: "Base Set 2" }], truncated: false }) });
+    assert.equal((await ambiguous({ input: interpreted.input, defaults: { grader: "PSA", grade: "9" } })).requiresReview, true);
+});

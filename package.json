@@ -12,6 +12,8 @@
     "test": "node scripts/test.mjs",
     "build": "vite build --config client/vite.config.js",
     "typecheck": "tsc -p . && tsc -p client",
+    "setup:local": "node --import tsx scripts/init-local-spending.mjs",
+    "handoff": "node scripts/handoff.mjs",
     "data:migrate": "node --import tsx scripts/migrate-local-data.mjs"
   },
   "keywords": [],

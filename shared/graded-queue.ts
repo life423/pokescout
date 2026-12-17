@@ -8,8 +8,11 @@ export function usesGradedQueue(criteria: CardSearchRequest) {
 }
 
 export type GradedEvent =
+    | { type: "fallback"; listings: SearchListing[] }
     | { type: "quote"; listing: SearchListing }
     | { type: "started"; id: string }
+    /** Ruled out before a label read, by the lead photo or the delivery quote. */
+    | { type: "screened"; id: string; reason: string }
     | { type: "review"; review: ListingReview; offerChecked: boolean }
     | { type: "failed"; id: string; message: string }
     | { type: "preview"; evaluation: DealEvaluation | null }
@@ -21,49 +24,77 @@ export interface GradedOutcome {
 }
 export type GradedStreamEvent = GradedEvent | { type: "complete"; outcome: GradedOutcome } | { type: "error"; message: string };
 
-export interface GradedPlan {
-    kind: "quote" | "review" | "done";
-    rows: SearchListing[];
+/** Label reads and delivery quotes share four workers; photo checks use the rest of the eight AI dispatch slots. */
+export const GRADED_WORKERS = 4;
+export const PHOTO_CHECK_WORKERS = 8;
+/** After this long no new work starts; work in flight finishes, which keeps a search near 2.5 minutes. */
+export const GRADED_TIME_BUDGET_MS = 115_000;
+/** While label reads or quotes are running, photo checks stop once this many copies
+ * (passed and waiting, or still being checked) are lined up ahead of the reads.
+ * Label reads take about 16 seconds and photo checks about 2, so without a limit
+ * the checks reach copies priced far above the picks the reads go on to find. */
+export const PHOTO_LOOKAHEAD = 6;
+/** At most this many unsure label readings per search get a second look. */
+export const SECOND_LOOK_LIMIT = 3;
+
+export interface GradedWork {
+    reviews: SearchListing[];
+    quotes: SearchListing[];
     cutoff?: number;
 }
 const quotedTotal = (row: SearchListing) => cents(row.total!);
-const priceFloor = (row: SearchListing) => row.price && row.price > 0 && Number.isFinite(row.price) ? cents(row.price) : 0;
+export const priceFloor = (row: SearchListing) => row.price && row.price > 0 && Number.isFinite(row.price) ? cents(row.price) : 0;
 export function quoteExpired(row: SearchListing, now: number, maxAge: number) {
     const at = Date.parse(row.detailsCheckedAt ?? row.checkedAt);
     return !Number.isFinite(at) || now - at > maxAge || at > now + 30_000;
 }
 
-/** All comparisons use cents. A summary can only bound the item price. A
- * destination quote can be lower than the shipping shown in Browse. */
-export function planGradedBatch({ pending, accepted, now, maxAge, concurrency = 4 }: {
-    pending: readonly SearchListing[]; accepted: ListingReview[]; now: number; maxAge: number; concurrency?: number;
-}): GradedPlan {
+/** The price of the last pick, once every pick place is filled. */
+export function gradedCutoff(accepted: ListingReview[]) {
+    const last = leadingGradedOffers(accepted)[GRADED_PICK_LIMIT - 1];
+    return last ? cents(last.refreshedTerms!.total!) : undefined;
+}
+
+/** Choose the next work for the free workers. All comparisons use cents.
+ * A summary only bounds the item price; a destination quote can be lower than
+ * the shipping shown in Browse. `unsettled` rows (photo check or quote still
+ * running) are unknown prices at their summary floor: nothing above that floor
+ * may be read before they settle, so the picks match reading every quote first.
+ * Label reads never exceed the open pick places plus the wrong copies read so far (at most three), counting reads in flight. */
+export function planGradedWork({ pending, accepted, unsettled = [], reviewing = 0, misses = 0, free = GRADED_WORKERS, now, maxAge }: {
+    pending: readonly SearchListing[]; accepted: ListingReview[]; unsettled?: readonly SearchListing[];
+    /** Label reads so far that found a wrong or unconfirmed copy. */
+    misses?: number;
+    reviewing?: number; free?: number; now: number; maxAge: number;
+}): GradedWork {
     const matches = leadingGradedOffers(accepted);
-    const last = matches[GRADED_PICK_LIMIT - 1];
-    const cutoff = last ? cents(last.refreshedTerms!.total!) : undefined;
-    // Keep at most two reviews in flight. Once only one place remains,
-    // let the next price settle before scheduling a more expensive label.
-    const slots = Math.min(concurrency, 2, Math.max(1, GRADED_PICK_LIMIT - matches.length));
+    const cutoff = gradedCutoff(accepted);
     const quotes: SearchListing[] = [];
-    const summaries: { row: SearchListing; floor: number }[] = [];
+    const summaries: { row: SearchListing; floor: number }[] = unsettled.map(row => ({ row, floor: priceFloor(row) }));
+    const unquoted: { row: SearchListing; floor: number }[] = [];
     for (const row of pending) {
         const expired = quoteExpired(row, now, maxAge);
-        if (expired || !row.gradedQuote) summaries.push({ row, floor: expired ? 0 : priceFloor(row) });
+        if (expired || !row.gradedQuote) unquoted.push({ row, floor: expired ? 0 : priceFloor(row) });
         else if (row.gradedQuote === "available" && row.total !== null && (cutoff === undefined || quotedTotal(row) <= cutoff)) quotes.push(row);
     }
+    summaries.push(...unquoted);
     quotes.sort((a, b) => quotedTotal(a) - quotedTotal(b) || a.id.localeCompare(b.id));
-    summaries.sort((a, b) => a.floor - b.floor || a.row.id.localeCompare(b.row.id));
-    const limit = Math.min(cutoff ?? Infinity, quotes.length >= slots ? quotedTotal(quotes[slots - 1]!) : Infinity);
-    // A priced row can go to review as soon as no unseen item could undercut it.
-    // Ties still get a turn before the queue closes.
-    const ready = quotes.slice(0, concurrency).filter(row => quotedTotal(row) <= (summaries[0]?.floor ?? Infinity));
-    if (ready.length) {
-        // The next cheaper price can lower the cutoff again. Only batch ties
-        // at that price until the remaining slots are settled.
-        const rows = cutoff === undefined ? ready.slice(0, slots)
-            : ready.filter(row => quotedTotal(row) === quotedTotal(ready[0]!));
-        return { kind: "review", rows, cutoff };
-    }
-    const next = summaries.slice(0, slots).filter(item => item.floor <= limit).map(item => item.row);
-    return next.length ? { kind: "quote", rows: next, cutoff } : { kind: "done", rows: [], cutoff };
+    unquoted.sort((a, b) => a.floor - b.floor || a.row.id.localeCompare(b.row.id));
+    const lowestUnknown = Math.min(Infinity, ...summaries.map(item => item.floor));
+    // Label reads in flight match the open pick places, plus one more for each read
+    // that turned out to be a wrong copy (up to three at once). A card whose listings
+    // are mostly wrong copies keeps three reads running instead of one; a card whose
+    // reads all match never reads past the places it needs.
+    // Once every place is taken only ties at the cutoff still get a turn, one at a time.
+    const need = Math.max(1, GRADED_PICK_LIMIT - matches.length);
+    const places = (cutoff === undefined ? Math.min(GRADED_PICK_LIMIT, need + misses) : 1) - reviewing;
+    const ready = quotes.filter(row => quotedTotal(row) <= lowestUnknown);
+    let reviews = ready.slice(0, Math.max(0, Math.min(free, places)));
+    if (cutoff !== undefined) reviews = reviews.filter(row => quotedTotal(row) === quotedTotal(reviews[0]!));
+    // Quote the cheapest unknown prices that could still matter.
+    const slots = free - reviews.length;
+    const known = quotes.length >= need ? quotedTotal(quotes[need - 1]!) : Infinity;
+    const limit = Math.min(cutoff ?? Infinity, known);
+    const next = unquoted.slice(0, Math.max(0, slots)).filter(item => item.floor <= limit).map(item => item.row);
+    return { reviews, quotes: next, cutoff };
 }

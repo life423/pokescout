@@ -762,7 +762,7 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     const { createDealEvaluator } = await import("../../server/search/deal-evaluation.ts");
     const { searchListingFromDetails } = await import("../../server/search/card-search.ts");
     const { runDealWorkflow } = await import("../../client/src/deal-workflow.ts");
-    const { runGradedSelection } = await import("../../server/search/graded-selection.ts");
+    const { runGradedSelection } = await import("../../server/search/graded/run.ts");
     const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9", condition: "near-mint" });
     assert.equal(target.condition, "any");
     const now = new Date(), searchId = "fea34cba-7e24-4669-8734-5cd6f8c64ce5";
@@ -787,8 +787,8 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: null,
         totalFound: rows.length, searched: rows.length, detailChecks: rows.length, identityCandidateIds: rows.map(row => row.id), excluded: 0, verified: [],
         candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [], target)), best: null, notice: "" }, target, {
-        graded(data, criteria, emit, signal) {
-            return runGradedSelection(data, criteria, { ...this, now: () => +now,
+        graded(data, emit, signal) {
+            return runGradedSelection(data, target, { ...this, now: () => +now,
                 quote: async row => ({ ...row, gradedQuote: "available" }) }, emit, signal);
         },
         review: (listing, criteria, mode) => {
@@ -835,7 +835,7 @@ test("a seller grade is never a substitute for an ordinary matching label in a s
 
 test("graded offers separate editions and finishes, preserve ties and reject stale or absent label proof", async () => {
     const { supportedReview } = await import("../../shared/deals.ts");
-    const { rankSlabs } = await import("../../server/search/slab.ts");
+    const { rankSlabs } = await import("../../server/search/graded/rank.ts");
     const target = parseCardSearch({ ...criteria, grade: "8.5", grader: "PSA", finish: "any", edition: "any" });
     const review = await createListingReviewer({ ...base, read: async () => slabReading("psa", "8.5") })({ ...input, criteria: target });
     assert.equal(supportedReview(review, target, true), true, JSON.stringify(review.warnings));
@@ -861,7 +861,7 @@ test("graded offers separate editions and finishes, preserve ties and reject sta
 
 test("PSA 1999 Pokemon Game label and photographed Unlimited features corroborate a partial copyright reading", async () => {
     const { supportedReview } = await import("../../shared/deals.ts");
-    const { rankSlabs } = await import("../../server/search/slab.ts");
+    const { rankSlabs } = await import("../../server/search/graded/rank.ts");
     const target = parseCardSearch({ ...criteria, grade: "9", grader: "PSA" });
     const vintage = { ...details, title: "Nintendo 1999 Pokemon Game Mewtwo Holo Rare #10 PSA 9 Graded",
         condition: "Graded", aspects: { Set: "1999 Pokemon Game", "Card Number": "#10", "Professional Grader": "PSA", Grade: "9" } };
@@ -880,8 +880,27 @@ test("PSA 1999 Pokemon Game label and photographed Unlimited features corroborat
         const wrong = structuredClone(reading);
         const observation = wrong.printingAssessment.observations.find(item => item.feature === feature)!;
         observation.value = observation.value === "present" ? "absent" : "present";
+        // An expansion symbol is proof only when the reading names the later set's symbol.
+        if (feature === "expansion-symbol") observation.evidence = "Base Set 2 symbol right of the art.";
         assert.equal((await review(wrong)).eligibleForComparison, false, feature);
     }
+    // Readings often add the set name to the PSA label, and call Base Set's rarity star an expansion symbol.
+    for (const value of ["1999 Pokemon Game (Base Set)", "1999 Pokémon Game / Base Set"]) {
+        const named = structuredClone(reading);
+        named.observations.find(item => item.field === "set")!.value = value;
+        assert.equal(supportedReview(await review(named), target, true), true, value);
+    }
+    const labelForAnotherSet = structuredClone(reading);
+    labelForAnotherSet.observations.find(item => item.field === "set")!.value = "1999 Pokemon Game Jungle";
+    assert.equal((await review(labelForAnotherSet)).eligibleForComparison, false);
+    const star = structuredClone(reading);
+    Object.assign(star.printingAssessment.observations.find(item => item.feature === "expansion-symbol")!,
+        { value: "present", evidence: "Black star expansion symbol visible beside 2/102 at lower right." });
+    assert.equal(supportedReview(await review(star), target, true), true, "the rarity star is not an expansion symbol");
+    const symbol = structuredClone(reading);
+    Object.assign(symbol.printingAssessment.observations.find(item => item.feature === "expansion-symbol")!,
+        { value: "present", evidence: "Base Set 2 star symbol to the right of the height/weight strip." });
+    assert.equal((await review(symbol)).eligibleForComparison, false, "a named later-set symbol still conflicts");
     for (const [field, value] of [["number", "014/034"], ["grade", "8"], ["set", "Trading Card Game Classic"], ["language", "Japanese"]]) {
         const other = structuredClone(reading);
         other.observations.find(item => item.field === field)!.value = value!;
@@ -897,7 +916,7 @@ test("PSA 1999 Pokemon Game label and photographed Unlimited features corroborat
 
 test("the same saved photos recover the holo-only printing and return two delivered prices without cert service", async () => {
     const { supportedReview } = await import("../../shared/deals.ts");
-    const { rankSlabs } = await import("../../server/search/slab.ts");
+    const { rankSlabs } = await import("../../server/search/graded/rank.ts");
     const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
     const observed = slabReading();
     observed.observations = observed.observations.filter(item => item.field !== "edition" && item.field !== "finish");
@@ -943,7 +962,7 @@ test("the same saved photos recover the holo-only printing and return two delive
 });
 
 test("label transcription, front and rear cert agreement, and PSA record conflicts", async () => {
-    const { parsePsaRecord } = await import("../../server/search/slab-certificate.ts");
+    const { parsePsaRecord } = await import("../../server/search/graded/certificate.ts");
     const { supportedReview } = await import("../../shared/deals.ts");
     const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
     const photo = slabReading();
@@ -955,7 +974,7 @@ test("label transcription, front and rear cert agreement, and PSA record conflic
         CertNumber: front.certificate, CardGrade: "MINT 9", Subject: "MEWTWO-HOLO", CardNumber: "10", Brand: "POKEMON GAME", Year: "1999" } };
     assert.equal(parsePsaRecord({ IsValidRequest: true, ServerMessage: "No data found" }, front.certificate), null);
     assert.equal(parsePsaRecord(record, "91234567"), null);
-    const check = (views: import("../../server/search/slab-certificate.ts").LabelView[] = [front, back], overrides = {}, cert = front.certificate) => createListingReviewer({
+    const check = (views: import("../../server/search/graded/certificate.ts").LabelView[] = [front, back], overrides = {}, cert = front.certificate) => createListingReviewer({
         ...base, details: async () => ({ ...details, condition: "Graded", aspects: { ...details.aspects, "Certification Number": cert } }),
         read: async request => {
             assert.equal(request.schemaName, "listing_slab_label_v3");
@@ -1082,4 +1101,31 @@ test("final graded offer pricing uses the fresh quote without accepting changed 
         assert.equal(result.recommendations.length, 0, JSON.stringify(change));
         assert.equal(result.gradedOffers![0]!.offerAvailable, false);
     }
+});
+
+test("a label read the photos leave unsure is marked so, and a second look reads the photos afresh", async () => {
+    const target = { ...input, criteria: parseCardSearch({ ...criteria, grader: "PSA", grade: "9" }) };
+    const offer = { ...details, condition: "Graded" };
+    const reading = (symbol: { value: string; evidence: string }) => {
+        const value = slabReading();
+        Object.assign(value.printingAssessment.observations.find(item => item.feature === "expansion-symbol")!, symbol);
+        return value;
+    };
+    const instructions: string[] = [];
+    const reviewer = (output: ReturnType<typeof slabReading>) => createListingReviewer({ ...base, ...receiptStore(), details: async () => offer,
+        read: async request => { instructions.push(request.instructions); return structuredClone(output); } });
+    const blurred = reviewer(reading({ value: "unreadable", evidence: "The symbol area is hidden by glare." }));
+    const first = await blurred(target);
+    assert.equal(first.eligibleForComparison, false);
+    assert.equal(first.labelUnsure, "printing");
+    assert.equal(instructions.length, 1);
+    await blurred(target);
+    assert.equal(instructions.length, 1, "an ordinary repeat reuses the saved reading");
+    await blurred(target, undefined, { secondLook: "printing" });
+    assert.equal(instructions.length, 2, "a second look never reuses it");
+    assert.match(instructions[1]!, /SECOND LOOK/);
+    assert.doesNotMatch(instructions[0]!, /SECOND LOOK/);
+    const reprint = await reviewer(reading({ value: "present", evidence: "Base Set 2 symbol to the right of the art." }))(target);
+    assert.equal(reprint.eligibleForComparison, false);
+    assert.equal(reprint.labelUnsure, undefined, "a visible reprint mark is proof, not doubt");
 });

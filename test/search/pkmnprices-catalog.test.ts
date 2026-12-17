@@ -180,3 +180,26 @@ test("explicit editions exclude conflicting catalog printings before detail work
     assert.equal((await resolvePkmnPricesCatalog({ ...query, edition: "shadowless" }, undefined, allowed))?.candidates[0]?.edition, "shadowless");
 });
 
+
+test("a holo search by name alone asks for holo rares first and falls back to the plain name", async () => {
+    // The catalog lists a name in id order and only one page fits; holo rares hold the classic printings.
+    const holo = fixture();
+    await resolvePkmnPricesCatalog({ name: "mewtwo", finish: "holo" }, undefined, holo);
+    assert.equal(holo.calls[0]!.searchParams.get("rarity"), "Holo Rare");
+    assert.equal(holo.calls.filter(url => url.pathname === "/cards").length, 1);
+    const calls: URL[] = [];
+    const empty = { get: async (path: string) => {
+        const url = new URL(path, "https://api.pkmnprices.com/v1"); calls.push(url);
+        if (url.pathname === "/cards") return page(url.searchParams.has("rarity") ? [] : [card()]);
+        return fixture().get(path);
+    } };
+    const found = await resolvePkmnPricesCatalog({ name: "mewtwo", finish: "holo" }, undefined, empty);
+    assert.deepEqual(calls.filter(url => url.pathname === "/cards").map(url => url.searchParams.get("rarity")), ["Holo Rare", null]);
+    assert.equal(found?.candidates[0]?.catalogId, "pkmnprices-10");
+    // A set or number already narrows the lookup, and other finishes never filter by rarity.
+    for (const narrowed of [query, { name: "mewtwo", finish: "non-holo" }] as const) {
+        const f = fixture();
+        await resolvePkmnPricesCatalog(narrowed, undefined, f);
+        assert.equal(f.calls[0]!.searchParams.get("rarity"), null);
+    }
+});

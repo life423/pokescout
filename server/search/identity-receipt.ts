@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Extraction } from "./listing-review.ts";
-import type { SlabStatus } from "./slab.ts";
+import type { SlabStatus } from "./graded/label-read.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingImage } from "./listing-images.ts";
@@ -19,7 +19,7 @@ export interface IdentityReceipt {
     extraction: Extraction;
     slabStatus?: SlabStatus;
     holderWear?: PhotoWear;
-    labelViews?: import("./slab-certificate.ts").LabelView[];
+    labelViews?: import("./graded/certificate.ts").LabelView[];
     photos: { url: string; hash: string }[];
     identityAnalysis: NonNullable<ListingReview["identityAnalysis"]>;
     identifiedCard?: CatalogChoice;

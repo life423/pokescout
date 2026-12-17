@@ -71,21 +71,23 @@ export async function runTextStructured(request: TextRequest, signal?: AbortSign
 }
 
 /** Inline bytes keep exact token counting, dispatch and cached evidence identical. */
-export async function runVisualStructured(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
+export async function runVisualStructured(request: VisualRequest, signal?: AbortSignal, step: "Review listing photos" | "Check listing photo" = "Review listing photos"): Promise<unknown> {
     if (!Array.isArray(request.images) || request.images.length < 1 || request.images.length > 3 || request.images.some(image => {
         if (typeof image !== "string") return true;
         const match = /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
     })) throw new Error("Photo review needs one to three bounded inline listing images.");
     const body = {
-        model: TEXT_MODEL, service_tier: "default", ...promptCache("Review listing photos"),
+        model: TEXT_MODEL, service_tier: "default", ...promptCache(step),
         store: false, max_output_tokens: 1600, reasoning: { effort: "none" },
-        metadata: { app_step: "Review listing photos" }, instructions: request.instructions,
+        metadata: { app_step: step }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } },
     };
-    return runStructured(body, "card-listing-photo-review:v1", "Review listing photos", "Listing photo review", "prepare", signal);
+    // The graded photo check runs once per listing during review. Its spend
+    // counts against the review ceiling, not the small one for preparing a search.
+    return runStructured(body, "card-listing-photo-review:v1", step, "Listing photo review", step === "Check listing photo" ? "review" : "prepare", signal);
 }
 
 /** Only this bounded, publicly sourced listing shape may use the shared namespace.
@@ -190,6 +192,9 @@ export function runDealSelectionStructured(request: TextRequest, signal?: AbortS
 }
 
 const FLEX_TIMEOUT_MS = 45_000;
+// Tiny calls that gate everything after them. Flex queues them for seconds to
+// save fractions of a cent, so they go straight to the standard tier.
+const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo"]);
 const CONDITION_FLEX_TIMEOUT_MS = 65_000;
 
 async function flexCapacityRejection(response: Response): Promise<boolean> {
@@ -225,7 +230,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.
-            if (body.service_tier === "default") {
+            if (body.service_tier === "default" && !STANDARD_TIER_STEPS.has(step)) {
                 const started = performance.now();
                 let reuseHold = false;
                 try {

@@ -1,0 +1,233 @@
+{
+  "criteria": {
+    "name": "Charizard",
+    "year": 0,
+    "number": "6/165",
+    "set": "Expedition Base Set",
+    "grade": "8",
+    "finish": "holo",
+    "condition": "any",
+    "grader": "BGS",
+    "edition": "any",
+    "minPrice": null,
+    "maxPrice": null
+  },
+  "cases": [
+    {
+      "listingId": "v1|327409316642|0",
+      "expected": "match",
+      "expectedTotal": 2170.53,
+      "note": "English Expedition Charizard 6/165, BGS 8. Beckett label and Expedition set aliases.",
+      "details": {
+        "retrievedAt": "2026-12-17T20:13:31.874Z",
+        "shippingDestination": "76133",
+        "availability": "ACTIVE",
+        "id": "v1|327409316642|0",
+        "title": "Pokemon Charizard Holo English 6/165 Expedition PSA BGS 8 Mint",
+        "url": "https://www.ebay.com/itm/327409316642",
+        "images": [
+          "https://i.ebayimg.com/images/g/o6kAAeSwBxNq02SJ/s-l1600.jpg",
+          "https://i.ebayimg.com/images/g/k1MAAeSwOtlq02SJ/s-l1600.jpg",
+          "https://i.ebayimg.com/images/g/bSoAAeSwgdxq02SJ/s-l1600.jpg",
+          "https://i.ebayimg.com/images/g/stUAAeSwTWpq02SJ/s-l1600.jpg"
+        ],
+        "price": 2133.2,
+        "shipping": 37.33,
+        "buyingOption": "FIXED_PRICE",
+        "bestOffer": true,
+        "bids": 0,
+        "endTime": null,
+        "createdAt": "2026-10-17T12:07:28.000Z",
+        "seller": {
+          "username": "ciottolo123",
+          "feedbackPercentage": 100,
+          "feedbackScore": 248
+        },
+        "authenticityGuarantee": false,
+        "condition": "Valutata",
+        "cardCondition": null,
+        "conditionNotes": [],
+        "aspects": {
+          "Gioco": "Pokémon",
+          "Mit Autogramm": "Nein",
+          "Altersempfehlung": "8+",
+          "Kartenname": "Charizard",
+          "Material": "Pappe",
+          "Sprache": "Englisch",
+          "Typ/MTG: Farbe": "Feuer",
+          "Edition": "Expedition Basis-Set",
+          "Vintage": "Ja",
+          "Kartentyp": "Pokémon",
+          "Charakter": "Glurak",
+          "Personaggio": "Charizard",
+          "Seltenheit": "Reverse Holo",
+          "Hersteller": "Wizards of the Coast",
+          "Kartengröße": "Standard",
+          "Spiel": "Pokémon TCG",
+          "Entwicklungsstufe": "Phase 2",
+          "Produttore": "Wizards of the Coast",
+          "Tipo di carta": "Pokémon",
+          "Oberflächeneffekt": "Reverse Holo",
+          "Herstellungsjahr": "2002",
+          "Valutatore professionista": "Beckett Grading Services (BGS)",
+          "Classificazione": "8"
+        }
+      },
+      "photos": [
+        {
+          "index": 1,
+          "url": "https://i.ebayimg.com/images/g/o6kAAeSwBxNq02SJ/s-l1600.jpg"
+        },
+        {
+          "index": 2,
+          "url": "https://i.ebayimg.com/images/g/k1MAAeSwOtlq02SJ/s-l1600.jpg"
+        },
+        {
+          "index": 3,
+          "url": "https://i.ebayimg.com/images/g/bSoAAeSwgdxq02SJ/s-l1600.jpg"
+        },
+        {
+          "index": 4,
+          "url": "https://i.ebayimg.com/images/g/stUAAeSwTWpq02SJ/s-l1600.jpg"
+        }
+      ],
+      "extraction": {
+        "observations": [
+          {
+            "field": "grader",
+            "value": "BGS (Beckett)",
+            "source": "photo",
+            "photoIndex": 1,
+            "evidence": "Label displays Beckett logo and BECKETT."
+          },
+          {
+            "field": "grade",
+            "value": "8",
+            "source": "photo",
+            "photoIndex": 1,
+            "evidence": "Large overall grade 8; NM-MT."
+          },
+          {
+            "field": "name",
+            "value": "Charizard",
+            "source": "photo",
+            "photoIndex": 1,
+            "evidence": "Label reads CHARIZARD; card front reads Charizard."
+          },
+          {
+            "field": "number",
+            "value": "6/165",
+            "source": "photo",
+            "photoIndex": 2,
+            "evidence": "Card bottom reads 6/165."
+          },
+          {
+            "field": "set",
+            "value": "Expedition",
+            "source": "photo",
+            "photoIndex": 1,
+            "evidence": "Label reads 2002 EXPEDITION."
+          },
+          {
+            "field": "language",
+            "value": "English",
+            "source": "photo",
+            "photoIndex": 2,
+            "evidence": "Card text reads “Once during your turn (before your attack)”."
+          },
+          {
+            "field": "finish",
+            "value": "holo",
+            "source": "photo",
+            "photoIndex": 1,
+            "evidence": "Label says HOLO R; front artwork has reflective holo pattern."
+          },
+          {
+            "field": "name",
+            "value": "Charizard",
+            "photoIndex": 2,
+            "source": "photo",
+            "evidence": "Printed card name reads Charizard."
+          },
+          {
+            "field": "number",
+            "value": "6/165",
+            "photoIndex": 2,
+            "source": "photo",
+            "evidence": "Printed collector number reads 6/165."
+          }
+        ],
+        "issues": [],
+        "printingAssessment": {
+          "release": "other",
+          "edition": null,
+          "confidence": "high",
+          "observations": [
+            {
+              "feature": "anniversary-mark",
+              "value": "absent",
+              "photoIndices": [
+                1,
+                2
+              ],
+              "evidence": "No anniversary logo visible on the card front."
+            },
+            {
+              "feature": "expansion-symbol",
+              "value": "present",
+              "photoIndices": [
+                2
+              ],
+              "evidence": "Expedition set symbol appears at the lower right."
+            },
+            {
+              "feature": "copyright-line",
+              "value": "present",
+              "photoIndices": [
+                2
+              ],
+              "evidence": "Bottom line reads © 2002 Pokémon / Nintendo."
+            },
+            {
+              "feature": "edition-stamp",
+              "value": "absent",
+              "photoIndices": [
+                2
+              ],
+              "evidence": "No edition stamp is visible on this card front."
+            },
+            {
+              "feature": "artwork-shadow",
+              "value": "unreadable",
+              "photoIndices": [
+                2
+              ],
+              "evidence": "Expedition layout; Base Set artwork-frame shadow test does not apply."
+            },
+            {
+              "feature": "front-layout",
+              "value": "present",
+              "photoIndices": [
+                2
+              ],
+              "evidence": "Expedition E-reader layout and bottom barcode-like markings are visible."
+            }
+          ]
+        },
+        "unreadableFields": [
+          "year",
+          "edition"
+        ]
+      },
+      "slabStatus": "standard",
+      "labelViews": [
+        {
+          "photoIndex": 1,
+          "certificate": null,
+          "text": "BECKETT 2002 EXPEDITION #6 CHARIZARD HOLO R 8 NM-MT CENTERING 9 EDGES 8.5 CORNERS 8 SURFACE 7",
+          "editionLine": "blank"
+        }
+      ]
+    }
+  ]
+}

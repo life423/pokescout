@@ -10,6 +10,17 @@ import { createAiSpendingGuard, estimateRequestUsd, reportedUsd, SearchCostLimit
 const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard", set: null, number: null, year: null,
     finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [], ...changes });
 
+test("replay English Ampharos with any edition from the live PSA 7 search", () => {
+    const input = "English Ampharos Neo Genesis 1/111 holo PSA 7 any edition";
+    const saved = reading({ name: "Ampharos", set: "Neo Genesis", number: "1/111", finish: "holo",
+        grader: "PSA", grade: "7", unsupported: ["English", "any edition"] });
+    assert.deepEqual(validateInterpretation(saved, input).criteria, {
+        name: "Ampharos", set: "Neo Genesis", number: "1/111", finish: "holo", grader: "PSA", grade: "7", edition: "any",
+    });
+    assert.throws(() => validateInterpretation({ ...saved, unsupported: [...saved.unsupported, "signed"] }, input + " signed"),
+        /supports one English card/);
+});
+
 test("single-token printed names always use AI interpretation", async () => {
     for (const input of ["charizard", "Ampharos", "Ho-Oh", "Farfetch'd"]) {
         let calls = 0;

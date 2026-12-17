@@ -48,7 +48,8 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         ![null, "near-mint", "lightly-played"].includes(r.condition as any) ||
         !Array.isArray(r.unsupported) || r.unsupported.length > 8 || r.unsupported.some(item => typeof item !== "string" || item.length > 100))
         return fail("The interpretation did not preserve your card request. Try the card name with its set or number.");
-    if (r.unsupported.length || /\b(?:japanese|korean|chinese|german|french|italian|spanish|portuguese|SGC|TAG)\b/i.test(input) ||
+    const unsupported = r.unsupported.some(item => !/^(?:english|any edition)$/i.test(item.trim()) || !contains(input, item));
+    if (unsupported || /\b(?:japanese|korean|chinese|german|french|italian|spanish|portuguese|SGC|TAG)\b/i.test(input) ||
         /\b(?:graded|slab)\b/i.test(input) && !r.grader)
         return fail("This search supports one English card and ungraded, PSA, CGC or BGS copies. Please enter supported card details.");
     // Field evidence is checked locally; model memory cannot become a card identity.
@@ -71,7 +72,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     const form = input.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [];
     if (form.some(span => !contains(r.name, span))) return fail("The interpretation omitted part of the card's printed name.");
     const criteria: CardSearchRequest = { name: r.name.trim(), ...(r.set && { set: r.set.trim() }), ...(r.number && { number: r.number.trim().replace(/^#/, "") }),
-        ...(r.finish && { finish: r.finish }), ...(r.edition && { edition: r.edition }), ...(r.grader && { grader: r.grader }),
+        ...(r.finish && { finish: r.finish }), ...(r.edition ? { edition: r.edition } : contains(input, "any edition") && { edition: "any" }), ...(r.grader && { grader: r.grader }),
         ...(r.grade && { grade: r.grade }), ...(r.condition && { condition: r.condition }) };
     return describe(input, criteria, r.year, "ai");
 }

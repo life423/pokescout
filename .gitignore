@@ -25,3 +25,10 @@ LOCAL_*.md
 secrets/
 node_modules
 output/restart-log.txt
+
+*.incoming-*/
+*.backup-*/
+
+# Keep project notes local. Publish only the root README.
+*.[mM][dD]
+!/README.md

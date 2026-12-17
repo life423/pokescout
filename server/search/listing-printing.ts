@@ -1,3 +1,4 @@
+import { plainText } from "../../shared/text.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview, PrintingAssessment } from "../../shared/listing-review.ts";
 
@@ -19,6 +20,24 @@ function featureState(value: PrintingAssessment, feature: PrintingAssessment["ob
     // A clear close-up can answer a region that is obscured in another view.
     const values = [...new Set(value.observations.filter(item => item.feature === feature && item.value !== "unreadable").map(item => item.value))];
     return values.length === 1 ? values[0] : "unreadable";
+}
+// Evidence that names a later set's symbol (Base Set 2's "2", Jungle's flower...).
+const laterSetSymbol = /\b(?:base set (?:2|ii)|base 2|set 2|jungle|fossil|team rocket|gym|neo|evolutions|legendary|pok[eé] ?ball)\b/i;
+/** Readings often call two ordinary card marks an expansion symbol: the rarity
+ * star beside the collector number and the type (energy) symbol beside the HP.
+ * A reading that only describes one of those counts as absent. */
+const cardMarkOnly = (evidence: string) => !laterSetSymbol.test(evidence) &&
+    (/(?:\bstar\b|★)/i.test(evidence) || /\b(?:type|energy|grass|fire|water|lightning|psychic|fighting|colorless|leaf|hp)\b/i.test(evidence));
+export function withoutCardMarks(value: PrintingAssessment): PrintingAssessment {
+    if (!value.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && cardMarkOnly(item.evidence))) return value;
+    return { ...value, observations: value.observations.map(item => item.feature === "expansion-symbol" && item.value === "present" && cardMarkOnly(item.evidence)
+        ? { ...item, value: "absent" as const, evidence: `Card mark only, no expansion symbol: ${item.evidence}`.slice(0, 220) } : item) };
+}
+/** Original Base Set prints no expansion symbol at all, so a "present" reading
+ * that names no later set's symbol is unsettled (unreadable), not proof of a reprint. */
+function withoutUnnamedSymbol(value: PrintingAssessment): PrintingAssessment {
+    return { ...value, observations: value.observations.map(item => item.feature === "expansion-symbol" && item.value === "present" &&
+        !laterSetSymbol.test(item.evidence) ? { ...item, value: "unreadable" as const } : item) };
 }
 /** Any clearly visible anniversary logo wins over absence claims from other
  * views (a back photo or a cropped angle cannot hide a logo another photo shows).
@@ -79,8 +98,12 @@ export function validatePrintingAssessment(input: unknown, photoCount: number): 
 }
 
 /** A seller's 1999/Base Set claim is not visual evidence of the release. */
-export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence = false): { supported: boolean; conflict: boolean; reasons: string[] } {
-    const value = reading ?? unknownPrinting();
+/** slabEvidence: "label" when the holder's own label names original Base Set
+ * ("1999 POKEMON GAME" or "Base Set") on the photographed copy, "front" when a
+ * clear front corroborates a matching slab, false otherwise. */
+export type SlabPrintingEvidence = false | "front" | "label";
+export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false): { supported: boolean; conflict: boolean; reasons: string[] } {
+    const value = reading ? withoutUnnamedSymbol(withoutCardMarks(reading)) : unknownPrinting();
     const state = (feature: PrintingAssessment["observations"][number]["feature"]) => featureState(value, feature);
     const reprint = ["celebrations", "base-set-2", "evolutions", "other"].includes(value.release);
     // A positive incompatible mark overrides a contradictory "original" label.
@@ -93,9 +116,14 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
     const corroborated = slabEvidence && value.confidence === "high" && copyrightPrint(value) === "unlimited" &&
         copyright.some(item => /\b1995\s*,\s*96\s*,\s*98\s*,?\s*nintendo/i.test(item.evidence)) &&
         state("artwork-shadow") === "present" && state("edition-stamp") === "absent";
-    const original = value.release === "original-base-set" && value.confidence !== "low" && state("front-layout") === "present" && state("copyright-line") === "present" &&
+    const modernCopyright = copyright.some(item => /\b20(?:0[1-9]|[1-9]\d)\b/.test(item.evidence));
+    // The grader's label naming the original release is positive evidence. With it, a
+    // feature the photos could not read is unsure, not a rejection: only a visible
+    // reprint mark (above) or a modern copyright rules the copy out.
+    const labelled = slabEvidence === "label" && !reprint && state("front-layout") !== "absent" && state("copyright-line") !== "absent" && !modernCopyright;
+    const original = labelled || value.release === "original-base-set" && value.confidence !== "low" && state("front-layout") === "present" && state("copyright-line") === "present" &&
         state("anniversary-mark") === "absent" && state("expansion-symbol") === "absent" &&
-        (corroborated || copyright.some(item => /\bwizards\b/i.test(item.evidence))) && !copyright.some(item => /\b20(?:0[1-9]|[1-9]\d)\b/.test(item.evidence));
+        (corroborated || copyright.some(item => /\bwizards\b/i.test(item.evidence))) && !modernCopyright;
     if (!original) return { supported: false, conflict: false, reasons: ["The photos do not yet establish the original Base Set release."] };
     const observedEdition = observedBaseSetEdition(value);
     if (!observedEdition || value.edition && value.edition !== observedEdition)
@@ -111,8 +139,8 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
 
 /** Known lookalike releases must be checked in both directions. Their shared
  * name/artwork/collector number cannot let an original pass a reprint request. */
-export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence = false): ReturnType<typeof baseSetPrintingGate> | null {
-    const normalized = requestedSet.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false): ReturnType<typeof baseSetPrintingGate> | null {
+    const normalized = plainText(requestedSet);
     if (!normalized) return null;
     // The 25th (Celebrations, 2021) and 30th (30th Celebration, 2026) Classic Collections
     // reprinted classic cards with the same art and number. Any Pikachu anniversary logo,
@@ -129,7 +157,7 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
     const expected = anniversary ? "celebrations"
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"
         : /^(?:xy )?evolutions$/.test(normalized) ? "evolutions" : null;
-    const value = reading ?? unknownPrinting();
+    const value = reading ? withoutCardMarks(reading) : unknownPrinting();
     // A clear, fully inspected anniversary region can rule out Celebrations
     // even when the original card belongs to a set outside this release enum.
     // This lets shared-number originals remain distinct from their reprints.

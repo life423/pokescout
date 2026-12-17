@@ -393,7 +393,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         const saved = workflow.current?.data.searchId === data.searchId ? workflow.current.reviews : {};
         workflow.current = { data, criteria, reviews: saved };
         const outcome = await runDealWorkflow(data, criteria, {
-            graded: (snapshot, _criteria, emit, signal) => streamGradedSearch(snapshot.searchId, emit, signal),
+            graded: (snapshot, emit, signal) => streamGradedSearch(snapshot.searchId, emit, signal),
             review: (listing, target, mode, signal) => requestReview(listing, data.searchId, target, signal, mode),
             refresh: (listing, target, signal) => refreshOffer(listing.id, data.searchId, target, signal),
             compare: (target, ids, signal) => compareDeals(data, target, ids, signal),
@@ -439,12 +439,14 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         if (!active()) return;
         workflow.current = { data: workflow.current?.data.searchId === data.searchId ? workflow.current.data : data, criteria: outcome.criteria, reviews: outcome.reviews };
         // Unfinished listing checks are retried once automatically; saved work is reused.
-        if (!usesGradedQueue(criteria) && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !retried)
+        // The graded queue keeps its own partial state for Finish checking instead.
+        const gradedSearch = criteria.grader !== "raw";
+        if (!gradedSearch && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !retried)
             return executeWorkflow(workflow.current.data, outcome.criteria, request, current, selected, undefined, true);
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
         // Deals are complete for the listings that finished; unfinished checks are not shown.
-        const found = !usesGradedQueue(criteria) && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
-        setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !usesGradedQueue(criteria) ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
+        const found = !gradedSearch && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
+        setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !gradedSearch ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
         if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));
@@ -618,7 +620,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
-            <p>{plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : "Add a set or card number to narrow these results."}</p>
+            <p>{plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
             {plan.choices.length > 0 && <div className={styles.catalogChoices}>{plan.choices.map(card => <button key={card.catalogId} type="button" onClick={() => chooseCard(card)} aria-pressed={selectedCatalogId === card.catalogId}>
                 {catalogPhoto(card.image ?? card.fallbackImage) && <span className={styles.choiceThumb} aria-hidden="true"><img src={catalogPhoto(card.image ?? card.fallbackImage)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
                 <span className={styles.choiceText}><strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span></span>
@@ -634,13 +636,9 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         </section>}
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeGraded()}>Resume graded search</button>}
-        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy && !showingProgressPicks ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
-            {showingProgressPicks ? <>
-                <div><strong role="status">{phase === "comparing" ? "Confirming prices and shipping" : "Checking more listings"}</strong>
-                <p>{assessedCount} {assessedCount === 1 ? "label" : "labels"} checked</p></div>
-                <button type="button" className={styles.quietButton} onClick={cancel}>Stop checking</button>
-            </> : busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} onStop={cancel} />
+        <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
+            {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
+                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} hasPicks={showingProgressPicks} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <><span aria-hidden="true">{displayedCompletion === "complete" ? "✓" : "!"}</span><div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}

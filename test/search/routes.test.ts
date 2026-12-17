@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
-import { createGradedStream } from "../../server/search/graded-selection.ts";
+import { createGradedStream } from "../../server/search/graded/run.ts";
 import { parseCardSearch, SearchInputError } from "../../server/search/card-search.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
@@ -36,6 +36,7 @@ test("graded streams check ownership, ignore client scheduling and stream provis
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) });
     assert.equal((await post({ searchId: "other" })).status, 404);
     assert.equal((await post({ searchId: id, listingIds: ["one"] })).status, 400);
+    assert.equal((await post({ searchId: id, printing: { name: "x" } })).status, 400);
     assert.equal(runs, 0);
     const response = await post({ searchId: id });
     assert.match(response.headers.get("content-type")!, /ndjson/);

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
+import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import { SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
-import { parseCardSearch, SearchInputError } from "./card-search.ts";
+import { parseCardSearch, searchByCardNumber, SearchInputError } from "./card-search.ts";
 import { readReviewContext, reviewCriteriaCompatible } from "./review-context.ts";
 
 interface SearchWorkPlan {
@@ -129,8 +129,22 @@ export async function saveGradedInventory(result: CardSearchResponse, criteria: 
 export async function loadGradedInventory(searchId: string) {
     const plan = await plans.graded(searchId);
     const data = await readCache<CardSearchResponse>(key(searchId) + ":inventory", 12);
+    const fallbackKey = key(searchId) + ":number-fallback";
+    let rows = await readCache<SearchListing[]>(fallbackKey, 12);
+    const permitted = [...(data?.identityCandidateIds ?? []), ...(rows ?? []).map(row => row.id)];
     if (!data || data.searchId !== searchId || !Array.isArray(data.candidates) || !Array.isArray(data.verified) ||
-        JSON.stringify(data.identityCandidateIds) !== JSON.stringify(plan.identityCandidateIds))
+        !(JSON.stringify(data.identityCandidateIds) === JSON.stringify(plan.identityCandidateIds) || JSON.stringify(permitted) === JSON.stringify(plan.identityCandidateIds)))
         throw new SearchInputError("These listings have expired. Run the search again.");
-    return { data, criteria: plan.criteria, admitted: plan.identityAdmittedIds, retried: plan.gradedRetryIds ?? [] };
+    const inventory = data;
+    const defaultIds = inventory.identityCandidateIds ?? [];
+    async function fallback(signal: AbortSignal) {
+        if (!rows) {
+            rows = await searchByCardNumber(plan.criteria, inventory, signal);
+            await writeCache(fallbackKey, rows);
+        }
+        await plans.save({ ...inventory, candidates: [...inventory.candidates, ...rows],
+            identityCandidateIds: [...defaultIds, ...rows.map(row => row.id)] }, plan.criteria, true);
+        return rows;
+    }
+    return { data, fallback, criteria: plan.criteria, admitted: plan.identityAdmittedIds, retried: plan.gradedRetryIds ?? [] };
 }

@@ -7,8 +7,8 @@ import { randomUUID } from "node:crypto";
 import catalog from "../../client/src/popular-cards.json" with { type: "json" };
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ConditionAssessment, ListingOfferRefresh, ListingReview } from "../../shared/listing-review.ts";
-import { rankSlabs } from "../../server/search/slab.ts";
-import { runGradedSelection } from "../../server/search/graded-selection.ts";
+import { rankSlabs } from "../../server/search/graded/rank.ts";
+import { runGradedSelection } from "../../server/search/graded/run.ts";
 import { dealCriteriaKey, dealEvidenceKey, supportedReview, type DealEvaluation } from "../../shared/deals.ts";
 
 // Public photos previously observed in the local acceptance check. They are

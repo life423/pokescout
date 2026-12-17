@@ -31,6 +31,20 @@ The eBay application credentials enable listing search. OpenAI credentials enabl
 
 A new clone intentionally contains no account state, spending ledger, buyer credentials or saved research. The local app uses file storage; Azure SQL is deferred. Existing SQL installations need a verified export before switching: preserve current documents, provider caches, accepted and unresolved AI task records, spending controls and the eBay account quota. Never reset accounting or start with an empty cache to enable paid work. Keep migrated data outside Git.
 
+For a new independent installation, run `npm run setup:local` to enable local AI spending at the built-in per-search limit. Spending history and cached results are specific to that installation. Repeating setup preserves existing controls and records.
+
+## Switch between Windows and Mac
+
+Use one computer for live searches at a time. Keep each computer's provider credentials in its own ignored `.env`. Use the same Git commit and eBay application on both. Configure each machine's data location locally with `POKEMON_FLIPPER_DATA_DIR` if needed.
+
+1. Finish active searches and stop PokéScout and any other process using its data or eBay quota on both computers. An open browser tab alone is fine.
+2. On the computer you just used, run `npm run handoff -- export "PATH"`. Choose a fresh folder name in a private transfer location outside the checkout. Its parent folder must exist. Wait for the verified-snapshot message and for the entire folder to finish transferring.
+3. On the receiving computer, run `npm run handoff -- import "PATH"` with the local path to that snapshot. After verification, start the app with `npm run search`. Export a new snapshot from this computer before switching back.
+
+The snapshot includes private runtime data, the spending ledger, caches, and the configured eBay application's local quota and pacing records. Use private storage. Each import checks file hashes, account, revision and snapshot history. An independently changed destination needs reconciliation. On the first import, preserve any pre-existing destination state before proceeding. A successful replacement prints the backup location. After an interrupted import, keep the app stopped and retain the sibling backup and incoming directories for recovery.
+
+For an initial ZIP collected manually, extract it into a separate private staging folder. Verify its checksum against the sender's, reconcile its data and quota with the receiving machine, then use that restored machine as the source of the first managed export. Browser login sessions and open tabs may need to be re-established locally.
+
 ## Check the code
 
 ```sh

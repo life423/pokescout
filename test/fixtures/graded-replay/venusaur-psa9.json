@@ -1,0 +1,2075 @@
+{
+ "criteria": {
+  "name": "Venusaur",
+  "year": 1999,
+  "number": "15/102",
+  "set": "Base Set",
+  "grade": "9",
+  "finish": "holo",
+  "condition": "any",
+  "grader": "PSA",
+  "edition": "unlimited",
+  "minPrice": null,
+  "maxPrice": null
+ },
+ "cases": [
+  {
+   "listingId": "v1|128251377865|0",
+   "expected": "match",
+   "note": "Label grade read as \"MINT 9\".",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/utoAAeSwJFVrIGFC/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/mt4AAeSwtaBrIGFC/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on label"
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as 9"
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cVENUSAUR - HOLO\u201d; card name reads \u201cVenusaur\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card bottom right reads \u201c15/102\u201d"
+     },
+     {
+      "field": "set",
+      "value": "Base Set",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d"
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English card text, including \u201cEvolves from Ivysaur\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Foil visible in the illustration window; label says \u201cHOLO\u201d"
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No 1st Edition stamp in the visible stamp area; printed frame shadow is visible"
+     },
+     {
+      "field": "grade",
+      "value": "Mint 9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label shows \u201cMINT\u201d and overall grade \u201c9\u201d"
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card title reads \u201cVenusaur\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right card number reads \u201c15/102\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark visible on the card front"
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Grass-type leaf symbol appears at upper right beside HP"
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Stamp area immediately below the illustration at the far left is visible and has no 1 EDITION stamp"
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed dark drop shadow is visible just outside the right and lower edges of the illustration frame"
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Original English Base Set Pok\u00e9mon layout with Stage 2 portrait above the art and type symbol to the right"
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME VENUSAUR - HOLO #15 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:09.901Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|128251377865|0",
+    "title": "PSA 9 - Venusaur #15/102 Holo - Pokemon 1999 Base Set",
+    "url": "https://www.ebay.com/itm/128251377865",
+    "images": [
+     "https://i.ebayimg.com/images/g/utoAAeSwJFVrIGFC/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/mt4AAeSwtaBrIGFC/s-l1600.jpg"
+    ],
+    "price": 550,
+    "shipping": 9.99,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-14T21:57:58.000Z",
+    "seller": {
+     "username": "shadowlesscardco",
+     "feedbackPercentage": 98.8,
+     "feedbackScore": 79
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Set": "Base Set",
+     "Language": "English",
+     "Illustrator": "Mitsuhiro Arita",
+     "Card Name": "Venusaur",
+     "HP": "100",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Stage": "Stage 2",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "015/102",
+     "Finish": "Holo",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "41932924"
+    }
+   }
+  },
+  {
+   "listingId": "v1|168931831524|0",
+   "expected": "match",
+   "note": "Blank edition line read as an edition value; rarity star called an expansion symbol.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/tPoAAeSwCw5rIw3h/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/s1kAAeSwr-NrIw3h/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label"
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall numeric grade shown below MINT"
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card front title reads \u201cVenusaur\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom right reads \u201c15/102\u201d"
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card bottom has 15/102 star"
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English rules text: \u201cThis plant blooms when it is absorbing solar energy.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective foil visible in the illustration area"
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No stamp in visible stamp region; artwork-frame shadow visible along right/lower frame; copyright includes \u201c\u00a91999 Wizards.\u201d"
+     },
+     {
+      "field": "edition",
+      "value": "No edition designation printed on label",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "The label space below the subject and above the barcode is visibly empty"
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed card title reads \u201cVenusaur\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed collector number at lower right reads \u201c15/102\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary logo is visible on the card front"
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set star expansion symbol appears beside 15/102 at lower right"
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No 1 EDITION stamp at the far left of the height/weight strip below the artwork"
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed dark frame shadow visible just outside right and lower edges of the illustration frame"
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Vintage English Base Set Venusaur front layout with artwork, height/weight strip, and lower rules text"
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME VENUSAUR - HOLO #15 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:09.015Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|168931831524|0",
+    "title": "1999 POKEMON BASE SET UNLIMITED #15 VENUSAUR-HOLO PSA 9",
+    "url": "https://www.ebay.com/itm/168931831524",
+    "images": [
+     "https://i.ebayimg.com/images/g/tPoAAeSwCw5rIw3h/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/s1kAAeSwr-NrIw3h/s-l1600.jpg"
+    ],
+    "price": 580,
+    "shipping": 9.35,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-16T22:18:02.000Z",
+    "seller": {
+     "username": "janc_collectibles",
+     "feedbackPercentage": 100,
+     "feedbackScore": 1846
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Card Type": "Pok\u00e9mon",
+     "Features": "Unlimited",
+     "Finish": "Holo",
+     "Year Manufactured": "1999",
+     "Set": "1999 POKEMON GAME",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "VENUSAUR-HOLO",
+     "Card Name": "VENUSAUR-HOLO",
+     "Card Number": "15",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9"
+    }
+   }
+  },
+  {
+   "listingId": "v1|168930249904|0",
+   "expected": "match",
+   "note": "Blank edition line read as an edition value; rarity star called an expansion symbol.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/dHsAAeSwcfdrIheT/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/fxAAAeSwK9trIhej/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as 9 beneath MINT."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cVENUSAUR\u201d; card title also reads Venusaur."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label says \u201c#15\u201d; card bottom right reads \u201c15/102 \u2605\u201d."
+     },
+     {
+      "field": "set",
+      "value": "Base Set",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label says \u201c1999 POKEMON GAME\u201d; card has the Base Set layout and star rarity symbol."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English card text, including \u201cSolarbeam\u201d and \u201cThis plant blooms when it is absorbing solar energy.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label explicitly says \u201cHOLO\u201d; reflective foil visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No 1 EDITION stamp in the visible strip immediately below the art; printed artwork-frame shadow is visible."
+     },
+     {
+      "field": "edition",
+      "value": "No edition designation printed on the label",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "The visible label has no edition text beneath the subject and above the barcode."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card title visibly reads \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right card marking reads \u201c15/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set star symbol is visible at the lower-right corner."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Far-left portion of the height/weight strip below the art shows no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "A dark printed drop shadow is visible immediately along the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "English original Base Set Pok\u00e9mon front layout with name/HP header, framed art, attacks, and lower rules text."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME VENUSAUR \u2013 HOLO #15 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:09.342Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|168930249904|0",
+    "title": "1999 Pokemon Base Unlimited Venusaur Holo 15/102 #15 PSA 9 MINT",
+    "url": "https://www.ebay.com/itm/168930249904",
+    "images": [
+     "https://i.ebayimg.com/images/g/dHsAAeSwcfdrIheT/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/fxAAAeSwK9trIhej/s-l1600.jpg"
+    ],
+    "price": 595,
+    "shipping": 7.05,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-16T04:47:27.000Z",
+    "seller": {
+     "username": "godlys",
+     "feedbackPercentage": 100,
+     "feedbackScore": 676
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Rarity": "Holo Rare",
+     "Set": "Base Set",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "Venusaur",
+     "Card Name": "Venusaur",
+     "Features": "Unlimited",
+     "Year Manufactured": "1999",
+     "Card Number": "15",
+     "Card Type": "Pok\u00e9mon",
+     "Finish": "Holo",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "28673726"
+    }
+   }
+  },
+  {
+   "listingId": "v1|128053290048|0",
+   "expected": "match",
+   "note": "Grass type symbol called an expansion symbol.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/m2cAAeSwY5xp8-aZ/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/yVAAAeSwjapp8-aZ/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201cMINT 9\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label and card read \u201cVENUSAUR\u201d / \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card footer reads \u201c15/102\u201d; label gives \u201c#15\u201d."
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card footer shows the 1999 Wizards copyright."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English rules text is readable, including \u201cAs often as you like during your turn\u201d."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cHOLO\u201d; reflective holo artwork is visible."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No 1st Edition stamp is visible in the strip below the art; printed shadow is visible along the illustration frame, and copyright reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK \u00a91999 Wizards\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card name printed above artwork: \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right card footer reads \u201c15/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Grass-leaf Base Set symbol visible at lower right."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Footer reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK \u00a91999 Wizards\u201d."
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No black 1 EDITION stamp in the far-left strip immediately below the artwork."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed dark shadow visible immediately outside the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Original English Base Set Pok\u00e9mon front layout; Venusaur, 100 HP, rules text and collector number visible."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "50297410",
+     "text": "1999 POKEMON GAME #15 VENUSAUR - HOLO MINT 9 [barcode] PSA 50297410",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:32.447Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|128053290048|0",
+    "title": "1999 Pokemon Base Set #15 Venusaur Holo PSA 9  Clean Card! \ud83d\udc8e",
+    "url": "https://www.ebay.com/itm/128053290048",
+    "images": [
+     "https://i.ebayimg.com/images/g/m2cAAeSwY5xp8-aZ/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/yVAAAeSwjapp8-aZ/s-l1600.jpg"
+    ],
+    "price": 658,
+    "shipping": 8,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-08-31T07:00:02.000Z",
+    "seller": {
+     "username": "dartcards",
+     "feedbackPercentage": 99.7,
+     "feedbackScore": 493
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Card Size": "Standard",
+     "Attribute/MTG:Color": "Grass",
+     "Autographed": "No",
+     "Set": "Base Set",
+     "Signed By": "Mitsuhiro Arita",
+     "Character": "Venusaur",
+     "HP": "100",
+     "Year Manufactured": "1999",
+     "Material": "Card Stock",
+     "Franchise": "Pok\u00e9mon",
+     "Vintage": "Yes",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Language": "English",
+     "Illustrator": "Mitsuhiro Arita",
+     "Card Name": "Venusaur",
+     "Autograph Authentication": "Professional Sports Authenticator (PSA)",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Stage": "Stage 2",
+     "Features": "Unlimited",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "15/102",
+     "Finish": "Holo",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "50297410"
+    }
+   }
+  },
+  {
+   "listingId": "v1|227629597875|0",
+   "expected": "match",
+   "note": "Grass type symbol called an expansion symbol.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/4ywAAeSwHMVrBTyx/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/5R4AAeSw7ldrBTyq/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on the front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as 9 beneath MINT."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card title reads \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card number reads \u201c15/102\u201d."
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Readable English card text includes \u201cSolarbeam\u201d and \u201cThis plant blooms when it is absorbing solar energy.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cVENUSAUR-HOLO\u201d; reflective foil visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No edition stamp is visible in the strip below the art; printed frame shadow is visible at the right and lower edge of the illustration, and copyright reads \u201c\u00a91995, 96, 98 Nintendo\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Front card title reads \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right collector number reads \u201c15/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Grass-leaf symbol is visible at upper right beside 100 HP."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The far-left area of the height/weight strip below the artwork has no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed drop shadow is visible along the right and lower edges of the rectangular illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Vintage English Pok\u00e9mon layout with Stage 2 header, height/weight strip below the art, and bottom copyright line."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME VENUSAUR-HOLO #15 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:09.440Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|227629597875|0",
+    "title": "1999 Pokemon Game Base Set Unlimited Venusaur Holo Rare 15/102 #15 PSA 9 MINT",
+    "url": "https://www.ebay.com/itm/227629597875",
+    "images": [
+     "https://i.ebayimg.com/images/g/4ywAAeSwHMVrBTyx/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/5R4AAeSw7ldrBTyq/s-l1600.jpg"
+    ],
+    "price": 650,
+    "shipping": 5.48,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-24T07:29:22.000Z",
+    "seller": {
+     "username": "theateam-6",
+     "feedbackPercentage": 100,
+     "feedbackScore": 592
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Card Name": "Venusaur",
+     "Set": "Base Set",
+     "Rarity": "Holo Rare",
+     "Features": "Unlimited",
+     "Card Number": "15",
+     "Year Manufactured": "1999",
+     "Game": "Pok\u00e9mon TCG",
+     "Card Type": "Pok\u00e9mon",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9"
+    }
+   }
+  },
+  {
+   "listingId": "v1|860215590001|0",
+   "expected": "match",
+   "note": "Grass type symbol called an expansion symbol.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/JMYAAeSwBHNrGBk-/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/UwYAAeSwcOBrGBk-/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on the front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall numeric grade shown as 9 beneath MINT."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cVENUSAUR - HOLO\u201d; card front reads \u201cVenusaur.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card bottom-right reads \u201c15/102\u201d; label shows \u201c#15.\u201d"
+     },
+     {
+      "field": "set",
+      "value": "Base Set",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card has the Base Set layout."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English card text includes \u201cSolarbeam\u201d and \u201cEnergy Trans.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cHOLO.\u201d"
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Copyright line reads \u201c\u00a91995, 96, 98 Nintendo\u201d; no edition stamp is visible and the illustration frame has a printed drop shadow."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card front name reads \u201cVenusaur.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card bottom-right reads \u201c15/102.\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Grass-type leaf expansion symbol is visible at the right of the height/weight strip."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Visible line includes \u201c\u00a91995, 96, 98 Nintendo\u201d and \u201c\u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The far-left portion of the height/weight strip below the illustration shows no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed dark shadow is visible immediately outside the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Vintage English Pok\u00e9mon layout with yellow border, Stage 2 portrait above the art, and height/weight strip below the art."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "71882115",
+     "text": "1999 POKEMON GAME VENUSAUR - HOLO #15 MINT 9 71882115",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:10.806Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|860215590001|0",
+    "title": "1999 Pokemon Game Base Set Unlimited Venusaur Holo Rare 15/102 #15 PSA 9 MINT",
+    "url": "https://www.ebay.com/itm/860215590001",
+    "images": [
+     "https://i.ebayimg.com/images/g/JMYAAeSwBHNrGBk-/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/UwYAAeSwcOBrGBk-/s-l1600.jpg"
+    ],
+    "price": 650,
+    "shipping": 6.63,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-08T14:51:08.000Z",
+    "seller": {
+     "username": "stackedslabs",
+     "feedbackPercentage": 100,
+     "feedbackScore": 1048
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Rarity": "Holo Rare",
+     "Set": "Base Set",
+     "Game": "Pok\u00e9mon TCG",
+     "Card Name": "Venusaur",
+     "Features": "Unlimited",
+     "Year Manufactured": "1999",
+     "Card Number": "15",
+     "Card Type": "Pok\u00e9mon",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9"
+    }
+   }
+  },
+  {
+   "listingId": "v1|267830627328|0",
+   "expected": "match",
+   "note": "Grass type symbol called an expansion symbol.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/0mQAAeSw82Rq70Zp/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/7ZYAAeSwhENq70Zp/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label shows PSA."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade printed as MINT 9."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label and card title read VENUSAUR."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card\u2019s lower-right collector number reads 15/102; label says #15."
+     },
+     {
+      "field": "set",
+      "value": "1999 POKEMON GAME",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Printed on the first label line."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Readable English card text, including \u201cSolarbeam\u201d and \u201cThis plant blooms when it is absorbing solar energy.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label says HOLO; reflective foil visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No 1 EDITION stamp is visible in the strip below the art; frame shadow is present and copyright reads \u00a91999 Wizards."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card title above the artwork reads Venusaur."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right card number reads 15/102."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Grass expansion symbol visible beside 100 HP."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line includes \u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards."
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Far-left area of the height/weight strip below the art has no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Dark printed drop shadow visible along the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Vintage English Base Set layout with stage portrait above the art and height/weight strip below."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME #15 / VENUSAUR \u2013 HOLO / MINT 9 / PSA",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:33.572Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|267830627328|0",
+    "title": "1999 POKEMON BASE SET UNLIMITED #15 VENUSAUR-HOLO PSA 9",
+    "url": "https://www.ebay.com/itm/267830627328",
+    "images": [
+     "https://i.ebayimg.com/images/g/0mQAAeSw82Rq70Zp/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/7ZYAAeSwhENq70Zp/s-l1600.jpg"
+    ],
+    "price": 699,
+    "shipping": 5.87,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-02T02:20:53.000Z",
+    "seller": {
+     "username": "upturn_unlimited",
+     "feedbackPercentage": 100,
+     "feedbackScore": 126
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Set": "1999 POKEMON GAME",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "VENUSAUR-HOLO",
+     "Card Name": "VENUSAUR-HOLO",
+     "Features": "Unlimited",
+     "Year Manufactured": "1999",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "15",
+     "Finish": "Holo",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9"
+    }
+   }
+  },
+  {
+   "listingId": "v1|137973938637|0",
+   "expected": "match",
+   "note": "Live pick, Dec 17.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/z28AAeSwiSlrDJuP/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/ALAAAeSwhdprDJuZ/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo centered on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201cMINT 9\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front card name reads \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom right of card reads \u201c15/102\u201d."
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game (Base Set)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card number is 15/102."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English rules text visible, including \u201cAs often as you like during your turn\u201d."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label identifies \u201cVENUSAUR-HOLO\u201d; reflective artwork visible."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card front name is legible as \u201cVenusaur\u201d."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Collector number printed at bottom right: \u201c15/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "medium",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Front has no anniversary logo; vintage card layout shown."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No expansion symbol visible at the lower-right of the card."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Tiny bottom line appears to read \u201c1995, 96, 98 Nintendo, Creatures, GAMEFREAK.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No black 1 EDITION stamp is visible at the left of the height/weight strip."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Dark printed drop shadow is visible along the lower and right edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Vintage English Pok\u00e9mon card layout with Venusaur art, height/weight strip, and attack text."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year",
+     "edition"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "104767665",
+     "text": "1999 POKEMON GAME VENUSAUR-HOLO #15 MINT 9 104767665",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:09.372Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|137973938637|0",
+    "title": "1999 Pokemon Venusaur Base Set Holo Rare Card 15/102 PSA 9",
+    "url": "https://www.ebay.com/itm/137973938637?amdata=enc%3AAQALAAAAoCHNgUiiE%2FjQhlDTaMiAde%2FeUwPK5UCcjdImQYh3y%2Bm%2FAJjSBQovBPxyfE9dP9djF4X%2BFgR0%2FhEr2T3QLp7F7TX6dApUesN0bea09RXNwogybtgVL8trWDJ1spaAXZw%2F94mPbVhnOelf3%2BxW7Y2nrCwmZ%2BgRdkmFX55Z0e4obMFu1aqQSF1tSaiwYtZwqebPvl%2FJvnDbBed3xYls83VqEj0%3D",
+    "images": [
+     "https://i.ebayimg.com/images/g/z28AAeSwiSlrDJuP/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/ALAAAeSwhdprDJuZ/s-l1600.jpg"
+    ],
+    "price": 629.99,
+    "shipping": 7.05,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-29T21:42:31.000Z",
+    "seller": {
+     "username": "dccards1014",
+     "feedbackPercentage": 100,
+     "feedbackScore": 42
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Convention/Event": "Pok\u00e9mon League",
+     "Attribute/MTG:Color": "Grass",
+     "Card Size": "Standard",
+     "Autographed": "No",
+     "Set": "Base Set",
+     "Signed By": "Mitsuhiro Arita",
+     "Autograph Format": "Hard Signed",
+     "HP": "100",
+     "Year Manufactured": "1999",
+     "Vintage": "Yes",
+     "Language": "English",
+     "Card Name": "Venusaur",
+     "Autograph Authentication": "Professional Sports Authenticator (PSA)",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Stage": "Stage 2",
+     "Features": "Unlimited",
+     "Card Type": "Pok\u00e9mon",
+     "Finish": "Holo",
+     "Speciality": "EX",
+     "Character": "Venusaur",
+     "Material": "Card Stock",
+     "Franchise": "Pok\u00e9mon",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Illustrator": "Mitsuhiro Arita",
+     "Customized": "No",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "104767665"
+    }
+   }
+  },
+  {
+   "listingId": "v1|920260682566|0",
+   "expected": "match",
+   "note": "Live pick, Dec 17.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/sdoAAeSwZIBrIhy4/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/EA4AAeSw7q9rIhyY/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on the front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cMINT 9.\u201d"
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201cVENUSAUR-HOLO\u201d; card name also reads \u201cVenusaur.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card bottom-right reads \u201c15/102\u201d; label reads \u201c#15.\u201d"
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game (Base Set)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card shows the Base Set layout without an expansion symbol."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Readable English card text, including \u201cSolarbeam\u201d and \u201cThis plant blooms when it is absorbing solar energy.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label says \u201cVENUSAUR-HOLO\u201d; holographic foil is visible in the artwork."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "The card\u2019s stamp area below the art has no visible 1 EDITION stamp; its printed artwork-frame shadow is present. Copyright line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed card name reads \u201cVenusaur.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed collector number reads \u201c15/102.\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark appears on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No expansion symbol appears on the card front."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Visible line includes \u201c\u00a91995, 96, 98 Nintendo\u201d and \u201c\u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The far-left stamp area on the height/weight strip immediately below the art is visible and unstamped."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "A dark printed drop shadow is visible just outside the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "English vintage Pok\u00e9mon Base Set Venusaur layout: Stage 2 portrait above the art, height/weight strip below it, and collector number at lower right."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "71258349",
+     "text": "1999 POKEMON GAME VENUSAUR-HOLO #15 MINT 9 71258349",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:09.900Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|920260682566|0",
+    "title": "1999 Pokemon TCG Base Set Venusaur Holo 15/102 PSA 9 English Cert 71258349",
+    "url": "https://www.ebay.com/itm/920260682566",
+    "images": [
+     "https://i.ebayimg.com/images/g/sdoAAeSwZIBrIhy4/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/EA4AAeSw7q9rIhyY/s-l1600.jpg"
+    ],
+    "price": 640,
+    "shipping": 0,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-16T05:08:58.000Z",
+    "seller": {
+     "username": "nisha_3897",
+     "feedbackPercentage": 100,
+     "feedbackScore": 48
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Attribute/MTG:Color": "Grass",
+     "Card Size": "Standard",
+     "Character": "Venusaur",
+     "Creature/Monster Type": "Seed",
+     "Material": "Card Stock",
+     "Year Manufactured": "1999",
+     "Franchise": "Pokemon",
+     "Vintage": "Yes",
+     "Attack/Power": "60",
+     "Autograph Authentication Number": "71258349",
+     "Autograph Authentication": "Professional Sports Authenticator (PSA)",
+     "Features": "Holo",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Set": "Base Set",
+     "Language": "English",
+     "Illustrator": "Mitsuhiro Arita",
+     "Card Name": "Venusaur",
+     "HP": "100",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Stage": "Stage 2",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "015/102",
+     "Finish": "Holo",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9"
+    }
+   }
+  },
+  {
+   "listingId": "v1|318900994352|0",
+   "expected": "unsure",
+   "note": "Card front cropped: the printing cannot be read; needs a second look, not a rejection.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/o4EAAeSwErFqsZ1G/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/AF8AAeSwPphqsZ0r/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on the front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label shows MINT 9."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label and card front read VENUSAUR/Venusaur."
+     },
+     {
+      "field": "number",
+      "value": "15/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card front lower number is outside the crop; label identifies #15, consistent with the visible Base Set card."
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game (Base Set)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card front is the original Base Set layout."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English card text is visible, including \u201cEvolves from Ivysaur\u201d and \u201cPut Venusaur on the Stage 1 card.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective holographic foil is visible throughout the artwork."
+     },
+     {
+      "field": "name",
+      "value": "Venusaur",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card front clearly prints \u201cVenusaur.\u201d"
+     }
+    ],
+    "issues": [
+     "unclear-photos"
+    ],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "low",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary logo is visible on the shown front artwork."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The lower-right area where the set symbol would appear is cropped."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The bottom copyright line is cropped."
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The left side of the height/weight strip below the artwork is cropped."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The artwork frame\u2019s right and lower edges are not fully shown."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Visible classic Base Set Venusaur front layout."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "edition",
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "91672029",
+     "text": "1999 POKEMON GAME VENUSAUR-HOLO # 15 MINT 9 91672029",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T17:06:33.204Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|318900994352|0",
+    "title": "1999 Wizards of the Coast Pokemon TCG Base Set Venusaur 15/102 Holo PSA 9",
+    "url": "https://www.ebay.com/itm/318900994352?amdata=enc%3AAQALAAAAoCHNgUiiE%2FjQhlDTaMiAde%2Bi96Pn88CFQLRstBG95eGYmznenIKV0hVqZ1MdqXRCaO5%2BzV9lNSg2QY2oNLb3AK7Yy8PgiNGIpHSG1te3Hcgc1S5f%2ByR3H96A1LgVotzMFCuR8Wl3lvgZdMW71sOgVWa4HYmqCY4FDQD6iULAW9iFxa2%2BC0rQtqOY%2BIvLpgur6Yoztr7764ro41IbupfCK7A%3D",
+    "images": [
+     "https://i.ebayimg.com/images/g/o4EAAeSwErFqsZ1G/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/AF8AAeSwPphqsZ0r/s-l1600.jpg"
+    ],
+    "price": 698,
+    "shipping": 6.13,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-09-21T21:11:16.000Z",
+    "seller": {
+     "username": "navyladyjen72",
+     "feedbackPercentage": 100,
+     "feedbackScore": 19
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Attribute/MTG:Color": "Grass",
+     "Card Size": "Standard",
+     "Speciality": "Holo",
+     "Character": "Venusaur",
+     "Creature/Monster Type": "Seed",
+     "Autograph Authentication": "Professional Sports Authenticator (PSA)",
+     "Year Manufactured": "1999",
+     "Material": "Card Stock",
+     "Features": "Holo, Graded",
+     "Age Level": "6+",
+     "Franchise": "Pokemon",
+     "Vintage": "Yes",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Set": "Base Set",
+     "Language": "English",
+     "Illustrator": "Mitsuhiro Arita",
+     "Card Name": "Venusaur",
+     "HP": "100",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Stage": "Stage 2",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "015/102",
+     "Finish": "Holo",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "91672029"
+    }
+   }
+  }
+ ]
+}

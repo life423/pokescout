@@ -38,7 +38,8 @@ test("known visual releases reject the reverse wrong-printing request and do not
 test("reprint marks override seller identity and a contradictory original release label", () => {
     for (const feature of ["anniversary-mark", "expansion-symbol"] as const) {
         const marked = { ...originalPrinting(), observations: originalPrinting().observations.map(item =>
-            item.feature === feature ? { ...item, value: "present" as const, evidence: "A clear incompatible release mark is visible." } : item) };
+            item.feature === feature ? { ...item, value: "present" as const, evidence: feature === "anniversary-mark"
+                ? "A clear incompatible release mark is visible." : "The Base Set 2 symbol is visible right of the art." } : item) };
         for (const edition of ["any", "unlimited"]) {
             const result = baseSetPrintingGate(marked, edition);
             assert.equal(result.conflict, true); assert.equal(result.supported, false);
@@ -46,6 +47,14 @@ test("reprint marks override seller identity and a contradictory original releas
     }
     for (const release of ["celebrations", "base-set-2", "evolutions"] as const)
         assert.equal(baseSetPrintingGate({ ...originalPrinting(), release }, "any").conflict, true);
+    // Original Base Set prints no expansion symbol. A "present" reading that names no later set,
+    // or describes the rarity star or the type symbol, is a misread card mark, not proof of a reprint.
+    for (const evidence of ["An expansion symbol is visible at lower right.", "Grass-leaf symbol beside 100 HP.", "Base Set star symbol beside 15/102."]) {
+        const misread = { ...originalPrinting(), observations: originalPrinting().observations.map(item =>
+            item.feature === "expansion-symbol" ? { ...item, value: "present" as const, evidence } : item) };
+        assert.equal(baseSetPrintingGate(misread, "unlimited").conflict, false, evidence);
+        assert.equal(baseSetPrintingGate(misread, "unlimited", "label").supported, true, evidence);
+    }
 });
 
 test("a clear absent anniversary region distinguishes other-set originals from Celebrations reprints", () => {
@@ -171,4 +180,23 @@ test("the Nintendo copyright years settle Base Set editions the shadow cannot", 
     assert.equal(shadowOnly.supported, false);
     assert.equal(baseSetPrintingGate(withCopyright(earlyLine, "present"), "unlimited").supported, false, "disagreeing tells stay unsettled");
     assert.equal(baseSetPrintingGate(withCopyright(earlyLine, "present"), "unlimited").conflict, false);
+});
+
+test("a PSA label naming original Base Set makes unreadable features unsure, never a rejection", () => {
+    const blurred = (value: "absent" | "unreadable") => ({ ...originalPrinting(), confidence: "medium" as const,
+        observations: originalPrinting().observations.map(item => item.feature === "expansion-symbol" ? { ...item, value } :
+            item.feature === "copyright-line" ? { ...item, evidence: "A small copyright line runs along the bottom edge." } : item) });
+    for (const value of ["absent", "unreadable"] as const) {
+        assert.equal(baseSetPrintingGate(blurred(value), "unlimited").supported, false, "without the label the photos alone do not settle it");
+        assert.equal(baseSetPrintingGate(blurred(value), "unlimited", "front").supported, false);
+        assert.equal(baseSetPrintingGate(blurred(value), "unlimited", "label").supported, true, value);
+    }
+    // The label never outweighs a visible reprint mark or a modern copyright.
+    const logo = { ...originalPrinting(), observations: originalPrinting().observations.map(item => item.feature === "anniversary-mark" ? { ...item, value: "present" as const } : item) };
+    assert.equal(baseSetPrintingGate(logo, "unlimited", "label").conflict, true);
+    const modern = { ...originalPrinting(), observations: originalPrinting().observations.map(item => item.feature === "copyright-line" ? { ...item, evidence: "©2021 Pokémon" } : item) };
+    assert.equal(baseSetPrintingGate(modern, "unlimited", "label").supported, false);
+    const noCopyright = { ...originalPrinting(), observations: originalPrinting().observations.map(item => item.feature === "copyright-line" ? { ...item, value: "absent" as const } : item) };
+    assert.equal(baseSetPrintingGate(noCopyright, "unlimited", "label").supported, false, "a front seen without any copyright line is a contradiction, not an unreadable feature");
+    assert.equal(baseSetPrintingGate({ ...originalPrinting(), release: "base-set-2", observations: blurred("unreadable").observations.map(item => ({ ...item, value: item.value === "present" ? "unreadable" as const : item.value })) }, "unlimited", "label").supported, false);
 });

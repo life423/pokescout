@@ -54,6 +54,15 @@ test("known graded plans admit only server batches and remember the single listi
     assert.deepEqual(plan.gradedRetryIds, [id(0)]);
 });
 
+test("a graded search for one printing admits only server batches", async () => {
+    const f = fixture();
+    const printing = parseCardSearch({ ...narrowed, grader: "PSA", grade: "9" });
+    await f.plans.save(f.result, printing);
+    assert.deepEqual((await f.plans.graded(searchId)).criteria, printing);
+    await assert.rejects(f.plans.admit({ searchId, listingId: id(1), criteria: printing, mode: "initial" }), /graded search/);
+    await f.plans.schedule(searchId, [id(1)], []);
+});
+
 test("arbitrary IDs, missing search receipts and changed user filters never authorize review", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(SEARCH_POOL_SIZE + 1), criteria }), /outside/);

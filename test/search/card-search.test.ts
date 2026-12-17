@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
 import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
-import { planGradedBatch } from "../../shared/graded-queue.ts";
+import { planGradedWork } from "../../shared/graded-queue.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
@@ -141,7 +141,7 @@ test("seller identity mistakes and related forms reach photos instead of winning
     }
 });
 
-test("a single graded Browse request uses the short slab number and preserves the exact target even on zero results", async () => {
+test("a single graded Browse request names only the card, printing and slab, and keeps the exact target even on zero results", async () => {
     for (const [set, number, expected] of [["Base Set", "010/102", "#10"], ["Base Set", "#002/102", "#2"],
         ["Trading Card Game Classic", "014/034", "#14"], ["Aquapolis", "H01/H32", "#H01"],
         ["Crown Zenith", "GG44/GG70", "#GG44"]] as const) {
@@ -152,7 +152,8 @@ test("a single graded Browse request uses the short slab number and preserves th
             assert.equal(params.get("sort"), "price");
             return { itemSummaries: [] };
         }}).dependencies);
-        assert.deepEqual(queries, [`pokemon Mewtwo ${set === "Base Set" ? "(Base Set,1999)" : set} ${expected} PSA 9`]);
+        // Browse requires every word; many genuine slab titles omit "pokemon" and the number.
+        assert.deepEqual(queries, [`Mewtwo ${set === "Base Set" ? "(Base Set,1999)" : set} PSA 9`], expected);
         assert.equal(target.number, number);
     }
 });
@@ -170,7 +171,7 @@ test("short slab titles can enter photo review without losing exact criteria or 
         assert.match(params.get("filter")!, /conditionIds:\{2750\},price:\[\.\.1400\.00\]/);
         return { itemSummaries: [short, full, short] };
     }}).dependencies);
-    assert.deepEqual(calls, ["pokemon Charizard (Base Set,1999) #4 PSA 8"]);
+    assert.deepEqual(calls, ["Charizard (Base Set,1999) PSA 8"]);
     assert.equal(result.query, "Charizard 4/102 Base Set holo PSA 8");
     assert.deepEqual(result.identityCandidateIds, [short.itemId, full.itemId]);
     assert.equal(result.verified.length, 0);
@@ -180,9 +181,8 @@ test("short slab titles can enter photo review without losing exact criteria or 
     assert.equal(target.finish, "holo");
     const quoted = gradedQuote(details(2, { title: short.title, condition: "Graded", aspects: {}, cardCondition: null,
         price: 1177.28, shipping: 7.21, images: [short.image!.imageUrl] }), target, "60601", at);
-    const next = planGradedBatch({ pending: [result.candidates[1]!, quoted], accepted: [], now: at.getTime(), maxAge: 300_000 });
-    assert.equal(next.kind, "review");
-    assert.deepEqual(next.rows.map(row => [row.id, row.total]), [[short.itemId, 1184.49]]);
+    const next = planGradedWork({ pending: [result.candidates[1]!, quoted], accepted: [], now: at.getTime(), maxAge: 300_000 });
+    assert.deepEqual(next.reviews.map(row => [row.id, row.total]), [[short.itemId, 1184.49]]);
 });
 
 test("one Base Set query admits both a printed fraction and a 1999 label title without weakening the photo target", async () => {
@@ -197,7 +197,7 @@ test("one Base Set query admits both a printed fraction and a 1999 label title w
         assert.equal(params.get("sort"), "price");
         return { itemSummaries: rows };
     } }).dependencies);
-    assert.deepEqual(calls, ["pokemon Mewtwo (Base Set,1999) #10 PSA 9"]);
+    assert.deepEqual(calls, ["Mewtwo (Base Set,1999) PSA 9"]);
     assert.deepEqual(result.identityCandidateIds, rows.map(row => row.itemId));
     assert.equal(result.verified.length, 0);
     assert.equal(target.year, 0);
@@ -206,17 +206,15 @@ test("one Base Set query admits both a printed fraction and a 1999 label title w
     assert.equal(target.edition, "any");
 });
 
-test("one price-sorted page bounds graded discovery even when eBay has more results", async () => {
+test("graded discovery reads up to three price-sorted pages, so cheap wrong copies can't crowd out every genuine one", async () => {
     const target = parseCardSearch({ ...input, grader: "CGC", grade: "9.5", edition: "first-edition" });
     const f = deps(Array.from({ length: SEARCH_PAGE_SIZE }, (_, n) => summary(n)));
     const result = await runCardSearch(target, f.dependencies);
-    assert.equal(f.searches(), 1);
-    assert.equal(result.searchesCompleted, 1);
+    assert.equal(f.searches(), 3);
+    assert.equal(result.searchesCompleted, 3);
     assert.equal(result.totalFound, 900);
-    assert.equal(result.searched, SEARCH_PAGE_SIZE);
-    assert.match(result.notice, /1 eBay price-sorted page/);
-    assert.match(result.notice, /up to 200/);
-    assert.equal(result.identityCandidateIds?.length, SEARCH_PAGE_SIZE);
+    assert.match(result.notice, /3 eBay price-sorted pages/);
+    assert.match(result.notice, /up to 600/);
 });
 
 test("graded comparisons keep a low summary score for the detail check before applying the feedback floor", async () => {
@@ -233,8 +231,14 @@ test("graded price checks require a current destination total and respect bounds
     assert.equal(quote({ title: "Eevee PSA 8", condition: "Graded" }).gradedQuote, "available");
     for (const changes of [{ shipping: null }, { price: 9.99 }, { price: 10.01 }, { shippingDestination: "90210" },
         { availability: "UNAVAILABLE" }, { availability: "UNKNOWN" }, { buyingOption: "AUCTION" },
-        { seller: { username: "fixture", feedbackPercentage: 94.9, feedbackScore: 50 } }] as Partial<ListingDetails>[])
-        assert.equal(quote(changes).gradedQuote, "unavailable");
+        { seller: { username: "fixture", feedbackPercentage: 94.9, feedbackScore: 50 } }] as Partial<ListingDetails>[]) {
+        const listing = quote(changes);
+        assert.equal(listing.gradedQuote, "unavailable");
+        assert.ok(listing.reasons[0], "an unavailable quote always says why");
+    }
+    assert.match(quote({ shippingDestination: "90210" }).reasons[0]!, /shipping to your address/);
+    assert.match(quote({ availability: "UNAVAILABLE" }).reasons[0]!, /no longer available/);
+    assert.match(quote({ seller: { username: "fixture", feedbackPercentage: 94.9, feedbackScore: 50 } }).reasons[0]!, /feedback/);
 });
 
 test("exact slab searches ask eBay for Graded listings by lowest item plus shipping", async () => {
@@ -324,6 +328,18 @@ test("trusted agreeing photos resolve isolated seller identity mistakes without 
         if (missing.field === "year") continue;
         assert.ok(heldBack(inspectDetailsForReview(bad, wanted, at.getTime(), authority.filter(value => value !== missing))), missing.field);
     }
+});
+
+test("a slab label that settled the set and finish outranks seller special-printing words", () => {
+    const listing = details(0, { title: "Lugia 9/111 Neo Genesis Cosmos Holo PSA 8", condition: "Graded",
+        aspects: { "Card Name": "Lugia", "Card Number": "9/111", Set: "Neo Genesis", "Professional Grader": "PSA", Grade: "8" } });
+    const wanted = parseCardSearch({ name: "Lugia", number: "9/111", set: "Neo Genesis", finish: "holo", edition: "any", grader: "PSA", grade: "8" });
+    const label = [resolved("name", "Lugia"), resolved("number", "9/111"), resolved("set", "Neo Genesis"), resolved("finish", "holo"),
+        resolved("language", "English"), resolved("grader", "PSA"), resolved("grade", "8")];
+    const special = (result: { reasons: string[] }) => result.reasons.some(reason => /special printing/.test(reason));
+    assert.equal(special(inspectDetailsForReview(listing, wanted, at.getTime(), label)), false);
+    // Before the label settles the finish, the seller's words still hold the copy for review.
+    assert.equal(special(inspectDetailsForReview(listing, wanted, at.getTime(), label.filter(item => item.field !== "finish"))), true);
 });
 
 test("wrong or conflicting photographed identity cannot override the requested card", () => {
@@ -525,4 +541,9 @@ test("raw preflight leaves every grading claim to the photos", () => {
 test("curly apostrophes and quotes become straight ones, so the catalog and eBay can match them", () => {
     assert.equal(parseCardSearch({ name: "Sabrina’s Gengar" }).name, "Sabrina's Gengar");
     assert.equal(parseCardSearch({ name: "Team Rocket‘s Mewtwo ex", set: "Destined Rivals" }).name, "Team Rocket's Mewtwo ex");
+});
+test("a graded search without the set and card number is refused before eBay is asked", async () => {
+    let asked = 0;
+    await assert.rejects(runCardSearch(parseCardSearch({ ...input, set: "", grader: "PSA", grade: "9" }), deps([], { search: async () => { asked++; return { itemSummaries: [] }; } }).dependencies), /exact printing/);
+    assert.equal(asked, 0);
 });

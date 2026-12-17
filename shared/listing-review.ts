@@ -99,6 +99,10 @@ export interface ListingReview {
         checkedAt?: string;
     };
     /** Standard label read on the same seller photo. This is not an authentication check. */
+    /** A graded label check that failed only because the photos left something
+     * unsettled, never because they showed a wrong copy. The queue may give it
+     * one second look. Absent on a pass and on a rejection with positive proof. */
+    labelUnsure?: "label" | "printing" | "photos";
     slabLabel?: {
         grader: "PSA" | "CGC" | "BGS";
         grade: string;

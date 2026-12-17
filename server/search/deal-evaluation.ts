@@ -17,7 +17,7 @@ import { configuredShippingZip, withShippingDestination } from "../ebay/shipping
 import { withProviderContext } from "../lib/provider-context.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
-import { rankSlabs } from "./slab.ts";
+import { rankSlabs } from "./graded/rank.ts";
 import { photographedEdition } from "./listing-printing.ts";
 import { createListingReviewer, currentTerms } from "./listing-review.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";

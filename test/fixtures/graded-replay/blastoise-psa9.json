@@ -1,0 +1,2308 @@
+{
+ "criteria": {
+  "name": "Blastoise",
+  "year": 1999,
+  "number": "2/102",
+  "set": "Base Set",
+  "grade": "9",
+  "finish": "holo",
+  "condition": "any",
+  "grader": "PSA",
+  "edition": "unlimited",
+  "minPrice": null,
+  "maxPrice": null
+ },
+ "cases": [
+  {
+   "listingId": "v1|127868507484|0",
+   "expected": "match",
+   "note": "Label and card number photographed separately (same certificate).",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/UJQAAeSwmmlqC4f2/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/2z4AAeSwLDNqCMmQ/s-l1600.jpg"
+    },
+    {
+     "index": 3,
+     "url": "https://i.ebayimg.com/images/g/8ywAAeSwZXNqCMmQ/s-l1600.jpg"
+    },
+    {
+     "index": 4,
+     "url": "https://i.ebayimg.com/images/g/2rgAAeSwd-5qCMmQ/s-l1600.jpg"
+    },
+    {
+     "index": 5,
+     "url": "https://i.ebayimg.com/images/g/H5UAAeSwhPFqC4f2/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front grading label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label shows MINT 9."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads BLASTOISE; card front also reads Blastoise."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 2,
+      "evidence": "Card\u2019s lower-right collector number reads 2/102."
+     },
+     {
+      "field": "set",
+      "value": "1999 POKEMON GAME",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Printed on the top line of the PSA label."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads HOLO; reflective foil is visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 4,
+      "evidence": "No first-edition stamp is visible; copyright line reads \u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards, with printed frame shadow visible."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 2,
+      "evidence": "English card text includes \u201cHydro Pump\u201d and \u201cDoes 40 damage plus 10\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 2,
+      "source": "photo",
+      "evidence": "Card title visibly reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 2,
+      "source": "photo",
+      "evidence": "Lower-right card number visibly reads \u201c2/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1,
+        2,
+        4
+       ],
+       "evidence": "No anniversary logo appears on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        2,
+        4
+       ],
+       "evidence": "Black star expansion symbol is visible at the lower right next to 2/102."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        2,
+        4
+       ],
+       "evidence": "Reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        2,
+        4
+       ],
+       "evidence": "Height/weight strip immediately below the artwork has no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        2,
+        4
+       ],
+       "evidence": "Dark printed shadow is visible along the illustration frame\u2019s right and lower edges."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        2,
+        4
+       ],
+       "evidence": "English Base Set Blastoise front layout with Stage 2 portrait above the illustration and height/weight strip immediately below it."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "51371019",
+     "text": "1999 POKEMON GAME #2 BLASTOISE \u2013 HOLO MINT 9 51371019",
+     "editionLine": "blank"
+    },
+    {
+     "photoIndex": 2,
+     "certificate": "51371019",
+     "text": "1999 POKEMON GAME #2 BLASTOISE \u2013 HOLO MINT 9 51371019",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T16:42:20.068Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|127868507484|0",
+    "title": "1999 POKEMON BLASTOISE #2 HOLO PSA 9!",
+    "url": "https://www.ebay.com/itm/127868507484",
+    "images": [
+     "https://i.ebayimg.com/images/g/UJQAAeSwmmlqC4f2/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/2z4AAeSwLDNqCMmQ/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/8ywAAeSwZXNqCMmQ/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/2rgAAeSwd-5qCMmQ/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/H5UAAeSwhPFqC4f2/s-l1600.jpg"
+    ],
+    "price": 1068,
+    "shipping": 8,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-05-16T19:47:13.000Z",
+    "seller": {
+     "username": "dartcards",
+     "feedbackPercentage": 99.7,
+     "feedbackScore": 493
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Game": "Pok\u00e9mon TCG",
+     "Card Name": "Blastoise",
+     "Year Manufactured": "1999",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "2",
+     "Finish": "Holo",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "51371019"
+    }
+   }
+  },
+  {
+   "listingId": "v1|227628851639|0",
+   "expected": "match",
+   "note": "Expansion symbol absent and copyright line too small to quote; the label says 1999 POKEMON GAME.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/mgEAAeSwz6hq-f4s/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cMINT 9\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card title reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom right reads \u201c2/102\u201d."
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game (Base Set)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card has Base Set design."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English attack and rules text is readable."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Holographic foil is visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No 1st Edition stamp is visible; artwork frame has a printed shadow."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card title above the artwork reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right collector number reads \u201c2/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "medium",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary logo is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No expansion symbol appears at the lower right of the card artwork area."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Small copyright line is visible along the bottom edge, though not fully legible."
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No black 1 EDITION stamp is present at the left of the height/weight strip."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed drop shadow is visible along the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Yellow-bordered Base Set Pokemon card layout with Blastoise artwork."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME BLASTOISE-HOLO #2 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T16:42:19.909Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|227628851639|0",
+    "title": "1999 POKEMON BASE SET UNLIMITED #2 BLASTOISE-HOLO PSA 9",
+    "url": "https://www.ebay.com/itm/227628851639?amdata=enc%3AAQALAAAAoCHNgUiiE%2FjQhlDTaMiAde%2BeXcNvtTfPYLDQ7eYDu8zS%2BzBNbCFsm68tod%2B7MNfauuL9QQ%2BL%2B5z92jj9VpayZM%2BHHt2NKJIBOvHAPgxHxsdtYq7WwJuRdHajUfwVLRLxXeD5JQAvr6XHLkW3TcTcEvTpZfSO%2F5QwwwEjC1kYztpQ6fnaWcFaVHg5HuFTtng4pyUeteLCw1CBEZwWM4bXN44%3D",
+    "images": [
+     "https://i.ebayimg.com/images/g/mgEAAeSwz6hq-f4s/s-l1600.jpg"
+    ],
+    "price": 1100,
+    "shipping": 7.05,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-24T00:43:23.000Z",
+    "seller": {
+     "username": "gripitnripit22",
+     "feedbackPercentage": 100,
+     "feedbackScore": 238
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Graded": "Yes",
+     "Set": "1999 POKEMON GAME",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "BLASTOISE-HOLO",
+     "Card Name": "BLASTOISE-HOLO",
+     "Grade": "9",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Card Number": "2",
+     "Country of Origin": "United States"
+    }
+   }
+  },
+  {
+   "listingId": "v1|327458489113|0",
+   "expected": "match",
+   "note": "Expansion symbol unreadable; the label says 1999 POKEMON GAME.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/CZYAAeSwLhtq-j6G/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/G04AAeSw6ENq-j6G/s-l1600.jpg"
+    },
+    {
+     "index": 3,
+     "url": "https://i.ebayimg.com/images/g/ClUAAeSwr-Bq-j6G/s-l1600.jpg"
+    },
+    {
+     "index": 4,
+     "url": "https://i.ebayimg.com/images/g/9H0AAeSwffhq-j6G/s-l1600.jpg"
+    },
+    {
+     "index": 5,
+     "url": "https://i.ebayimg.com/images/g/KfAAAeSwhJpq-j6G/s-l1600.jpg"
+    },
+    {
+     "index": 6,
+     "url": "https://i.ebayimg.com/images/g/8toAAeSwVExq-j6G/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade 9 printed beneath MINT."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card name printed above artwork."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Collector number printed at bottom right: 2/102."
+     },
+     {
+      "field": "set",
+      "value": "1999 POKEMON GAME",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201c1999 POKEMON GAME\u201d."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Readable English rules text includes \u201cHydro Pump\u201d and \u201cDoes 40 damage\u201d."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective star-pattern foil visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 6,
+      "evidence": "Copyright line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d; no first-edition stamp is visible in the height/weight strip."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card front name reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 6,
+      "source": "photo",
+      "evidence": "Bottom-right collector number reads \u201c2/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1,
+        3,
+        4
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The lower-right symbol area is too small to identify confidently."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        6
+       ],
+       "evidence": "Visible line: \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        6
+       ],
+       "evidence": "Far-left height/weight strip below the artwork shows no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1,
+        3,
+        4
+       ],
+       "evidence": "Printed dark frame shadow is visible immediately outside the artwork frame, particularly along its right and lower edges."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1,
+        3,
+        4
+       ],
+       "evidence": "Vintage English Base Set layout with yellow border, Stage 2 portrait and classic card text arrangement."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME BLASTOISE-HOLO #2 MINT 9",
+     "editionLine": "blank"
+    },
+    {
+     "photoIndex": 3,
+     "certificate": null,
+     "text": "1999 POKEMON GAME BLASTOISE-HOLO #2 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T16:42:19.731Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|327458489113|0",
+    "title": "1999 POKEMON BASE SET UNLIMITED #2 BLASTOISE HOLO PSA 9 VINTAGE Card",
+    "url": "https://www.ebay.com/itm/327458489113",
+    "images": [
+     "https://i.ebayimg.com/images/g/CZYAAeSwLhtq-j6G/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/G04AAeSw6ENq-j6G/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/ClUAAeSwr-Bq-j6G/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/9H0AAeSwffhq-j6G/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/KfAAAeSwhJpq-j6G/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/8toAAeSwVExq-j6G/s-l1600.jpg"
+    ],
+    "price": 1145,
+    "shipping": 4.97,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-15T23:23:51.000Z",
+    "seller": {
+     "username": "high-class_usa",
+     "feedbackPercentage": 100,
+     "feedbackScore": 1650
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Set": "1999 POKEMON GAME",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "BLASTOISE-HOLO",
+     "Card Name": "BLASTOISE-HOLO",
+     "Features": "Unlimited",
+     "Year Manufactured": "1999",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "2",
+     "Finish": "Holo",
+     "Country of Origin": "United States",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9"
+    }
+   }
+  },
+  {
+   "listingId": "v1|117571532884|0",
+   "expected": "match",
+   "note": "Live pick, Dec 17.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/sOQAAeSw0I1rIw3v/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/vh0AAeSwPqFrIw3v/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label"
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as MINT 9"
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card title reads \u201cBlastoise\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom right reads \u201c2/102\u201d"
+     },
+     {
+      "field": "set",
+      "value": "1999 POKEMON GAME",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Holographic foil visible in illustration"
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English rules text, including \u201cHydro Pump\u201d"
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No 1st Edition stamp is visible in the stamp region, and the printed frame shadow is visible; copyright reads \u201c\u00a91995, 96, 98 Nintendo\u201d"
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card front title visibly reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right collector number reads \u201c2/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set star at bottom right beside 2/102."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No black 1 EDITION stamp appears at the far left below the art."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed drop shadow visible immediately outside the right and lower illustration-frame edges."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "English Base Set Pok\u00e9mon layout with stage portrait, attack text, and bottom copyright line."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME BLASTOISE-HOLO #2 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T16:42:17.978Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|117571532884|0",
+    "title": "1999 POKEMON GAME #2 BLASTOISE-HOLO PSA 9",
+    "url": "https://www.ebay.com/itm/117571532884",
+    "images": [
+     "https://i.ebayimg.com/images/g/sOQAAeSw0I1rIw3v/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/vh0AAeSwPqFrIw3v/s-l1600.jpg"
+    ],
+    "price": 895,
+    "shipping": 5.99,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-16T22:17:16.000Z",
+    "seller": {
+     "username": "psa",
+     "feedbackPercentage": 99.9,
+     "feedbackScore": 940992
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [
+     "Seller description: Collectors' maximum liability in the event of loss or damage to an item during",
+     "Seller description: punitive damages, emotional distress, consequential damages, lost profits, or lost interest,"
+    ],
+    "aspects": {
+     "Graded": "Yes",
+     "Set": "1999 POKEMON GAME",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "BLASTOISE-HOLO",
+     "Card Name": "BLASTOISE-HOLO",
+     "Grade": "9",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Card Number": "2",
+     "Certification Number": "182362608"
+    }
+   }
+  },
+  {
+   "listingId": "v1|267873819005|0",
+   "expected": "match",
+   "note": "Live pick, Dec 17.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/7RsAAeSw79prIidA/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/9TAAAeSw7axrIic8/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as 9 beneath MINT."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front card title reads \u201cBlastoise\u201d; label reads \u201cBLASTOISE-HOLO\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card bottom right shows \u201c2/102\u201d; label says \u201c#2\u201d."
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game (Base Set)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c1999 POKEMON GAME\u201d; card shows the Base Set star symbol."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Readable English rules text, including \u201cHydro Pump Does 40 damage plus 10\u201d."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective holographic foil visible in the illustration."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed card title reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right collector number reads \u201c2/102\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark visible on the front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Black star expansion symbol visible at card bottom right."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Far-left stamp area immediately below the illustration is visible and has no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Printed dark border/shadow is visible just outside the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Vintage English Base Set layout with title and HP above the art and rules text below."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year",
+     "edition"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME BLASTOISE-HOLO #2 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T16:42:17.774Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|267873819005|0",
+    "title": "Pokemon Blastoise 2/102 Base Set Holo Rare English 1999 PSA 9",
+    "url": "https://www.ebay.com/itm/267873819005",
+    "images": [
+     "https://i.ebayimg.com/images/g/7RsAAeSw79prIidA/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/9TAAAeSw7axrIic8/s-l1600.jpg"
+    ],
+    "price": 999,
+    "shipping": 7.05,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-16T05:54:27.000Z",
+    "seller": {
+     "username": "blackfroststudios",
+     "feedbackPercentage": 100,
+     "feedbackScore": 156
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Card Size": "Standard",
+     "Attack/Power": "40+",
+     "Character": "Blastoise",
+     "Creature/Monster Type": "Shellfish",
+     "Year Manufactured": "1999",
+     "Material": "Card Stock",
+     "Features": "Holo",
+     "Franchise": "Pok\u00e9mon",
+     "Country of Origin": "United States",
+     "Vintage": "Yes",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Set": "Base Set",
+     "Language": "English",
+     "Illustrator": "Ken Sugimori",
+     "Card Name": "Blastoise",
+     "HP": "100",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Stage": "Stage 2",
+     "Card Type": "Pok\u00e9mon",
+     "Card Number": "002/102",
+     "Finish": "Holo",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "83330820"
+    }
+   }
+  },
+  {
+   "listingId": "v1|900117760018|0",
+   "expected": "match",
+   "note": "Live pick, Dec 17.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/QC0AAeSwdAJqpCRk/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/2aoAAeSwRb9qpCRk/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on the front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade printed as 9; label also reads MINT."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201cBLASTOISE \u2013 HOLO\u201d; card title reads \u201cBlastoise.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card footer reads \u201c2/102.\u201d"
+     },
+     {
+      "field": "set",
+      "value": "1999 Pokemon Game (Base Set)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201c1999 POKEMON GAME\u201d; card number is 2/102."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English rules text includes \u201cAs often as you like during your turn.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective holographic artwork is visible."
+     },
+     {
+      "field": "edition",
+      "value": "Unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No first-edition stamp is visible in the strip below the artwork; printed frame shadow is visible, and the copyright line ends \u201c\u00a91999 Wizards.\u201d"
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card front title reads \u201cBlastoise.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card footer reads \u201c2/102.\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "original-base-set",
+     "edition": "unlimited",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No Pikachu anniversary mark is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set star symbol is visible beside 2/102 at lower right."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Footer reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The strip immediately below the illustration has no black 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "A printed dark drop shadow is visible along the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Yellow-bordered English Base Set Pok\u00e9mon layout with the card name and HP above the artwork."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": null,
+     "text": "1999 POKEMON GAME BLASTOISE \u2013 HOLO #2 MINT 9",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-17T16:42:20.949Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|900117760018|0",
+    "title": "1999 POKEMON BASE SET UNLIMITED #2 BLASTOISE-HOLO PSA 9",
+    "url": "https://www.ebay.com/itm/900117760018",
+    "images": [
+     "https://i.ebayimg.com/images/g/QC0AAeSwdAJqpCRk/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/2aoAAeSwRb9qpCRk/s-l1600.jpg"
+    ],
+    "price": 1240,
+    "shipping": 5.99,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-24T12:54:35.000Z",
+    "seller": {
+     "username": "psa",
+     "feedbackPercentage": 99.9,
+     "feedbackScore": 940992
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [
+     "Seller description: Collectors' maximum liability in the event of loss or damage to an item during",
+     "Seller description: punitive damages, emotional distress, consequential damages, lost profits, or lost interest,"
+    ],
+    "aspects": {
+     "Graded": "Yes",
+     "Set": "1999 POKEMON GAME",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "BLASTOISE-HOLO",
+     "Card Name": "BLASTOISE-HOLO",
+     "Grade": "9",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Card Number": "2",
+     "Country of Origin": "United States",
+     "Certification Number": "71891520"
+    }
+   }
+  },
+  {
+   "listingId": "v1|128164581517|0",
+   "expected": "reject",
+   "note": "Celebrations reprint.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/4jsAAeSw-Bdq5K7H/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/-I0AAeSwfORq5K7H/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as 9 beside MINT."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card title reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom-right card number reads \u201c2/102\u201d."
+     },
+     {
+      "field": "set",
+      "value": "Celebrations Classic Collection (Base Set reprint)",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c2021 POKEMON CELEBRATIONS\u201d and \u201cCLASSIC COLL-BASE SET\u201d."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Readable English card text includes \u201cEvolves from Wartortle\u201d and \u201cHydro Pump\u201d."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective holographic pattern is visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "unlimited",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "No edition stamp is visible; this is a Celebrations reprint, not an original Base Set edition."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card title reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right corner reads \u201c2/102\u201d."
+     }
+    ],
+    "issues": [
+     "special-printing"
+    ],
+    "printingAssessment": {
+     "release": "celebrations",
+     "edition": null,
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Yellow Pikachu 25th-anniversary mark appears beside the illustration."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No expansion symbol is present at the lower right; the card instead shows 2/102 and a star."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "The strip below the illustration has no 1 EDITION stamp."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "A printed drop shadow is visible along the right and lower edges of the illustration frame."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Card shows the original Blastoise layout with Celebrations anniversary mark."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "156730751",
+     "text": "2021 POKEMON CELEBRATIONS #2 BLASTOISE-HOLO MINT CLASSIC COLL-BASE SET 9 156730751",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-16T23:15:25.544Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|128164581517|0",
+    "title": "2021 Pokemon Celebrations Blastoise-Holo Classic Collection Base Set PSA 9 #2",
+    "url": "https://www.ebay.com/itm/128164581517?amdata=enc%3AAQALAAAAoCHNgUiiE%2FjQhlDTaMiAde%2BCGIdUlEHzdvK7eutAX39J8pE9RbzzEMgyj%2BXrVgjErZO2K9Q%2B6rKnEvcu5lP1p5ntG2y6S76Q4JDgrQbCmMjFjkjMB8a%2FVtoffuR2d5myeuEE9qZKzgUVDUEdlYR6FQ8fSnxEDA%2BXGl3ac5O05HW%2BAHYp0wVHGRpyHqHlkSXgYdYggJjtGDeVFT75u4XO34U%3D",
+    "images": [
+     "https://i.ebayimg.com/images/g/4jsAAeSw-Bdq5K7H/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/-I0AAeSwfORq5K7H/s-l1600.jpg"
+    ],
+    "price": 60,
+    "shipping": 7,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-10-30T14:49:44.000Z",
+    "seller": {
+     "username": "titletownsc",
+     "feedbackPercentage": 100,
+     "feedbackScore": 2971
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Type": "Trading Card Game",
+     "Game": "Pok\u00e9mon TCG",
+     "Card Type": "Pok\u00e9mon",
+     "Year Manufactured": "2021",
+     "Season": "2021",
+     "Player/Athlete": "Blastoise-Holo",
+     "Card Number": "2",
+     "Card Name": "2021 Pokemon Celebrations Blastoise-Holo Classic Collection Base",
+     "Set": "2021 Pokemon Celebrations Classic Collection",
+     "Subset": "Classic Coll-Base Set",
+     "Grade": "9",
+     "Grader": "PSA",
+     "Autographed": "No",
+     "Parallel/Variety": "Classic Coll-Base Set",
+     "Language": "English",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Certification Number": "156730751"
+    }
+   }
+  },
+  {
+   "listingId": "v1|307186165109|0",
+   "expected": "reject",
+   "note": "Japanese PSA 2.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/XOMAAeSwjBpqrZUZ/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/x-UAAeSwf8pqrZUZ/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "2",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade shown as GOOD 2."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201cBLASTOISE-HOLO\u201d; Japanese card name is \u30ab\u30e1\u30c3\u30af\u30b9."
+     },
+     {
+      "field": "number",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201c#9\u201d; card bottom reads \u201cNo. 009\u201d."
+     },
+     {
+      "field": "set",
+      "value": "Japanese Basic",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Front label reads \u201c1996 P.M. JAPANESE BASIC.\u201d"
+     },
+     {
+      "field": "language",
+      "value": "Japanese",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card text and name are in Japanese."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Holographic foil visible in the Blastoise illustration background."
+     },
+     {
+      "field": "name",
+      "value": "\u30ab\u30e1\u30c3\u30af\u30b9",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Japanese card name printed at the top: \u201c\u30ab\u30e1\u30c3\u30af\u30b9\u201d."
+     },
+     {
+      "field": "number",
+      "value": "009",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right printed card number reads \u201cNo. 009\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "other",
+     "edition": null,
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No expansion symbol is visible on the Japanese card layout."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No copyright line is visible on the card front."
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No edition stamp is visible."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "This Japanese card is not subject to the English Base Set frame-shadow determination."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Japanese card layout with Japanese text and a gold-edged illustration frame."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year",
+     "edition"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "122751245",
+     "text": "1996 P.M. JAPANESE BASIC #9 BLASTOISE-HOLO GOOD 2 122751245",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-16T23:19:56.536Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|307186165109|0",
+    "title": "1996 POKEMON BASE SET JAPANESE #9 BLASTOISE-HOLO PSA 2",
+    "url": "https://www.ebay.com/itm/307186165109",
+    "images": [
+     "https://i.ebayimg.com/images/g/XOMAAeSwjBpqrZUZ/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/x-UAAeSwf8pqrZUZ/s-l1600.jpg"
+    ],
+    "price": 420,
+    "shipping": 5.99,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": false,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-09-18T19:45:28.000Z",
+    "seller": {
+     "username": "psa",
+     "feedbackPercentage": 99.9,
+     "feedbackScore": 939426
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [
+     "Seller description: Collectors' maximum liability in the event of loss or damage to an item during",
+     "Seller description: punitive damages, emotional distress, consequential damages, lost profits, or lost interest,"
+    ],
+    "aspects": {
+     "Graded": "Yes",
+     "Set": "1996 POKEMON JAPANESE BASIC",
+     "Game": "Pok\u00e9mon TCG",
+     "Character": "BLASTOISE-HOLO",
+     "Card Name": "BLASTOISE-HOLO",
+     "Grade": "2",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Card Number": "9",
+     "Country of Origin": "Japan",
+     "Certification Number": "122751245"
+    }
+   }
+  },
+  {
+   "listingId": "v1|366828373125|0",
+   "expected": "reject",
+   "note": "Card 2/130 (Base Set 2).",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/drQAAeSwPrRrAip9/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/3K0AAeSwPONrAiqD/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cMINT 9\u201d."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cBLASTOISE \u2013 HOLO\u201d; card title reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/130",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card bottom-right reads \u201c2/130\u201d; label has \u201c#2\u201d."
+     },
+     {
+      "field": "set",
+      "value": "Base Set 2",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cBASE II\u201d."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English rules text is visible, including \u201cHydro Pump\u201d."
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Foil pattern visible across the illustration."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card title visibly reads \u201cBlastoise\u201d."
+     },
+     {
+      "field": "number",
+      "value": "2/130",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Bottom-right of card front reads \u201c2/130\u201d."
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "base-set-2",
+     "edition": null,
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No anniversary mark visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set 2 symbol visible to the right of the height/weight strip."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Lower card line includes \u201c\u00a91995, 96, 98 Nintendo\u201d."
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "No first-edition stamp at the left of the height/weight strip."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "unreadable",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set 2 layout; English Base Set shadow rule does not apply."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Blastoise card front with Base Set 2 symbol and 2/130 collector number."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year",
+     "edition"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "54871306",
+     "text": "2000 POKEMON GAME BLASTOISE \u2013 HOLO BASE II #2 MINT 9 54871306",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-16T23:19:58.810Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|366828373125|0",
+    "title": "PSA 9 2000 Pokemon TCG Blastoise Holo Base Set II *SWIRL* #2/130 Wizards",
+    "url": "https://www.ebay.com/itm/366828373125",
+    "images": [
+     "https://i.ebayimg.com/images/g/drQAAeSwPrRrAip9/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/3K0AAeSwPONrAiqD/s-l1600.jpg"
+    ],
+    "price": 900,
+    "shipping": 6.03,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-21T20:56:23.000Z",
+    "seller": {
+     "username": "paya_6944",
+     "feedbackPercentage": 100,
+     "feedbackScore": 1
+    },
+    "authenticityGuarantee": false,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Card Size": "Standard",
+     "Set": "Base Set",
+     "Character": "Blastoise",
+     "HP": "100",
+     "Year Manufactured": "2000",
+     "Material": "Card Stock",
+     "Franchise": "Pokemon",
+     "Vintage": "Yes",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Language": "English",
+     "Illustrator": "Ken Sugimori",
+     "Card Name": "Blastoise",
+     "Manufacturer": "Wizards of the Coast",
+     "Stage": "Stage 2",
+     "Features": "Graded",
+     "Card Number": "2/130",
+     "Card Type": "Pok\u00e9mon",
+     "Finish": "Holo",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "54871306"
+    }
+   }
+  },
+  {
+   "listingId": "v1|940131665642|0",
+   "expected": "reject",
+   "note": "German card.",
+   "slabStatus": "standard",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/LpAAAeSwd3ZrDD2n/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/B0sAAeSwAg9rDD2n/s-l1600.jpg"
+    },
+    {
+     "index": 3,
+     "url": "https://i.ebayimg.com/images/g/E2AAAeSwDyNrDD2o/s-l1600.jpg"
+    },
+    {
+     "index": 4,
+     "url": "https://i.ebayimg.com/images/g/F5EAAeSw-ltrDD2o/s-l1600.jpg"
+    },
+    {
+     "index": 5,
+     "url": "https://i.ebayimg.com/images/g/F1oAAeSwARxrDD2o/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA label logo."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label shows MINT 9."
+     },
+     {
+      "field": "name",
+      "value": "Turtok",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card title reads \u201cTurtok.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom-right number reads \u201c2/102.\u201d"
+     },
+     {
+      "field": "set",
+      "value": "Grundset",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card\u2019s bottom copyright line includes \u00a91999 Wizards; German first-edition Base Set card."
+     },
+     {
+      "field": "language",
+      "value": "German",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "German text includes \u201cEntsteht aus Schillok.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Reflective holographic foil is visible in the illustration."
+     },
+     {
+      "field": "edition",
+      "value": "1ST EDITION",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label prints \u201c1ST EDITION\u201d; card also shows the 1-Edition stamp below the artwork."
+     },
+     {
+      "field": "name",
+      "value": "Turtok",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Card name printed above artwork: \u201cTurtok.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/102",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Collector number at bottom right: \u201c2/102.\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "other",
+     "edition": "first-edition",
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1,
+        4
+       ],
+       "evidence": "No anniversary logo is visible on the card front."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1,
+        4
+       ],
+       "evidence": "Star expansion symbol at the bottom right."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1,
+        4
+       ],
+       "evidence": "Card line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "present",
+       "photoIndices": [
+        1,
+        4
+       ],
+       "evidence": "Black 1-Edition stamp at the far left below the artwork."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "unreadable",
+       "photoIndices": [
+        1,
+        4
+       ],
+       "evidence": "This is a German card, so the English Base Set shadowless/unlimited determination does not apply."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1,
+        4
+       ],
+       "evidence": "German Turtok layout; \u201cPhase 2\u201d appears above the artwork."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "164436413",
+     "text": "1999 POKEMON GERMAN | TURTOK-HOLO | 1ST EDITION | #2 | MINT | 9 | 164436413",
+     "editionLine": "printed"
+    },
+    {
+     "photoIndex": 4,
+     "certificate": "164436413",
+     "text": "1999 POKEMON GERMAN | TURTOK-HOLO | 1ST EDITION | #2 | MINT | 9 | 164436413",
+     "editionLine": "printed"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-16T23:20:04.787Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|940131665642|0",
+    "title": "Blastoise Holo 1999 Pokemon German Grundset Turtok 2/102 Holo 1st Edition PSA 9",
+    "url": "https://www.ebay.com/itm/940131665642?amdata=enc%3AAQALAAAAoCHNgUiiE%2FjQhlDTaMiAde865A8FHVkvOb2kn03v9tL5nhZexgGDcDVrRpQra9wbhLRJxe9vhjKq0cJ3vW8AZPvDiOVpqGQ%2FYIEuzoqVyVxbaIXhEGJ3FcJC%2Bc9GJv%2FfiKbD0yo7s1rdzngk8EzgLVI%2BMtJli7Oog2O8lDTc9JYnHb8zbXSAy5xEieGhT8v0OF1YdSd0f94fGiSZ7AjTzQ4%3D",
+    "images": [
+     "https://i.ebayimg.com/images/g/LpAAAeSwd3ZrDD2n/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/B0sAAeSwAg9rDD2n/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/E2AAAeSwDyNrDD2o/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/F5EAAeSw-ltrDD2o/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/F1oAAeSwARxrDD2o/s-l1600.jpg"
+    ],
+    "price": 1200,
+    "shipping": 7.63,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-11-29T15:02:04.000Z",
+    "seller": {
+     "username": "pluto_collectibles",
+     "feedbackPercentage": 100,
+     "feedbackScore": 145
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Card Size": "Standard",
+     "Set": "Grundset",
+     "Character": "Turtok",
+     "HP": "100",
+     "Material": "Card Stock",
+     "Year Manufactured": "1999",
+     "Franchise": "Pok\u00e9mon",
+     "Vintage": "Yes",
+     "Rarity": "Holo Rare",
+     "Game": "Pok\u00e9mon TCG",
+     "Language": "German",
+     "Illustrator": "Ken Sugimori",
+     "Card Name": "Turtok",
+     "Manufacturer": "Wizards of the Coast",
+     "Stage": "Phase 2",
+     "Features": "1st Edition",
+     "Card Number": "2/102",
+     "Card Type": "Pok\u00e9mon",
+     "Finish": "Holo",
+     "Country of Origin": "Germany",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "164436413"
+    }
+   }
+  },
+  {
+   "listingId": "v1|237252827759|0",
+   "expected": "reject",
+   "note": "Qualified label.",
+   "slabStatus": "qualified",
+   "photos": [
+    {
+     "index": 1,
+     "url": "https://i.ebayimg.com/images/g/i5AAAeSwRl5rIteD/s-l1600.jpg"
+    },
+    {
+     "index": 2,
+     "url": "https://i.ebayimg.com/images/g/dMQAAeSwr-NrIteD/s-l1600.jpg"
+    },
+    {
+     "index": 3,
+     "url": "https://i.ebayimg.com/images/g/hsoAAeSwOfVrIteC/s-l1600.jpg"
+    }
+   ],
+   "extraction": {
+    "observations": [
+     {
+      "field": "grader",
+      "value": "PSA",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "PSA logo on front label."
+     },
+     {
+      "field": "grade",
+      "value": "9",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Overall grade printed as \u201c9(MK)\u201d on label; qualifier MK."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Card title reads \u201cBlastoise.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/130",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Bottom-right card number reads \u201c2/130.\u201d"
+     },
+     {
+      "field": "set",
+      "value": "Base Set 2",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Label reads \u201cBASE II\u201d; card has the set symbol at right of card text."
+     },
+     {
+      "field": "language",
+      "value": "English",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "English card text includes \u201cEvolves from Wartortle\u201d and \u201cHydro Pump.\u201d"
+     },
+     {
+      "field": "finish",
+      "value": "holo",
+      "source": "photo",
+      "photoIndex": 1,
+      "evidence": "Holographic foil visible across illustration."
+     },
+     {
+      "field": "name",
+      "value": "Blastoise",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed card title reads \u201cBlastoise.\u201d"
+     },
+     {
+      "field": "number",
+      "value": "2/130",
+      "photoIndex": 1,
+      "source": "photo",
+      "evidence": "Printed bottom-right number reads \u201c2/130.\u201d"
+     }
+    ],
+    "issues": [],
+    "printingAssessment": {
+     "release": "base-set-2",
+     "edition": null,
+     "confidence": "high",
+     "observations": [
+      {
+       "feature": "anniversary-mark",
+       "value": "absent",
+       "photoIndices": [
+        1,
+        3
+       ],
+       "evidence": "Card front has no visible anniversary logo."
+      },
+      {
+       "feature": "expansion-symbol",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Black set symbol visible to the right of the height/weight strip."
+      },
+      {
+       "feature": "copyright-line",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Bottom line reads \u201c\u00a91995, 96, 98 Nintendo, Creatures, GAMEFREAK. \u00a91999-2000 Wizards.\u201d"
+      },
+      {
+       "feature": "edition-stamp",
+       "value": "absent",
+       "photoIndices": [
+        1,
+        3
+       ],
+       "evidence": "No first-edition stamp visible in the area below the illustration."
+      },
+      {
+       "feature": "artwork-shadow",
+       "value": "unreadable",
+       "photoIndices": [
+        1,
+        3
+       ],
+       "evidence": "Not applicable to this Base Set 2 card."
+      },
+      {
+       "feature": "front-layout",
+       "value": "present",
+       "photoIndices": [
+        1
+       ],
+       "evidence": "Base Set 2 Blastoise front layout and 2/130 numbering."
+      }
+     ]
+    },
+    "unreadableFields": [
+     "year",
+     "edition"
+    ]
+   },
+   "labelViews": [
+    {
+     "photoIndex": 1,
+     "certificate": "109721245",
+     "text": "2000 POKEMON GAME #2 BLASTOISE-HOLO MINT BASE II 9(MK) 109721245",
+     "editionLine": "blank"
+    }
+   ],
+   "details": {
+    "retrievedAt": "2026-12-16T23:19:52.189Z",
+    "shippingDestination": "76133",
+    "availability": "ACTIVE",
+    "id": "v1|237252827759|0",
+    "title": "2000 Pokemon Blastoise 2/130 Base Set 2 Holo PSA 9",
+    "url": "https://www.ebay.com/itm/237252827759",
+    "images": [
+     "https://i.ebayimg.com/images/g/i5AAAeSwRl5rIteD/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/dMQAAeSwr-NrIteD/s-l1600.jpg",
+     "https://i.ebayimg.com/images/g/hsoAAeSwOfVrIteC/s-l1600.jpg"
+    ],
+    "price": 899,
+    "shipping": 7.44,
+    "buyingOption": "FIXED_PRICE",
+    "bestOffer": true,
+    "bids": 0,
+    "endTime": null,
+    "createdAt": "2026-12-16T18:25:04.000Z",
+    "seller": {
+     "username": "fourflamescards",
+     "feedbackPercentage": 99.7,
+     "feedbackScore": 739
+    },
+    "authenticityGuarantee": true,
+    "condition": "Graded",
+    "cardCondition": null,
+    "conditionNotes": [],
+    "aspects": {
+     "Game": "Pok\u00e9mon TCG",
+     "Card Name": "Blastoise",
+     "Set": "Base Set 2",
+     "Card Number": "2/130",
+     "Language": "English",
+     "Rarity": "Rare",
+     "Manufacturer": "The Pok\u00e9mon Company",
+     "Professional Grader": "Professional Sports Authenticator (PSA)",
+     "Grade": "9",
+     "Certification Number": "109721245"
+    }
+   }
+  }
+ ]
+}

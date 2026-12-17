@@ -1,10 +1,11 @@
-import { compareCardNumbers } from "../../shared/card-number.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
-import { setKey } from "../../shared/sets.ts";
-import { readCache, writeCache } from "../lib/cache.ts";
-import { readBoundedText } from "../lib/http.ts";
-import { createSingleFlight } from "../lib/single-flight.ts";
-import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { plainText as norm } from "../../../shared/text.ts";
+import { compareCardNumbers } from "../../../shared/card-number.ts";
+import type { ListingReview } from "../../../shared/listing-review.ts";
+import { setKey } from "../../../shared/sets.ts";
+import { readCache, writeCache } from "../../lib/cache.ts";
+import { readBoundedText } from "../../lib/http.ts";
+import { createSingleFlight } from "../../lib/single-flight.ts";
+import { requireLiveProvider } from "../../lib/saved-provider-evidence.ts";
 
 export const EDITION_LINES = ["printed", "blank", "unreadable"] as const;
 export interface LabelView {
@@ -16,7 +17,6 @@ export interface LabelView {
 export interface CertRecord {
     number: string; grade: string; name: string; card: string; set: string; year: string; variety: string; checkedAt: string;
 }
-const norm = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 export function certDigits(value: unknown) {
     const digits = typeof value === "string" ? value.replace(/[\s-]/g, "") : "";
     return /^\d{6,12}$/.test(digits) && !/^0+$/.test(digits) ? digits : null;

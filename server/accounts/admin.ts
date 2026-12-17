@@ -70,8 +70,8 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
         if (!uuid.test(id) || !await accounts.find(id)) { res.status(404).json({ error: "Account not found." }); return; }
         const recent = Object.entries((await balance.snapshot()).searches).filter(([, s]) => s.accountId === id)
             .sort(([, a], [, b]) => b.at - a.at).slice(0, 50);
-        res.json(await Promise.all(recent.map(async ([searchId, { kind, day, refunded, criteria }]) => ({
-            searchId, kind, day, refunded, criteria: describeCriteria(criteria), providerUsd: (await spending(searchId)).settledUsd
+        res.json(await Promise.all(recent.map(async ([searchId, { kind, day, criteria }]) => ({
+            searchId, kind, day, criteria: describeCriteria(criteria), providerUsd: (await spending(searchId)).settledUsd
         }))));
     });
     function flag(field: "blocked" | "unlimited"): RequestHandler {
@@ -108,19 +108,16 @@ export function adminRoutes(balance: BalanceStore, accounts: AccountStore, sessi
     router.get("/summary", async (_req, res) => {
         const day = centralDay(Date.now()), { searches } = await balance.snapshot();
         const settledUsd = { free: 0, paid: 0, unlimited: 0, repeat: 0 };
-        let refundsToday = 0, legacyRefundsForSearchesStartedToday = 0;
         let freeSearches = 0, paidSearches = 0;
         for (const [id, charge] of Object.entries(searches)) {
-            if (charge.refundedAt !== undefined && centralDay(charge.refundedAt) === day) refundsToday++;
             if (charge.day !== day) continue;
-            if (charge.refunded && charge.refundedAt === undefined) legacyRefundsForSearchesStartedToday++;
             if (charge.kind === "free") freeSearches++;
             if (charge.kind === "paid") paidSearches++;
             const cost = await spending(id);
             settledUsd[charge.kind] += cost.settledUsd;
         }
         const all = Object.values((await accounts.snapshot()).accounts);
-        res.json({ sharedDailyBudget: await aiSpending.sharedDailyBudget(), totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches, refundsToday, legacyRefundsForSearchesStartedToday,
+        res.json({ sharedDailyBudget: await aiSpending.sharedDailyBudget(), totalAccounts: all.length, newAccounts: all.filter(a => centralDay(Date.parse(a.createdAt)) === day).length, searchStartDay: day, freeSearches, paidSearches,
             settledUsd });
     });
     return router;

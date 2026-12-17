@@ -9,9 +9,10 @@ import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../..
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
-import { rankSlabs } from "../../server/search/slab.ts";
-import { runGradedSelection } from "../../server/search/graded-selection.ts";
-import { planGradedBatch } from "../../shared/graded-queue.ts";
+import { rankSlabs } from "../../server/search/graded/rank.ts";
+import { parseCardSearch, runCardSearch, searchByCardNumber, type SearchItem } from "../../server/search/card-search.ts";
+import { runGradedSelection } from "../../server/search/graded/run.ts";
+import { planGradedWork } from "../../shared/graded-queue.ts";
 
 const at = "2026-11-27T18:00:00.000Z", zip = "60601";
 const card = (changes: Partial<CatalogChoice> = {}): CatalogChoice => ({ catalogId: "neo3-66", name: "Shining Magikarp", number: "66/64",
@@ -76,8 +77,8 @@ function harness(cards: CatalogChoice[] = [card()], changes: Partial<CardSearchR
     return { data, rows, services, events, completed, phases, calls, actualIdentityReadings: () => actualIdentityReadings };
 }
 
-function gradedFixture(totals: (number | null)[]) {
-    const target: CardSearchRequest = { ...exact(card()), grader: "PSA", grade: "9", edition: "unlimited" };
+function gradedFixture(totals: (number | null)[], printing = card(), grader: CardSearchRequest["grader"] = "PSA", grade = "9") {
+    const target: CardSearchRequest = { ...exact(printing), grader, grade, edition: "unlimited" };
     const f = harness(totals.map(() => card()), { mode: "comparison", detailChecks: 0 });
     const visited: string[] = [], quotes: string[] = [];
     const specs = f.rows.map((row, i) => {
@@ -91,16 +92,18 @@ function gradedFixture(totals: (number | null)[]) {
         return specs.find(q => q.id === row.id)!;
     };
     const clock = { now: Date.parse(at) };
-    f.services.graded = (data, criteria, emit, signal) => runGradedSelection(data, criteria, {
-        ...f.services, now: () => clock.now, quote,
+    const hooks: { fallback?: () => Promise<SearchListing[]>; check?: (row: SearchListing) => Promise<{ plausible: boolean; reason?: string }> } = {};
+    // The server queue runs under the saved search's criteria.
+    f.services.graded = (data, emit, signal) => runGradedSelection(data, target, {
+        ...f.services, now: () => clock.now, quote, ...hooks,
     }, emit, signal);
     const readings = new Map<string, ListingReview>();
     f.services.review = async (row, criteria, mode) => {
         assert.equal(mode, "initial");
         visited.push(row.id);
-        const result = identity(row, card(), criteria, true);
+        const result = identity(row, printing, criteria, true);
         delete result.conditionAssessment;
-        const graded: ListingReview = { ...result, conditionStatus: "not-required", slabLabel: { grade: "9", grader: "PSA", edition: "unlimited", finish: "holo", photoIndex: 1 },
+        const graded: ListingReview = { ...result, conditionStatus: "not-required", slabLabel: { grade, grader: grader as "BGS" | "PSA", edition: "unlimited", finish: "holo", photoIndex: 1 },
             resolvedIdentity: (["grader", "grade"] as const).map(field => ({ field, source: "photo", value: criteria[field]!,
                 photoIndices: [1], evidence: "Test grading label", sellerCorrections: [] })) };
         readings.set(row.id, graded);
@@ -113,7 +116,7 @@ function gradedFixture(totals: (number | null)[]) {
         const result = await compare(criteria, ids, signal);
         return { ...result!, recommendations: rankSlabs(ids.map(id => f.completed[id]!.result!)) };
     };
-    return { ...f, visited, quotes, target, specs, clock, ids: specs.map(item => item.id) };
+    return { ...f, visited, quotes, target, specs, clock, hooks, ids: specs.map(item => item.id) };
 }
 
 test("progressive quotes match the all-quotes cutoff and exhaustive picks on shuffled inventories", () => {
@@ -142,12 +145,13 @@ test("progressive quotes match the all-quotes cutoff and exhaustive picks on shu
         }]));
         const accepted: ListingReview[] = [], visited: string[] = [];
         for (;;) {
-            const batch = planGradedBatch({ pending: [...pending.values()], accepted, now: Date.parse(at), maxAge: 300_000 });
-            if (batch.kind === "done") break;
-            assert.ok(batch.rows.length > 0 && batch.rows.length <= 4);
-            for (const item of batch.rows) {
+            const work = planGradedWork({ pending: [...pending.values()], accepted, now: Date.parse(at), maxAge: 300_000 });
+            const batch = [...work.reviews.map(row => ({ row, kind: "review" })), ...work.quotes.map(row => ({ row, kind: "quote" }))];
+            if (!batch.length) break;
+            assert.ok(batch.length <= 4);
+            for (const { row: item, kind } of batch) {
                 const row = rows.find(entry => entry.quote.id === item.id)!;
-                if (batch.kind === "quote") {
+                if (kind === "quote") {
                     assert.equal(item.gradedQuote, undefined);
                     pending.set(item.id, row.quote);
                 } else {
@@ -235,7 +239,7 @@ test("an interrupted graded comparison retains the last three checked offers for
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 420, 425]);
 });
 
-test("a stale pending price drop after six minutes wins without rereading accepted labels", async () => {
+test("past its time limit the queue reports limited coverage instead of reopening for a stale price", async () => {
     const f = gradedFixture([400, 420, 430, 450]);
     const compare = f.services.compare;
     let count = 0;
@@ -247,10 +251,11 @@ test("a stale pending price drop after six minutes wins without rereading accept
         return compare(...args);
     };
     const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
-    assert.equal(count, 2);
-    assert.deepEqual(f.quotes, [...f.ids, f.ids[3]]);
-    assert.deepEqual(f.visited, f.ids);
-    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [390, 400, 420]);
+    assert.equal(count, 1);
+    assert.deepEqual(f.quotes, f.ids);
+    assert.equal(result.status, "limited");
+    assert.match(result.note, /time limit/);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 420, 430]);
 });
 
 test("an edited winner receives one fresh review and a second edit cannot loop", async () => {
@@ -748,4 +753,220 @@ test("search-wide spending and storage failures stop dispatch rather than becomi
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "partial"); assert.match(outcome.note, /Storage/);
     assert.ok(attempts <= 4); assert.equal(outcome.evaluation, null);
+});
+
+test("a graded search without one exact printing does no photo work at all", async () => {
+    const f = harness([card(), card()]);
+    const target: CardSearchRequest = { ...broad, grader: "PSA", grade: "9" };
+    let queued = 0;
+    f.services.graded = async () => { queued++; return { status: "complete", note: "", evaluation: null }; };
+    const outcome = await runDealWorkflow(f.data, target, f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "no-eligible");
+    assert.match(outcome.note, /exact printing/);
+    assert.equal(queued, 0);
+    assert.deepEqual(f.calls, []);
+});
+
+test("the lead-photo check screens wrong copies before any quote or label read", async () => {
+    const f = gradedFixture([100, 110, 120, 130, 140]);
+    const screened: string[] = [];
+    let fallbackCalls = 0;
+    f.hooks.fallback = async () => { fallbackCalls++; return []; };
+    f.hooks.check = async row => row.id === f.ids[0] || row.id === f.ids[2]
+        ? { plausible: false, reason: "The label shows grade 2. You asked for 9." } : { plausible: true };
+    const reviewed = f.events.reviewed;
+    f.events.reviewed = (id, entry, completed) => { if (entry.error?.includes("grade 2")) screened.push(id); reviewed(id, entry, completed); };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.equal(fallbackCalls, 0, "three verified default picks skip the fallback");
+    assert.deepEqual(screened.sort(), [f.ids[0], f.ids[2]].sort());
+    assert.ok(!f.quotes.includes(f.ids[0]!) && !f.quotes.includes(f.ids[2]!), "screened copies are never quoted");
+    assert.deepEqual(f.visited, [f.ids[1], f.ids[3], f.ids[4]]);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [110, 130, 140]);
+});
+
+test("photo checks wait for slow label reads instead of racing to copies priced above the picks", async () => {
+    const f = gradedFixture(Array.from({ length: 30 }, (_, i) => 100 + i * 10));
+    // Free shipping: each summary price is the delivered total.
+    f.data.candidates.forEach((row, i) => { row.price = 100 + i * 10; });
+    const checked: string[] = [];
+    f.hooks.check = async row => { checked.push(row.id); await new Promise(resolve => setTimeout(resolve, 1)); return { plausible: true }; };
+    const read = f.services.review;
+    f.services.review = async (...args) => { await new Promise(resolve => setTimeout(resolve, 20)); return read(...args); };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [100, 110, 120]);
+    assert.ok(checked.length <= 12, `photo checks stop near the picks (${checked.length} of 30 checked)`);
+});
+
+test("a copy with no usable delivery quote is ruled out with its reason, never dropped silently", async () => {
+    const f = gradedFixture([100, null, 120, 130]);
+    f.specs[1]!.reasons = ["The seller doesn't quote shipping to your address.", ...f.specs[1]!.reasons];
+    const ruled: Record<string, string | undefined> = {};
+    const reviewed = f.events.reviewed;
+    f.events.reviewed = (id, entry, completed) => { ruled[id] = entry.error; reviewed(id, entry, completed); };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.match(ruled[f.ids[1]!] ?? "", /shipping to your address/);
+    assert.ok(!f.visited.includes(f.ids[1]!), "no label read for a copy that can't be delivered");
+});
+
+test("an unreadable copy makes a graded result partial only when it could have changed the picks", async () => {
+    for (const [failed, title, partial] of [[1, "", true], [1, "Japanese Blastoise CD Promo PSA 9", false]] as const) {
+        const f = gradedFixture([100, 105, 120, 130, 140]);
+        f.data.candidates[failed]!.title = title || f.data.candidates[failed]!.title;
+        f.data.candidates.forEach((row, i) => { row.price = f.specs[i]!.total; });
+        f.hooks.check = async () => ({ plausible: true });
+        const read = f.services.review;
+        f.services.review = async (row, ...rest) => {
+            const review = await read(row, ...rest);
+            return row.id !== f.ids[failed] ? review : { ...review, analysisOutcome: "failed", eligibleForComparison: false };
+        };
+        const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+        assert.equal(result.status, partial ? "partial" : "complete", title || "plain title");
+    }
+    // A failure priced above the last pick never could have placed.
+    const f = gradedFixture([100, 110, 120, 500]);
+    f.data.candidates.forEach((row, i) => { row.price = f.specs[i]!.total; });
+    const read = f.services.review;
+    f.services.review = async (row, ...rest) => {
+        const review = await read(row, ...rest);
+        return row.id !== f.ids[3] ? review : { ...review, analysisOutcome: "failed", eligibleForComparison: false };
+    };
+    assert.equal((await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal)).status, "complete");
+});
+
+test("label reads run side by side up to the open pick places, with quotes alongside", async () => {
+    const f = gradedFixture([100, 110, 120, 130, 140, 150]);
+    const read = f.services.review;
+    let inFlight = 0, most = 0;
+    f.services.review = async (...args) => {
+        inFlight++; most = Math.max(most, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        try { return await read(...args); } finally { inFlight--; }
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.equal(most, 3, "three open places allow three label reads at once");
+    assert.deepEqual(f.visited.slice().sort(), f.ids.slice(0, 3).sort(), "never a label beyond the three cheapest matches");
+});
+
+test("after two matches, wrong copies widen the label reads back to three at once", async () => {
+    const f = gradedFixture([100, 110, 120, 130, 140, 150, 160, 170, 180]);
+    const read = f.services.review;
+    const wrong = new Set(f.ids.slice(2, 6));
+    let inFlight = 0, most = 0, matched = 0;
+    f.services.review = async (row, ...rest) => {
+        inFlight++;
+        if (matched >= 2) most = Math.max(most, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        try {
+            const review = await read(row, ...rest);
+            if (!wrong.has(row.id)) { matched++; return review; }
+            const { slabLabel: _, ...other } = review;
+            return { ...other, eligibleForComparison: false, verdict: "conflicting-evidence", summary: "The label shows PSA 2." };
+        } finally { inFlight--; }
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.ok(most >= 2, `one open place still reads more than one copy at a time after wrong copies (most ${most})`);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.listingId), [f.ids[0], f.ids[1], f.ids[6]], "picks stay the three cheapest matches");
+});
+
+test("seller wording that suggests another printing only moves a copy back; its photo still decides", async () => {
+    const f = gradedFixture([100, 110, 120, 130]);
+    f.data.candidates[0]!.title = "2016 Pokemon XY Evolutions Holo PSA 9";
+    f.data.candidates[1]!.title = "Japanese Base Set PSA 9";
+    const order: string[] = [];
+    f.hooks.check = async row => { order.push(row.id); return { plausible: row.id !== f.ids[0] }; };
+    f.target.year = 2001;
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(order.slice(-2).sort(), [f.ids[0], f.ids[1]].sort(), "doubtful titles are checked last");
+    assert.ok(f.visited.includes(f.ids[1]!), "a mislabeled copy that passes its photo check stays in the running");
+    assert.ok(result.evaluation?.recommendations.some(p => p.listingId === f.ids[1]));
+});
+
+test("an unsure label reading that could make the picks gets one second look; a proven wrong copy never does", async () => {
+    const f = gradedFixture([100, 110, 120, 130, 140, 150, 160, 170]);
+    const read = f.services.review;
+    const looks: string[] = [];
+    // Copies 0, 2, 3, 4 and 5 read as unsure at first; copy 1 is proven wrong.
+    const unsure = new Set([f.ids[0], f.ids[2], f.ids[3], f.ids[4], f.ids[5]]);
+    f.services.review = async (row, criteria, mode, signal, secondLook) => {
+        const review = await read(row, criteria, mode, signal);
+        if (secondLook) { looks.push(row.id); return review; }
+        if (row.id !== f.ids[1] && !unsure.has(row.id)) return review;
+        const { slabLabel: _, ...rest } = review;
+        return { ...rest, eligibleForComparison: false, verdict: "conflicting-evidence",
+            ...(row.id === f.ids[1] ? { summary: "The label shows PSA 2." } : { labelUnsure: "printing" as const }) };
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete", result.note);
+    assert.ok(!looks.includes(f.ids[1]!), "positive proof is final");
+    assert.equal(looks.length, 3, "at most three second looks per search");
+    assert.deepEqual(looks.slice().sort(), [f.ids[0], f.ids[2], f.ids[3]].sort(), "the cheapest unsure copies get them");
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [100, 120, 130]);
+});
+
+test("second looks stop at the per-search limit even when they stay unsure", async () => {
+    const f = gradedFixture([100, 110, 120, 130, 140, 150]);
+    const read = f.services.review;
+    let looks = 0;
+    f.services.review = async (row, criteria, mode, signal, secondLook) => {
+        const review = await read(row, criteria, mode, signal);
+        if (secondLook) looks++;
+        if (row.id === f.ids[5]) return review;
+        const { slabLabel: _, ...rest } = review;
+        return { ...rest, eligibleForComparison: false, verdict: "conflicting-evidence", labelUnsure: "label" as const };
+    };
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(looks, 3);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [150]);
+});
+
+test("Expedition Charizard BGS 8 recovers the $2170.53 mixed-title copy after the default pool is exhausted", async () => {
+    const printing = card({ name: "Charizard", number: "6/165", set: "Expedition Base Set", year: 2002 });
+    const f = gradedFixture([2819.30, 3335.96, 2170.53], printing, "BGS", "8");
+    const ids = ["v1|407432488851|0", "v1|158313003461|0", "v1|327409316642|0"];
+    for (const [i, row] of f.data.candidates.entries()) {
+        row.id = f.specs[i]!.id = ids[i]!;
+    }
+    const winner = f.specs[2]!;
+    Object.assign(winner, { price: 2133.20, shipping: 37.33 });
+    const captured: [string, string][] = [
+        ["v1|287300919145|0", "Pokemon TCG BGS 8 CHARIZARD HOLO R 6/165 EXPEDITION - 2002 ITALIAN ITA"],
+        ["v1|327409316642|0", "Pokemon Charizard Holo English 6/165 Expedition PSA BGS 8 Mint"],
+        ["v1|407432488851|0", "Charizard 6/165 | Pop 109 | Swirl Holo | Expedition | BGS (PSA) 8.5 | Pokemon"],
+        ["v1|158313003461|0", "2002 Expedition Charizard 6/165 (BGS 8.5)"],
+        ["v1|960275389267|0", "2002 Expedition Charizard Holo #6/165 – BGS 8.5 NM-MT+ (regrade)"],
+        ["v1|840078983422|0", "Charizard #6/165HOLO R ENG 🇬🇧 Expedition 💫NM/ Mint 🧨BGS 8,5💥 Pokémon Card📩"],
+    ];
+    const queries: string[] = [];
+    const criteria = parseCardSearch({ ...f.target, edition: "any" });
+    Object.assign(f.target, criteria);
+    const signal = new AbortController().signal;
+    const browse = {
+        searchId: () => f.data.searchId, destination: () => zip, now: () => new Date(at), quoteShipping: () => 0,
+        search: async (params: URLSearchParams) => {
+            const q = params.get("q")!;
+            queries.push(q);
+            const items = q === "Charizard Expedition Base Set BGS 8" ? captured.filter(([id]) => ids.slice(0, 2).includes(id))
+                : q === "Charizard 6/165 BGS 8" ? captured : [];
+            return { itemSummaries: items.map(([itemId, title]): SearchItem => ({ itemId, title, buyingOptions: ["FIXED_PRICE"] })) };
+        },
+    };
+    const inventory = await runCardSearch(criteria, browse, signal);
+    const screened: string[] = [];
+    f.hooks.check = async row => {
+        screened.push(row.id);
+        return { plausible: row.id === winner.id };
+    };
+    f.hooks.fallback = async () => {
+        assert.deepEqual(new Set(screened), new Set(ids.slice(0, 2)));
+        return searchByCardNumber(criteria, inventory, signal, browse);
+    };
+    const result = await runDealWorkflow(inventory, criteria, f.services, f.events, signal);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => [p.listingId, p.total]), [[winner.id, 2170.53]]);
+    assert.deepEqual(queries, ["Charizard Expedition Base Set BGS 8", "Charizard 6/165 BGS 8"]);
+    assert.equal(screened.length, new Set(screened).size, "overlapping listings get one photo check");
 });

@@ -1,3 +1,4 @@
+import { plainText } from "../../shared/text.ts";
 import { randomUUID } from "node:crypto";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
@@ -52,8 +53,7 @@ export function blocksOfferComparison(_reason: string, _request: Required<CardSe
     return true;
 }
 
-const text = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-const phrase = (haystack: string, needle: string) => (` ${text(haystack)} `).includes(` ${text(needle)} `);
+const phrase = (haystack: string, needle: string) => (` ${plainText(haystack)} `).includes(` ${plainText(needle)} `);
 const validId = (id: string) => /^v1\|\d{9,15}\|0$/.test(id);
 const amount = (value: Amount | undefined) => value?.currency === "USD" && typeof value.value === "string" && value.value.trim() && Number.isFinite(Number(value.value)) && Number(value.value) >= 0 ? money(Number(value.value)) : null;
 const safePrice = (value: number | null) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? money(value) : null;
@@ -81,7 +81,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
     if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) throw new SearchInputError("The minimum total price cannot exceed the maximum total price.");
     const year = body.year ?? 0;
     if (typeof year !== "number" || !Number.isInteger(year) || year !== 0 && (year < 1996 || year > 2100)) throw new SearchInputError("Choose a valid card year.");
-    if (text(name).length < 2) throw new SearchInputError("Enter a Pokémon card name of at least two characters.");
+    if (plainText(name).length < 2) throw new SearchInputError("Enter a Pokémon card name of at least two characters.");
     if (number && !/^#?[a-zA-Z-]*\d+[a-zA-Z]*(?:\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*)?$/.test(number)) throw new SearchInputError("Enter a card number such as 4/102 or GG44/GG70.");
     const choice = <T extends string>(key: string, options: readonly T[], fallback: T): T => {
         const value = body[key] ?? fallback;
@@ -97,7 +97,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
 }
 
 function excludedTitle(title: string): boolean {
-    const normalized = text(title);
+    const normalized = plainText(title);
     return /\b(lot|lots|bundle|bundles|bulk|proxy|proxies|replica|custom|orica|novelty|repack|mystery|random|digital|sticker|stickers|plush|poster|posters|keychain|playmat)\b/.test(normalized)
         || /\b(code|codes|ptcgo|ptcgl|you pick|pick your|choose your|select your|tcg pocket|no card|empty slab|case only|slab only|label only|art print|fan art|fan made|display art|art card|metal card|gold plated|art case|display case|acrylic case|acrylic display|display stand|card not included|card is not included|no card included|without card)\b/.test(normalized)
         || /\b(?:[2-9]|\d{2,})\s*(?:x|cards)\b|\bx\s*[2-9]\b/.test(normalized)
@@ -110,13 +110,13 @@ const FORM_WORDS = ["dark", "light", "radiant", "shining", "alolan", "galarian",
 const isDiscovery = (request: Required<CardSearchRequest>) => !request.number && !request.set;
 const allowsRelatedForms = (request: Required<CardSearchRequest>) => isDiscovery(request)
     && !FORM_WORDS.some(form => phrase(request.name, form))
-    && !/\b[a-z]+ s\b|\d/.test(text(request.name));
+    && !/\b[a-z]+ s\b|\d/.test(plainText(request.name));
 function wrongForm(title: string, name: string) {
-    const normalized = text(title), wanted = text(name);
+    const normalized = plainText(title), wanted = plainText(name);
     return FORM_WORDS.some(form => !phrase(name, form) && (phrase(title, `${name} ${form}`) || phrase(title, `${form} ${name}`)))
         || new RegExp(`\\b(?:[a-z]+ s|team rocket s|team rockets|rockets) ${wanted}\\b`).test(normalized);
 }
-const foreignLanguageTitle = (title: string) => /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/.test(text(title));
+const foreignLanguageTitle = (title: string) => /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/.test(plainText(title));
 const nameMatches = (title: string, request: Required<CardSearchRequest>) => phrase(title, request.name)
     && (allowsRelatedForms(request) || !wrongForm(title, request.name));
 function summaryEligible(item: SearchItem, now: number) {
@@ -126,21 +126,21 @@ function summaryEligible(item: SearchItem, now: number) {
 }
 function aspect(details: ListingDetails, ...names: string[]): string | null {
     for (const name of names) {
-        const entry = Object.entries(details.aspects).find(([key]) => text(key) === text(name));
+        const entry = Object.entries(details.aspects).find(([key]) => plainText(key) === plainText(name));
         if (entry && entry[1].trim()) return entry[1].trim();
     }
     return null;
 }
 function finishOf(value: string | null): CardSearchRequest["finish"] | null {
     if (!value) return null;
-    const normalized = text(value);
+    const normalized = plainText(value);
     if (/\breverse\b/.test(normalized) && /\b(?:holo|holofoil|holographic|foil)\b/.test(normalized)) return "reverse-holo";
     if (/\b(?:non holo|non holofoil|nonholo|nonholofoil|non holographic|non foil|regular|normal)\b/.test(normalized)) return "non-holo";
     if (/\b(?:holo|holofoil|holographic|foil)\b/.test(normalized)) return "holo";
     return null;
 }
 function editionOf(value: string): CardSearchRequest["edition"] | null {
-    const normalized = text(value);
+    const normalized = plainText(value);
     if (/\b(?:1st|first) edition\b/.test(normalized)) return "first-edition";
     if (/\bshadowless\b/.test(normalized)) return "shadowless";
     if (/\bunlimited\b/.test(normalized)) return "unlimited";
@@ -149,7 +149,7 @@ function editionOf(value: string): CardSearchRequest["edition"] | null {
 function numberInTitle(title: string): string[] {
     return [...title.matchAll(/\b([a-zA-Z-]*\d+[a-zA-Z]*\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*)\b/g)].map(match => match[1]);
 }
-const normalizedName = (value: string) => text(value).replace(/^pokemon /, "");
+const normalizedName = (value: string) => plainText(value).replace(/^pokemon /, "");
 function cardNameWithoutNumber(value: string, requestedNumber: string): string {
     if (!requestedNumber) return value;
     const suffix = value.match(/(?:\s+|\s*[-–—:#]\s*)(#?(?:[a-z]+-?)?\d+[a-z]*(?:\s*\/\s*(?:[a-z]+-?)?\d+[a-z]*)?)$/i);
@@ -166,7 +166,7 @@ const SET_ALIASES: Record<string, string> = {
 };
 const normalizedSet = (value: string) => { const key = setKey(value); return SET_ALIASES[key] ?? key; };
 function speciesOf(name: string) {
-    let result = text(name).replace(/^(?:team )?[a-z]+ s /, "");
+    let result = plainText(name).replace(/^(?:team )?[a-z]+ s /, "");
     for (const form of FORM_WORDS) result = result.replace(new RegExp(`\\b${form}\\b`, "g"), " ");
     return result.replace(/\s+/g, " ").trim();
 }
@@ -199,7 +199,7 @@ export function inspectDetailsForReview(details: ListingDetails, request: Requir
         if (!identity.value.trim() || !identity.evidence.trim() || !identity.photoIndices.length || identity.photoIndices.some(index => !Number.isInteger(index) || index < 1) ||
             !(identity.source === "photo" && identity.field !== "year" || identity.source === "catalog" && ["year", "set", "finish"].includes(identity.field))) continue;
         const prior = resolved.get(identity.field);
-        if (prior !== undefined && text(prior) !== text(identity.value)) return { excluded: true, reasons: ["The photo evidence conflicts about the card identity."] };
+        if (prior !== undefined && plainText(prior) !== plainText(identity.value)) return { excluded: true, reasons: ["The photo evidence conflicts about the card identity."] };
         resolved.set(identity.field, identity.value);
     }
     return inspectListingEvidence(details, request, now, resolved);
@@ -235,7 +235,7 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     }
     if (!cardName && (!character || normalizedName(character) !== speciesOf(request.name))) reasons.push("The exact card name is not confirmed in item specifics.");
     const language = identity("language", "Language");
-    if (language && text(language) !== "english" && contradicts("language")) return { excluded: true, reasons: [] };
+    if (language && plainText(language) !== "english" && contradicts("language")) return { excluded: true, reasons: [] };
     if (!has("language") && foreignLanguageTitle(details.title)) reasons.push(sellerConflict("language"));
     if (!language) reasons.push("English language is not confirmed in item specifics.");
     // A set and collector number already fix the release, so a seller's missing or different year
@@ -281,7 +281,7 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     }
     const resolvedRaw = has("grader") && /^(?:raw|ungraded)$/i.test(resolved!.get("grader")!);
     const gradingCompany = resolvedRaw ? null : identity("grader", "Professional Grader", "Grading Company"), grade = resolvedRaw ? null : identity("grade", "Grade");
-    const raw = has("grader") ? resolvedRaw : /\bungraded\b/i.test(details.condition ?? "") || text(aspect(details, "Graded") ?? "") === "no";
+    const raw = has("grader") ? resolvedRaw : /\bungraded\b/i.test(details.condition ?? "") || plainText(aspect(details, "Graded") ?? "") === "no";
     const gradedTitles = has("grader") && has("grade") ? [] : titleGrades(details.title), gradedTitle = gradedTitles.length > 0 && !resolvedRaw;
     if (request.grader === "raw") {
         // Photos showing a slab rule the copy out; seller grading words alone only hold it back.
@@ -301,8 +301,11 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
         if (["CGC", "BGS"].includes(request.grader) && /\b(?:pristine|perfect|black label)\b/i.test([details.title, grade, aspect(details, "Grade Description")].join(" "))) reasons.push("This premium grading label needs a separate comparison.");
     }
     const printing = [details.title, aspect(details, "Features"), aspect(details, "Edition"), aspect(details, "Finish")].filter(Boolean).join(" ");
-    if (/\b(?:stamped|staff|prerelease|pokemon center|cosmos|cosmic|cracked ice|master ball|pokeball|poke ball|misprint|autograph|autographed|signed)\b/i.test(text(printing)) ||
-        !has("set") && /\b(?:anniversary|celebrations|reprint|reproduction)\b/i.test(text(printing)) || /^(?:yes|true)$/i.test(aspect(details, "Autographed") ?? "")) reasons.push("This special printing needs a separate comparison.");
+    // A slab label that settled the set and finish outranks seller wording ("Cosmos Holo" on a plain holo).
+    const labelSettled = request.grader !== "raw" && resolved?.has("set") === true && resolved.has("finish");
+    if (labelSettled) return { excluded: false, reasons };
+    if (/\b(?:stamped|staff|prerelease|pokemon center|cosmos|cosmic|cracked ice|master ball|pokeball|poke ball|misprint|autograph|autographed|signed)\b/i.test(plainText(printing)) ||
+        !has("set") && /\b(?:anniversary|celebrations|reprint|reproduction)\b/i.test(plainText(printing)) || /^(?:yes|true)$/i.test(aspect(details, "Autographed") ?? "")) reasons.push("This special printing needs a separate comparison.");
     return { excluded: false, reasons };
 }
 
@@ -325,9 +328,12 @@ export function searchListingFromDetails(details: ListingDetails, checkedAt: str
         match: reasons.some(reason => blocksOfferComparison(reason, request)) ? "candidate" : "verified", reasons };
 }
 
-export async function runCardSearch(request: Required<CardSearchRequest>, dependencies: SearchDependencies, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>): Promise<CardSearchResponse> {
+export async function runCardSearch(request: Required<CardSearchRequest>, dependencies: SearchDependencies, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>, byCardNumber = false): Promise<CardSearchResponse> {
     const started = performance.now();
     signal?.throwIfAborted();
+    // Graded copies are compared for one exact printing, chosen in the catalog picker.
+    if (request.grader !== "raw" && !usesGradedQueue(request))
+        throw new SearchInputError("Choose the exact printing first. Graded searches need the set and card number.");
     const discovery = isDiscovery(request);
     // Keep the full printed fraction and selected finish in the buyer's search description.
     const baseSet = normalizedSet(request.set) === "base set";
@@ -342,12 +348,14 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // alternatives in parentheses. Keep the name, short number, grader and grade.
     const baseLabel = baseSet && (!request.year || request.year === 1999);
     const printing = baseLabel ? "(Base Set,1999)" : request.set;
+    // Browse requires every word, so graded queries name only what nearly every
+    // seller writes. The card number ("#2", "2/102"), the year and "pokemon" are left out:
+    // the category already limits results to Pokemon cards and photos check the rest.
     const browseQuery = graded
-        ? [request.name, printing, "#" + number.split("/")[0]!.trim().replace(/^#/, "").replace(/^0+(?=\d)/, ""),
-            !baseLabel && request.year, request.grader, request.grade].filter(Boolean).join(" ")
-        : query;
+        ? [request.name, byCardNumber ? number : printing, request.grader, request.grade].join(" ")
+        : `pokemon ${query}`;
     const holder = request.grader === "raw" ? "4000" : "2750";
-    const parameters = new URLSearchParams({ q: `pokemon ${browseQuery}`, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });
+    const parameters = new URLSearchParams({ q: browseQuery, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });
     // Browse orders by item + shipping with the destination header. Finish
     // the full comparison because quotes and photographed grades can differ.
     const lowestFirst = request.grader !== "raw" && !discovery;
@@ -375,7 +383,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // obtains authoritative details, preflights them and only then calls AI.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${graded ? SEARCH_PAGE_SIZE : SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
         request.grader === "raw" ? "Automatic review checks each eligible listing's current details, seller photos and condition before comparing deals."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
@@ -391,8 +399,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         identityCandidateIds: ids,
         ...(hasPriceRange && { priceRange: { minPrice: request.minPrice ?? null, maxPrice: request.maxPrice ?? null }, priceExcluded: 0 }) };
     };
-    const pageLimit = graded ? 1 : SEARCH_QUERY_LIMIT;
-    for (let page = 0; page < pageLimit; page++) {
+    // Graded searches are price-sorted: later pages only matter when the cheaper ones hold
+    // too few genuine copies, and the queue never checks a listing priced above the picks.
+    for (let page = 0; page < (byCardNumber ? 1 : SEARCH_QUERY_LIMIT); page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
         pageParameters.set("offset", String(page * SEARCH_PAGE_SIZE));
@@ -419,14 +428,25 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     return snapshot();
 }
 
+function liveBrowse(searchId: string): SearchDependencies {
+    return {
+        search: (parameters, signal) => ebayGet(`/buy/browse/v1/item_summary/search?${parameters}`, { signal }),
+        destination: configuredShippingZip, now: () => new Date(), searchId: () => searchId, quoteShipping: quotedShipping,
+    };
+}
+
+export async function searchByCardNumber(criteria: Required<CardSearchRequest>, inventory: CardSearchResponse,
+    signal: AbortSignal, dependencies = liveBrowse(inventory.searchId)) {
+    const result = await withProviderContext({ searchId: inventory.searchId }, () => runCardSearch(criteria, dependencies, signal, undefined, true));
+    const known = new Set(inventory.identityCandidateIds);
+    return result.candidates.filter(row => !known.has(row.id)).slice(0, SEARCH_POOL_SIZE - known.size);
+}
+
 export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>,
     { searchId = randomUUID() }: { searchId?: string } = {}): Promise<CardSearchResponse> {
     const request = parseCardSearch(input);
     return withShippingDestination(() => withProviderContext({ searchId }, async () => {
-        const result = await runCardSearch(request, {
-        search: (parameters, abort) => ebayGet(`/buy/browse/v1/item_summary/search?${parameters}`, { signal: abort }),
-        destination: configuredShippingZip, now: () => new Date(), searchId: () => searchId, quoteShipping: quotedShipping,
-        }, signal, onBatch ? async batch => {
+        const result = await runCardSearch(request, liveBrowse(searchId), signal, onBatch ? async batch => {
             await saveSearchWorkPlan(batch, request, true);
             signal?.throwIfAborted();
             await onBatch(batch);
@@ -444,11 +464,16 @@ export function gradedQuote(details: ListingDetails, criteria: Required<CardSear
     const checked = inspectListingPreflight(details, criteria, now.getTime());
     const scoped = details.shippingDestination === destination ? details : { ...details, shipping: null };
     const listing = searchListingFromDetails(scoped, now.toISOString(), checked.reasons, criteria);
-    const available = !checked.excluded && details.availability === "ACTIVE" && meetsSellerFeedbackFloor(listing) &&
-        listing.price !== null && listing.price > 0 && listing.total !== null && Number.isSafeInteger(cents(listing.total)) &&
-        (criteria.minPrice === null || cents(listing.total) >= cents(criteria.minPrice)) &&
-        (criteria.maxPrice === null || cents(listing.total) <= cents(criteria.maxPrice));
-    return { ...listing, gradedQuote: available ? "available" : "unavailable" };
+    // An unavailable quote carries its reason first, so the copy is never dropped silently.
+    const problem = details.availability !== "ACTIVE" ? "This listing is no longer available."
+        : !meetsSellerFeedbackFloor(listing) ? "The seller's feedback is below 95% positive."
+        : listing.price === null || listing.price <= 0 || listing.total === null || !Number.isSafeInteger(cents(listing.total))
+            ? "The seller doesn't quote shipping to your address."
+        : criteria.minPrice !== null && cents(listing.total) < cents(criteria.minPrice) ||
+            criteria.maxPrice !== null && cents(listing.total) > cents(criteria.maxPrice) ? "The delivered price is outside your price range." : null;
+    if (!checked.excluded && !problem) return { ...listing, gradedQuote: "available" };
+    const reason = checked.excluded ? checked.reasons[0] ?? problem ?? "The listing doesn't match this search." : problem!;
+    return { ...listing, gradedQuote: "unavailable", reasons: [reason, ...listing.reasons.filter(item => item !== reason)] };
 }
 
 /** Opening any row can load its full gallery without starting an AI analysis. */
