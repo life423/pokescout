@@ -36,6 +36,7 @@ test("graded streams check ownership, ignore client scheduling and stream provis
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) });
     assert.equal((await post({ searchId: "other" })).status, 404);
     assert.equal((await post({ searchId: id, listingIds: ["one"] })).status, 400);
+    assert.equal((await post({ searchId: id, printing: { name: "x" }, extra: 1 })).status, 400);
     assert.equal(runs, 0);
     const response = await post({ searchId: id });
     assert.match(response.headers.get("content-type")!, /ndjson/);

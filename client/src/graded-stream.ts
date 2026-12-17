@@ -1,3 +1,4 @@
+import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { GradedEvent, GradedOutcome, GradedStreamEvent } from "../../shared/graded-queue.ts";
 
 const key = "pokescout.pendingGradedSearch";
@@ -11,9 +12,9 @@ export function pendingGradedSearch() {
     try { return sessionStorage.getItem(key); } catch { return null; }
 }
 
-async function request(searchId: string, signal: AbortSignal, suffix = "") {
+async function request(searchId: string, signal: AbortSignal, suffix = "", printing?: CardSearchRequest) {
     const response = await fetch("/api/card-search/graded" + suffix, { method: "POST", signal,
-        headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: JSON.stringify({ searchId }) });
+        headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: JSON.stringify(printing ? { searchId, printing } : { searchId }) });
     if (!response.ok) {
         if (response.status === 400 || response.status === 404) rememberGradedSearch(null);
         const body = await response.json().catch(() => null);
@@ -29,9 +30,10 @@ export async function resumeGradedInventory(searchId: string, signal: AbortSigna
     return saved;
 }
 
-export async function streamGradedSearch(searchId: string, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome> {
+/** printing is sent only when photo triage of a broad search found it. */
+export async function streamGradedSearch(searchId: string, emit: (event: GradedEvent) => void, signal: AbortSignal, printing?: CardSearchRequest): Promise<GradedOutcome> {
     rememberGradedSearch(searchId);
-    const response = await request(searchId, signal);
+    const response = await request(searchId, signal, "", printing);
     if (!response.body) throw new Error("No listing updates were received.");
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = "";

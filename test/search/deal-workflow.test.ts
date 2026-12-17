@@ -91,7 +91,8 @@ function gradedFixture(totals: (number | null)[]) {
         return specs.find(q => q.id === row.id)!;
     };
     const clock = { now: Date.parse(at) };
-    f.services.graded = (data, criteria, emit, signal) => runGradedSelection(data, criteria, {
+    // The server queue runs under the saved search's criteria.
+    f.services.graded = (data, printing, emit, signal) => runGradedSelection(data, printing ?? target, {
         ...f.services, now: () => clock.now, quote,
     }, emit, signal);
     const readings = new Map<string, ListingReview>();
@@ -748,4 +749,39 @@ test("search-wide spending and storage failures stop dispatch rather than becomi
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "partial"); assert.match(outcome.note, /Storage/);
     assert.ok(attempts <= 4); assert.equal(outcome.evaluation, null);
+});
+
+test("a broad graded search only triages photos, then hands the found printing to the server queue", async () => {
+    const f = harness([card(), card()]);
+    const target: CardSearchRequest = { ...broad, grader: "PSA", grade: "9" };
+    const handed: (CardSearchRequest | undefined)[] = [];
+    f.services.graded = async (_data, printing, _emit, _signal) => {
+        handed.push(printing);
+        return { status: "no-eligible", note: "Fixture queue", evaluation: null };
+    };
+    const outcome = await runDealWorkflow(f.data, target, f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.note, "Fixture queue");
+    assert.equal(handed.length, 1);
+    assert.equal(handed[0]!.set, "Neo Revelation");
+    assert.equal(handed[0]!.number, "66/64");
+    assert.equal(handed[0]!.grader, "PSA");
+    assert.deepEqual(outcome.criteria, handed[0]);
+    // Labels after triage come from the queue: no browser deep reads, refreshes or comparisons.
+    assert.deepEqual(f.calls.map(call => call.stage), ["initial", "initial"]);
+});
+
+test("a broad graded search with two photographed printings asks first, then queues the chosen one", async () => {
+    const other = card({ catalogId: "base1-10", name: "Shining Magikarp", number: "10/102", set: "Base Set", year: 1999 });
+    const f = harness([card(), other]);
+    const target: CardSearchRequest = { ...broad, grader: "PSA", grade: "9" };
+    const handed: (CardSearchRequest | undefined)[] = [];
+    f.services.graded = async (_data, printing) => { handed.push(printing); return { status: "complete", note: "", evaluation: null }; };
+    const first = await runDealWorkflow(f.data, target, f.services, f.events, new AbortController().signal);
+    assert.equal(first.status, "needs-selection");
+    assert.equal(first.groups.length, 2);
+    assert.equal(handed.length, 0);
+    const chosen = first.groups.find(group => group.card.set === "Base Set")!;
+    await runDealWorkflow(f.data, target, f.services, f.events, new AbortController().signal, { selected: chosen, seed: first.reviews });
+    assert.deepEqual(handed, [chosen.criteria]);
+    assert.ok(f.calls.every(call => call.stage === "initial"));
 });

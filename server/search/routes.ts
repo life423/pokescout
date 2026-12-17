@@ -12,7 +12,7 @@ import { reviewListing, ListingReviewError, refreshListingOffer } from "./listin
 import { askListingQuestion } from "./listing-chat.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { admitSearchReview, loadGradedInventory } from "./search-work-plan.ts";
+import { admitSearchReview, loadGradedInventory, narrowGradedSearch } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded-selection.ts";
 import type { GradedStreamEvent } from "../../shared/graded-queue.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
@@ -35,8 +35,8 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
 }
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals,
-    admitReview = review === reviewListing ? admitSearchReview : undefined, graded = selectGradedOffers, access }: {
-    graded?: typeof selectGradedOffers;
+    admitReview = review === reviewListing ? admitSearchReview : undefined, graded = selectGradedOffers, narrow = narrowGradedSearch, access }: {
+    graded?: typeof selectGradedOffers; narrow?: typeof narrowGradedSearch;
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
     details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals;
     admitReview?: typeof admitSearchReview; access?: SearchAccess } = {}) {
@@ -53,7 +53,10 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
     router.post(["/graded", "/graded/inventory"], async (req, res) => {
         res.set("Cache-Control", "no-store");
         const id = req.body?.searchId;
-        if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id) || Object.keys(req.body).length !== 1) {
+        // A broad graded search names its photographed printing once. Everything
+        // else about the queue comes from the saved search.
+        const printing = req.path.endsWith("/inventory") ? undefined : req.body?.printing;
+        if (typeof id !== "string" || !/^[a-f0-9-]{36}$/i.test(id) || Object.keys(req.body).length !== (printing === undefined ? 1 : 2)) {
             res.status(400).json({ error: "Choose a saved graded search." }); return;
         }
         const cancelled = new AbortController();
@@ -69,6 +72,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
                 if (!res.destroyed) res.json({ data, criteria });
                 return;
             }
+            if (printing !== undefined) await narrow(id, printing);
             res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
             const outcome = await withProviderContext({ searchId: id }, () => graded(id, send, signal));
             send({ type: "complete", outcome });
@@ -92,10 +96,8 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         req.once("aborted", abort); res.once("close", abort);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
         try {
+            // A comparison with nothing to recommend still counts as a search.
             const result = await waitForRoute<unknown>(signal, () => action(req.body, signal));
-            // A finished comparison with nothing to recommend gives the search back.
-            const evaluation = result as { status?: string; recommendations?: unknown[] } | null;
-            if (route === "/deals" && evaluation?.status === "complete" && evaluation.recommendations?.length === 0) await access?.refund(req.body.searchId);
             if (!res.destroyed) res.json(result);
         }
         catch (error) {
@@ -202,7 +204,6 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const preparationId: unknown = access && req.body?.preparationId;
         const prepared = typeof preparationId === "string";
         const searchId = prepared ? preparationId : randomUUID();
-        let foundCopies = false;
         try {
             const refusal = await access?.begin(req, res, searchId, req.body, prepared);
             if (refusal) {
@@ -223,17 +224,14 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         };
         try {
             const result = await waitForRoute(signal, () => search(req.body, signal,
-                streaming ? batch => { foundCopies ||= batch.candidates.length > 0; return emit({ type: "batch", data: batch }); } : undefined, { searchId }));
-            // A search that finds no copies costs nothing.
-            if (!result.candidates.length) await access?.refund(searchId);
+                streaming ? batch => emit({ type: "batch", data: batch }) : undefined, { searchId }));
+            // A search that finds no copies still counts as a search.
             if (!res.destroyed) {
                 if (streaming) { await emit({ type: "complete", data: result }); res.end(); }
                 else res.json(result);
             }
         }
         catch (error) {
-            // A search that failed before showing any copies is given back.
-            if (!foundCopies) await access?.refund(searchId).catch(() => {});
             console.error("Listing retrieval failed", { name: error instanceof Error ? error.name : "UnknownError",
                 message: error instanceof Error ? error.message : "Unknown search error", timeout: timeout.aborted });
             const reason = timeout.aborted ? "timeout" : error instanceof StorageUnavailableError ? "storage"

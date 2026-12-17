@@ -43,7 +43,7 @@ interface AccountBalance {
     freeDay: string | null; paid: number; recent: Record<string, number>;
     pending?: { id: string; day: string; input: string };
 }
-interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; refunded: boolean; refundedAt?: number; network?: string; device?: string; input?: string }
+interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; network?: string; device?: string; input?: string }
 interface Day { networks: Record<string, number>; devices: Record<string, number> }
 // salt and days arrived after the first version; older files gain them on their next change.
 interface Adjustment { adminAccountId: string; targetAccountId: string; delta: number; paid: number; at: number }
@@ -109,7 +109,7 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             if (!unlimited && !balance.paid) {
                 const refusal = freeState(book, accountId, origin, at);
                 if (refusal && !Object.values(book.searches).some(s => s.accountId === accountId &&
-                    s.input === fingerprint && !s.refunded && Object.hasOwn(balance.recent, s.criteria) &&
+                    s.input === fingerprint && Object.hasOwn(balance.recent, s.criteria) &&
                     at - balance.recent[s.criteria] < REPEAT_WINDOW_MS))
                     throw new NoSearchesLeftError(nextCentralMidnight(at), refusal);
             }
@@ -150,24 +150,8 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             else if (balance.paid > 0) { balance.paid--; kind = "paid"; }
             else throw new NoSearchesLeftError(nextCentralMidnight(at), refusal);
             if (kind === "paid" || kind === "free") balance.recent[criteria] = at;
-            book.searches[searchId] = { accountId, kind, day: today, criteria, at, refunded: false, input, ...(kind === "free" && { network, device }) };
+            book.searches[searchId] = { accountId, kind, day: today, criteria, at, input, ...(kind === "free" && { network, device }) };
             return kind;
-        }),
-        /** Gives a failed or empty search back. Safe to call more than once. */
-        refund: (searchId: string) => change(book => {
-            const charge = book.searches[searchId];
-            if (!charge || charge.refunded) return false;
-            charge.refunded = true;
-            charge.refundedAt = now();
-            const balance = account(book, charge.accountId), day = book.days?.[charge.day];
-            if (charge.kind === "free" && balance.freeDay === charge.day) balance.freeDay = null;
-            if (charge.kind === "free" && day) {
-                if (charge.network && day.networks[charge.network]) day.networks[charge.network]--;
-                if (charge.device && day.devices[charge.device]) day.devices[charge.device]--;
-            }
-            if (charge.kind === "paid") balance.paid++;
-            if (charge.kind !== "repeat" && balance.recent[charge.criteria] === charge.at) delete balance.recent[charge.criteria];
-            return true;
         }),
         owner: async (searchId: string) => (await store.read()).searches[searchId]?.accountId ?? null,
     };

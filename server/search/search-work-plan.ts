@@ -16,6 +16,9 @@ interface SearchWorkPlan {
     identityAdmittedIds: string[];
     conditionAdmittedIds: string[];
     gradedRetryIds?: string[];
+    /** A graded search without a set and number is narrowed once to the
+     * printing found in its photos, then follows the same price queue. */
+    gradedCriteria?: Required<CardSearchRequest>;
 }
 type Store = {
     read: (key: string) => Promise<SearchWorkPlan | null>;
@@ -24,6 +27,10 @@ type Store = {
 };
 const validSearchId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const validListingId = (value: unknown): value is string => typeof value === "string" && /^v1\|\d{9,15}\|0$/.test(value);
+/** The criteria the server's graded queue runs under, if this search has one. */
+function gradedCriteriaOf(plan: SearchWorkPlan) {
+    return usesGradedQueue(plan.criteria) ? plan.criteria : plan.gradedCriteria;
+}
 const key = (searchId: string) => `private-search-work:v1:${createHash("sha256").update(searchId).digest("hex")}`;
 
 /** One durable allocation per listing/stage. Retrying accepted work reuses its allocation. */
@@ -72,7 +79,7 @@ export function createSearchWorkPlans(store: Store = {
             signal?.throwIfAborted();
             const plan = checked(await store.read(key(searchId)), searchId);
             if (!plan.identityCandidateIds.includes(listingId)) throw new SearchInputError("This listing is outside the search's automatic analysis plan.");
-            if (usesGradedQueue(plan.criteria))
+            if (gradedCriteriaOf(plan))
                 throw new SearchInputError("Continue the graded search to check labels in price order.");
             const originalCriteria = JSON.stringify(criteria) === JSON.stringify(plan.criteria);
             const stage = body.mode === "screen" || body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
@@ -98,7 +105,7 @@ export function createSearchWorkPlans(store: Store = {
     async function graded(searchId: string) {
         if (!validSearchId(searchId)) throw new SearchInputError("Choose a current graded search.");
         const plan = checked(await store.read(key(searchId)), searchId);
-        if (!usesGradedQueue(plan.criteria) || plan.gradedRetryIds?.some(id => !plan.identityAdmittedIds.includes(id)))
+        if (!gradedCriteriaOf(plan) || plan.gradedRetryIds?.some(id => !plan.identityAdmittedIds.includes(id)))
             throw new SearchInputError("This search has no graded comparison.");
         return plan;
     }
@@ -113,18 +120,43 @@ export function createSearchWorkPlans(store: Store = {
                 await store.write(key(searchId), { ...plan, identityAdmittedIds: admitted, gradedRetryIds: [...(plan.gradedRetryIds ?? []), ...changed] });
         });
     }
-    return { save, admit, graded, schedule };
+    // Photo triage of a broad graded search found the printing. Record it once;
+    // from then on labels are read only through the price queue.
+    async function narrow(searchId: string, input: unknown) {
+        if (!validSearchId(searchId)) throw new SearchInputError("Choose a current graded search.");
+        const next = parseCardSearch(input);
+        await locked(key(searchId), async () => {
+            const plan = checked(await store.read(key(searchId)), searchId);
+            const from = plan.criteria;
+            if (from.grader === "raw" || usesGradedQueue(from) || !usesGradedQueue(next))
+                throw new SearchInputError("This search has no graded printing to choose.");
+            if (plan.gradedCriteria) {
+                if (JSON.stringify(plan.gradedCriteria) !== JSON.stringify(next))
+                    throw new SearchInputError("This search already compares another printing. Start a new search to change it.");
+                return;
+            }
+            const same = (field: keyof typeof from) => from[field] === next[field];
+            if (!(["grader", "grade", "condition", "minPrice", "maxPrice", "edition"] as const).every(same) ||
+                from.set && !same("set") || from.number && !same("number") || from.year && !same("year") || from.finish !== "any" && !same("finish"))
+                throw new SearchInputError("The selected printing differs from this search. Start a new search for changed filters.");
+            await store.write(key(searchId), { ...plan, gradedCriteria: next });
+        });
+    }
+    return { save, admit, graded, schedule, narrow };
 }
 
 const plans = createSearchWorkPlans();
 export const saveSearchWorkPlan = plans.save;
 export const admitSearchReview = plans.admit;
 export const scheduleGradedBatch = plans.schedule;
+export const narrowGradedSearch = plans.narrow;
 
 // Keep the immutable Browse snapshot separate from the small admission log.
 // The browser submits only a search ID, never prices, filters or candidate IDs.
 export async function saveGradedInventory(result: CardSearchResponse, criteria: CardSearchRequest) {
-    if (usesGradedQueue(criteria)) await writeCache(key(result.searchId) + ":inventory", result);
+    // Broad graded searches keep their inventory too, for the queue that runs
+    // once photo triage has found the printing.
+    if (criteria.grader && criteria.grader !== "raw") await writeCache(key(result.searchId) + ":inventory", result);
 }
 export async function loadGradedInventory(searchId: string) {
     const plan = await plans.graded(searchId);
@@ -132,5 +164,5 @@ export async function loadGradedInventory(searchId: string) {
     if (!data || data.searchId !== searchId || !Array.isArray(data.candidates) || !Array.isArray(data.verified) ||
         JSON.stringify(data.identityCandidateIds) !== JSON.stringify(plan.identityCandidateIds))
         throw new SearchInputError("These listings have expired. Run the search again.");
-    return { data, criteria: plan.criteria, admitted: plan.identityAdmittedIds, retried: plan.gradedRetryIds ?? [] };
+    return { data, criteria: gradedCriteriaOf(plan)!, admitted: plan.identityAdmittedIds, retried: plan.gradedRetryIds ?? [] };
 }

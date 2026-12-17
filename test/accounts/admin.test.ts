@@ -147,19 +147,6 @@ test("admin session required in either sign-in mode; grant retry repairs audit w
     assert.equal(Object.keys(JSON.parse(await fs.readFile(audit, "utf8"))).length, 6);
 });
 
-test("a next-day refund retains its timestamp and original spending attribution", async () => {
-    let at = Date.parse("2026-12-02T05:59Z");
-    const balance = createBalanceStore(path.join(isolatedDataDir, randomUUID()), () => at);
-    await balance.charge("owner", "search", "criteria");
-    await balance.refund("search");
-    assert.equal((await balance.snapshot()).searches.search.refunded, true);
-    await balance.charge("owner", "later", "other");
-    at += 120000;
-    await balance.refund("later");
-    assert.equal((await balance.snapshot()).searches.later.refundedAt, at);
-    assert.equal((await balance.snapshot()).searches.later.day, "2026-12-01");
-});
-
 test("blocked sign-in leaves the last successful sign-in intact", async () => {
     const file = path.join(isolatedDataDir, randomUUID());
     const original = "2026-01-01T00:00:00.000Z";

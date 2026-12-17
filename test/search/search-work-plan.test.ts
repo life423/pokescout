@@ -54,6 +54,24 @@ test("known graded plans admit only server batches and remember the single listi
     assert.deepEqual(plan.gradedRetryIds, [id(0)]);
 });
 
+test("a broad graded search is narrowed once to its photographed printing, then admits only server batches", async () => {
+    const f = fixture();
+    const broadGraded = parseCardSearch({ ...criteria, grader: "PSA", grade: "9" });
+    const printing = parseCardSearch({ ...narrowed, grader: "PSA", grade: "9" });
+    await f.plans.save(f.result, broadGraded);
+    // Photo triage is still allowed before a printing is known.
+    await f.plans.admit({ searchId, listingId: id(0), criteria: broadGraded, mode: "initial" });
+    await assert.rejects(f.plans.graded(searchId), /no graded comparison/);
+    await assert.rejects(f.plans.narrow(searchId, { ...printing, grade: "10" }), /differs/);
+    await assert.rejects(f.plans.narrow(searchId, { ...printing, number: "" }), /no graded printing/);
+    await f.plans.narrow(searchId, printing);
+    await f.plans.narrow(searchId, printing);
+    await assert.rejects(f.plans.narrow(searchId, { ...printing, set: "Base Set", number: "10/102" }), /another printing/);
+    assert.deepEqual((await f.plans.graded(searchId)).gradedCriteria, printing);
+    await assert.rejects(f.plans.admit({ searchId, listingId: id(1), criteria: printing, mode: "initial" }), /graded search/);
+    await f.plans.schedule(searchId, [id(1)], []);
+});
+
 test("arbitrary IDs, missing search receipts and changed user filters never authorize review", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(SEARCH_POOL_SIZE + 1), criteria }), /outside/);

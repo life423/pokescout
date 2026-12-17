@@ -393,7 +393,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         const saved = workflow.current?.data.searchId === data.searchId ? workflow.current.reviews : {};
         workflow.current = { data, criteria, reviews: saved };
         const outcome = await runDealWorkflow(data, criteria, {
-            graded: (snapshot, _criteria, emit, signal) => streamGradedSearch(snapshot.searchId, emit, signal),
+            graded: (snapshot, printing, emit, signal) => streamGradedSearch(snapshot.searchId, emit, signal, printing),
             review: (listing, target, mode, signal) => requestReview(listing, data.searchId, target, signal, mode),
             refresh: (listing, target, signal) => refreshOffer(listing.id, data.searchId, target, signal),
             compare: (target, ids, signal) => compareDeals(data, target, ids, signal),
@@ -439,12 +439,14 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         if (!active()) return;
         workflow.current = { data: workflow.current?.data.searchId === data.searchId ? workflow.current.data : data, criteria: outcome.criteria, reviews: outcome.reviews };
         // Unfinished listing checks are retried once automatically; saved work is reused.
-        if (!usesGradedQueue(criteria) && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !retried)
+        // The graded queue keeps its own partial state for Finish checking instead.
+        const gradedSearch = criteria.grader !== "raw";
+        if (!gradedSearch && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !retried)
             return executeWorkflow(workflow.current.data, outcome.criteria, request, current, selected, undefined, true);
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
         // Deals are complete for the listings that finished; unfinished checks are not shown.
-        const found = !usesGradedQueue(criteria) && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
-        setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !usesGradedQueue(criteria) ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
+        const found = !gradedSearch && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
+        setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !gradedSearch ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
         if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));

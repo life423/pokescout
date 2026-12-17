@@ -787,8 +787,8 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: null,
         totalFound: rows.length, searched: rows.length, detailChecks: rows.length, identityCandidateIds: rows.map(row => row.id), excluded: 0, verified: [],
         candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [], target)), best: null, notice: "" }, target, {
-        graded(data, criteria, emit, signal) {
-            return runGradedSelection(data, criteria, { ...this, now: () => +now,
+        graded(data, printing, emit, signal) {
+            return runGradedSelection(data, printing ?? target, { ...this, now: () => +now,
                 quote: async row => ({ ...row, gradedQuote: "available" }) }, emit, signal);
         },
         review: (listing, criteria, mode) => {

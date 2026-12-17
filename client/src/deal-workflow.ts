@@ -7,14 +7,6 @@ import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, REVIEW_CONCURRENCY, type ReviewEntry } from "./search-workflow.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 
-function gradedNoMatch(reviews: Record<string, ReviewEntry>) {
-    const checked = Object.values(reviews).filter(entry => entry.result?.analysisOutcome === "assessed" && entry.result.photos.length);
-    const conflicts = checked.filter(({ result }) => result!.observations.some(item => item.source === "photo" &&
-        item.relation === "conflicts" && ["name", "number", "set", "language", "finish", "edition"].includes(item.field)));
-    if (!conflicts.length) return "No offer had a verified printing, matching grade and shipping quote.";
-    return `Seller photos showed a different card, language or printing in ${conflicts.length} of ${checked.length} photo reviews.`;
-}
-
 export type WorkflowPhase = "reviewing" | "assessing" | "refreshing" | "comparing";
 export type WorkflowStatus = "complete" | "partial" | "limited" | "needs-selection" | "no-eligible" | "no-listings";
 export interface PrintingGroup { key: string; card: CatalogChoice; criteria: CardSearchRequest; listingIds: string[] }
@@ -23,7 +15,8 @@ export interface WorkflowOutcome {
     groups: PrintingGroup[]; evaluation: DealEvaluation | null;
 }
 export interface WorkflowServices {
-    graded?(data: CardSearchResponse, criteria: CardSearchRequest, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
+    /** printing narrows a broad graded search to the printing found in its photos. */
+    graded?(data: CardSearchResponse, printing: CardSearchRequest | undefined, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
     compare(criteria: CardSearchRequest, ids: string[], signal: AbortSignal): Promise<DealEvaluation | null>;
@@ -127,7 +120,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }, listing => events.started(listing.id), signal, failed, () => reviewLimited);
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
-        if (graded) return;
         const pending = queue.filter(listing => {
             if (failedListings.has(listing.id)) return false;
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
@@ -191,6 +183,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         trackAssessmentOutcome(report); reviews[listing.id] = { result: report };
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
+                        // Graded triage only finds the printing; the server queue reads labels.
                         if (!graded && (criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
                             conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional);
                     }
@@ -227,52 +220,71 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const currentOffers = (rows: SearchListing[]) =>
         rankOffers({ ...data, verified: [], candidates: rows }, reviews, criteria).provisional
             .filter(listing => !failedListings.has(listing.id) && supportedReview(reviews[listing.id]!.result!, criteria, true));
+    // Graded cards have one scheduler: the server's price queue. A broad search
+    // uses photo triage only to find the printing, then hands that printing over.
+    const gradedFlow = async (): Promise<WorkflowOutcome> => {
+        let printing: CardSearchRequest | undefined, triaged = false;
+        if (options.selected || !usesGradedQueue(criteria)) {
+            let selected = options.selected;
+            if (!selected) {
+                if (!reviewCandidates(data, criteria).length && !options.incoming) return outcome("no-eligible", "No listings were ready for photo identification after checking seller feedback, photos and delivered prices.");
+                await pipeline();
+                triaged = true;
+                signal.throwIfAborted();
+                const groups = groupIdentifiedPrintings(reviews, criteria);
+                if (groups.length > 1) return outcome("needs-selection", "Choose the printing to compare matching graded copies.", groups);
+                if (!groups.length) return outcome("no-eligible", "The inspected photos did not establish a matching printing. No deal was selected. Try adding the set or card number.");
+                selected = groups[0]!;
+            }
+            printing = criteria = selected.criteria;
+            events.resolved(selected);
+        }
+        if (options.incoming && !triaged) for await (const batch of options.incoming) {
+            signal.throwIfAborted();
+            data = batch;
+            events.received?.(data);
+        }
+        if (!data.searched && !data.partialReason) return outcome("no-listings", "No eBay listings were returned for this printing and grade.");
+        if (!services.graded) throw new Error("The graded search service is unavailable.");
+        events.phase("reviewing", data.identityCandidateIds?.length ?? 0);
+        let completed = 0;
+        const final = await services.graded(data, printing, event => {
+            signal.throwIfAborted();
+            switch (event.type) {
+                case "quote":
+                    data = applyListingSnapshot(data, event.listing);
+                    events.received?.(data);
+                    break;
+                case "started": events.started(event.id); break;
+                case "review": {
+                    const { review, offerChecked } = event;
+                    if (review.listingSnapshot) data = applyListingSnapshot(data, review.listingSnapshot);
+                    reviews[review.listingId] = { result: review, offerChecked };
+                    events.reviewed(review.listingId, reviews[review.listingId]!, ++completed);
+                    break;
+                }
+                case "failed":
+                    reviews[event.id] = { error: event.message, offerChecked: false };
+                    events.reviewed(event.id, reviews[event.id]!, ++completed);
+                    break;
+                case "preview":
+                    evaluation = event.evaluation;
+                    events.preview?.(evaluation);
+                    break;
+                case "comparing": events.phase("comparing", completed); break;
+            }
+        }, signal);
+        signal.throwIfAborted();
+        evaluation = final.evaluation;
+        if (evaluation && rankOffers(data, reviews, criteria, true, evaluation).recommendations.length !== evaluation.recommendations.length) {
+            evaluation = null;
+            throw new Error("The comparison no longer matches the reviewed listings and current prices.");
+        }
+        return outcome(final.status, final.note);
+    };
     try {
         signal.throwIfAborted();
-        if (usesGradedQueue(criteria) && !options.selected) {
-            if (options.incoming) for await (const batch of options.incoming) {
-                signal.throwIfAborted();
-                data = batch;
-                events.received?.(data);
-            }
-            if (!data.searched && !data.partialReason) return outcome("no-listings", "No eBay listings were returned for this printing and grade.");
-            if (!services.graded) throw new Error("The graded search service is unavailable.");
-            events.phase("reviewing", data.identityCandidateIds?.length ?? 0);
-            let completed = 0;
-            const final = await services.graded(data, criteria, event => {
-                signal.throwIfAborted();
-                switch (event.type) {
-                    case "quote":
-                        data = applyListingSnapshot(data, event.listing);
-                        events.received?.(data);
-                        break;
-                    case "started": events.started(event.id); break;
-                    case "review": {
-                        const { review, offerChecked } = event;
-                        if (review.listingSnapshot) data = applyListingSnapshot(data, review.listingSnapshot);
-                        reviews[review.listingId] = { result: review, offerChecked };
-                        events.reviewed(review.listingId, reviews[review.listingId]!, ++completed);
-                        break;
-                    }
-                    case "failed":
-                        reviews[event.id] = { error: event.message, offerChecked: false };
-                        events.reviewed(event.id, reviews[event.id]!, ++completed);
-                        break;
-                    case "preview":
-                        evaluation = event.evaluation;
-                        events.preview?.(evaluation);
-                        break;
-                    case "comparing": events.phase("comparing", completed); break;
-                }
-            }, signal);
-            signal.throwIfAborted();
-            evaluation = final.evaluation;
-            if (evaluation && rankOffers(data, reviews, criteria, true, evaluation).recommendations.length !== evaluation.recommendations.length) {
-                evaluation = null;
-                throw new Error("The comparison no longer matches the reviewed listings and current prices.");
-            }
-            return outcome(final.status, final.note);
-        }
+        if (graded) return await gradedFlow();
         if (!options.selected) {
             const queue = reviewCandidates(data, criteria);
             if (!queue.length && !options.incoming) return outcome("no-eligible", "No listings were ready for photo identification after checking seller feedback, photos and delivered prices.");
@@ -299,7 +311,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 groups = groupIdentifiedPrintings(reviews, criteria);
             }
             const selected = options.selected ? groups.find(group => group.key === options.selected!.key) : groups.length === 1 ? groups[0] : undefined;
-            if (!selected) return groups.length ? outcome("needs-selection", graded ? "Choose the printing to compare matching graded copies." : "Choose the printing you want. Condition analysis will continue for that version.", groups)
+            if (!selected) return groups.length ? outcome("needs-selection", "Choose the printing you want. Condition analysis will continue for that version.", groups)
                 : outcome("no-eligible", "The inspected photos did not establish a matching printing. No deal was selected. Try adding the set or card number.");
             // Groups describe provisional observations, not membership in the
             // user's intended printing. Keep every plausible triage candidate
@@ -318,26 +330,18 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
         signal.throwIfAborted();
         const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
-        if (!finalists.length) return outcome("no-eligible", graded ? gradedNoMatch(reviews) : "Photo identification finished, but no matching listing could advance to condition assessment.");
+        if (!finalists.length) return outcome("no-eligible", "Photo identification finished, but no matching listing could advance to condition assessment.");
         await assess(finalists);
         signal.throwIfAborted();
         const assessed = finalists.filter(listing => reviews[listing.id]?.result?.eligibleForComparison);
-        if (!assessed.length) return outcome("no-eligible", graded ? "No offer with a matching label and printing could be compared." : "The reviewed listings did not meet your condition and photo-evidence requirements. No deal was selected.");
+        if (!assessed.length) return outcome("no-eligible", "The reviewed listings did not meet your condition and photo-evidence requirements. No deal was selected.");
         events.phase("refreshing", assessed.length);
         await refresh(assessed);
         const comparable = currentOffers(assessed);
-        if (!comparable.length) return outcome("no-eligible", graded ? gradedNoMatch(reviews) : "No reviewed listing still meets your price, delivery and photo-evidence requirements. Reviewed listings remain available below.");
+        if (!comparable.length) return outcome("no-eligible", "No reviewed listing still meets your price, delivery and photo-evidence requirements. Reviewed listings remain available below.");
         events.phase("comparing", comparable.length);
         evaluation = await services.compare(criteria, comparable.map(listing => listing.id), signal);
         signal.throwIfAborted();
-        for (const offer of evaluation?.gradedOffers ?? []) {
-            const previous = reviews[offer.listingId]?.result;
-            if (!graded || !previous || offer.offerAvailable && previous.sourceFingerprint === offer.sourceFingerprint &&
-                JSON.stringify(previous.refreshedTerms) === JSON.stringify(offer.refreshedTerms)) continue;
-            const entry = applyOfferRefresh(previous, offer);
-            reviews[offer.listingId] = entry;
-            events.reviewed(offer.listingId, entry, comparable.length);
-        }
         for (const review of evaluation?.verifiedReviews ?? []) if (reviews[review.listingId]) {
             reviews[review.listingId] = { ...reviews[review.listingId], result: review };
             events.reviewed(review.listingId, reviews[review.listingId]!, comparable.length);
