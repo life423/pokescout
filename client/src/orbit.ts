@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent, type RefObject } from "react";
 import { STAGES, STAGE_INDEX, type SearchStage } from "./search-stages.ts";
+import { reducedMotion } from "./motion.ts";
 
 // The orbit engine: one comet of light that travels around an element's edge.
 // CSS draws it (components/Orbit.module.css) from three registered properties:
@@ -9,7 +10,6 @@ import { STAGES, STAGE_INDEX, type SearchStage } from "./search-stages.ts";
 
 /** Degrees between the comet's tail and its bright head, matching the CSS gradient. */
 const HEAD = 120;
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const timers = new WeakMap<HTMLElement, number>();
 let active: HTMLElement | null = null;
 let searchOwnsOrbit = false;

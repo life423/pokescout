@@ -1,5 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import type { InspectedArea } from "./search-progress-view.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { sameSlabPrinting, dealCriteriaKey, dealEvidenceKey, supportedReview, hasUnresolvedIdentityConflict, type DealEvaluation, type DealRecommendation } from "../../shared/deals.ts";
 
@@ -78,8 +79,19 @@ export function listingChatReady(listing: SearchListing, entry: ReviewEntry | un
     return Boolean(report?.sourceFingerprint && report.listingId === listing.id && report.sourceFingerprint === listing.sourceFingerprint &&
         (!busy || entry?.offerChecked && report.slabLabel && report.eligibleForComparison));
 }
+export const SEVERITY_LABEL = { "none-visible": "Clean", minor: "Minor wear", moderate: "Moderate wear", major: "Heavy wear", unassessable: "Not visible" } as const;
+const SEVERITY_ORDER = ["none-visible", "unassessable", "minor", "moderate", "major"] as const;
+/** The worst AI finding for each area the inspection lens shows, in plain words. */
+function lensFindings(assessment: ConditionAssessment): Partial<Record<InspectedArea, string>> {
+    const worst: Partial<Record<InspectedArea, ConditionAssessment["findings"][number]["severity"]>> = {};
+    for (const { area, severity } of assessment.findings) if (area !== "front" && area !== "back") {
+        const current = worst[area];
+        if (!current || SEVERITY_ORDER.indexOf(severity) > SEVERITY_ORDER.indexOf(current)) worst[area] = severity;
+    }
+    return Object.fromEntries(Object.entries(worst).map(([area, severity]) => [area, SEVERITY_LABEL[severity!]]));
+}
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
-export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string } {
+export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
     if (!review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
     if (review.conditionStatus === "not-required") {
@@ -87,7 +99,11 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
         return label && review.eligibleForComparison ? { verdict: "pass", note: `${label.grader} ${label.grade}` }
             : { verdict: "fail", note: review.warnings[0] ?? "Outside your search" };
     }
-    if (!excludedReview(review)) return { verdict: "pass", note: "Your card" };
+    if (!excludedReview(review)) {
+        const assessment = review.conditionAssessment, condition = assessment?.condition;
+        return { verdict: "pass", note: condition ? `AI condition: ${condition[0]!.toUpperCase()}${condition.slice(1).replace(/-/g, " ")}` : "Your card",
+            ...assessment?.findings?.length && { findings: lensFindings(assessment) } };
+    }
     const reprint = review.printingAssessment?.release === "celebrations" ||
         review.printingAssessment?.observations.some(item => item.feature === "anniversary-mark" && item.value === "present");
     const note = review.preflightExcluded ? "Doesn't fit your search"

@@ -8,7 +8,9 @@ import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import orbitStyles from "./Orbit.module.css";
 import { foilTilt } from "../foil.ts";
-import { SearchProgress, type CheckedPhoto } from "./SearchProgress";
+import { SearchProgress } from "./SearchProgress";
+import type { CheckedPhoto, RailListing } from "../search-progress-view";
+import { PriceRail } from "./PriceRail";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
@@ -421,8 +423,10 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             phase: (value, total) => { if (active()) { if (value === "reviewing") setPlannedChecks(previous => Math.max(previous, total)); setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); } },
             started: id => { if (active()) {
                 setReviewBusyIds(previous => [...previous, id]);
-                const source = workflow.current?.data ?? data, image = [...source.verified, ...source.candidates].find(listing => listing.id === id)?.image;
-                if (image) setCheckedPhotos(previous => [{ id, image, verdict: "busy" as const }, ...previous.filter(photo => photo.id !== id)].slice(0, 14));
+                const source = workflow.current?.data ?? data, listing = [...source.verified, ...source.candidates].find(item => item.id === id), image = listing?.image;
+                // A listing that already has a first look is back for its condition check.
+                const look = usesGradedQueue(workflow.current?.criteria ?? criteria) ? "label" as const : workflow.current?.reviews[id]?.result ? "condition" as const : "identity" as const;
+                if (image) setCheckedPhotos(previous => [{ id, image, title: listing?.title, verdict: "busy" as const, look }, ...previous.filter(photo => photo.id !== id)]);
             } },
             reviewed: (id, entry, completed) => { if (active()) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
@@ -528,6 +532,15 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     // Every listing confirmed as the user's card.
     const matchedCount = Object.values(reviewStates).filter(entry => entry.result && !excludedReview(entry.result)).length;
     const displayedCompletion = completion;
+    // The price rail places each listing at its delivered total when shipping is quoted, else its listed price; a recommendation's checked total wins.
+    const railListings: RailListing[] = (() => {
+        if (!result) return [];
+        const checked = new Map(recommendations.map(item => [item.listing.id, item.listing.total]));
+        return [...result.verified, ...result.candidates].flatMap(listing => {
+            const total = checked.get(listing.id) ?? listing.total, price = total ?? listing.price;
+            return price != null && price > 0 ? [{ id: listing.id, image: listing.image, price, delivered: total != null }] : [];
+        });
+    })();
     // Until the AI has read the request, a grade typed in the search text already
     // makes this a graded search on screen: stage labels, card type and headline.
     const slab = form.grader !== "raw" ? { grader: form.grader, grade: form.grade } : busy ? typedGrade : null;
@@ -663,9 +676,12 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeGraded()}>Resume graded search</button>}
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} hasPicks={showingProgressPicks} onStop={cancel} />
+                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{searchCost !== null && ` · Search cost ${searchCostText(searchCost)}`}</p></div></> : null}
         </div>
+        {/* The deal is called only once the search finishes; then the rail crowns it. */}
+        {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
+            <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
         {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}

@@ -6,7 +6,7 @@ import type { ListingChatMessage, ListingChatResponse } from "../../../shared/li
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { sellerConditionClass } from "../../../shared/condition-wording.ts";
-import { excludedReview, sellerFeedbackNote } from "../search-workflow.ts";
+import { excludedReview, sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
 import { StatusIcon } from "./StatusIcon";
 import { SlabLabel } from "./SlabLabel";
@@ -111,7 +111,6 @@ function summarizeQuestions(questions: string[]) {
     }
     return [...new Set([...other, ...(missing.size ? [`Still to confirm: ${[...missing].map(field => labels[field].toLowerCase()).join(", ")}.`] : [])])];
 }
-const SEVERITY_LABEL = { "none-visible": "Clean", minor: "Minor wear", moderate: "Moderate wear", major: "Heavy wear", unassessable: "Not visible" } as const;
 
 function Photo({ url, alt, className }: { url: string | null; alt: string; className?: string }) {
     const [failed, setFailed] = useState(false);
