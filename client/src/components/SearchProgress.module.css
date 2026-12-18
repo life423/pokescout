@@ -17,7 +17,7 @@
 
 .headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
-.timeLeft { color: var(--link); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.checkedCount { color: var(--link); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .funnel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
 .count { display: inline-flex; align-items: baseline; gap: 6px; }
@@ -25,7 +25,7 @@
 .arrow { align-self: center; width: 14px; height: 1px; background: var(--border-control); }
 
 /* The inspection row: the listings (newest first, always in full colour) beside the lens.
-   A card under review wears a pulsing ring in its stage colour, and the one in the lens lifts out of the row.
+   A card under review wears a pulsing gold ring, and the one in the lens lifts out of the row.
    Keepers get the foil edge; ruled-out cards grey, show their reason, then drop into the tray. */
 .inspection { display: flex; gap: 24px; align-items: stretch; min-width: 0; }
 .listings { flex: 1; display: grid; align-content: space-between; gap: 12px; min-width: 0; }
@@ -36,7 +36,11 @@
     transition: filter 400ms ease, transform 400ms var(--ease-out), box-shadow 300ms ease, padding 300ms ease; }
 .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .label { max-width: 100%; overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
+/* Under review right now: a pulsing gold ring and a soft gold wash, the same "being looked at" signal as the price rail. */
+.sheet li[data-verdict="busy"] { --stage: var(--stage-condition); }
 .sheet li[data-verdict="busy"] .thumb { box-shadow: 0 0 0 2px var(--stage); animation: ring 1.6s ease-in-out infinite; }
+.sheet li[data-verdict="busy"] .thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(160deg, color-mix(in oklch, var(--stage) 22%, transparent), transparent 60%); animation: wash 1.6s ease-in-out infinite; }
 .sheet li[data-verdict="busy"] .label { color: var(--stage); }
 .sheet li[data-lensed] .thumb { z-index: 2; transform: translateY(-12px) scale(1.12); box-shadow: 0 0 0 2px var(--stage), 0 14px 32px color-mix(in oklch, var(--stage) 28%, transparent); animation: none; }
 /* Keepers: a foil edge, floated up a little. Passing a check is not a deal; picks wait for the end of the search. */
@@ -50,6 +54,7 @@
 .reason { position: absolute; left: 50%; bottom: 6px; padding: 2px 6px; transform: translateX(-50%); border-radius: var(--radius-pill); white-space: nowrap;
     background: color-mix(in oklch, var(--error) 30%, var(--surface-panel)); color: var(--error-text); font-size: 10px; font-weight: 650; animation: reason 900ms both; }
 @keyframes arrive { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes wash { 50% { opacity: .45; } }
 @keyframes ring { 50% { box-shadow: 0 0 0 2px var(--stage), 0 0 0 7px color-mix(in oklch, var(--stage) 18%, transparent); } }
 @keyframes leave { 0%, 55% { transform: scale(.86); } to { transform: scale(.6) translateY(40px); opacity: 0; } }
 @keyframes reason { from { opacity: 0; transform: translate(-50%, 6px); } 25%, 70% { opacity: 1; transform: translateX(-50%); } to { opacity: 0; } }
@@ -81,7 +86,7 @@
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .stop:hover { color: var(--text); }
 
-@media (max-width: 40rem) { .panel { padding: 16px; }.stageLabel { display: none; }.track li[data-state="active"] .stageLabel { display: block; overflow: visible; } }
+@media (max-width: 40rem) { .panel { padding: 16px; }.stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
 
 /* Hover or focus a photo for a larger look. */
 .sheet li { cursor: zoom-in; }
@@ -106,4 +111,4 @@
 .panel[data-has-picks] .preview { translate: none; transform-origin: top center; }
 
 @media (max-width: 52rem) { .inspection { flex-direction: column-reverse; gap: 16px; } }
-@media (prefers-reduced-motion: reduce) { .sheet li, .thumb { transition: none; } .sheet li[data-verdict="busy"] .thumb, .reason, .trayCount, .trayPhotos { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet li, .thumb { transition: none; } .sheet li[data-verdict="busy"] .thumb, .sheet li[data-verdict="busy"] .thumb::after, .reason, .trayCount, .trayPhotos { animation: none; } }

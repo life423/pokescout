@@ -22,25 +22,11 @@ const HEADLINE: Record<SearchStage, string> = {
     comparing: "Choosing your best deals",
 };
 
-/** Time left from the pace so far: each listing is confirmed once and, if it matches, checked once more. */
-function useTimeLeft(stage: SearchStage, planned: number, identified: number, matched: number, assessed: number, graded: boolean) {
-    const firstWork = useRef<number | null>(null);
-    const label = useRef<string | null>(null);
-    const done = identified + assessed;
-    if (done > 0 && firstWork.current === null) firstWork.current = performance.now();
-    if (done === 0) firstWork.current = null;
-    if (stage === "refreshing" || stage === "comparing") return "Almost done";
-    // The second matching delivered price determines how many labels we need.
-    if (graded) return null;
-    if (stage !== "reviewing" && stage !== "assessing" || firstWork.current === null) return null;
-    const seconds = (performance.now() - firstWork.current) / 1000;
-    if (done < 8 || seconds < 4) return label.current;
-    const toConfirm = Math.max(planned, identified);
-    const expectedChecks = identified ? matched / identified * toConfirm : toConfirm / 2;
-    const remaining = Math.max(0, toConfirm - identified + Math.max(expectedChecks, matched) - assessed);
-    const left = remaining / (done / seconds);
-    label.current = left < 10 ? "A few seconds left" : left < 60 ? `About ${Math.ceil(left / 5) * 5} seconds left` : `About ${Math.round(left / 60)} minute${Math.round(left / 60) === 1 ? "" : "s"} left`;
-    return label.current;
+/** How far through the photo checks the search is, as a plain count rather than a guessed clock. */
+function checkedCount(stage: SearchStage, planned: number, identified: number, graded: boolean) {
+    if (planned <= 0 || stage === "understanding" || stage === "searching") return null;
+    const total = Math.max(planned, identified), noun = graded ? total === 1 ? "label" : "labels" : total === 1 ? "listing" : "listings";
+    return `${Math.min(identified, total).toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${noun} checked`;
 }
 
 /** eBay serves the same photo at several sizes; ask for a larger one for the preview. */
@@ -68,13 +54,34 @@ function useSettled(photos: CheckedPhoto[]) {
     return (photo: CheckedPhoto) => settled.has(`${photo.id}:${photo.verdict}`);
 }
 
+/** How long the lens holds a finished card's verdict before it moves to the next card under review. */
+const VERDICT_HOLD_MS = 1200;
+/** The lens stays on one card until its check returns, so with many reviews in flight it doesn't flicker between them;
+ * it then shows the verdict briefly and moves to the newest card still under review. */
+function useLensPhoto(photos: CheckedPhoto[]) {
+    const [lensId, setLensId] = useState<string | null>(null);
+    const current = photos.find(photo => photo.id === lensId);
+    const next = photos.find(photo => photo.verdict === "busy") ?? photos[0];
+    const settled = current && current.verdict !== "busy";
+    const nextId = useRef(next?.id ?? null);
+    nextId.current = next?.id ?? null;
+    useEffect(() => {
+        if (!current) { setLensId(nextId.current); return; }
+        if (!settled) return;
+        // Timed from the verdict, not from later arrivals, so a stream of new reviews can't hold the lens still.
+        const timer = setTimeout(() => setLensId(nextId.current), reducedMotion() ? 0 : VERDICT_HOLD_MS);
+        return () => clearTimeout(timer);
+    }, [current?.id, settled, current === undefined && next?.id]);
+    return current ?? next;
+}
+
 /** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
 export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, hasPicks = false, onStop }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
     listings: RailListing[]; hasPicks?: boolean; onStop: () => void;
 }) {
     const current = STAGE_INDEX[stage];
-    const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed, graded);
+    const progressCount = checkedCount(stage, planned, identified, graded);
     const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Copies that passed are below · confirming prices and shipping" : "Copies that passed are below · still checking the rest"
         : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
@@ -89,7 +96,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const reasons = ruledOutReasons(tray);
     const reviewing = photos.filter(photo => photo.verdict === "busy").length;
     // The lens follows the newest card under review; between reviews it holds the last verdict.
-    const lensPhoto = hasPicks ? undefined : photos.find(photo => photo.verdict === "busy") ?? sheet[0];
+    const lensPhoto = useLensPhoto(hasPicks ? [] : photos);
     const prices = new Map(listings.map(listing => [listing.id, listing]));
     const priceLabel = (photo: CheckedPhoto) => {
         if (photo.verdict === "busy") return "Checking";
@@ -116,7 +123,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
                 return <li key={label} data-state={state} style={{ "--stage": color } as CSSProperties} aria-current={index === current ? "step" : undefined}><span className={styles.bar} /><span className={styles.stageLabel}>{text}</span></li>;
             })}
         </ol>
-        <div className={styles.headline} aria-hidden="true"><h3>{headline}</h3>{timeLeft && <span className={styles.timeLeft}>{timeLeft}</span>}</div>
+        <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>
         {found > 0 && <p className={styles.funnel}>
             <Count value={found} label="on eBay" />
             {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="match your card" /></>}
