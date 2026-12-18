@@ -1,0 +1,15 @@
+/* The printed slab label. Neutral by design: black on white, never the deal color,
+   so a high grade reads as a fact rather than a recommendation. */
+.label {
+    display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%;
+    padding: 3px 9px 4px; border-radius: 4px; border-top: 3px solid var(--grade-label-edge);
+    background: var(--grade-label); color: var(--grade-label-ink);
+    box-shadow: 0 0 0 1px var(--sheen), var(--lift);
+    font-weight: 700; line-height: 1.2; white-space: nowrap;
+}
+.grader { font-size: var(--text-xs); font-weight: 800; letter-spacing: .02em; }
+.grade { font-size: 1.125rem; font-weight: 800; font-variant-numeric: tabular-nums; font-stretch: 80%; }
+.detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--grade-label-muted); font-size: var(--text-xs); font-weight: 600; }
+.label[data-size="sm"] { padding: 1px 7px 2px; border-top-width: 2px; gap: 4px; }
+.label[data-size="sm"] .grade { font-size: var(--text-sm); }
+@media (forced-colors: active) { .label { border: 1px solid CanvasText; } }

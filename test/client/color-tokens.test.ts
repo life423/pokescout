@@ -143,7 +143,8 @@ test("components use tokens instead of their own colors", () => {
     const offenders: string[] = [];
     for (const file of files) {
         const text = fs.readFileSync(file, "utf8")
-            // Mask stencils are geometry, not color.
+            // Comments may name colors; mask stencils are geometry, not color.
+            .replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, " ")).replace(/(^|[^:])\/\/.*$/gm, "$1")
             .replace(/linear-gradient\(#000 0 0\)/g, "").replace(/linear-gradient\(90deg, #000 \d+%, transparent\)/g, "");
         for (const match of text.matchAll(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(|\b(?:white|black)\b(?=[\s;,)])/g)) {
             const line = text.slice(0, match.index).split("\n").length;

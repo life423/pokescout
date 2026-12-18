@@ -73,7 +73,7 @@
     --stage-search: var(--foil-lavender);
     --stage-confirm: var(--foil-pink);
     --stage-condition: var(--foil-gold);
-    --stage-pick: var(--deal);
+    --stage-pick: var(--foil-mint);
 
     /* Light and shade carry no hue: pure white sheens and black shadows only. */
     --sheen: oklch(100% 0 0 / 0.08);

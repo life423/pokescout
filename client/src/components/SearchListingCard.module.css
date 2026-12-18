@@ -49,6 +49,18 @@ p.questions { padding-left: 0; }
     background: color-mix(in oklch, var(--deal) 12%, var(--surface));
     border-color: color-mix(in oklch, var(--deal) 38%, var(--surface));
 }
+/* Still checking: the leader is a place in a live ranking, in the cool "in progress" color. */
+.card:not(.best) .dealBadge { color: var(--link); background: var(--surface-selected); border-color: var(--border-selected); }
+
+/* The deal reveal: when the comparison finishes, the winner lifts, a foil pass crosses it
+   (Foil.module.css sheen) and its edge flashes foil before settling into mint. */
+.card[data-reveal] { animation: reveal 1100ms var(--ease-out) both; }
+@keyframes reveal {
+    0% { transform: translateY(6px) scale(.985); box-shadow: 0 0 0 1px var(--foil-cyan); }
+    45% { transform: translateY(-3px) scale(1.01); box-shadow: 0 0 0 2px var(--foil-pink), 0 18px 48px color-mix(in oklch, var(--deal) 30%, transparent); }
+    100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .card[data-reveal] { animation: none; } }
 .totalLabel, .breakdown, .tax { color: var(--text-muted); font-size: var(--text-xs); }
 .total { font-size: var(--text-xl); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .breakdown { text-align: right; }

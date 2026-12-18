@@ -70,7 +70,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
 }) {
     const current = STAGE_INDEX[stage];
     const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed, graded);
-    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Best price so far is below · confirming prices and shipping" : "Best price so far is below · still checking for a lower one"
+    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Lowest verified price so far is below · confirming prices and shipping" : "Lowest verified price so far is below · still checking for a lower one"
         : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.

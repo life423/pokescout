@@ -1,0 +1,8 @@
+/* The live leaderboard: places in a quiet column at the left while a search runs. */
+.list { margin: 0; padding: 0; list-style: none; }
+.entry { position: relative; min-width: 0; }
+.list[data-live] .entry { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
+.place { display: grid; place-items: center; width: 32px; height: 32px; margin-top: var(--space-3); border-radius: var(--radius-pill);
+    background: var(--surface-raised); border: 1px solid var(--border); color: var(--text-soft); font-size: var(--text-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
+.list[data-live] .entry:first-child .place { border-color: var(--focus); color: var(--focus); }
+@media (max-width: 40rem) { .list[data-live] .entry { grid-template-columns: 26px minmax(0, 1fr); gap: 6px; } .place { width: 26px; height: 26px; font-size: var(--text-xs); } }

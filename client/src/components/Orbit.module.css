@@ -1,0 +1,59 @@
+/* The orbit: a comet of light travelling around an element's edge (driven by orbit.ts).
+   One element orbits at a time. Its colors say what is happening:
+   hover = the foil spectrum, a running search = the current stage's color,
+   a found deal = one full foil flash, an error = a still red ring. */
+@property --orbit-angle { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
+@property --orbit-lean { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
+@property --orbit-alpha { syntax: "<number>"; inherits: true; initial-value: 0; }
+
+.orbit {
+    position: relative; isolation: isolate;
+    --orbit-alpha: 0;
+    --orbit-comet: conic-gradient(from calc(var(--orbit-angle) + var(--orbit-lean)), transparent 0deg, var(--foil-lavender) 30deg, var(--foil-pink) 62deg,
+        var(--foil-gold) 82deg, var(--foil-mint) 104deg, var(--foil-cyan) 118deg, var(--text) 120deg, transparent 124deg);
+    transition: --orbit-alpha 300ms var(--ease-out), --orbit-lean 250ms var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+/* The bright line, cut to the 1px border. */
+.orbit::before {
+    content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; background: var(--orbit-comet); opacity: var(--orbit-alpha); pointer-events: none;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* The soft glow just outside it: a pseudo-element (halo) or a span of its own (glow). */
+.halo::after, .glow {
+    content: ""; position: absolute; inset: -10px; border-radius: var(--radius-pill); padding: 10px; background: var(--orbit-comet); filter: blur(7px);
+    opacity: calc(var(--orbit-alpha) * .45); pointer-events: none; z-index: -1;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.glow { inset: -12px; padding: 12px; border-radius: 30px; }
+
+/* Hover: one quick lap from where the cursor entered, then a slow drift. */
+.orbit[data-orbit="on"] { --orbit-alpha: 1; border-color: transparent; animation: arrive 650ms cubic-bezier(.2, .7, .3, 1) forwards, drift 7s linear 650ms infinite; }
+@keyframes arrive { from { --orbit-angle: var(--orbit-start); } to { --orbit-angle: calc(var(--orbit-start) + 360deg); } }
+@keyframes drift { from { --orbit-angle: calc(var(--orbit-start) + 360deg); } to { --orbit-angle: calc(var(--orbit-start) + 720deg); } }
+/* Leaving: the comet coasts a little further and fades to an ember. */
+.orbit[data-orbit="coast"] { --orbit-alpha: 0; transition: --orbit-alpha 1500ms ease-out, --orbit-angle 1500ms cubic-bezier(.1, .6, .3, 1), border-color var(--dur-base) var(--ease-out); }
+
+/* A running search: the comet takes the current stage's color, with a white-hot head. */
+.orbit[data-orbit="run"] {
+    --orbit-alpha: 1; border-color: transparent;
+    --orbit-comet: conic-gradient(from var(--orbit-angle), transparent 0deg, color-mix(in oklch, var(--stage, var(--focus)) 30%, transparent) 50deg,
+        var(--stage, var(--focus)) 112deg, var(--text) 120deg, transparent 124deg);
+}
+/* A deal was found: one full ring of foil flashes and fades. */
+.orbit[data-orbit="flash"] {
+    border-color: transparent; animation: flash 1400ms ease-out both;
+    --orbit-comet: conic-gradient(from var(--orbit-angle), var(--foil-cyan), var(--foil-lavender), var(--foil-pink), var(--foil-gold), var(--foil-mint), var(--foil-cyan));
+}
+@keyframes flash { 0% { --orbit-alpha: 0; --orbit-angle: 0deg; } 18% { --orbit-alpha: 1; } 100% { --orbit-alpha: 0; --orbit-angle: 120deg; } }
+/* Something failed: a still red ring, no motion. */
+.orbit[data-orbit="error"] { --orbit-alpha: 1; border-color: transparent; --orbit-comet: conic-gradient(var(--error) 0 0); }
+.orbit[data-orbit="error"]::after, .orbit[data-orbit="error"] .glow { opacity: .18; }
+
+/* While a search runs it owns the orbit: nothing else lights up. */
+[aria-busy="true"] .orbit:not([data-orbit="run"]) { --orbit-alpha: 0; animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    .orbit[data-orbit="on"], .orbit[data-orbit="run"] { animation: none; --orbit-angle: 200deg; --orbit-lean: 0deg; }
+    .orbit[data-orbit="flash"] { animation: none; --orbit-alpha: .8; }
+}
+@media (forced-colors: active) { .orbit::before, .halo::after, .glow { display: none; } }

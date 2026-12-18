@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
-// Labels and position distinguish search stages. Lavender means work is in progress.
+// Labels and position distinguish search stages. Their colors walk the foil spectrum and land on
+// the deal color: cool while the search starts, warmer as the answer gets close.
 export type SearchStage = "understanding" | "searching" | "reviewing" | "assessing" | "refreshing" | "comparing";
 export const STAGES = [
-    { label: "Find card", busyLabel: "Finding your card", color: "var(--focus)" },
-    { label: "Search eBay", busyLabel: "Searching eBay", color: "var(--focus)" },
-    { label: "Confirm cards", busyLabel: "Confirming cards", color: "var(--focus)" },
-    { label: "Check condition", busyLabel: "Checking condition", color: "var(--focus)" },
-    { label: "Pick deals", busyLabel: "Picking your deals", color: "var(--focus)" },
+    { label: "Find card", busyLabel: "Finding your card", color: "var(--stage-find)" },
+    { label: "Search eBay", busyLabel: "Searching eBay", color: "var(--stage-search)" },
+    { label: "Confirm cards", busyLabel: "Confirming cards", color: "var(--stage-confirm)" },
+    { label: "Check condition", busyLabel: "Checking condition", color: "var(--stage-condition)" },
+    { label: "Pick deals", busyLabel: "Picking your deals", color: "var(--stage-pick)" },
 ] as const;
 export const STAGE_INDEX: Record<SearchStage, number> = { understanding: 0, searching: 1, reviewing: 2, assessing: 3, refreshing: 4, comparing: 4 };
 

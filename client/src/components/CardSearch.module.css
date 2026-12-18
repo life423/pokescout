@@ -220,50 +220,16 @@ a.reviewSource { color: var(--link); }
 .formHeading .searchLabel { margin: 0; }
 .formHeading button { flex-shrink: 0; min-height: var(--tap); }
 
-/* The orbit: a comet of the brand colours that travels around an edge.
-   orbit.ts sets where it starts, leans it toward the cursor and drives the search bar. */
-@property --orbit-angle { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
-@property --orbit-lean { syntax: "<angle>"; inherits: true; initial-value: 0deg; }
-@property --orbit-alpha { syntax: "<number>"; inherits: true; initial-value: 0; }
-.chip, .searchRow, .altCard {
-    --orbit-comet: conic-gradient(from calc(var(--orbit-angle) + var(--orbit-lean)), transparent 0deg, var(--foil-lavender) 30deg, var(--foil-pink) 62deg, var(--foil-gold) 82deg, var(--foil-mint) 104deg, var(--foil-cyan) 118deg, var(--text) 120deg, transparent 124deg);
-    --orbit-alpha: 0;
-    transition: --orbit-alpha 300ms var(--ease-out), --orbit-lean 250ms var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-/* The bright line, cut to the 1px border. */
-.chip::before, .searchRow::before, .altCard::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; background: var(--orbit-comet); opacity: var(--orbit-alpha); pointer-events: none;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-/* The soft glow just outside it. */
-.chip::after, .orbitGlow, .altCard::after { content: ""; position: absolute; inset: -10px; border-radius: calc(var(--radius-pill)); padding: 10px; background: var(--orbit-comet); filter: blur(7px); opacity: calc(var(--orbit-alpha) * .45); pointer-events: none; z-index: -1;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-.orbitGlow { inset: -12px; padding: 12px; border-radius: 30px; }
-
-/* Hover: one quick lap from where the cursor entered, then a slow drift. */
-.chip[data-orbit="on"], .altCard[data-orbit="on"] { --orbit-alpha: 1; border-color: transparent; animation: orbit-arrive 650ms cubic-bezier(.2, .7, .3, 1) forwards, orbit-drift 7s linear 650ms infinite; }
+/* Chips, the search bar and "Not this card?" share the orbit engine (Orbit.module.css, orbit.ts). */
+.chip { composes: orbit halo from "./Orbit.module.css"; }
+.altCard { composes: orbit halo from "./Orbit.module.css"; }
+.searchRow { composes: orbit from "./Orbit.module.css"; }
 .chip[data-orbit="on"] .chipLabel { color: var(--text-soft); }
 .chip[data-orbit="on"] .chevron { transform: translateY(2px); color: var(--link); }
 .chip[aria-expanded="true"][data-orbit="on"] .chevron { transform: rotate(180deg) translateY(2px); }
-@keyframes orbit-arrive { from { --orbit-angle: var(--orbit-start); } to { --orbit-angle: calc(var(--orbit-start) + 360deg); } }
-@keyframes orbit-drift { from { --orbit-angle: calc(var(--orbit-start) + 360deg); } to { --orbit-angle: calc(var(--orbit-start) + 720deg); } }
-/* Leaving: the comet coasts a little further and fades to an ember. */
-.chip[data-orbit="coast"], .searchRow[data-orbit="coast"], .altCard[data-orbit="coast"] { --orbit-alpha: 0; transition: --orbit-alpha 1500ms ease-out, --orbit-angle 1500ms cubic-bezier(.1, .6, .3, 1), border-color var(--dur-base) var(--ease-out); }
-/* An open chip keeps a slow, dim orbit; keyboard focus gets a full one. */
-.chip[aria-expanded="true"]:not([data-orbit]) { --orbit-alpha: .5; animation: orbit-idle 12s linear infinite; }
-.chip:focus-visible:not([data-orbit]) { --orbit-alpha: 1; outline: 2px solid var(--focus); outline-offset: 2px; animation: orbit-idle 5s linear infinite; }
-@keyframes orbit-idle { from { --orbit-angle: 0deg; } to { --orbit-angle: 360deg; } }
-/* Page load, once: a comet sweeps along the row, chip by chip. */
-.chips[data-wake] .chip:not([data-orbit]) { animation: orbit-wake 1100ms cubic-bezier(.2, .7, .3, 1) calc(var(--i, 0) * 90ms) both; }
-@keyframes orbit-wake { 0% { --orbit-angle: 200deg; --orbit-alpha: 0; } 30% { --orbit-alpha: .85; } 100% { --orbit-angle: 560deg; --orbit-alpha: 0; } }
-
-/* The search bar: one quiet line of colour at rest, a full orbit while a search runs. */
-.searchRow::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: 1px; background: var(--foil); opacity: .45; pointer-events: none; transition: opacity 600ms var(--ease-out); }
-.searchRow[data-orbit="on"] { --orbit-alpha: 1; border-color: transparent; }
-.searchRow[data-orbit="on"]::after { opacity: 0; }
-
-@media (prefers-reduced-motion: reduce) {
-    .chip[data-orbit="on"], .chip:focus-visible, .chip[aria-expanded="true"] { animation: none; --orbit-angle: 200deg; }
-    .chips[data-wake] .chip { animation: none; }
-}
+/* The search bar: one quiet line of foil at rest; the orbit takes over while it is lit. */
+.searchRow::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: 1px; background: var(--foil); opacity: .4; pointer-events: none; transition: opacity 600ms var(--ease-out); }
+.searchRow[data-orbit]::after { opacity: 0; }
 
 .progressShell { position: sticky; top: var(--space-2); z-index: 5; margin: var(--space-4) 0; }
 

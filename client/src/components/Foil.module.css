@@ -1,0 +1,35 @@
+/* Foil: the holo material. The spectrum drifts slowly; a pointer over it tilts the light
+   (foil.ts sets --foil-x). Compose these classes rather than repeating the gradient. */
+@property --foil-x { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+
+.text {
+    background: var(--foil);
+    background-size: 200% 100%;
+    background-position: var(--foil-x) 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: drift 9s linear infinite;
+    transition: --foil-x 400ms var(--ease-out);
+}
+.text[data-tilt] { animation: none; }
+@keyframes drift { to { --foil-x: 200%; } }
+
+/* One bright pass of light across a surface, played by setting data-play. */
+.sheen { position: relative; isolation: isolate; overflow: hidden; }
+.sheen::after {
+    content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; transform: translateX(-120%);
+    background: linear-gradient(105deg, transparent 30%, color-mix(in oklch, var(--foil-cyan) 40%, transparent) 42%, var(--sheen-strong) 48%,
+        color-mix(in oklch, var(--foil-pink) 40%, transparent) 54%, color-mix(in oklch, var(--foil-gold) 35%, transparent) 60%, transparent 72%);
+}
+.sheen[data-play]::after { animation: pass 1200ms var(--ease-out) 150ms both; }
+@keyframes pass { to { transform: translateX(120%); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .text { animation: none; transition: none; }
+    .sheen[data-play]::after { animation: none; }
+}
+@media (forced-colors: active) {
+    .text { background: none; color: CanvasText; }
+    .sheen::after { display: none; }
+}

@@ -9,7 +9,13 @@ import { sellerConditionClass } from "../../../shared/condition-wording.ts";
 import { excludedReview, sellerFeedbackNote } from "../search-workflow.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
 import { StatusIcon } from "./StatusIcon";
+import { SlabLabel } from "./SlabLabel";
+import foil from "./Foil.module.css";
 
+/** While a graded search is still checking, picks are ranked by verified delivered price, not crowned. */
+const provisionalLabels: Record<NonNullable<DealRecommendation["alternative"]> | "lowest", string> = {
+    lowest: "Lowest verified price so far", next: "Next lowest so far", third: "Third lowest so far", tie: "Tied for lowest so far", "tie-second": "Tied for next lowest so far",
+};
 const gradedLabels: Record<NonNullable<DealRecommendation["alternative"]>, string> = {
     next: "Next best deal", third: "Third best deal", tie: "Tied for best deal", "tie-second": "Tied for second",
 };
@@ -27,6 +33,8 @@ interface Props {
     whyThisPick?: string;
     alternative?: DealRecommendation["alternative"];
     provisional?: boolean;
+    /** Plays the deal reveal: one foil pass across the card when a search finishes with it on top. */
+    reveal?: boolean;
     onAsk?: AskCardQuestion;
     chatDisabled?: boolean;
     chatDisabledReason?: string;
@@ -183,7 +191,7 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, whyThisPick, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch }: Props) {
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch }: Props) {
     const [expanded, setExpanded] = useState(false);
     const [detailsVisited, setDetailsVisited] = useState(false);
     // The panel mounts closed, then opens a frame later so its height can ease open.
@@ -248,7 +256,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const showBest = Boolean(report && eligible && !conditionPending && recommendationLabel && !review?.loading);
     const outcome = review?.loading ? { label: review.loadingMode === "initial" ? "Identifying the card…" : "Assessing condition…", tone: "running" }
         : excluded ? { label: "Excluded from your deals", tone: "neutral" }
-                    : showBest ? { label: provisional && slab ? recommendationLabel + " so far" : recommendationLabel!, tone: recommendation === "best-overall" ? "positive" : "supported" }
+                    : showBest ? provisional && slab ? { label: provisionalLabels[alternative ?? "lowest"], tone: "running" } : { label: recommendationLabel!, tone: recommendation === "best-overall" ? "positive" : "supported" }
                         : !report && review?.state?.error ? { label: "Not checked yet", tone: "neutral" }
                             : !report && review?.state?.stopped ? { label: "Assessment stopped", tone: "neutral" }
                         : eligible ? null
@@ -322,7 +330,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         if (expanded) focus(); else { toggle(); setTimeout(focus, 460); }
     };
     const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Assessment unavailable";
-    const topPick = showBest && recommendation === "best-overall";
+    // Mint, the star and "Best deal" wait for the finished comparison; until then picks are a live ranking.
+    const topPick = showBest && recommendation === "best-overall" && !provisional;
     const dealBadge = showBest && slab ? outcome?.label : null;
     const badgeId = useId(), totalId = useId();
     // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.
@@ -336,7 +345,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const photoViews: PhotoView[] = [{ key: "all", label: "All", urls: photos }, { key: "front", label: "Front", urls: side("front") }, { key: "back", label: "Back", urls: side("back") },
         ...scorecard.filter(finding => finding.area === photoView).map(finding => ({ key: finding.area, label: finding.area[0].toUpperCase() + finding.area.slice(1), urls: photosFor(finding.photoIndices).found.map(photo => photo.url) }))]
         .filter(option => option.key === "all" || option.urls.length > 0);
-    return <article className={`${styles.card} ${topPick ? styles.best : ""}`} data-expanded={expanded} aria-labelledby={dealBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
+    return <article className={`${styles.card} ${topPick ? styles.best : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} aria-labelledby={dealBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
         {outcome && !dealBadge && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
             <span>{outcome.label}</span>
@@ -354,7 +363,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {assessment?.condition && sellerConditionClass(listing.condition) && sellerConditionClass(listing.condition) !== assessment.condition &&
                         <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}</p>}
                 {slab && <dl className={styles.aiCondition}>
-                    <div><dt>Grade on label</dt><dd>{slab.grader} {slab.grade}</dd></div>
+                    <div><dt>Grade on label</dt><dd><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></dd></div>
                     <div><dt>Printing</dt><dd>{slabPrinting}</dd></div>
                 </dl>}
                 {slab?.holderWarning && <p className={styles.holderWarning}>
