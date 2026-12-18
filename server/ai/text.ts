@@ -225,13 +225,14 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         creditGate.check();
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);
-        let flexFallback: string | undefined, flexElapsedMs: number | undefined;
+        let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
             reservation = await aiSpending.reserve(body, getBudgetContext(), stage, active);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
+            sentAt = performance.now();
             // Once accepted, finish saving the paid answer even if the browser stops.
             const send = (payload: string, milliseconds: number) => fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
                 headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
@@ -239,7 +240,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.
-            if (body.service_tier === "default" && !STANDARD_TIER_STEPS.has(step)) {
+            if (body.service_tier === "default" && !STANDARD_TIER_STEPS.has(step) && process.env.POKESCOUT_AI_FLEX !== "off") {
                 const started = performance.now();
                 let reuseHold = false;
                 try {
@@ -265,7 +266,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
-            await logUsage({ step, model: TEXT_MODEL, images, inputHash: hash, flexElapsedMs, flexFallback,
+            await logUsage({ step, model: TEXT_MODEL, images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
                 status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
         })), active);
         const result: any = await response.json();
