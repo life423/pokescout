@@ -991,13 +991,15 @@ test("Expedition Charizard BGS 8 finds the $2170.53 copy by the set name sellers
     assert.equal(screened.length, new Set(screened).size, "overlapping listings get one photo check");
 });
 
-test("once five cheaper copies hold the top grade, pricier copies skip their full check", async () => {
+test("once five cheaper copies hold the top grade, pricier copies skip their first look and full check", async () => {
     const f = harness(Array.from({ length: 20 }, () => card()));
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");
     const deep = f.calls.filter(call => call.stage === "deep").map(call => call.id);
     const totals = [...f.rows].sort((a, b) => a.total! - b.total!).map(row => row.id);
-    assert.equal(f.calls.filter(call => call.stage === "initial").length, 20);
+    const initial = f.calls.filter(call => call.stage === "initial").map(call => call.id);
+    assert.ok(initial.length < 20, `first looks: ${initial.length}`);
+    assert.deepEqual(initial.slice(0, 5), totals.slice(0, 5), "the cheapest copies get the first looks");
     assert.ok(deep.length >= 5 && deep.length < 20, `full checks: ${deep.length}`);
     assert.deepEqual(totals.slice(0, 5).filter(id => deep.includes(id)).length, 5, "the cheapest copies are checked first");
 });

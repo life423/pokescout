@@ -655,13 +655,13 @@ test("search result summaries stand in for listing details for fifteen minutes",
     assert.equal(searchSummaryDetails("v1|1|0"), null, "a summary without a photo keeps the getItem path");
 });
 
-test("the first full condition check of a raw copy asks for 1000px photos and triage keeps the listed size", async () => {
+test("a raw copy's first look asks for 500px photos and its full condition check for 1000px", async () => {
     const renditions: unknown[] = [];
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
         images: async (urls, _signal, options) => { renditions.push(options?.rendition); return urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,fixture" })); },
         read: async () => reading() });
     await review(input);
     await review({ ...input, mode: "deep" }).catch(() => {});
-    assert.equal(renditions[0], undefined);
+    assert.equal(renditions[0], 500);
     assert.ok(renditions.slice(1).length && renditions.slice(1).every(value => value === 1000));
 });

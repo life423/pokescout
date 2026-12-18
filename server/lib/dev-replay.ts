@@ -34,6 +34,9 @@ export function replayMode(env: NodeJS.ProcessEnv = process.env): ReplayMode {
 
 /** Saved answers only, unless POKESCOUT_REPLAY_AI=live asks for fresh AI. */
 export const replayAiLive = (env: NodeJS.ProcessEnv = process.env) => replayMode(env) !== "off" && env.POKESCOUT_REPLAY_AI?.trim().toLowerCase() === "live";
+/** Replay that may only reuse saved AI answers. Answers recorded before the price ceiling and the smaller
+ * first-look photos were made for full-size photos and the full list of copies, so replay asks the same way. */
+export const replaySavedAiOnly = (env: NodeJS.ProcessEnv = process.env) => replayMode(env) !== "off" && !replayAiLive(env);
 
 export function replaySpeed(env: NodeJS.ProcessEnv = process.env): number {
     const speed = Number(env.POKESCOUT_REPLAY_SPEED ?? 4);

@@ -7,7 +7,10 @@
 .legend { display: flex; align-items: center; gap: 6px; color: var(--quiet-action); font-size: var(--text-xs); }
 .legend .ring, .legend .dot, .legend .cross { position: static; margin: 0 0 0 6px; transform: none; }
 
-.rail { position: relative; height: 190px; margin: 0 16px; }
+.rail { position: relative; height: 190px; margin: 0 16px; transition: height .4s ease; }
+/* Until a copy is kept there is nothing to stand above the axis, so the rail stays short. */
+.rail[data-empty] { height: 64px; }
+@media (prefers-reduced-motion: reduce) { .rail { transition: none; } }
 .axis { position: absolute; left: -16px; right: -16px; bottom: 30px; height: 2px; border-radius: 2px; background: var(--border); }
 .tick { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--quiet-action); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 
@@ -20,11 +23,10 @@
 
 /* A kept copy: its price, its photo, and a stem down to its point on the axis. Close prices step up a level. */
 .drop { position: absolute; bottom: 26px; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%); animation: drop 520ms cubic-bezier(.3, 1.5, .5, 1) both; }
-.drop img { width: 30px; height: 42px; border-radius: 5px; object-fit: cover; background: var(--surface-image); box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
+.drop img { width: 30px; height: 42px; border-radius: 5px; object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
 .price { margin-bottom: 4px; color: var(--text-soft); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.drop[data-tight] .price { visibility: hidden; }
-.drop[data-tight]:hover { z-index: 10 !important; }
-.drop[data-tight]:hover .price { visibility: visible; padding: 1px 4px; border-radius: 4px; background: var(--surface-raised); }
+/* A kept copy in a crowded stretch: a solid point on the axis, the same mark as the legend's "kept". */
+.keptPoint { position: absolute; bottom: 26px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--text-soft); box-shadow: 0 0 0 2px var(--surface-panel); }
 .stem { width: 2px; height: calc(14px + var(--level) * 66px); background: var(--border-control); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-soft); }
 .legend .dot { width: 8px; height: 8px; }
@@ -38,5 +40,5 @@
 .drop[data-best] .dot { width: 14px; height: 14px; background: var(--deal); box-shadow: 0 0 0 5px color-mix(in oklch, var(--deal) 22%, transparent), 0 0 20px color-mix(in oklch, var(--deal) 55%, transparent); }
 @keyframes crown { from { opacity: 0; transform: translateY(6px) scale(.9); } }
 
-@media (max-width: 40rem) { .rail { height: 150px; margin: 0 12px; } .drop img { width: 22px; height: 31px; } .stem { height: calc(12px + var(--level) * 52px); } .legend { display: none; } }
+@media (max-width: 40rem) { .rail { height: 112px; margin: 8px 12px 0; } .drop img { width: 22px; height: 31px; } .stem { height: calc(12px + var(--level) * 52px); } .legend { display: none; } }
 @media (prefers-reduced-motion: reduce) { .drop, .crown, .ring[data-state="busy"] { animation: none; } }

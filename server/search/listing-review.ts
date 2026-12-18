@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -13,7 +15,7 @@ import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { blocksOfferComparison, ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
-import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION } from "./listing-images.ts";
+import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
@@ -647,7 +649,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     };
     /** secondLook: the graded queue's one extra label read of a copy whose first
      * reading was unsure. It never reuses the saved reading. */
-    return async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
+    const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
         signal?.throwIfAborted();
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, uncapped: criteria.grader === "raw" }, async () => {
@@ -792,8 +794,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             let selected = !graded && mode === "initial" && !verifySavedCondition ? receipt ? receipt.photos.map(photo => photo.url) : selectDistinctPhotos(details.images, 1) : selectReviewPhotos(details.images, "deep");
             // The first full condition check of a raw copy reads 1000px renditions: in a fresh 40-copy test they
             // agreed with full size as closely as full size agreed with itself (December 18 decision). Slab
-            // labels and the stronger model's finalist re-grade keep full size.
-            const rendition = !graded && mode === "deep" ? REVIEW_PHOTO_RENDITION : undefined;
+            // labels and the finalist re-grade keep full size. The first look at a raw copy reads a 500px rendition:
+            // on 60 copies its outcome matched full size as often as full size matched itself, at 40% fewer tokens.
+            const rendition = graded || mode === "verify" || fullSizePhotos.getStore() || (mode === "initial" && replaySavedAiOnly()) ? undefined
+                : mode === "deep" || verifySavedCondition ? REVIEW_PHOTO_RENDITION : TRIAGE_PHOTO_RENDITION;
             let images = selected.length ? await dependencies.images(selected, signal, { maxImages: graded || mode !== "initial" || selected.length > 6 ? FULL_LISTING_PHOTO_LIMIT : 6, tolerateFailures: true,
                 maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && { rendition }) }) : []; signal?.throwIfAborted();
             let audit = "audit" in images ? images.audit : undefined;
@@ -802,7 +806,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const remaining = selectReviewPhotos(details.images, "deep").filter(url => !attempted.has(normalizedPhoto(url)));
                 if (remaining.length) {
                     const fallback = await dependencies.images(remaining, signal, { maxImages: FULL_LISTING_PHOTO_LIMIT, tolerateFailures: true,
-                        maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint });
+                        maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && { rendition }) });
                     signal?.throwIfAborted();
                     audit = { attempted: (audit?.attempted ?? selected.length) + (fallback.audit?.attempted ?? remaining.length),
                         failed: (audit?.failed ?? selected.length) + (fallback.audit?.failed ?? remaining.length - fallback.length),
@@ -1057,5 +1061,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             return finish(identity, unknownCondition(), valid || rejected ? "assessed" : "invalid-response");
         })));
     };
+    // Replay with saved AI answers only: recordings made before the smaller photo renditions
+    // hold answers for full-size photos, so a miss is retried once with full-size photos.
+    return async (...args: Parameters<typeof review>): Promise<ListingReview> => {
+        try { return await review(...args); }
+        catch (error) {
+            if (fullSizePhotos.getStore() || !replaySavedAiOnly() || !(error instanceof Error) ||
+                !/Saved evidence is missing for OPENAI/.test(error.message)) throw error;
+            return fullSizePhotos.run(true, () => review(...args));
+        }
+    };
 }
+const fullSizePhotos = new AsyncLocalStorage<boolean>();
 export const reviewListing = createListingReviewer();

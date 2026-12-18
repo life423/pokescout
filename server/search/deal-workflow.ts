@@ -5,6 +5,7 @@ import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
+import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 
 /** A copy is skipped once this many cheaper copies hold at least this grade (luna's top PSA estimate). */
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
@@ -40,7 +41,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const unusableAssessments = new Set<string>();
     const failedListings = new Set<string>();
     const attemptedConditions = new Set<string>();
-    const ceilingSkipped = new Set<string>();
+    const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let reviewLimited = false;
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
@@ -62,7 +63,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
-        if (ceilingSkipped.size && status !== "needs-selection") console.info(`Price ceiling skipped ${ceilingSkipped.size} full checks that could not beat five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
+        if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
+            console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks of copies that could not beat five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
         if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
             const message = evaluation?.recommendations.length
                 ? "These picks compare the copies reviewed within the search budget."
@@ -95,7 +97,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     // skipped. On five saved searches this skipped about 60% of full checks and moved one
     // fifth-place pick of 25. Cheaper copies are checked first so the ceiling forms early.
     const ceilingReached = (listing: SearchListing) => {
-        if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total)) return false;
+        // Saved-answer replay asks what the recording asked, before the ceiling existed.
+        if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total) || replaySavedAiOnly()) return false;
         let stronger = 0;
         for (const other of all) {
             if (other.id === listing.id || other.total == null || !(other.total < listing.total)) continue;
@@ -137,6 +140,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const append = (batch: CardSearchResponse) => {
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch, criteria)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
+            // With the printing known, cheaper copies are triaged first so the price ceiling can form early.
+            if (criteria.set && criteria.number) identities.sort(byTotal);
             events.received?.(batch); wake();
         };
         append(data); events.phase("reviewing", identities.length);
@@ -163,6 +168,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     }
                     else {
                         const saved = reviews[listing.id]?.result;
+                        // A copy priced above five cheaper top-grade copies of the known printing cannot win: skip its first look too.
+                        if (!saved && criteria.set && criteria.number && ceilingReached(listing)) { ceilingSkippedFirstLook.add(listing.id); continue; }
                         events.started(listing.id);
                         const report = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
                             ? saved : await services.review(listing, criteria, "initial", signal);

@@ -38,6 +38,8 @@ export function safeListingImageUrl(value: string): string | null {
 
 /** eBay's width for the first full condition check of a raw copy. */
 export const REVIEW_PHOTO_RENDITION = 1000;
+/** eBay's width for the first look (identity triage) at a raw copy. */
+export const TRIAGE_PHOTO_RENDITION = 500;
 
 /** The same eBay image at a smaller standard width, never a new image. */
 export function sizedListingImageUrl(value: string, width: number): string | null {
