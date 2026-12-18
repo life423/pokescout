@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 type Provider = "EBAY" | "PKMNPRICES" | "POKEMON_PRICE_TRACKER" | "OPENAI" | "TCGDEX" | "SILPHCO" | "POKEPRICE" | "PRICECHARTING" | "PSA";
-const savedOnly = new AsyncLocalStorage<(provider: Provider) => void>();
+/** Returning true lets that provider be called live. */
+type OnMissing = (provider: Provider) => boolean | void;
+const savedOnly = new AsyncLocalStorage<OnMissing>();
 
-export function withSavedProviderEvidence<T>(onMissing: (provider: Provider) => void, work: () => T): T {
+export function withSavedProviderEvidence<T>(onMissing: OnMissing, work: () => T): T {
     return savedOnly.run(onMissing, work);
 }
 
@@ -12,6 +14,6 @@ export function withSavedProviderEvidence<T>(onMissing: (provider: Provider) => 
 export function requireLiveProvider(provider: Provider): void {
     const onMissing = savedOnly.getStore();
     if (!onMissing) return;
-    onMissing(provider);
+    if (onMissing(provider) === true) return;
     throw new Error(`Saved evidence is missing for ${provider}. No provider request was authorized.`);
 }

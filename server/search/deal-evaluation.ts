@@ -11,6 +11,7 @@ import { runDealSelectionStructured } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, type ListingDetails } from "../ebay/listings.ts";
+import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -99,9 +100,11 @@ export function recommendable(review: ListingReview): boolean {
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
-function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, now: number): boolean {
+function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number): boolean {
     const { details, review } = candidate, terms = review.refreshedTerms;
     const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
+    // Development replay judges each saved quote at the moment eBay gave it.
+    const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
     if (criteria.grader === "raw" && !recommendable(review)) return false;
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||

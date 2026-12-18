@@ -10,9 +10,12 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { searchCards, SearchInputError } from "./card-search.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type ReplayMode } from "../lib/dev-replay.ts";
+import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
 import { reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
-import { admitSearchReview, loadGradedInventory } from "./search-work-plan.ts";
+import { admitSearchReview, loadGradedInventory, saveGradedInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
 import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
 
@@ -37,6 +40,13 @@ interface Run {
     criteria?: CardSearchRequest;
     reviews: Record<string, ReviewEntry>;
     groups: PrintingGroup[];
+    /** Milliseconds from the run's start to each event, for development recordings. */
+    times: number[];
+    startedAt: number;
+    /** What eBay returned, kept while recording. */
+    retrieved?: { batches: CardSearchResponse[]; result?: CardSearchResponse };
+    /** The recording this run replays (development replay only). */
+    replaySource?: SearchRecording;
 }
 
 /** A new search retrieves listings; a continuation reuses the search's saved state. */
@@ -53,9 +63,15 @@ export interface SearchRunDependencies {
     graded: typeof selectGradedOffers;
     inventory: typeof loadGradedInventory;
     workers?: number;
+    /** Development recordings; null turns recording and replay sources off. */
+    recordings?: SearchRecordings | null;
+    replay?: () => ReplayMode;
+    record?: () => boolean;
+    speed?: () => number;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadGradedInventory, workers: SEARCH_REVIEW_WORKERS };
+    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadGradedInventory, workers: SEARCH_REVIEW_WORKERS,
+    recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** The user-facing reason a review stopped, and whether it stops only that listing or the whole search. */
 export function reviewFailure(error: unknown): SearchRequestFailure {
@@ -104,10 +120,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     }
 
     /** Batches arrive while reviews already run on the first page. */
-    function retrieve(criteria: unknown, searchId: string, signal: AbortSignal) {
+    function retrieve(criteria: unknown, searchId: string, signal: AbortSignal, search: typeof searchCards = deps.search) {
         const queue: CardSearchResponse[] = [];
         let finished = false, failure: unknown, wake = () => {};
-        const retrieval = deps.search(criteria, signal, async batch => { queue.push(batch); wake(); }, { searchId })
+        const retrieval = search(criteria, signal, async batch => { queue.push(batch); wake(); }, { searchId })
             .then(result => { queue.push(result); }, error => { failure = error; })
             .finally(() => { finished = true; wake(); });
         const next = async () => {
@@ -127,15 +143,68 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         }
         if (event.type === "outcome") { run.reviews = event.outcome.reviews; run.criteria = event.outcome.criteria; run.groups = event.outcome.groups; }
         run.events.push(event);
+        run.times.push(Math.round(performance.now() - run.startedAt));
         for (const listener of run.listeners) listener(event);
+    }
+
+    /** Development replay: the recording's listings stand in for eBay; the rest of the search runs as usual. */
+    function recordedRetrieval(recording: SearchRecording): typeof searchCards {
+        return async (criteria, signal, onBatch) => {
+            const request = criteria as CardSearchRequest, { batches, result } = recording.retrieval;
+            for (const batch of batches) {
+                signal?.throwIfAborted();
+                await saveSearchWorkPlan(batch, request, true);
+                await onBatch?.(batch);
+            }
+            await saveSearchWorkPlan(result, request, Boolean(onBatch));
+            await saveGradedInventory(result, request);
+            return result;
+        };
+    }
+    /** Re-streams recorded events at the recorded pace (sped up), as the original run streamed them. */
+    async function play(run: Run, recording: SearchRecording, job: RecordedJob, signal: AbortSignal) {
+        const segment = recording.segments.find(item => item.job.kind === job.kind && (job.kind === "new" || job.selected === (item.job as typeof job).selected));
+        if (recording.imported) throw new SearchInputError("This search was rebuilt from saved listings, so it has no recorded events. Replay it in pipeline mode: npm run search:replay -- pipeline.");
+        if (!segment) throw new SearchInputError("This replay has no recorded run for that choice. Pick the printing chosen when the search was recorded.");
+        const speed = deps.speed!();
+        let previous = 0;
+        for (const { t, event } of segment.events) {
+            const wait = speed > 0 ? Math.min((t - previous) / speed, 5_000) : 0;
+            previous = t;
+            if (wait >= 1) await delay(wait, undefined, { signal });
+            signal.throwIfAborted();
+            emit(run, event);
+        }
+    }
+    async function recordingFor(criteria: unknown, searchId: string) {
+        const recording = await deps.recordings?.find(criteria, searchId);
+        if (recording) return recording;
+        const saved = (await deps.recordings?.list() ?? []).slice(0, 8).map(item => item.label);
+        throw new SearchInputError(`Replay mode found no recording of this search, so nothing was sent to eBay. ${saved.length
+            ? `Recorded searches: ${[...new Set(saved)].join("; ")}.` : "Run searches with replay off to record them."}`);
     }
 
     async function execute(run: Run, job: SearchRunJob) {
         const signal = run.controller.signal;
         let incoming: AsyncIterable<CardSearchResponse> | undefined, retrieval: Promise<void> | undefined;
         let selected: PrintingGroup | undefined;
+        const replay = deps.replay!();
+        if (replay === "events") {
+            const recording = job.kind === "new" ? await recordingFor(job.criteria, run.searchId) : run.replaySource;
+            if (!recording) throw new SearchInputError("This search has expired. Run it again.");
+            run.replaySource = recording;
+            await play(run, recording, job.kind === "new" ? { kind: "new" } : { kind: "continue", ...(job.selected !== undefined && { selected: job.selected }) }, signal);
+            return;
+        }
         if (job.kind === "new") {
-            const source = retrieve(job.criteria, run.searchId, signal);
+            let search = deps.search;
+            if (replay === "pipeline") search = recordedRetrieval(run.replaySource = await recordingFor(job.criteria, run.searchId));
+            else if (run.retrieved) {
+                const kept = run.retrieved;
+                search = (criteria, signal, onBatch, options) => deps.search(criteria, signal,
+                    async batch => { kept.batches.push(batch); await onBatch?.(batch); }, options).then(result => { kept.result = result; return result; });
+            }
+            const source = retrieve(job.criteria, run.searchId, signal, search);
             retrieval = source.retrieval;
             const first = await source.next();
             if (!first) throw source.failure() ?? new Error("The search returned no result.");
@@ -183,7 +252,17 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             : budget ? budget.message : error instanceof EbayAuthenticationError ? "eBay search is not connected. Check the app’s eBay application credentials."
             : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
             : aiSpendingFailure(error) ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
+            : error instanceof ReplayBlockedError ? error.message
             : "The search could not finish. Completed checks are retained; continue to retry.";
+    }
+
+    /** Development only: saves what a finished run retrieved and streamed, so it can be replayed without eBay. */
+    async function keep(recordings: SearchRecordings, run: Run, job: SearchRunJob) {
+        const segment = { job: (job.kind === "new" ? { kind: "new" } : { kind: "continue", ...(job.selected !== undefined && { selected: job.selected }) }) as RecordedJob,
+            events: run.events.map((event, index) => ({ t: run.times[index] ?? 0, event })) };
+        if (job.kind === "continue") return recordings.append(run.searchId, segment);
+        const result = run.retrieved?.result;
+        if (result && run.criteria) await recordings.save(run.searchId, job.criteria as CardSearchRequest, { batches: run.retrieved!.batches, result }, segment);
     }
 
     return {
@@ -195,7 +274,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const stop = () => controller.abort();
             shutdownSignal?.addEventListener("abort", stop, { once: true });
             const run: Run = { searchId, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
-                data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [] };
+                data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
+                times: [], startedAt: performance.now(), replaySource: previous?.replaySource };
+            const recording = deps.recordings && deps.record!() ? deps.recordings : null;
+            if (recording && job.kind === "new") run.retrieved = { batches: [] };
             runs.set(searchId, run);
             workingRuns++;
             run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => execute(run, job)).then(
@@ -208,6 +290,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     }
                 }).finally(() => {
                 run.done = true; run.listeners.clear(); workingRuns--;
+                if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();
             });

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "./paths.ts";
+import { replayIgnoresCacheAge } from "./dev-replay.ts";
 import { sellerPrivacy } from "../ebay/seller-privacy.ts";
 import { storageBackend, readCacheEntry, readCacheEntries, writeCacheEntry, StorageUnavailableError } from "../storage/index.ts";
 
@@ -15,12 +16,14 @@ interface CacheOptions {
     backend?: () => "file" | "azure-sql";
     sql?: { readCacheEntry(key: string): Promise<CacheEntry | null>; readCacheEntries?(keys: string[]): Promise<CacheEntry[]>; writeCacheEntry(entry: CacheEntry): Promise<void> };
     now?: () => number;
+    /** Development replay serves saved answers whatever their age. */
+    ignoreAge?: () => boolean;
 }
 
 // A confirmed missing/expired entry may need provider work. An unavailable or
 // corrupt store must propagate instead of disguising itself as that cache miss.
 export function createCacheStore({ directory = CACHE_DIR, backend = storageBackend,
-    sql = { readCacheEntry, readCacheEntries, writeCacheEntry }, now = () => Date.now() }: CacheOptions = {}) {
+    sql = { readCacheEntry, readCacheEntries, writeCacheEntry }, now = () => Date.now(), ignoreAge = replayIgnoresCacheAge }: CacheOptions = {}) {
     const privacy = sellerPrivacy(directory, now);
     function cacheFile(key: string): string {
         const name = createHash("sha1").update(key).digest("hex");
@@ -35,7 +38,7 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
             throw new StorageUnavailableError("Saved API or AI evidence is invalid. Its original record was kept; no replacement provider request is authorized.");
         }
         const ageHours = (now() - Date.parse(entry.savedAt)) / 3600000;
-        return ageHours >= 0 && ageHours < maxAgeHours ? entry.data as T : null;
+        return ageHours >= 0 && (ageHours < maxAgeHours || maxAgeHours > 0 && ignoreAge()) ? entry.data as T : null;
     }
 
     async function sqlBatch(keys: string[]): Promise<(CacheEntry | null)[]> {

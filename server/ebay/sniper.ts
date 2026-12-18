@@ -6,6 +6,7 @@ import { money } from "../../shared/money.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { fetchJson, ProviderError } from "../lib/http.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { assertEbayApiAllowed } from "../lib/dev-replay.ts";
 import { configuredShippingZip, getApplicationToken } from "./api.ts";
 import { buyerConnection } from "./buyer-connection.ts";
 import { auctionBidTerms, getListingDetails, quotedShipping } from "./listings.ts";
@@ -50,6 +51,7 @@ function singleAuction(itemId: string) {
 
 async function sandboxRequest(path: string, api: "browse" | "offer", init: RequestInit, buyerId?: string) {
     init.signal?.throwIfAborted();
+    assertEbayApiAllowed();
     requireLiveProvider("EBAY");
     let token: string;
     if (api === "browse") token = process.env.EBAY_SANDBOX_APP_ACCESS_TOKEN?.trim() || await getApplicationToken("sandbox");

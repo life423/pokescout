@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { fetchJson, ProviderError } from "../lib/http.ts";
 import { createSingleFlight } from "../lib/single-flight.ts";
+import { assertEbayApiAllowed } from "../lib/dev-replay.ts";
 const EBAY_API = "https://api.ebay.com";
 
 type EbayEnvironment = "production" | "sandbox";
@@ -36,6 +37,7 @@ async function requestApplicationToken(environment: EbayEnvironment, credentials
         throw new EbayAuthenticationError(rejectedMessage);
     }
 
+    assertEbayApiAllowed();
     const host = environment === "sandbox" ? "https://api.sandbox.ebay.com" : EBAY_API;
     const { response, body: data } = await fetchJson(`${host}/identity/v1/oauth2/token`, {
         method: "POST", redirect: "error",

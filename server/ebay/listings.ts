@@ -3,6 +3,7 @@ import { configuredShippingZip, ebayGet, EbayError } from "./api.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "./shipping-destination.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
+import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { ebayUsage, EbayBudgetError } from "./usage.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import { photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
@@ -228,7 +229,8 @@ export const OFFER_QUOTE_MAX_AGE_MS = 5 * 60_000;
 export async function getCurrentOfferDetails(id: string, signal?: AbortSignal): Promise<ListingDetails> {
     const details = await getListingDetails(id, { maxAgeHours: OFFER_QUOTE_MAX_AGE_MS / 3_600_000, signal });
     const age = Date.now() - Date.parse(details.retrievedAt ?? "");
-    if (age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS) return details;
+    // Development replay treats the saved quote as current: it never asks eBay again.
+    if (age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS || replayIgnoresCacheAge()) return details;
     // A search result from the last five minutes showing the same price and
     // shipping is itself a current eBay quote, so the saved details still hold.
     const entry = searchSummaries.get(id), quoted = entry?.details;

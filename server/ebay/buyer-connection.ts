@@ -4,6 +4,7 @@ import path from "node:path";
 import type { BuyerConnectionStatus, BuyerEnvironment } from "../../shared/ebay-connection.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { assertEbayApiAllowed } from "../lib/dev-replay.ts";
 import { createSingleFlight } from "../lib/single-flight.ts";
 import { buyerVault, type StoredBuyer } from "./buyer-vault.ts";
 
@@ -53,6 +54,7 @@ export function createBuyerConnection(options: {
     const usable = (grant: Grant | null | undefined, cfg: Config) => !!grant && !cfg.missing.length && grant.client === cfg.client && grant.scope === cfg.scope && grant.expiresAt > time();
 
     async function request(cfg: Config, fields: Record<string, string>, action: "" | "/revoke" = "") {
+        assertEbayApiAllowed();
         requireLiveProvider("EBAY");
         try {
             return await (options.fetch ?? fetch)("https://api." + cfg.domain + "/identity/v1/oauth2/token" + action, {

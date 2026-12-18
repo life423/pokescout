@@ -6,6 +6,7 @@ import { ShippingDestination } from "./components/ShippingDestination";
 import { CardSearch, type SearchGate } from "./components/CardSearch";
 import { SignIn } from "./components/SignIn";
 import { AccountMenu } from "./components/AccountMenu";
+import { ReplayBanner } from "./components/ReplayBanner";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 import { foilTilt } from "./foil.ts";
@@ -55,6 +56,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     } : undefined;
 
     return <div className={styles.shell}>
+        {account && !signedOut && <ReplayBanner />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" {...foilTilt}>
             <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
                 <defs><linearGradient id="pokescout-foil" x1="0" y1="0" x2="1" y2="1">

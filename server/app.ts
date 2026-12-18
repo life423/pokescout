@@ -24,6 +24,9 @@ import { adminRoutes } from "./accounts/admin.ts";
 import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
 import { createFavorites } from "./favorites.ts";
+import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
+import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
+import { prepareCardSearch } from "./search/plan.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -70,6 +73,15 @@ aiSpending.useOpeningSearches(async day => {
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
 app.use("/api", accounts.requireSignIn, (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
+// Development replay (never in production): no eBay API calls, and paid
+// providers answer only from saved evidence unless POKESCOUT_REPLAY_AI=live.
+const replaying = replayMode() !== "off";
+if (replaying) {
+    app.use("/api", (_req, _res, next) => withReplayProviders(next));
+    app.get("/api/dev/replay", async (_req, res) => {
+        res.set("Cache-Control", "no-store").json({ ...replayStatus(), recordings: (await searchRecordings.list()).slice(0, 20) });
+    });
+}
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api", async (_req, res, next) => {
     try { await withShippingDestination(next); }
@@ -83,7 +95,7 @@ const auctionSniper = createSniperScheduler({
     readQuote: readSniperQuote,
     submitSandbox: submitSandboxBid,
 });
-app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess }));
+app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
     if ((await auctionSniper.list()).some(job => job.id === req.params.id && job.mode === "sandbox"))
@@ -196,7 +208,8 @@ server.listen(PORT, "127.0.0.1", () => {
     }
     const address = server.address();
     console.log(`Server listening on http://localhost:${typeof address === "object" && address ? address.port : PORT}`);
-    if (!process.env.CI && !process.env.NODE_TEST_CONTEXT) favorites.start(shutdown.signal);
+    if (replaying) console.log(`Replay mode (${replayStatus().mode}, ${replayStatus().ai} AI): no eBay API calls will be made.`);
+    if (!process.env.CI && !process.env.NODE_TEST_CONTEXT && !replaying) favorites.start(shutdown.signal);
     if (secondaryServer && !shutdown.signal.aborted) {
         secondaryServer.on("error", error => {
             console.error(`Secondary app port ${SECONDARY_PORT} unavailable: ${error.message}. The app remains available on port ${PORT}.`);

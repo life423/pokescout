@@ -6,6 +6,7 @@ import { EbayBudgetError, paceCurrentBrowse } from "./daily-budget.ts";
 import { browseBucketUnreported, refreshBrowseUsage, reserveBrowseRequest } from "./usage.ts";
 import { requireBrowseSearchId, reserveSearchBrowseRequest } from "./search-budget.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { assertEbayApiAllowed } from "../lib/dev-replay.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
 import { activeSellerPrivacy } from "./seller-privacy.ts";
 import { configuredShippingZip } from "./shipping-destination.ts";
@@ -27,6 +28,7 @@ export class EbayError extends Error {
 
 export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSignal; keepReserve?: boolean } = {}): Promise<T> {
     signal?.throwIfAborted();
+    assertEbayApiAllowed();
     requireLiveProvider("EBAY");
     const browse = path.startsWith("/buy/browse/");
     if (browse) requireBrowseSearchId();

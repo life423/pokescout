@@ -9,6 +9,14 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const env = { ...process.env, POKEMON_FLIPPER_SEARCH_ONLY: "1", PORT: process.env.PORT ?? "3019", NODE_ENV: "development" };
+// npm run search:replay [-- pipeline] [-- --ai=live]: replay recorded searches with no eBay calls.
+const replay = process.argv.find(arg => arg.startsWith("--replay"));
+if (replay) {
+    const mode = process.argv.includes("pipeline") ? "pipeline" : replay.split("=")[1] || "events";
+    env.POKESCOUT_REPLAY = mode;
+    if (process.argv.includes("--ai=live")) env.POKESCOUT_REPLAY_AI = "live";
+    console.log(`Replay mode: ${mode}. No eBay API calls; ${env.POKESCOUT_REPLAY_AI === "live" ? "AI runs live on saved photos" : "saved AI answers only ($0)"}.`);
+}
 let child, restartRequested = false, stopping = false, timer;
 
 // A restarted server can find the port still held for a moment by the one

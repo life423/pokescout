@@ -1,0 +1,13 @@
+/* Development replay. Amber marks a changed state, per the palette. */
+.banner {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4);
+    padding: 8px 16px; border-bottom: 2px solid var(--warning);
+    background: color-mix(in oklch, var(--warning) 12%, var(--bg));
+    color: var(--text); font-size: .875rem;
+}
+.banner > p { margin: 0; }
+.banner strong { color: var(--warning); }
+.saved summary { cursor: pointer; color: var(--link); min-height: 24px; }
+.saved ul, .saved p { margin: 6px 0 0; padding-inline-start: 18px; color: var(--text); }
+.saved span { color: var(--text-muted); }
