@@ -15,6 +15,8 @@ import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
 import { SlabLabel } from "./SlabLabel";
+import { Drawer } from "./Drawer";
+import { AnyCardValue } from "./CardValue";
 import { SearchListingCard as ListingCard, listingDomId, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
@@ -98,6 +100,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     // Set when the user picks another printing from "Not this card?", so the swap gets its flip.
     const [pulledCard, setPulledCard] = useState<string | null>(null);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
+    const [valueOpen, setValueOpen] = useState(false);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
@@ -629,9 +632,15 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
+                {selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={styles.quietButton} onClick={() => setValueOpen(true)}>See its value</button>}
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
             </div>
         </section>}
+        {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
+            {valueOpen && <AnyCardValue catalogId={selectedCard.catalogId} finishes={selectedCard.finishes} finish={form.finish !== "any" ? form.finish as "holo" : undefined}
+                target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
+                    : { kind: "raw", condition: form.condition === "lightly-played" ? "LP" : "NM" }} />}
+        </Drawer>}
         {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>

@@ -4,6 +4,7 @@ import { ApiRequestError, fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGr
 import { BLOCKING, ISSUE_TEXT, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
 import { CONDITION_CODES, CONDITION_NAMES, MAX_CLOSE_UPS, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
 import { CameraCapture } from "./CameraCapture";
+import { ScanValue } from "./ScanValue";
 import styles from "./PhotoGrader.module.css";
 
 type Side = "front" | "back";
@@ -253,6 +254,7 @@ function Result({ result, front, retakeName, onRetake, onAgain }: {
                 </div>
             </div>
         </div>
+        {result.card?.name && <ScanValue result={result} />}
         <p className={styles.summary}>{result.summary}</p>
         <ul className={styles.areas}>
             {result.areas.map(area => {

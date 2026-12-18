@@ -1,3 +1,4 @@
+import type { CardValue, ValueTarget, DailyVolume } from "../../shared/market-value.ts";
 import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from "../../shared/photo-grade.ts";
 export type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection };
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
@@ -98,4 +99,16 @@ export function fetchPhotoGradeAllowance(signal?: AbortSignal): Promise<PhotoGra
 }
 export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorrection): Promise<{ saved: true }> {
     return request(`/api/photo-grade/${encodeURIComponent(id)}/correction`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(correction) });
+}
+
+export type { CardValue, ValueTarget, DailyVolume };
+export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
+export function fetchCardValue(input: { catalogId: string; finish?: string; target: ValueTarget; scanId?: string }, signal?: AbortSignal): Promise<CardValue> {
+    return request("/api/value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal, cache: "no-store" });
+}
+export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, scanId?: string, signal?: AbortSignal): Promise<{ options: PrintingOption[] }> {
+    return request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...card, scanId }), signal, cache: "no-store" });
+}
+export function fetchSaleVolume(catalogId: string, finish: string, graded: boolean, days: number, signal?: AbortSignal): Promise<{ days: DailyVolume[] }> {
+    return request(`/api/value/volume?${new URLSearchParams({ catalogId, finish, graded: String(graded), days: String(days) })}`, { signal, cache: "no-store" });
 }
