@@ -275,7 +275,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
-            await logUsage({ step, model: TEXT_MODEL, images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
+            await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
                 status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
         })), active);
         const result: any = await response.json();
