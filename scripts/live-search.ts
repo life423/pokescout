@@ -4,7 +4,9 @@
 // spends real money and real eBay calls.
 //   node --import tsx scripts/live-search.ts "1999 Blastoise 2/102 base set unlimited holo"
 // Add --ungraded-only to refuse graded requests and --workers N to change how
-// many reviews run at once. Nothing is bought or bid on.
+// many reviews run at once. When the search asks for a printing, --pick TEXT
+// continues with the first group whose card name or set contains TEXT, or the
+// group with the most listings when TEXT is "largest". Nothing is bought or bid on.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -15,10 +17,12 @@ import { withProviderContext } from "../server/lib/provider-context.ts";
 import { withAiUsageContext } from "../server/ai/usage-context.ts";
 import { aiSpending } from "../server/ai/spending.ts";
 import { createSearchRuns } from "../server/search/search-run.ts";
+import type { PrintingGroup } from "../shared/search-pipeline.ts";
 
 const flag = (name: string) => { const at = process.argv.indexOf(name); return at >= 0 ? process.argv[at + 1] : undefined; };
 const workers = flag("--workers") ? Number(flag("--workers")) : undefined;
-const text = process.argv.slice(2).filter((arg, at, all) => !arg.startsWith("--") && all[at - 1] !== "--workers").join(" ").trim();
+const pick = flag("--pick")?.toLowerCase();
+const text = process.argv.slice(2).filter((arg, at, all) => !arg.startsWith("--") && !["--workers", "--pick"].includes(all[at - 1] ?? "")).join(" ").trim();
 if (!text) { console.error("Describe the card, for example: \"1999 Blastoise 2/102 base set unlimited holo\""); process.exit(2); }
 const started = Date.now();
 const elapsed = () => `${((Date.now() - started) / 1000).toFixed(0)}s`;
@@ -32,7 +36,8 @@ if (plan.criteria.grader !== "raw" && process.argv.includes("--ungraded-only")) 
 const runs = createSearchRuns({ ...(workers && { workers }) });
 await runs.start(searchId, { kind: "new", criteria: { ...plan.criteria, year: plan.year ?? 0 } });
 let reviewed = 0;
-await runs.watch(searchId, event => {
+let groups: PrintingGroup[] = [];
+const watch = () => runs.watch(searchId, event => {
     switch (event.type) {
         case "batch": console.log(`[${elapsed()}] Listings so far: ${event.data.searched}`); break;
         case "phase": console.log(`[${elapsed()}] ${event.phase} (${event.total})`); break;
@@ -41,11 +46,22 @@ await runs.watch(searchId, event => {
         case "outcome":
             console.log(`\n[${elapsed()}] Outcome: ${event.outcome.status}${event.outcome.note ? ` (${event.outcome.note})` : ""}`);
             for (const pick of event.outcome.evaluation?.recommendations ?? []) console.log(`  ${pick.label}: ${pick.listingId} — ${pick.reason}`);
+            groups = event.outcome.status === "needs-selection" ? event.outcome.groups : [];
+            for (const group of groups) console.log(`  printing: ${group.card.name} · ${group.card.set} ${group.card.number} ${group.criteria.finish ?? "any"} (${group.listingIds.length} listings)`);
             break;
         case "stopped": console.log(`[${elapsed()}] Stopped`); break;
         case "error": console.log(`[${elapsed()}] Error: ${event.message}`); break;
     }
 })!.done;
+await watch();
+const chosen = !pick || !groups.length ? undefined : pick === "largest"
+    ? [...groups].sort((a, b) => b.listingIds.length - a.listingIds.length)[0]
+    : groups.find(group => `${group.card.name} ${group.card.set} ${group.card.number} ${group.criteria.finish ?? ""}`.toLowerCase().includes(pick));
+if (chosen) {
+    console.log(`[${elapsed()}] Continuing with ${chosen.card.name} · ${chosen.card.set} ${chosen.card.number}`);
+    await runs.start(searchId, { kind: "continue", selected: chosen.key });
+    await watch();
+}
 await report();
 
 /** Group this search's usage log by step: calls, reuses, tokens, photos and cost. */
