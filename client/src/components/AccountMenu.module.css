@@ -8,3 +8,7 @@
 .balance { color: var(--text-muted); font-size: var(--text-sm); }
 .signOut { justify-self: start; min-height: var(--tap); margin-top: var(--space-1); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .signOut:hover { color: var(--text); }
+.items { display: grid; margin: var(--space-1) calc(var(--space-2) * -1); padding: var(--space-1) 0; border-block: 1px solid var(--border-soft); }
+.item { min-height: var(--tap); padding: 0 var(--space-2); border: 0; border-radius: 6px; background: none; color: var(--text-soft); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
+.item:hover { background: var(--surface-hover); color: var(--text); }
+.item[aria-current] { color: var(--link); }

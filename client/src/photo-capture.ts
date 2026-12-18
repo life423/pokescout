@@ -98,3 +98,61 @@ export function videoCrop(videoWidth: number, videoHeight: number, boxWidth: num
 
 /** Whether this browser can show a live camera (it needs a secure page, such as https or localhost). */
 export const liveCameraAvailable = () => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && window.isSecureContext;
+
+// Auto-capture. Each tick reads the guide area of the live video as a small grey frame and
+// checks it on the phone itself (no AI): the card's four edges sit on the guide, the picture is
+// sharp and bright enough, and it has held still for a moment. Then the app takes the shot.
+
+export interface FrameCheck { sides: number; sharp: boolean; bright: boolean; still: boolean; ready: boolean }
+/** Grey levels of the guide area at this size (a card's 63:88 shape plus the crop's padding). */
+export const SAMPLE = { width: 96, height: 134 };
+const EDGE_STEP = 22, SIDE_SHARE = 0.55;
+
+/** Whether the frame shows a card filling the guide. `inset` is where the guide's edges sit,
+ * as a share of the frame (the crop adds padding around the guide). */
+export function checkFrame(grey: Float32Array, width: number, height: number, previous: Float32Array | null, inset = 0.06 / 1.12): FrameCheck {
+    const at = (x: number, y: number) => grey[Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))]!;
+    const band = (size: number) => Math.max(3, Math.round(size * 0.09));
+    // For each side, walk along it and look across a band for a sharp step in brightness: the card's edge.
+    function side(horizontal: boolean, edge: number): boolean {
+        const length = horizontal ? width : height, across = horizontal ? height : width, reach = band(across);
+        let found = 0, tried = 0;
+        for (let along = Math.round(length * 0.15); along < length * 0.85; along += 2) {
+            tried++;
+            let best = 0;
+            for (let offset = -reach; offset <= reach; offset++) {
+                const p = edge + offset;
+                const step = horizontal ? Math.abs(at(along, p + 1) - at(along, p - 1)) : Math.abs(at(p + 1, along) - at(p - 1, along));
+                if (step > best) best = step;
+            }
+            if (best >= EDGE_STEP) found++;
+        }
+        return tried > 0 && found / tried >= SIDE_SHARE;
+    }
+    const top = Math.round(height * inset), bottom = Math.round(height * (1 - inset)) - 1;
+    const left = Math.round(width * inset), right = Math.round(width * (1 - inset)) - 1;
+    const sides = [side(true, top), side(true, bottom), side(false, left), side(false, right)].filter(Boolean).length;
+
+    let sum = 0, count = 0, mean = 0, squares = 0, moved = 0;
+    for (let index = 0; index < grey.length; index++) { sum += grey[index]!; if (previous) moved += Math.abs(grey[index]! - previous[index]!); }
+    for (let y = Math.round(height * 0.2); y < height * 0.8; y++) for (let x = Math.round(width * 0.2); x < width * 0.8; x++) {
+        const value = 4 * at(x, y) - at(x - 1, y) - at(x + 1, y) - at(x, y - 1) - at(x, y + 1);
+        count++; mean += value; squares += value * value;
+    }
+    const sharp = count > 0 && squares / count - (mean / count) ** 2 >= 40;
+    const bright = sum / grey.length >= 45;
+    const still = previous !== null && moved / grey.length < 7;
+    return { sides, sharp, bright, still, ready: sides === 4 && sharp && bright && still };
+}
+
+/** One small grey frame of a region of the video. */
+export function sampleFrame(source: CanvasImageSource, crop: { sx: number; sy: number; sw: number; sh: number }, canvas: HTMLCanvasElement): Float32Array | null {
+    canvas.width = SAMPLE.width; canvas.height = SAMPLE.height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return null;
+    context.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, SAMPLE.width, SAMPLE.height);
+    const { data } = context.getImageData(0, 0, SAMPLE.width, SAMPLE.height);
+    const grey = new Float32Array(SAMPLE.width * SAMPLE.height);
+    for (let index = 0; index < grey.length; index++) grey[index] = 0.2126 * data[index * 4]! + 0.7152 * data[index * 4 + 1]! + 0.0722 * data[index * 4 + 2]!;
+    return grey;
+}

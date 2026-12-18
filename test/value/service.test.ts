@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { finishesOf, printingFrom, valueCard } from "../../server/value/service.ts";
-import { parseTarget } from "../../server/value/routes.ts";
+import express from "express";
+import { catalogQueries, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, variantFor } from "../../server/value/service.ts";
+import { loadSoldSales, parseSale, parseVolume } from "../../server/value/market-data.ts";
+import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
 import { parseTitleVerdicts, titleCheckRequest } from "../../server/value/title-check.ts";
 
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
@@ -52,4 +54,82 @@ test("targets: conditions, graders, half grades and qualifier tiers", () => {
     assert.deepEqual(parseTarget({ kind: "graded", grader: "CGC", grade: "10", qualifier: "Pristine" }), { kind: "graded", grader: "CGC", grade: "10", qualifier: "Pristine" });
     assert.equal(parseTarget({ kind: "graded", grader: "PSA", grade: "10", qualifier: "Pristine" }), null);
     assert.equal(parseTarget({ kind: "graded", grader: "PSA", grade: "11" }), null);
+});
+
+// Printing search: what people type in a store.
+const choice = (id: number, name: string, set: string, number = "2/102") => ({ catalogId: `pkmnprices-${id}`, name, set, number, finishes: [], score: 1, image: null });
+const shadowless = { id: 19079, name: "Blastoise", number: "2", total_set_number: 102, set: { name: "Base Set (Shadowless)" }, prices: [
+    { source: "tcgplayer", currency: "USD", variant: "1st Edition Holofoil", condition: "Near Mint", market_price: 4000 },
+    { source: "tcgplayer", currency: "USD", variant: "Unlimited Holofoil", condition: "Near Mint", market_price: 700 }] };
+const baseSet = { id: 12933, name: "Blastoise", number: "2", total_set_number: 102, set: { name: "Base Set" }, prices: [
+    { source: "tcgplayer", currency: "USD", variant: "Holofoil", condition: "Near Mint", market_price: 300 }] };
+
+test("printing search: name and set, name and number, and loose words each get a lookup", () => {
+    assert.deepEqual(catalogQueries({ name: "blastoise base set" }).map(query => [query.name, query.set ?? null]),
+        [["blastoise base set", null], ["blastoise", "base set"], ["blastoise base", "set"], ["blastoise", null]]);
+    assert.deepEqual(catalogQueries({ name: "Charizard", number: "4/102", set: "Base Set" }).map(query => [query.name, query.number, query.set ?? null]),
+        [["Charizard", "4/102", "Base Set"], ["Charizard", "4/102", null]]);
+    const loose = catalogQueries({ name: "1999 pokemon charizard holo" });
+    assert.equal(loose[1]!.name, "charizard");
+    assert.ok(loose.length <= 4);
+});
+
+test("printing search: a typed name and set finds the card, with Shadowless 1st Edition as its own choice", async () => {
+    const asked: unknown[] = [];
+    const resolve = async (query: { name: string; set?: string }) => { asked.push(query); return query.set === "base set" ? { candidates: [choice(12933, "Blastoise", "Base Set"), choice(19079, "Blastoise", "Base Set (Shadowless)")] } : { candidates: [] }; };
+    const get = async (path: string) => path.startsWith("/cards/19079") ? shadowless : baseSet;
+    const options = await printingOptions({ name: "blastoise base set" }, undefined, undefined, resolve as never, (async () => null) as never, get);
+    assert.deepEqual(options.map(option => [option.set, option.finish, option.firstEdition]),
+        [["Base Set", "holo", false], ["Base Set (Shadowless)", "holo", false], ["Base Set (Shadowless)", "holo", true]]);
+    assert.equal(asked.length, 2);
+});
+
+test("printing search: a year with no set goes through the dated catalog first", async () => {
+    const year = async (query: { name: string; year: number }) => { assert.equal(query.year, 1999); assert.equal(query.name, "charizard"); return { candidates: [choice(1, "Charizard", "Base", "4/102")].map(item => ({ ...item, catalogId: "base1-4" })) }; };
+    const resolve = async (query: { name: string; number?: string }) => ({ candidates: query.number === "4/102" ? [choice(12927, "Charizard", "Base Set", "4/102")] : [] });
+    const options = await printingOptions({ name: "1999 charizard holo" }, undefined, undefined, resolve as never, year as never, async () => baseSet);
+    assert.deepEqual(options.map(option => option.catalogId), ["pkmnprices-12927"]);
+});
+
+test("Shadowless: Unlimited and 1st Edition are priced apart, and unlabeled sales belong to Unlimited", async () => {
+    assert.equal(variantFor(shadowless, "holo"), "Unlimited Holofoil");
+    assert.equal(variantFor(shadowless, "holo", true), "1st Edition Holofoil");
+    assert.equal(hasFirstEdition(shadowless, "holo"), true);
+    assert.equal(hasFirstEdition(baseSet, "holo"), false);
+    assert.equal(printingFrom(shadowless, "holo", true).edition, "first-edition");
+    assert.throws(() => printingFrom(baseSet, "holo", true), /no 1st Edition prices/);
+    const row = { id: 1, title: "Shadowless Blastoise 2/102", price: 500, currency: "USD", sold_at: "2026-12-10T00:00:00Z", variant: null };
+    assert.equal(parseSale(row), null);
+    assert.equal(parseSale(row, "Unlimited Holofoil")!.variant, "Unlimited Holofoil");
+    const page = { data: [row, { ...row, id: 2, variant: "1st Edition Holofoil", price: 4000 }], pagination: { has_more: false } };
+    const paths: string[] = [];
+    const { sales } = await loadSoldSales(19079, "Unlimited Holofoil", { kind: "raw", condition: "NM" }, async path => { paths.push(path); return page; }, true);
+    assert.deepEqual(sales.map(sale => sale.id), [1]);
+    assert.ok(!paths[0]!.includes("variant="));
+    const volume = { data: [{ date: "2026-12-10", currency: "USD", variant: null, graded: false, sales: 3, median: 500 }, { date: "2026-12-11", currency: "USD", variant: "1st Edition Holofoil", graded: false, sales: 1, median: 4000 }] };
+    assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false, true).map(day => day.sales), [3]);
+    assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false), []);
+});
+
+test("a busy raw card reads on until two weeks are covered, a graded one stops at three pages", async () => {
+    let calls = 0;
+    const get = async () => { calls++; return { data: Array.from({ length: 20 }, (_, index) => ({ id: calls * 100 + index, title: "Charizard 4/102", price: 300, currency: "USD", sold_at: `2026-12-${String(18 - calls).padStart(2, "0")}`, variant: "Holofoil" })), pagination: { has_more: true, next_cursor: `c${calls}` } }; };
+    await loadSoldSales(12927, "Holofoil", { kind: "raw", condition: "NM" }, get);
+    assert.equal(calls, 5);
+    calls = 0;
+    await loadSoldSales(12927, "Holofoil", { kind: "graded", grader: "PSA", grade: "9", qualifier: null }, get);
+    assert.equal(calls, 3);
+});
+
+test("value lookups pause when today's PKMNPrices credits run low", async () => {
+    const router = valueRoutes({ value: (async () => { throw new Error("should not run"); }) as never, printings: (async () => []) as never, volume: (async () => []) as never, scan: (async () => { throw new Error("should not run"); }) as never,
+        creditsLeft: async () => VALUE_CREDIT_RESERVE - 1 });
+    const app = express().use(express.json()).use("/value", router);
+    const server = app.listen(0);
+    try {
+        const port = (server.address() as { port: number }).port;
+        const response = await fetch(`http://127.0.0.1:${port}/value/printings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) });
+        assert.equal(response.status, 429);
+        assert.match((await response.json() as { error: string }).error, /6 PM Central/);
+    } finally { server.close(); }
 });

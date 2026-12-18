@@ -45,3 +45,6 @@
     .guide[data-ready] { animation: none; }
 }
 @media (forced-colors: active) { .corner { border-color: CanvasText; } .shutter span { background: ButtonText; } }
+/* Auto-capture: the corners close in and brighten once the card sits in the guide. */
+.guide[data-locked] { animation: none; }
+.guide[data-locked] .corner { border-color: var(--text); border-width: 4px; transform: scale(.96); transition: transform var(--dur-fast) var(--ease-out); }

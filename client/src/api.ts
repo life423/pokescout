@@ -102,13 +102,22 @@ export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorre
 }
 
 export type { CardValue, ValueTarget, DailyVolume };
-export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
-export function fetchCardValue(input: { catalogId: string; finish?: string; target: ValueTarget; scanId?: string }, signal?: AbortSignal): Promise<CardValue> {
+export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
+export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; scanId?: string }, signal?: AbortSignal): Promise<CardValue> {
     return request("/api/value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal, cache: "no-store" });
 }
 export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, scanId?: string, signal?: AbortSignal): Promise<{ options: PrintingOption[] }> {
     return request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...card, scanId }), signal, cache: "no-store" });
 }
-export function fetchSaleVolume(catalogId: string, finish: string, graded: boolean, days: number, signal?: AbortSignal): Promise<{ days: DailyVolume[] }> {
-    return request(`/api/value/volume?${new URLSearchParams({ catalogId, finish, graded: String(graded), days: String(days) })}`, { signal, cache: "no-store" });
+export function fetchSaleVolume(catalogId: string, finish: string, graded: boolean, days: number, signal?: AbortSignal, firstEdition = false): Promise<{ days: DailyVolume[] }> {
+    return request(`/api/value/volume?${new URLSearchParams({ catalogId, finish, graded: String(graded), days: String(days), firstEdition: String(firstEdition) })}`, { signal, cache: "no-store" });
+}
+export interface CardScanResult {
+    reading: { name: string; number: string | null; set: string | null; finish: PrintingOption["finish"] | null; firstEdition: boolean; shadowless: boolean | null;
+        slab: { grader: string; grade: string | null } | null; condition: "NM" | "LP" | "MP" | "HP" | "DMG" | null };
+    options: PrintingOption[]; target: ValueTarget | null; scanId: string;
+}
+/** One front photo: what the card is, the printings that fit, and the condition or slab grade to open on. */
+export function scanCardForValue(photo: string, signal?: AbortSignal): Promise<CardScanResult> {
+    return request("/api/value/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photo }), signal, cache: "no-store" });
 }

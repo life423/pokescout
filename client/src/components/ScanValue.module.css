@@ -2,8 +2,8 @@
 .note { color: var(--text-muted); font-size: var(--text-sm); }
 .pick { display: grid; gap: var(--space-2); }
 .question { font-weight: 700; }
-.options { display: flex; gap: var(--space-2); overflow-x: auto; padding-bottom: var(--space-1); }
-.option { flex: 0 0 auto; display: flex; gap: var(--space-2); align-items: center; min-height: var(--tap); padding: var(--space-2) var(--space-3);
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: var(--space-2); }
+.option { min-width: 0; display: flex; gap: var(--space-2); align-items: center; min-height: var(--tap); padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; }
 .option[aria-pressed="true"] { border-color: var(--border-selected); background: var(--surface-selected); }
 .option img { width: 32px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 3px; }

@@ -16,6 +16,11 @@ import { foilTilt } from "./foil.ts";
 
 // The search a signed-out visitor typed survives the trip to Google and back.
 const PENDING_SEARCH = "pokescout:search-after-sign-in";
+const PAGES = [
+    { view: "search", label: "Find a card", short: "Find", icon: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></> },
+    { view: "value", label: "Check value", short: "Value", icon: <><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z" /><circle cx="8.5" cy="8.5" r="1.6" /></> },
+    { view: "grade", label: "Grade a card", short: "Grade", icon: <><rect x="3" y="6.5" width="18" height="13" rx="2.5" /><path d="M8.5 6.5 10 4h4l1.5 2.5" /><circle cx="12" cy="13" r="3.5" /></> },
+] as const;
 function takePendingSearch(): string | null {
     try { const value = sessionStorage.getItem(PENDING_SEARCH); sessionStorage.removeItem(PENDING_SEARCH); return value; }
     catch { return null; }
@@ -77,18 +82,20 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </svg>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
-        {account && <nav className={styles.nav} aria-label="Workspace">
-            {signedOut ? <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
-                <button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button>
-                <button type="button" className={styles.navButton} aria-current={view === "value" ? "page" : undefined} onClick={() => setView("value")}>Check value</button>
-                <button type="button" className={styles.navButton} aria-current={view === "grade" ? "page" : undefined} onClick={() => setView("grade")}>Grade a card</button>
-                <button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Sniper</button>
-                {account.isAdmin && <button type="button" className={styles.navButton} aria-current={view === "admin" ? "page" : undefined} onClick={() => setView("admin")}>Admin</button>}
-                <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
-                {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
-                    onSignOut={() => { void signOut().then(setAccount); }} />}
-            </>}
-        </nav>}</header>
+        {account && (signedOut ? <button type="button" className={styles.signIn} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
+            {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
+            <nav className={styles.nav} aria-label="Workspace">
+                {PAGES.map(page => <button key={page.view} type="button" className={styles.navButton} aria-current={view === page.view ? "page" : undefined}
+                    onClick={() => { setView(page.view); window.scrollTo({ top: 0 }); }}>
+                    <svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{page.icon}</svg><span className={styles.navLong}>{page.label}</span><span className={styles.navShort}>{page.short}</span>
+                </button>)}
+            </nav>
+            {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
+                items={[{ label: "Sniper", current: view === "auctions", onSelect: () => setView("auctions") },
+                    ...account.isAdmin ? [{ label: "Admin", current: view === "admin", onSelect: () => setView("admin") }] : [],
+                    { label: "Settings", onSelect: () => setSettingsOpen(true) }]}
+                onSignOut={() => { void signOut().then(setAccount); }} />}
+        </>)}</header>
         <main className={styles.main}>
             {account && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}

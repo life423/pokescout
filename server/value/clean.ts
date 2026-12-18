@@ -60,8 +60,10 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     // "Shared" comps belong to more than one catalog card (reprints listed twice). Keep one only
     // when its title names this card's number; the AI title check still reads it.
-    if (sale.attribution !== "exact" && !(sale.attribution === "shared" && namesNumber(title, printing.number))) return "wrong-card";
+    // PKMNPrices leaves its Shadowless Unlimited sales unattributed; one counts when its title says Shadowless.
     const edition = titleEdition(title);
+    if (sale.attribution !== "exact" && !(sale.attribution === "shared" && namesNumber(title, printing.number)) &&
+        !(sale.attribution === "unknown" && printing.edition === "shadowless" && edition === "shadowless")) return "wrong-card";
     if (edition && edition !== (printing.edition ?? "unlimited") && !(printing.edition === "shadowless" && edition === "unlimited")) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
     if (LANGUAGE.test(title)) return "other-language";

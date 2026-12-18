@@ -63,6 +63,7 @@ app.use("/api", (_req, res, next) => {
 });
 // Card photos for the in-person grader are larger than any other request body.
 app.use("/api/photo-grade", express.json({ limit: "34mb" }));
+app.use("/api/value/scan", express.json({ limit: "6mb" }));
 app.use(express.json());
 // Accounts first: with POKESCOUT_REQUIRE_SIGN_IN=1 every other API route needs a signed-in account.
 const balance = createBalanceStore();

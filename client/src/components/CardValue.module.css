@@ -35,7 +35,8 @@
     background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); }
 
 .graph { margin: 0; display: grid; gap: var(--space-2); }
-.graphHead { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.graphHead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.graphHead figcaption { white-space: nowrap; }
 .graphHead figcaption { font-weight: 650; font-size: var(--text-md); }
 .ranges { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--surface-panel); }
 .ranges button { min-height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-muted);
@@ -47,15 +48,21 @@
 .axis { fill: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .bar { fill: var(--border-control); }
 .line { fill: none; stroke: var(--foil-cyan); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.marketLine { fill: none; stroke: var(--text-muted); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; opacity: .8; }
+.ours line { stroke: var(--foil-cyan); stroke-width: 1.4; stroke-dasharray: 5 4; }
+.ours text { fill: var(--foil-cyan); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
 .dot { fill: var(--text-soft); stroke: var(--bg); stroke-width: 1; }
 .dotOut { fill: none; stroke: var(--text-muted); stroke-width: 1.2; opacity: .7; }
 .legend > span { white-space: nowrap; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--text-muted); font-size: var(--text-xs); }
-.keyDot, .keyOut, .keyLine, .keyBar { display: inline-block; vertical-align: middle; margin-right: 4px; }
+.keyDot, .keyOut, .keyLine, .keyBar, .keyMarket, .keyOurs, .keyBridge { display: inline-block; vertical-align: middle; margin-right: 6px; }
 .keyDot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-soft); }
 .keyOut { width: 8px; height: 8px; border-radius: 50%; border: 1.2px solid var(--text-muted); }
 .keyLine { width: 14px; height: 2px; background: var(--foil-cyan); }
 .keyBar { width: 6px; height: 10px; background: var(--border-control); }
+.keyMarket { width: 14px; height: 2px; background: var(--text-muted); }
+.keyOurs { width: 14px; height: 0; border-top: 2px dashed var(--foil-cyan); }
+.graphNote { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; }
 
 .sources { border-top: 1px solid var(--border-soft); padding-top: var(--space-3); }
 .sources > summary { min-height: var(--tap); display: flex; align-items: center; font-weight: 700; cursor: pointer; color: var(--link); }
@@ -69,7 +76,7 @@
 .sale[data-out] { color: var(--text-muted); }
 .saleDate { color: var(--text-muted); }
 .salePrice { font-weight: 700; font-variant-numeric: tabular-nums; }
-.saleType { color: var(--text-muted); font-size: var(--text-xs); align-self: center; }
+.saleType { color: var(--text-muted); font-size: var(--text-xs); align-self: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .saleShare { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--text-xs); align-self: center; }
 .saleTitle { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saleTitle em { font-style: normal; color: var(--warning); }
@@ -82,3 +89,29 @@
 .table tr[data-current] th, .table tr[data-current] td { color: var(--text); font-weight: 800; }
 .notes { margin: var(--space-3) 0 0; padding-left: var(--space-4); color: var(--text-muted); font-size: var(--text-sm); }
 .fine { margin-top: var(--space-3); color: var(--text-muted); font-size: var(--text-xs); }
+
+/* Value states. */
+.priceLine { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-3); }
+.estimateTag { padding: 2px var(--space-2); border: 1px solid var(--border-control); border-radius: var(--radius-pill); color: var(--text-soft); font-size: var(--text-xs); font-weight: 650; letter-spacing: .02em; }
+.status { color: var(--text-muted); font-size: var(--text-sm); margin-top: var(--space-2); }
+.thin { display: grid; gap: var(--space-3); padding-top: var(--space-1); }
+.none { font-size: var(--text-lg); font-weight: 700; letter-spacing: -.01em; }
+.problem { display: grid; gap: var(--space-2); justify-items: start; padding-top: var(--space-1); }
+.problem p { color: var(--text-soft); font-size: var(--text-sm); }
+.retry { min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+.retry:hover { background: var(--surface-hover); }
+.detail { display: grid; gap: var(--space-5); transition: opacity var(--dur-fast) var(--ease-out); }
+.detail[data-stale] { opacity: .4; pointer-events: none; }
+.staleNote { color: var(--text-muted); font-size: var(--text-xs); }
+
+/* Choices: a label column, then chips. */
+.row { display: grid; grid-template-columns: 4.5rem 1fr; align-items: center; gap: var(--space-2); }
+.row .fieldLabel { margin: 0; }
+.gradeSelect select { min-height: var(--tap); padding: 0 var(--space-3); border: 1px solid var(--border-selected); border-radius: var(--radius-pill);
+    background: var(--surface-selected); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 26rem) { .row { grid-template-columns: 1fr; gap: var(--space-1); } }
+
+.baseline { stroke: var(--border-soft); stroke-width: 1; }
+.bridge { fill: none; stroke: var(--text-muted); stroke-width: 1.4; stroke-dasharray: 1 4; stroke-linecap: round; opacity: .8; }
+.keyBridge { width: 14px; height: 0; border-top: 2px dotted var(--text-muted); }

@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from "express";
+import { CardScanUnreadable, readCardPhoto, scanForValue } from "./scan.ts";
+import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
@@ -40,9 +42,18 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
     res.status(502).json({ error: "The value could not be worked out right now. Try again shortly." });
 }
 
-export function valueRoutes(deps = { value: valueCard, printings: printingOptions, volume: cardVolume }) {
+// Value lookups stop while PKMNPrices has fewer than this many credits left today, so deal searches
+// and grading keep a reserve. Pro allows 20,000 a day; a first lookup costs about 60 to 160, a repeat nothing.
+export const VALUE_CREDIT_RESERVE = 2_000;
+
+export function valueRoutes(deps = { value: valueCard, printings: printingOptions, volume: cardVolume, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
+    router.use(async (_req, res, next) => {
+        const left = await deps.creditsLeft().catch(() => null);
+        if (left !== null && left < VALUE_CREDIT_RESERVE) { res.status(429).json({ error: "Price lookups are paused for today to save credits. They come back at 6 PM Central." }); return; }
+        next();
+    });
     const abortOnClose = (res: Response) => {
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableFinished) abort.abort(); });
@@ -55,7 +66,7 @@ export function valueRoutes(deps = { value: valueCard, printings: printingOption
         const target = parseTarget(req.body?.target), catalogId = req.body?.catalogId;
         if (!target || typeof catalogId !== "string") { res.status(400).json({ error: "Choose a card and a grade or condition." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), target, scanId: scanOf(req.body?.scanId) }, signal)); }
+        try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target, scanId: scanOf(req.body?.scanId) }, signal)); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/printings", async (req: Request, res: Response) => {
@@ -66,11 +77,23 @@ export function valueRoutes(deps = { value: valueCard, printings: printingOption
         try { res.json({ options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, scanOf(req.body?.scanId), signal) }); }
         catch (error) { failure(res, error, signal); }
     });
+    router.post("/scan", async (req: Request, res: Response) => {
+        let photo: string;
+        try { photo = readCardPhoto(req.body?.photo); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Take a photo of the card." }); return; }
+        const signal = abortOnClose(res);
+        try { res.json(await deps.scan(photo, signal)); }
+        catch (error) {
+            if (error instanceof CardScanUnreadable) { res.status(422).json({ error: error.message }); return; }
+            const spending = aiSpendingFailure(error);
+            if (spending) { res.status(spending.code === "AI_BUDGET" ? 402 : 503).json({ error: spending.message }); return; }
+            failure(res, error, signal);
+        }
+    });
     router.get("/volume", async (req: Request, res: Response) => {
         const finish = finishOf(req.query.finish), days = Number(req.query.days);
         if (typeof req.query.catalogId !== "string" || !finish) { res.status(400).json({ error: "Choose a card and finish." }); return; }
         const signal = abortOnClose(res);
-        try { res.json({ days: await deps.volume(req.query.catalogId, finish, req.query.graded === "true", days, signal) }); }
+        try { res.json({ days: await deps.volume(req.query.catalogId, finish, req.query.graded === "true", days, signal, undefined, req.query.firstEdition === "true") }); }
         catch (error) { failure(res, error, signal); }
     });
     return router;

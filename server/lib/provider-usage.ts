@@ -115,3 +115,10 @@ export async function dailyProviderUsage(): Promise<ProviderUsageSnapshot[]> {
     const samples = await Promise.all(configured.map(([provider, key]) => key?.trim() ? monitor.read(provider, key) : null));
     return samples.filter((sample): sample is ProviderUsageSnapshot => sample !== null);
 }
+/** PKMNPrices credits left today, from the latest response headers we saw (null when unknown). */
+export async function pkmnPricesCreditsLeft(): Promise<number | null> {
+    const key = process.env.PKMNPRICES_API_KEY?.trim();
+    if (!key) return null;
+    const usage = await monitor.read("PKMNPRICES", key).catch(() => null);
+    return usage && Date.parse(usage.resetsAt) > Date.now() ? usage.remaining : null;
+}

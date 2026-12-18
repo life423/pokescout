@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { AccountState } from "../api";
 import styles from "./AccountMenu.module.css";
 
-// The signed-in account, top right: email, today's searches and Sign out.
-export function AccountMenu({ account, balanceLine, onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; onSignOut: () => void }) {
+export interface MenuItem { label: string; onSelect: () => void; current?: boolean }
+// The signed-in account, top right: email, today's searches, the less-used pages (Sniper, Admin, Settings) and Sign out.
+export function AccountMenu({ account, balanceLine, items = [], onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; items?: MenuItem[]; onSignOut: () => void }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -23,6 +24,8 @@ export function AccountMenu({ account, balanceLine, onSignOut }: { account: NonN
         {open && <div className={styles.menu}>
             <p className={styles.email}>{account.email}</p>
             {balanceLine && <p className={styles.balance}>{balanceLine}</p>}
+            {items.length > 0 && <div className={styles.items}>{items.map(item => <button key={item.label} type="button" className={styles.item} aria-current={item.current ? "page" : undefined}
+                onClick={() => { setOpen(false); item.onSelect(); }}>{item.label}</button>)}</div>}
             <button type="button" className={styles.signOut} onClick={() => { setOpen(false); onSignOut(); }}>Sign out</button>
         </div>}
     </div>;

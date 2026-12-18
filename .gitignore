@@ -36,3 +36,4 @@ output/restart-log.txt
 # Azure validation, local configuration and staged deployment packages
 .azure/
 infra/main.json
+output/ui-check/

@@ -151,3 +151,11 @@ test("too few sales falls back to TCGplayer, and nothing at all gives no number"
     assert.equal(nothing.price, null);
     assert.equal(nothing.confidence, "none");
 });
+
+test("Shadowless Unlimited: an unattributed sale counts only when its title says Shadowless", () => {
+    const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
+    const unattributed = (title: string) => sale(500, "2026-12-10", { title, variant: "Unlimited Holofoil", attribution: "unknown" });
+    assert.equal(identityProblem(unattributed("Shadowless Blastoise 2/102 Holo NM"), shadowless, raw("NM")), null);
+    assert.equal(identityProblem(unattributed("Blastoise 2/102 Holo Base Set"), shadowless, raw("NM")), "wrong-card");
+    assert.equal(identityProblem(unattributed("1st Edition Shadowless Blastoise 2/102"), shadowless, raw("NM")), "wrong-card");
+});

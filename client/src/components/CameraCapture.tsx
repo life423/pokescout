@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { toPhoto, videoCrop, guideRect, type CardPhoto } from "../photo-capture.ts";
+import { checkFrame, sampleFrame, toPhoto, videoCrop, guideRect, type CardPhoto, type FrameCheck } from "../photo-capture.ts";
 import styles from "./CameraCapture.module.css";
 
 const TIPS = ["Fill the guide with the card", "Lay it flat on a plain surface", "Tilt away from lights to lose glare", "Use bright, even light"];
@@ -8,8 +8,9 @@ const LABELS = { front: "Front of card", back: "Back of card", "close-up": "Clos
 
 /** A full-screen live viewfinder. For the front and back a card-shaped guide shows where the card goes and
  * the shot is cropped to it; a close-up keeps the whole frame. */
-export function CameraCapture({ side, onCapture, onCancel, onUpload }: {
-    side: "front" | "back" | "close-up"; onCapture: (photo: CardPhoto) => void; onCancel: () => void; onUpload: () => void;
+/** With `auto`, the shot takes itself once the card sits in the guide, sharp and still (checked on the phone, no AI); the shutter stays as a fallback. */
+export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = false, title }: {
+    side: "front" | "back" | "close-up"; onCapture: (photo: CardPhoto) => void; onCancel: () => void; onUpload: () => void; auto?: boolean; title?: string;
 }) {
     const closeUp = side === "close-up", tips = closeUp ? CLOSE_UP_TIPS : TIPS;
     const video = useRef<HTMLVideoElement>(null), box = useRef<HTMLDivElement>(null), shutter = useRef<HTMLButtonElement>(null);
@@ -46,6 +47,26 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload }: {
         return () => window.removeEventListener("keydown", key);
     }, [onCancel]);
     useEffect(() => { if (ready) shutter.current?.focus(); }, [ready]);
+    const [seen, setSeen] = useState<FrameCheck | null>(null);
+    const taken = useRef(false);
+    useEffect(() => {
+        if (!auto || !ready || error || closeUp || !size.width) return;
+        const canvas = document.createElement("canvas");
+        let previous: Float32Array | null = null, streak = 0;
+        const timer = setInterval(() => {
+            const element = video.current;
+            if (!element?.videoWidth || taken.current) return;
+            const grey = sampleFrame(element, videoCrop(element.videoWidth, element.videoHeight, size.width, size.height), canvas);
+            if (!grey) return;
+            const check = checkFrame(grey, 96, 134, previous);
+            previous = grey;
+            streak = check.ready ? streak + 1 : 0;
+            setSeen(check);
+            // Three steady reads in a row (about half a second) before taking it.
+            if (streak >= 3) { taken.current = true; navigator.vibrate?.(30); capture(); }
+        }, 170);
+        return () => clearInterval(timer);
+    }, [auto, ready, error, closeUp, size.width, size.height]);
 
     function capture() {
         const element = video.current;
@@ -58,10 +79,12 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload }: {
     }
 
     const guide = guideRect(size.width, size.height);
-    return <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={closeUp ? "Take a close-up of the card" : `Photograph the ${side} of the card`}>
+    const autoTip = !auto || !seen ? null : seen.sides < 3 ? "Fit the card inside the guide" : !seen.bright ? "Find brighter light" : !seen.sharp ? "Hold steady to focus" : "Hold still…";
+    const locked = auto && !!seen && seen.sides === 4 && seen.sharp && seen.bright;
+    return <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={title ?? (closeUp ? "Take a close-up of the card" : `Photograph the ${side} of the card`)}>
         <div className={styles.viewfinder} ref={box}>
             <video ref={video} className={styles.video} playsInline muted autoPlay onLoadedMetadata={() => setReady(true)} aria-hidden="true" />
-            {size.width > 0 && !closeUp && <div className={styles.guide} style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }} data-ready={ready || undefined}>
+            {size.width > 0 && !closeUp && <div className={styles.guide} style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }} data-ready={ready || undefined} data-locked={locked || undefined}>
                 <span className={styles.corner} data-corner="tl" /><span className={styles.corner} data-corner="tr" />
                 <span className={styles.corner} data-corner="bl" /><span className={styles.corner} data-corner="br" />
             </div>}
@@ -70,14 +93,14 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload }: {
                 <button type="button" className={styles.close} onClick={onCancel} aria-label="Close camera">
                     <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
                 </button>
-                <p className={styles.side}>{LABELS[side]}</p>
+                <p className={styles.side}>{title ?? LABELS[side]}</p>
                 <span className={styles.spacer} />
             </div>
-            <p className={styles.tip} aria-live="polite" key={tip}>{error ?? tips[tip]}</p>
+            <p className={styles.tip} aria-live="polite" key={tip}>{error ?? autoTip ?? tips[tip]}</p>
         </div>
         <div className={styles.controls}>
             <button type="button" className={styles.upload} onClick={onUpload}>Upload</button>
-            <button type="button" ref={shutter} className={styles.shutter} onClick={capture} disabled={!ready || !!error} aria-label="Take photo"><span /></button>
+            <button type="button" ref={shutter} className={styles.shutter} onClick={capture} disabled={!ready || !!error} aria-label={auto ? "Take photo now" : "Take photo"}><span /></button>
             <span className={styles.spacer} />
         </div>
     </div>;

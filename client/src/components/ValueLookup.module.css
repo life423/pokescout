@@ -14,3 +14,19 @@
 .hint { color: var(--text-muted); font-size: var(--text-sm); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 30rem) { .form { flex-direction: column; } }
+
+/* The scan button leads: big, in thumb reach, foil-edged. */
+.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid var(--border-selected);
+    border-radius: var(--radius-panel, 14px); background: var(--surface-selected); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.scan:hover { background: var(--surface-hover); }
+.scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--foil-cyan); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.scan span { display: grid; gap: 2px; }
+.scan strong { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
+.scan small { color: var(--text-soft); font-size: var(--text-sm); }
+.scanned { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--radius-control); background: var(--surface-panel); }
+.scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
+.reading { font-weight: 700; }
+.small { color: var(--text-muted); font-size: var(--text-sm); }
+.problem { color: var(--text-soft); font-size: var(--text-sm); }
+.again { margin-top: var(--space-2); min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }

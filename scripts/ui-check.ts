@@ -1,0 +1,140 @@
+// Click through the card value screens signed in, on live prices, and save screenshots at
+// phone, tablet and desktop widths. Sign-in is stubbed in the browser; the value routes run the
+// real server code in this process, so it needs PKMNPrices credits (cached lookups cost nothing).
+//
+//   node --import tsx scripts/ui-check.ts [http://localhost:3019] [output folder]
+//
+// Needs the dev server running (npm run search:dev) and Chrome installed.
+import "dotenv/config";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { chromium, type Page, type Route } from "playwright-core";
+import { valueCard, printingOptions, cardVolume } from "../server/value/service.ts";
+import { parseTarget } from "../server/value/routes.ts";
+import { scanForValue } from "../server/value/scan.ts";
+
+// The scan step sends this photo whatever the fake camera shows (UI_SCAN_PHOTO, a JPEG of a card front).
+const scanPhoto = process.env.UI_SCAN_PHOTO ? `data:image/jpeg;base64,${readFileSync(process.env.UI_SCAN_PHOTO).toString("base64")}` : null;
+
+const base = process.argv[2] ?? "http://localhost:3019";
+const out = path.resolve(process.argv[3] ?? "output/ui-check");
+mkdirSync(out, { recursive: true });
+const WIDTHS = [360, 390, 820, 1440];
+const account = { signInRequired: true, available: true, isAdmin: true, account: { email: "tester@example.com", name: "Tester" },
+    searches: { freeToday: true, paid: 0, nextFreeAt: new Date(Date.now() + 864e5).toISOString(), unlimited: true } };
+
+async function json(route: Route, body: unknown, status = 200) { await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }); }
+async function serve(route: Route) {
+    const request = route.request(), url = new URL(request.url());
+    try {
+        if (url.pathname === "/api/account") return await json(route, account);
+        if (url.pathname === "/api/value/printings") return await json(route, { options: await printingOptions(request.postDataJSON()) });
+        if (url.pathname === "/api/value/volume")
+            return await json(route, { days: await cardVolume(url.searchParams.get("catalogId")!, url.searchParams.get("finish") as "holo", url.searchParams.get("graded") === "true", Number(url.searchParams.get("days")), undefined, undefined, url.searchParams.get("firstEdition") === "true") });
+        if (url.pathname === "/api/value") {
+            const body = request.postDataJSON(), target = parseTarget(body.target);
+            if (!target) return await json(route, { error: "Choose a condition or grade." }, 400);
+            return await json(route, await valueCard({ catalogId: body.catalogId, finish: body.finish, firstEdition: body.firstEdition === true, target }));
+        }
+        if (url.pathname === "/api/value/scan") return await json(route, await scanForValue(scanPhoto ?? request.postDataJSON().photo));
+        return await route.continue();
+    } catch (error) { return await json(route, { error: error instanceof Error ? error.message : String(error) }, 400); }
+}
+
+const errors: string[] = [];
+async function shoot(page: Page, name: string) {
+    for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: width < 800 ? 844 : 1000 });
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: path.join(out, `${name}-${width}.png`), fullPage: true });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+}
+async function settled(page: Page) {
+    await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 120_000 }).catch(() => errors.push("still loading after 2 minutes"));
+    await page.waitForTimeout(400);
+}
+
+const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ["camera"] });
+page.on("pageerror", error => errors.push(`page error: ${error.message}`));
+page.on("console", message => { if (message.type() === "error" && !/401|favicon|WebSocket/.test(message.text())) errors.push(`console: ${message.text()}`); });
+await page.route("**/api/**", serve);
+// UI_CARD_CAMERA=1 with UI_SCAN_PHOTO: the phone camera sees that card on a dark table, held a little off-centre.
+// A plain-text script: tsx would wrap a function's inner names in a helper the page doesn't have.
+if (process.env.UI_CARD_CAMERA && scanPhoto) await page.addInitScript({ content: `
+    navigator.mediaDevices.getUserMedia = async function () {
+        var canvas = Object.assign(document.createElement("canvas"), { width: 1080, height: 1920 });
+        var context = canvas.getContext("2d"), image = new Image();
+        image.src = ${JSON.stringify(scanPhoto)};
+        await image.decode();
+        (function draw() {
+            context.fillStyle = "#2b2522"; context.fillRect(0, 0, 1080, 1920);
+            var height = 1920 * 0.62, width = height * image.width / image.height;
+            context.drawImage(image, (1080 - width) / 2 + 12, (1920 - height) / 2 - 10, width, height);
+            requestAnimationFrame(draw);
+        })();
+        return canvas.captureStream(30);
+    };` });
+
+const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,printing,ranges,sources,menu").split(",");
+await page.goto(base);
+await page.waitForSelector("nav");
+if (steps.includes("home")) await shoot(page, "01-home");
+if (steps.includes("scan")) {
+    await page.goto(`${base}/?view=value`);
+    await page.waitForSelector("nav");
+    await shoot(page, "00-value-start");
+    await page.getByRole("button", { name: /Scan a card/ }).click();
+    await page.getByRole("dialog", { name: "Scan a card" }).waitFor();
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: path.join(out, "00-scan-camera-390.png") });
+    const started = Date.now();
+    // With a card video, the camera should take the shot by itself.
+    if (process.env.UI_CARD_CAMERA) await page.getByRole("dialog", { name: "Scan a card" }).waitFor({ state: "detached", timeout: 15_000 }).catch(() => errors.push("Auto-capture didn't take the photo within 15 s"));
+    else await page.getByRole("button", { name: "Take photo now" }).click();
+    await page.locator('[aria-label="Card value"], [aria-label="Printings"], [role="alert"]').first().waitFor({ timeout: 60_000 });
+    await settled(page);
+    console.log(`Scan to value: ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    await shoot(page, "00-scan-result");
+}
+
+const lookups = (process.env.UI_QUERY ?? "charizard 4/102").split("|");
+for (const [index, query] of lookups.entries()) {
+    await page.goto(`${base}/?view=value`);
+    await page.getByRole("searchbox").fill(query);
+    await page.getByRole("button", { name: /check value/i }).last().click();
+    await page.locator('[aria-label="Card value"], [aria-label="Printings"]').or(page.getByText(/No card in the price catalog/)).first().waitFor({ timeout: 120_000 });
+    const pick = page.getByRole("group", { name: "Printings" }).getByRole("button").nth(Number(process.env.UI_PICK ?? 0));
+    if (await page.getByText(/Which printing/).count()) { await pick.click(); await page.getByRole("region", { name: "Card value" }).or(page.locator("[aria-label=\"Card value\"]")).first().waitFor({ timeout: 30_000 }); }
+    await settled(page);
+    if (steps.includes("value-search")) await shoot(page, `02-value-${index}-${query.replace(/\W+/g, "-")}`);
+}
+if (steps.includes("conditions")) for (const code of ["LP", "MP", "NM"]) {
+    await page.getByRole("button", { name: code, exact: true }).click(); await settled(page);
+    if (code === "LP") await shoot(page, "03-condition-lp");
+}
+if (steps.includes("graded")) {
+    await page.getByRole("group", { name: "Grading company" }).getByRole("button", { name: "PSA" }).click(); await settled(page); await shoot(page, "04-graded-psa");
+    await page.getByLabel("Grade").selectOption("7"); await settled(page); await shoot(page, "05-graded-psa7");
+}
+if (steps.includes("graded")) {
+    // Back to a selection already seen: must be instant, from the panel's own cache.
+    await page.getByRole("button", { name: "LP", exact: true }).click();
+    if (await page.getByText(/^Reading /).count()) errors.push("Going back to LP refetched instead of using the cached answer");
+}
+if (steps.includes("printing")) {
+    const others = page.getByRole("group", { name: "Printings" }).getByRole("button");
+    if (await others.count() > 1) { await others.last().click(); await settled(page); await shoot(page, "05b-other-printing"); }
+}
+if (steps.includes("ranges")) for (const range of ["30D", "180D", "1Y", "90D"]) { await page.getByRole("button", { name: range, exact: true }).click(); await page.waitForTimeout(1500); }
+if (steps.includes("sources")) { await page.getByText("See the sources").click(); await shoot(page, "06-sources"); }
+
+if (steps.includes("menu")) {
+    await page.getByRole("button", { name: /account/i }).first().click(); await page.waitForTimeout(300); await shoot(page, "07-account-menu");
+    await page.getByRole("button", { name: "Sniper" }).click(); await settled(page);
+    if (!(await page.locator('[aria-current="page"]').count()) && !(await page.getByText(/sniper/i).count())) errors.push("Sniper didn't open from the account menu");
+}
+await browser.close();
+console.log(`Screenshots in ${out}`);
+if (errors.length) { console.log("Problems:\n" + [...new Set(errors)].join("\n")); process.exitCode = 1; }

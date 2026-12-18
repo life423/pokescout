@@ -651,7 +651,7 @@ export function CardSearch({ onShippingSettings, gate, cheaper, onCheckValue }: 
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
-                {selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={styles.quietButton} onClick={() => setValueOpen(true)}>See its value</button>}
+                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={styles.quietButton} onClick={() => setValueOpen(true)}>See its value</button>}
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
             </div>
         </section>}
@@ -721,7 +721,7 @@ export function CardSearch({ onShippingSettings, gate, cheaper, onCheckValue }: 
             {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
-        {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={setFavoriteValue} />}
+        {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={gate?.signedOut ? undefined : setFavoriteValue} />}
         <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
             {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} onFindCheaper={search => { setFavoriteValue(null); findCheaper(search); }} />}
         </Drawer>

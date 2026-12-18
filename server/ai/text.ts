@@ -213,6 +213,20 @@ export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, 
     return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled);
 }
 
+/** Check value's quick scan: one front photo of the user's own card, read for identity and a rough condition. Private. */
+export function cardScanBody(request: VisualRequest): Record<string, unknown> {
+    const image = request.images[0];
+    const match = request.images.length === 1 && typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
+    if (!match || match[2]!.length % 4 !== 0 || Buffer.byteLength(match[2]!, "base64") > 4 * 1024 * 1024) throw new Error("A card scan needs one bounded inline photo.");
+    return { model: TEXT_MODEL, service_tier: "default", ...promptCache("Scan card for value"), store: false, max_output_tokens: 700,
+        reasoning: { effort: "none" }, metadata: { app_step: "Scan card for value" }, instructions: request.instructions,
+        input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }, { type: "input_image", image_url: image, detail: "high" }] }],
+        text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
+}
+export function runCardScan(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
+    return runStructured(cardScanBody(request), "card-value-scan:v1", "Scan card for value", "Card scan", "value", signal);
+}
+
 function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
     return { model: TEXT_MODEL, service_tier: "default", ...promptCache(step), store: false, max_output_tokens: maximum,
         reasoning: { effort }, metadata: { app_step: step }, instructions: request.instructions,
@@ -235,7 +249,7 @@ const FLEX_TIMEOUT_MS = 45_000;
 // Calls that gate everything after them: Flex queues them for seconds to save
 // fractions of a cent. The finalist checks and comparison are a handful of
 // calls at the end of a search; on Flex they added about 90 seconds for under a cent.
-const STANDARD_TIER_STEPS = new Set(["Check sale titles", "Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers", "Grade card photo"]);
+const STANDARD_TIER_STEPS = new Set(["Check sale titles", "Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers", "Grade card photo", "Scan card for value"]);
 const CONDITION_FLEX_TIMEOUT_MS = 65_000;
 
 async function flexCapacityRejection(response: Response): Promise<boolean> {

@@ -1,0 +1,104 @@
+import { runCardScan } from "../ai/text.ts";
+import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
+import type { ValueTarget } from "../../shared/market-value.ts";
+import { randomUUID } from "node:crypto";
+import { withAiUsageContext } from "../ai/usage-context.ts";
+import { withProviderContext } from "../lib/provider-context.ts";
+import { printingOptions, ValueInputError, type PrintingOption } from "./service.ts";
+
+// Check value's quick scan: one photo of the front, read once by the cheap model for what the
+// card is and a rough condition. No grading rubric, no close-ups: the full grade stays on the
+// Grade a card tab. The reading then goes through the same printing search as typed text.
+
+export const CARD_SCAN_SCHEMA_NAME = "card_value_scan_v1";
+const nullableText = { type: ["string", "null"], maxLength: 100 };
+export const CARD_SCAN_SCHEMA = {
+    type: "object", additionalProperties: false,
+    required: ["isCard", "name", "number", "set", "finish", "firstEdition", "shadowless", "slab", "condition", "problem"],
+    properties: {
+        isCard: { type: "boolean" },
+        name: nullableText, number: nullableText, set: nullableText,
+        finish: { type: ["string", "null"], enum: ["holo", "reverse-holo", "non-holo", null] },
+        firstEdition: { type: "boolean" },
+        shadowless: { type: ["boolean", "null"] },
+        slab: { type: ["object", "null"], additionalProperties: false, required: ["grader", "grade"], properties: {
+            grader: { type: "string", enum: ["PSA", "CGC", "BGS", "SGC", "other"] }, grade: { type: ["string", "null"], maxLength: 8 } } },
+        condition: { type: ["string", "null"], enum: [...CONDITION_CODES, null] },
+        problem: { type: ["string", "null"], maxLength: 160 },
+    },
+};
+export const CARD_SCAN_INSTRUCTIONS = `A collector photographed the front of one trading card with a phone to look up its market value. Read the card itself; never guess beyond what the photo shows.
+- isCard: false when there is no trading card in the photo, or it is too blurry, dark or cut off to read; then say why in "problem" in one short sentence the collector can act on, like "The card number is cut off; take the photo again with the whole card in frame."
+- name: the card's name exactly as printed, without the HP or stage (for example "Charizard", "Umbreon VMAX", "Dark Blastoise"). Include a trainer's possessive when printed ("Misty's Psyduck").
+- number: the collector number as printed in the bottom corner, keeping the slash and total ("4/102", "215/203", "TG13/TG30", "SWSH050"). null when it can't be read; never invent one.
+- set: the set's name only when it is printed or certain from the set symbol and number, like "Base Set" or "Evolving Skies"; otherwise null.
+- finish: "holo" when the artwork itself is foil, "reverse-holo" when the frame around the art is foil but the art isn't, "non-holo" otherwise; null when you can't tell.
+- firstEdition: true only when the "Edition 1" stamp is visible. shadowless: for 1999 Base Set cards only, true when the art box has no drop shadow on its right side, false when it does; null for any other card.
+- slab: when the card is sealed in a grading company's case, its grader and the grade on the label; otherwise null.
+- condition: for a raw card, the condition a careful seller would list from this one photo: NM, LP, MP, HP or DMG. One photo hides small flaws, so judge only what you see, and use LP or worse only for wear you can actually see. null for a slab.
+- problem: null when the card was read cleanly.`;
+
+export interface CardScanReading {
+    name: string; number: string | null; set: string | null; finish: PrintingOption["finish"] | null; firstEdition: boolean; shadowless: boolean | null;
+    slab: { grader: "PSA" | "CGC" | "BGS" | "SGC" | "other"; grade: string | null } | null; condition: ConditionCode | null;
+}
+export class CardScanUnreadable extends Error {}
+
+export function parseCardScan(output: unknown): CardScanReading {
+    const value = output as Record<string, any> | null;
+    if (!value || typeof value !== "object") throw new CardScanUnreadable("The photo couldn't be read. Try again.");
+    const text = (item: unknown) => typeof item === "string" && item.trim() ? item.trim().slice(0, 100) : null;
+    const name = text(value.name);
+    if (value.isCard !== true || !name) throw new CardScanUnreadable(text(value.problem) ?? "No card could be read in that photo. Fill the frame with the card's front and try again.");
+    const slab = value.slab && typeof value.slab === "object" && ["PSA", "CGC", "BGS", "SGC", "other"].includes(value.slab.grader)
+        ? { grader: value.slab.grader, grade: text(value.slab.grade) } : null;
+    return { name, number: text(value.number), set: text(value.set),
+        finish: ["holo", "reverse-holo", "non-holo"].includes(value.finish) ? value.finish : null,
+        firstEdition: value.firstEdition === true, shadowless: typeof value.shadowless === "boolean" ? value.shadowless : null,
+        slab, condition: CONDITION_CODES.includes(value.condition) ? value.condition : null };
+}
+
+/** The printings that fit what the photo shows, best first. A printing the photo rules out
+ * (another finish, a missing 1st Edition stamp, a shadow) is dropped unless nothing would be left. */
+export function narrowByScan(options: PrintingOption[], reading: CardScanReading): PrintingOption[] {
+    const keep = (list: PrintingOption[], test: (option: PrintingOption) => boolean) => list.some(test) ? list.filter(test) : list;
+    let left = options;
+    if (reading.finish) left = keep(left, option => option.finish === reading.finish);
+    left = keep(left, option => (option.firstEdition || option.edition === "first-edition") === reading.firstEdition);
+    if (reading.shadowless !== null) left = keep(left, option => /shadowless/i.test(option.set) === reading.shadowless || !/base set/i.test(option.set));
+    if (reading.set) {
+        const set = reading.set.toLowerCase();
+        left = keep(left, option => option.set.toLowerCase().startsWith(set) || set.startsWith(option.set.toLowerCase()));
+    }
+    return left;
+}
+
+/** The selection to open on: the slab's grade, or the condition read from the photo. */
+export function scanTarget(reading: CardScanReading): ValueTarget | null {
+    if (reading.slab && reading.slab.grader !== "other" && reading.slab.grade && /^(?:10|[1-9](?:\.5)?)$/.test(reading.slab.grade))
+        return { kind: "graded", grader: reading.slab.grader, grade: reading.slab.grade, qualifier: null };
+    return reading.condition ? { kind: "raw", condition: reading.condition } : null;
+}
+
+export function readCardPhoto(photo: unknown): string {
+    const match = typeof photo === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(photo);
+    if (!match || match[2]!.length % 4 !== 0) throw new ValueInputError("The photo couldn't be read. Take it again.");
+    if (Buffer.byteLength(match[2]!, "base64") > 4 * 1024 * 1024) throw new ValueInputError("That photo is too large. Take it again.");
+    return photo as string;
+}
+
+export async function scanCard(photo: string, signal?: AbortSignal, run = runCardScan): Promise<CardScanReading> {
+    return parseCardScan(await run({ instructions: CARD_SCAN_INSTRUCTIONS, schema: CARD_SCAN_SCHEMA, schemaName: CARD_SCAN_SCHEMA_NAME,
+        prompt: JSON.stringify({ task: "read-card-for-value" }), images: [photo] }, signal));
+}
+
+export interface CardScanResult { reading: CardScanReading; options: PrintingOption[]; target: ValueTarget | null; scanId: string }
+/** Photo to printing choices in one call: the reading, the printings that fit it, and the selection to open on. */
+export async function scanForValue(photo: string, signal?: AbortSignal, deps = { read: scanCard, printings: printingOptions }): Promise<CardScanResult> {
+    const scanId = randomUUID();
+    const reading = await withProviderContext({ searchId: scanId }, () => withAiUsageContext({ searchId: scanId }, () => deps.read(photo, signal)));
+    let options = await deps.printings({ name: reading.name, number: reading.number, set: reading.set }, scanId, signal);
+    // A misread set shouldn't sink a clear name and number.
+    if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, scanId, signal);
+    return { reading, options: narrowByScan(options, reading), target: scanTarget(reading), scanId };
+}
