@@ -13,7 +13,7 @@ import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { blocksOfferComparison, ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
-import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
+import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
@@ -742,7 +742,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // An unusable re-grade keeps the first check's supported estimates.
                 if (fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") return graded;
                 if (JSON.stringify(fresh) === JSON.stringify(graded.conditionAssessment)) return graded;
-                return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, photoEvidence);
+                // The re-grade reads full-size renditions of the same photos; the saved evidence keeps the first check's copies.
+                return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, savedContext?.photoEvidence ?? photoEvidence);
             };
             const finish = async (result: ListingReview, assessment = unknownCondition("Condition has not been reviewed yet."),
                 analysisOutcome: NonNullable<ListingReview["analysisOutcome"]> = "assessed", reviewStage: NonNullable<ListingReview["reviewStage"]> = "identity"): Promise<ListingReview> => {
@@ -786,8 +787,12 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const verifySavedCondition = savedContext?.review.sourceFingerprint === sourceFingerprint &&
                 savedContext.review.reviewStage === "condition" && savedContext.review.reviewStatus === "complete";
             let selected = !graded && mode === "initial" && !verifySavedCondition ? receipt ? receipt.photos.map(photo => photo.url) : selectDistinctPhotos(details.images, 1) : selectReviewPhotos(details.images, "deep");
+            // The first full condition check of a raw copy reads 1000px renditions: in a fresh 40-copy test they
+            // agreed with full size as closely as full size agreed with itself (December 18 decision). Slab
+            // labels and the stronger model's finalist re-grade keep full size.
+            const rendition = !graded && mode === "deep" ? REVIEW_PHOTO_RENDITION : undefined;
             let images = selected.length ? await dependencies.images(selected, signal, { maxImages: graded || mode !== "initial" || selected.length > 6 ? FULL_LISTING_PHOTO_LIMIT : 6, tolerateFailures: true,
-                maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint }) : []; signal?.throwIfAborted();
+                maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && { rendition }) }) : []; signal?.throwIfAborted();
             let audit = "audit" in images ? images.audit : undefined;
             if (!images.length && !graded && mode === "initial" && selected.length < sourcePhotoCount) {
                 const attempted = new Set(selected.map(normalizedPhoto));

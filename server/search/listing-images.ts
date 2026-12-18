@@ -36,6 +36,20 @@ export function safeListingImageUrl(value: string): string | null {
     } catch { return null; }
 }
 
+/** eBay's width for the first full condition check of a raw copy. */
+export const REVIEW_PHOTO_RENDITION = 1000;
+
+/** The same eBay image at a smaller standard width, never a new image. */
+export function sizedListingImageUrl(value: string, width: number): string | null {
+    const safe = safeListingImageUrl(value);
+    if (!safe || !Number.isInteger(width) || width < 1 || width >= 1600) return null;
+    const url = new URL(safe);
+    const rendition = /^\/images\/g\/([^/]+)\/s-l(\d+)\.(jpe?g|png|webp)$/i.exec(url.pathname);
+    if (!rendition || Number(rendition[2]) === width || url.search || url.hash) return null;
+    url.pathname = `/images/g/${rendition[1]}/s-l${width}.${rendition[3]}`;
+    return url.href;
+}
+
 /** A bounded probe of another rendition of the same eBay image, never a new image. */
 export function largerListingImageUrl(value: string): string | null {
     const safe = safeListingImageUrl(value);
@@ -56,8 +70,9 @@ function detectedType(bytes: Buffer): string | null {
 
 /** No redirects, mutable provider URLs or unbounded downloads reach paid AI. */
 export async function loadListingImages(urls: string[], signal?: AbortSignal,
-    { fetch: providedFetch, maxImages = LISTING_PHOTO_LIMIT, tolerateFailures = false, maxTotalBytes = 20 * 1024 * 1024, evidenceVersion }:
-    { fetch?: typeof fetch; maxImages?: number; tolerateFailures?: boolean; maxTotalBytes?: number; evidenceVersion?: string } = {}): Promise<ListingImageBatch> {
+    { fetch: providedFetch, maxImages = LISTING_PHOTO_LIMIT, tolerateFailures = false, maxTotalBytes = 20 * 1024 * 1024, evidenceVersion, rendition }:
+    { fetch?: typeof fetch; maxImages?: number; tolerateFailures?: boolean; maxTotalBytes?: number; evidenceVersion?: string;
+        /** A smaller standard eBay width to read instead of the largest; falls back to the listed URL. */ rendition?: number } = {}): Promise<ListingImageBatch> {
     signal?.throwIfAborted();
     if (evidenceVersion !== undefined && !/^[a-f0-9]{64}$/.test(evidenceVersion) ||
         !Number.isInteger(maxImages) || maxImages < 1 || maxImages > FULL_LISTING_PHOTO_LIMIT || !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 20 * 1024 * 1024 ||
@@ -105,7 +120,7 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
         return { url, dataUrl: `data:${mime};base64,${image.toString("base64")}` };
     }
     async function downloadBest(url: string, waiting: AbortSignal): Promise<ListingImage> {
-        const larger = largerListingImageUrl(url);
+        const larger = rendition ? sizedListingImageUrl(url, rendition) : largerListingImageUrl(url);
         if (larger) {
             try { return await download(larger, waiting); }
             catch (error) {
@@ -121,9 +136,9 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
         overall.throwIfAborted();
         // Test/custom transports do not enter shared production memory.
         if (providedFetch) return downloadBest(url, overall);
-        const cacheKey = `${evidenceVersion ?? "image"}:${url}`;
+        const cacheKey = `${evidenceVersion ?? "image"}:${rendition ? `s-l${rendition}:` : ""}${url}`;
         return sharedImages(cacheKey, async active => {
-            const larger = largerListingImageUrl(url);
+            const larger = rendition ? sizedListingImageUrl(url, rendition) : largerListingImageUrl(url);
             // A previous successful direct full-size read is also usable for
             // its known thumbnail rendition. Only validated entries qualify.
             const lookup = larger ? [`${evidenceVersion ?? "image"}:${larger}`, cacheKey] : [cacheKey];

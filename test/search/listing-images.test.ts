@@ -210,3 +210,15 @@ test("a transient image download retries once without counting a successful phot
     } });
     assert.equal(calls, 2); assert.equal(unavailable.length, 0); assert.equal(unavailable.audit?.failed, 1);
 });
+
+test("a requested smaller rendition reads that width of the same photo and falls back to the listed one", async () => {
+    const calls: string[] = [];
+    const sized = await loadListingImages([photoUrl], undefined, { rendition: 1000, fetch: async url => { calls.push(String(url)); return imageResponse(); } });
+    assert.deepEqual(calls, [photoUrl.replace("s-l1600", "s-l1000")]);
+    assert.equal(sized[0]!.url, photoUrl.replace("s-l1600", "s-l1000"));
+    calls.length = 0;
+    const fallback = await loadListingImages([photoUrl], undefined, { rendition: 1000, fetch: async url => {
+        calls.push(String(url)); return String(url).includes("s-l1000") ? new Response(null, { status: 404 }) : imageResponse(); } });
+    assert.deepEqual(calls, [photoUrl.replace("s-l1600", "s-l1000"), photoUrl]);
+    assert.equal(fallback[0]!.url, photoUrl);
+});
