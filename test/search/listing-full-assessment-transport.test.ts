@@ -28,3 +28,17 @@ test("the second-opinion grade check is an independent, distinct request", () =>
     assert.notEqual(JSON.stringify(verify), JSON.stringify(deep));
     assert.throws(() => publicListingAnalysisBody({ ...request, prompt: JSON.stringify({ ...prompt, analysisStage: "identity" }) }), /Invalid public/);
 });
+
+test("long fixed instructions are sent in a cached developer prefix; short ones and the saved-answer body are unchanged", async () => {
+    const { wireBody } = await import("../../server/ai/text.ts");
+    const input = [{ role: "user", content: [{ type: "input_text", text: "listing" }] }];
+    const long = { model: "gpt-6-luna", service_tier: "default", prompt_cache_options: { mode: "explicit" }, instructions: "x".repeat(5000), input };
+    const wire = wireBody(long) as any;
+    assert.equal(wire.instructions, undefined);
+    assert.deepEqual(wire.prompt_cache_options, { mode: "explicit", ttl: "30m" });
+    assert.deepEqual(wire.input[0], { role: "developer", content: [{ type: "input_text", text: long.instructions, prompt_cache_breakpoint: { mode: "explicit" } }] });
+    assert.deepEqual(wire.input.slice(1), input);
+    assert.equal(long.instructions.length, 5000, "the canonical body used for saved answers is not modified");
+    const short = { ...long, instructions: "short" };
+    assert.equal(wireBody(short), short);
+});

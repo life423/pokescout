@@ -24,6 +24,19 @@ interface VisualRequest extends TextRequest { images: string[] }
 const promptCache = (step: string) => TEXT_MODEL === PREVIOUS_MODEL
     ? { prompt_cache_key: `pokescout:${step}` } : { prompt_cache_options: { mode: "explicit" } };
 
+// Explicit caching needs at least 1,024 tokens before the breakpoint; shorter instructions are sent as they are.
+const CACHEABLE_INSTRUCTION_CHARS = 4_500;
+/** The request as sent. The saved-answer key keeps using the canonical body,
+ * so accepted answers still match. Long fixed instructions move into a leading
+ * developer message that ends at a cache breakpoint: every listing after the
+ * first in 30 minutes reads them at a tenth of the input price. */
+export function wireBody(body: Record<string, unknown>): Record<string, unknown> {
+    const { instructions, input, ...rest } = body;
+    if (body.model === PREVIOUS_MODEL || typeof instructions !== "string" || instructions.length < CACHEABLE_INSTRUCTION_CHARS || !Array.isArray(input)) return body;
+    return { ...rest, prompt_cache_options: { mode: "explicit", ttl: "30m" },
+        input: [{ role: "developer", content: [{ type: "input_text", text: instructions, prompt_cache_breakpoint: { mode: "explicit" } }] }, ...input] };
+}
+
 const responseKey = (prefix: string, body: Record<string, unknown>) =>
     `${prefix}:${createHash("sha256").update(JSON.stringify(body)).digest("hex")}`;
 
@@ -195,7 +208,7 @@ async function logUsage(entry: Record<string, unknown>) {
     catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
 }
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
-    const serialized = JSON.stringify(body);
+    const serialized = JSON.stringify(body), wire = wireBody(body);
     const hash = createHash("sha256").update(serialized).digest("hex");
     const key = `${prefix}:${hash}`;
     signal?.throwIfAborted();
@@ -231,7 +244,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 let reuseHold = false;
                 try {
                     const timeout = step === "Review listing condition" ? CONDITION_FLEX_TIMEOUT_MS : FLEX_TIMEOUT_MS;
-                    const flex = await send(JSON.stringify({ ...body, service_tier: "flex" }), timeout);
+                    const flex = await send(JSON.stringify({ ...wire, service_tier: "flex" }), timeout);
                     if (flex.ok) return flex;
                     reuseHold = await flexCapacityRejection(flex);
                     flexFallback = reuseHold ? "capacity" : `http-${flex.status}`;
@@ -248,7 +261,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                     reservation = await aiSpending.reserve(body, getBudgetContext(), stage, active);
                 }
             }
-            return send(serialized, 70_000);
+            return send(JSON.stringify(wire), 70_000);
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
