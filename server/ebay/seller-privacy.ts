@@ -27,8 +27,9 @@ function sellerParents(data: unknown, parents: Fields[] = [], seen = new WeakSet
     }
     return parents;
 }
+const sellerExpiry = (entry: Entry) => Math.min(entry.sellerExpiresAt ?? Infinity, Date.parse(entry.savedAt) + week);
 function scrub(entry: Entry, blocked: Set<string>, now: number, parents = sellerParents(entry.data)) {
-    const expires = Math.min(entry.sellerExpiresAt ?? Infinity, Date.parse(entry.savedAt) + week);
+    const expires = sellerExpiry(entry);
     if (!Number.isFinite(expires)) throw new StorageUnavailableError("Invalid seller cache expiry.");
     let removed = 0;
     for (const parent of parents) {
@@ -105,16 +106,29 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                 .filter(item => item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name));
             const cutoff = start + lookAheadMs;
             let removed = 0, failures = 0;
+            const corrupt: string[] = [];
+            // An unreadable cache entry cannot be served or cleaned, and must not
+            // stall every other file. Skip it and name it in the log (never its contents).
+            function parsed(raw: string, name: string): Entry | null {
+                try {
+                    const entry: Entry = JSON.parse(raw);
+                    if (entry && typeof entry === "object" && Number.isFinite(sellerExpiry(entry))) return entry;
+                } catch { /* reported below */ }
+                corrupt.push(name);
+                return null;
+            }
             async function clean(item: { name: string }) {
                 const file = path.join(directory, item.name);
                 try {
                     const raw = await fs.readFile(file, "utf8");
-                    if (!raw.includes('"seller"') || !scrub(JSON.parse(raw), blocked, cutoff)) return;
+                    if (!raw.includes('"seller"')) return;
+                    const entry = parsed(raw, item.name);
+                    if (!entry || !scrub(entry, blocked, cutoff)) return;
                     // Re-read under the writers' lease so a concurrent refresh
                     // cannot be replaced by an older listing or paid assessment.
                     await exclusive(async () => {
-                        const entry: Entry = JSON.parse(await fs.readFile(file, "utf8"));
-                        const count = scrub(entry, blocked, cutoff);
+                        const entry = parsed(await fs.readFile(file, "utf8"), item.name);
+                        const count = entry ? scrub(entry, blocked, cutoff) : 0;
                         if (count) await writeJsonAtomic(file, entry);
                         removed += count;
                     });
@@ -125,6 +139,7 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             await Promise.all(Array.from({ length: 8 }, async () => {
                 for (const item of entries) await clean(item);
             }));
+            if (corrupt.length) console.error(`Seller cleanup skipped ${corrupt.length} unreadable cache file(s): ${corrupt.slice(0, 5).join(", ")}${corrupt.length > 5 ? ", ..." : ""}`);
             if (failures) throw new StorageUnavailableError("Seller cleanup incomplete. Pending notifications retained for retry.");
             if (rows.some(row => row.pending || row.received + week <= start)) {
                 await exclusive(async () => {
@@ -133,7 +148,7 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                     await writeJsonAtomic(journal, current.filter(row => row.pending || row.received + week > start));
                 });
             }
-            return { files: files.length, removed, processed: pending.size };
+            return { files: files.length, removed, processed: pending.size, skipped: corrupt.length };
         },
     };
 }
@@ -144,18 +159,21 @@ export const activeSellerPrivacy = sellerPrivacy(path.join(DATA_DIR, "price-cach
 // Startup catches downtime. Notifications can wake the same worker immediately.
 export function scheduleSellerCleanup(signal: AbortSignal) {
     const interval = 3600_000;
-    let running = false, requested = false, timer: NodeJS.Timeout;
+    let running = false, requested = false, timer: NodeJS.Timeout, failures = 0;
     async function run() {
         let next = interval;
         try {
             while (requested && !signal.aborted) {
                 requested = false;
                 const result = await activeSellerPrivacy.sweep(interval);
+                failures = 0;
                 if (result.removed || result.processed) console.log("Seller cleanup completed", result);
             }
         } catch {
-            console.error("Seller cleanup incomplete. Retrying in one minute.");
-            next = 60_000;
+            // Each retry rereads the whole cache, so back off from one minute
+            // up to the hourly interval while a problem persists.
+            next = Math.min(interval, 60_000 * 2 ** failures++);
+            console.error(`Seller cleanup incomplete. Retrying in ${Math.round(next / 60_000)} minute(s).`);
         } finally {
             running = false;
             if (!signal.aborted) timer = setTimeout(wake, next).unref();

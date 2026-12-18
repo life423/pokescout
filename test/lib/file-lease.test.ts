@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { withFileLease } from "../../server/lib/file-lease.ts";
+
+async function scratch(t: test.TestContext) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "file-lease-"));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    return path.join(dir, "ledger.json");
+}
+const timeoutError = () => new Error("lease busy");
+// A PID that has certainly exited: a child that already finished.
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid!;
+
+test("a lock left by a stopped process on this machine is recovered", async t => {
+    const file = await scratch(t);
+    t.mock.method(console, "error", () => {});
+    await fs.writeFile(file + ".lock", JSON.stringify({ nonce: "x", pid: deadPid(), host: os.hostname() }));
+    const started = Date.now();
+    assert.equal(await withFileLease(file, async () => "ran", { timeoutError }), "ran");
+    assert.ok(Date.now() - started < 2000);
+    await assert.rejects(fs.access(file + ".lock"));
+});
+
+test("a live owner keeps its lease, even when the lock is old", async t => {
+    const file = await scratch(t);
+    const lock = file + ".lock";
+    await fs.writeFile(lock, JSON.stringify({ nonce: "x", pid: process.pid, host: os.hostname() }));
+    const old = new Date(Date.now() - 3600_000);
+    await fs.utimes(lock, old, old);
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+    const attempt = assert.rejects(withFileLease(file, async () => "ran", { timeoutError }), /lease busy/);
+    for (let i = 0; i < 1200; i++) { t.mock.timers.tick(10); await new Promise(setImmediate); }
+    await attempt;
+    assert.ok(await fs.readFile(lock, "utf8"));
+});
+
+test("an owner-less legacy lock is never stolen, however old", async t => {
+    const file = await scratch(t);
+    const lock = file + ".lock";
+    await fs.writeFile(lock, "legacy-nonce");
+    const old = new Date(Date.now() - 86400_000);
+    await fs.utimes(lock, old, old);
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+    const attempt = assert.rejects(withFileLease(file, async () => "ran", { timeoutError }), /lease busy/);
+    for (let i = 0; i < 1200; i++) { t.mock.timers.tick(10); await new Promise(setImmediate); }
+    await attempt;
+    assert.equal(await fs.readFile(lock, "utf8"), "legacy-nonce");
+});
+
+test("the owner releases only its own lock", async t => {
+    const file = await scratch(t);
+    await withFileLease(file, async () => {
+        const content = JSON.parse(await fs.readFile(file + ".lock", "utf8"));
+        assert.equal(content.pid, process.pid);
+        assert.equal(content.host, os.hostname());
+    }, { timeoutError });
+    await assert.rejects(fs.access(file + ".lock"));
+});

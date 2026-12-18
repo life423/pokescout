@@ -2,8 +2,8 @@ import { fetchJson } from "../lib/http.ts";
 import { getApplicationToken } from "./app-token.ts";
 export { getApplicationToken, EbayAuthenticationError } from "./app-token.ts";
 import { browsePressure } from "../lib/provider-usage.ts";
-import { paceCurrentBrowse } from "./daily-budget.ts";
-import { refreshBrowseUsage, reserveBrowseRequest } from "./usage.ts";
+import { EbayBudgetError, paceCurrentBrowse } from "./daily-budget.ts";
+import { browseBucketUnreported, refreshBrowseUsage, reserveBrowseRequest } from "./usage.ts";
 import { requireBrowseSearchId, reserveSearchBrowseRequest } from "./search-budget.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
@@ -49,6 +49,8 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
         // Analytics must run before pacing, outside the search and quota leases.
         await refreshBrowseUsage(bucket);
         signal?.throwIfAborted();
+        if (bucket === "buy.browse.item.bulk" && browseBucketUnreported(bucket)) throw new EbayBudgetError(
+            "eBay did not report a getItems allowance for this keyset. No request was sent.");
         // Bounded user-initiated card searches should not spread one search
         // across the remaining day. Automation retains shared soft pacing.
         // Admission/accounting below is mandatory for both paths.

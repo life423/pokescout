@@ -21,6 +21,12 @@ interface RateLimits {
 
 const saved = new Map<string, { usage: EbayUsage; at: number }>();
 const retryAfter = new Map<string, number>();
+// Buckets Analytics answered for but did not list. A keyset without getItems
+// may omit buy.browse.item.bulk; its detail reads then go one listing at a time.
+const unreported = new Set<string>();
+export function browseBucketUnreported(bucket: BrowseBucket): boolean {
+    return unreported.has(dailyAccountKey() + bucket);
+}
 function current(key: string) {
     const entry = saved.get(key);
     return entry && Date.parse(entry.usage.resetsAt ?? "") > Date.now() ? entry : null;
@@ -54,6 +60,7 @@ export async function refreshBrowseUsage(bucket: BrowseBucket, fresh = false): P
         const resources = data.rateLimits?.find(api => api.apiName === "Browse")?.resources;
         for (const name of [standard, bulk] as const) {
             const windows = resources?.find(resource => resource.name === name)?.rates;
+            if (windows?.length) unreported.delete(account + name); else unreported.add(account + name);
             const rate = windows?.find(r => r.timeWindow === 86400) ??
                 (windows?.length === 1 && windows[0].timeWindow === undefined ? windows[0] : undefined);
             if (!rate || !rate.reset || !Number.isFinite(Date.parse(rate.reset))) {

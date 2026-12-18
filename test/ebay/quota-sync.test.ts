@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createDailyBrowseBudget, dailyAccountKey } from "../../server/ebay/daily-budget.ts";
+import { createDailyBrowseBudget, dailyAccountKey, nextEbayReset } from "../../server/ebay/daily-budget.ts";
 import { ebayGet } from "../../server/ebay/api.ts";
 import { ebayUsage, refreshBrowseUsage } from "../../server/ebay/usage.ts";
 import { withProviderContext } from "../../server/lib/provider-context.ts";
@@ -20,7 +20,8 @@ test("legacy 08:07 local timer is corrected to 02:00 while keeping all reservati
     const reset = "2026-12-19T08:00:00.000Z";
     const report = { used: 4370, limit: 5000, remaining: 630, resetsAt: reset, braking: false };
     await fs.writeFile(file, JSON.stringify({ used: 4500, limit: 5000, resetAt: Date.parse("2026-12-19T14:07:53Z") }));
-    await assert.rejects(reserve(null), { code: "EBAY_BUDGET_ACCOUNTING" });
+    // Without Analytics the legacy count is kept against the assumed 08:00 UTC reset.
+    await assert.rejects(reserve(null), { code: "EBAY_DAILY_BUDGET" });
     assert.deepEqual(await reserve(report, { consume: false }), { ...report, used: 4500, remaining: 500, braking: true });
     await assert.rejects(reserve(null), { code: "EBAY_DAILY_BUDGET" });
     const granted = { ...report, limit: 20000, remaining: 15630 };
@@ -30,8 +31,13 @@ test("legacy 08:07 local timer is corrected to 02:00 while keeping all reservati
     assert.equal((await reserve(null)).remaining, 2000);
     await assert.rejects(reserve(null), { code: "EBAY_DAILY_BUDGET" });
     now = Date.parse(reset);
-    await assert.rejects(reserve(granted), { code: "EBAY_BUDGET_ACCOUNTING" });
-    assert.equal((await reserve({ ...granted, used: 0, remaining: 20000, resetsAt: "2026-12-20T08:00:00Z" })).used, 1);
+    // An expired report is never applied, but the known daily reset still refills
+    // with the last known limit until Analytics answers again.
+    assert.deepEqual(await reserve(granted), { limit: 20000, used: 1, remaining: 19999,
+        resetsAt: "2026-12-20T08:00:00.000Z", braking: false });
+    assert.equal((await reserve({ ...granted, used: 40, remaining: 19960, resetsAt: "2026-12-20T08:00:00Z" })).used, 41);
+    assert.equal(JSON.parse(await fs.readFile(file, "utf8")).verified, true);
+    assert.equal((await reserve(null)).used, 42);
 });
 
 test("a cold search shares Analytics, selects daily windows and charges getItems independently", async t => {
@@ -64,8 +70,11 @@ test("a cold search shares Analytics, selects daily windows and charges getItems
     assert.deepEqual([analytics, browse], [1, 3]);
 });
 
-test("missing Analytics on a cold start cannot create an assumed rolling allowance", async t => {
+test("an Analytics outage on a cold start assumes the next 08:00 UTC reset and keeps searching", async t => {
     offlineEbayCredentials(t);
+    const root = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", dailyAccountKey());
+    await Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true })));
+    t.after(() => Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true }))));
     let browse = 0;
     t.mock.method(globalThis, "fetch", async (url: string) => {
         if (url.includes("/oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
@@ -74,10 +83,43 @@ test("missing Analytics on a cold start cannot create an assumed rolling allowan
         return Response.json({});
     });
     await withProviderContext({ searchId: "cold-outage", browseMode: "interactive-card-search" }, async () => {
-        await assert.rejects(ebayGet("/buy/browse/v1/item/1"), { code: "EBAY_BUDGET_ACCOUNTING" });
-        assert.equal((await browseSearchAllowance())?.used, 0);
+        await ebayGet("/buy/browse/v1/item/1");
+        assert.equal((await browseSearchAllowance())?.used, 1);
     });
-    assert.equal(browse, 0);
+    assert.equal(browse, 1);
+    const ledger = JSON.parse(await fs.readFile(root + ".json", "utf8"));
+    assert.deepEqual(ledger, { limit: 5000, used: 1, resetAt: nextEbayReset(Date.now()), verified: false });
+    assert.equal(new Date(ledger.resetAt).getUTCHours(), 8);
+});
+
+test("next eBay reset is the coming 08:00 UTC", () => {
+    assert.equal(new Date(nextEbayReset(Date.parse("2026-12-18T16:00:00Z"))).toISOString(), "2026-12-19T08:00:00.000Z");
+    assert.equal(new Date(nextEbayReset(Date.parse("2026-12-19T07:59:59Z"))).toISOString(), "2026-12-19T08:00:00.000Z");
+    assert.equal(new Date(nextEbayReset(Date.parse("2026-12-19T08:00:00Z"))).toISOString(), "2026-12-20T08:00:00.000Z");
+});
+
+test("a getItems allowance missing from Analytics reads details one listing at a time", async t => {
+    const { getListingDetails } = await import("../../server/ebay/listings.ts");
+    offlineEbayCredentials(t);
+    const root = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", dailyAccountKey());
+    t.after(() => Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true }))));
+    const reset = new Date(Date.now() + 3600000).toISOString();
+    let details = 0;
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+        if (url.includes("/oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
+        if (url.includes("/analytics/")) return Response.json({ rateLimits: [{ apiName: "Browse", resources: [
+            { name: "buy.browse", rates: [{ count: 10, limit: 5000, remaining: 4990, reset, timeWindow: 86400 }] },
+        ] }] });
+        assert.doesNotMatch(url, /item_ids/);
+        details++;
+        return Response.json({ itemId: decodeURIComponent(url.split("/").at(-1)!), title: "Offline card", buyingOptions: ["FIXED_PRICE"],
+            itemWebUrl: "https://www.ebay.com/itm/123", price: { value: "20", currency: "USD" } });
+    });
+    await withProviderContext({ searchId: "bulk-unreported", browseMode: "interactive-card-search" }, async () => {
+        await Promise.all(["v1|7|0", "v1|8|0"].map(id => getListingDetails(id, { maxAgeHours: 0 })));
+        assert.equal(details, 2);
+        assert.equal((await browseSearchAllowance())?.used, 2);
+    });
 });
 
 test("bulk reserve falls back to separately reserved getItem calls without charging a blocked batch", async t => {

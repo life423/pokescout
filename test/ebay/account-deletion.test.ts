@@ -94,7 +94,7 @@ test("verified duplicates coalesce, restart drains pending work and stale reads 
     await cache.write("late", listing);
     assert.equal(listing.seller.username, "exampleseller");
     const restarted = sellerPrivacy(directory);
-    assert.deepEqual(await restarted.sweep(), { files: 3, removed: 5, processed: 1 });
+    assert.deepEqual(await restarted.sweep(), { files: 3, removed: 5, processed: 1, skipped: 0 });
     const remaining = await cache.read("nested", 12);
     assert.deepEqual(remaining.candidates, [{ id: "123", seller: null }, { seller: other }]);
     assert.equal(remaining.review.grade, 9);
@@ -118,11 +118,22 @@ test("seven-day cleanup also covers legacy cache entries, expired copies and fai
     assert.deepEqual(await cache.read("expiry", 500), { seller: null, photo: "retain" });
     assert.equal((await privacy.sweep()).removed, 3);
     assert.equal(JSON.parse(await fs.readFile(legacy, "utf8")).data.seller, null);
-    await fs.writeFile(legacy, '{"seller":');
+    // An unreadable file is retried; a corrupt one is skipped and logged so
+    // it cannot stall cleanup of everything else.
+    const blocked = path.join(directory, "b".repeat(40) + ".json");
+    await fs.writeFile(blocked, JSON.stringify({ savedAt: new Date().toISOString(), data: { seller } }));
+    await fs.chmod(blocked, 0o000);
     assert.equal(await post(payload), 202);
     await assert.rejects(privacy.sweep(), /incomplete/);
+    await fs.chmod(blocked, 0o600);
+    await fs.writeFile(legacy, '{"seller":');
+    await fs.writeFile(path.join(directory, "c".repeat(40) + ".json"), JSON.stringify({ savedAt: "never", data: { seller } }));
+    const errors = t.mock.method(console, "error", () => {});
+    const result = await privacy.sweep();
+    assert.deepEqual([result.processed, result.skipped], [1, 2]);
+    assert.match(String(errors.mock.calls[0].arguments[0]), /skipped 2 unreadable/);
+    assert.doesNotMatch(String(errors.mock.calls[0].arguments[0]), /expires/);
     await fs.unlink(legacy);
-    assert.equal((await privacy.sweep()).processed, 1);
     advance(8 * 86400_000);
     await privacy.sweep();
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ".ebay-deletions"), "utf8")), []);

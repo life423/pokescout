@@ -29,6 +29,14 @@ export function ebayBudgetFailure(error: unknown): EbayBudgetError | null {
 interface Ledger { used: number; limit: number; resetAt: number; verified?: boolean }
 export type BrowseBucket = "buy.browse" | "buy.browse.item.bulk";
 export const dailyBrowseReserve = (limit: number) => Math.ceil(limit * .1);
+const DEFAULT_DAILY_LIMIT = 5000;
+/** eBay's daily Browse window resets at 08:00 UTC (2 AM Central in winter). */
+export function nextEbayReset(at: number): number {
+    const reset = new Date(at);
+    reset.setUTCHours(8, 0, 0, 0);
+    if (reset.getTime() <= at) reset.setUTCDate(reset.getUTCDate() + 1);
+    return reset.getTime();
+}
 interface ReservationOptions { consume?: boolean; signal?: AbortSignal; bucket?: BrowseBucket }
 
 // Local app instances using the same eBay account share the daily ledger.
@@ -53,20 +61,21 @@ export function createDailyBrowseBudget({ file, now = Date.now }: { file: string
                 const remoteReset = Date.parse(snapshot?.resetsAt ?? "");
                 const observed = Number.isFinite(remoteReset) && remoteReset > at ? snapshot : null;
                 const current = previous && previous.resetAt > at ? previous : null;
-                // A legacy ledger may have a rolling deadline. Reconcile its count,
-                // but never invent a new window or grant on an Analytics outage.
-                if (!observed && current?.verified !== true) throw new EbayBudgetError(
-                    "Could not verify eBay’s daily reset. Please try again shortly.");
-                const limit = observed?.limit ?? current!.limit;
+                // Without a current Analytics report (an outage after the daily
+                // reset, a new ledger, or a legacy rolling deadline), assume eBay's
+                // next 08:00 UTC reset and the last known limit. Counted calls are
+                // kept, and the next report reconciles upward and verifies.
+                const assumed = !observed && current?.verified !== true;
+                const limit = observed?.limit ?? current?.limit ?? previous?.limit ?? DEFAULT_DAILY_LIMIT;
                 const used = Math.max(current?.used ?? 0, observed ? Math.max(observed.used, observed.limit - observed.remaining) : 0);
-                const resetAt = observed ? remoteReset : current!.resetAt;
+                const resetAt = observed ? remoteReset : assumed ? nextEbayReset(at) : current!.resetAt;
                 const reserve = dailyBrowseReserve(limit);
                 // The last 10% stays free for auction bids and price checks.
                 const resumes = new Date(resetAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
                 if (consume && limit - used <= reserve) throw new EbayBudgetError(
                     `Today's eBay search limit is used up. New searches can start again around ${resumes}.`, "QUOTA");
                 signal?.throwIfAborted();
-                const ledger = { limit, used: used + (consume ? 1 : 0), resetAt, verified: true };
+                const ledger = { limit, used: used + (consume ? 1 : 0), resetAt, verified: !assumed };
                 await writeJsonAtomic(file, ledger);
                 const remaining = Math.max(0, limit - ledger.used);
                 return { limit, used: ledger.used, remaining, resetsAt: new Date(resetAt).toISOString(), braking: remaining <= reserve };
