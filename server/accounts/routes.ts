@@ -5,7 +5,7 @@ import { createAccountStore, type AccountStore } from "./users.ts";
 import { createSessionStore, SESSION_LIFETIME_MS, type SessionStore } from "./sessions.ts";
 import type { BalanceStore } from "./balance.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
-import { isUnlimited } from "./unlimited.ts";
+import { isAdmin, isUnlimited } from "./unlimited.ts";
 
 const callbackPath = "/account/google/callback";
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
@@ -51,13 +51,11 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         } catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); }
     };
 
-    const adminEmail = (email: string) => (process.env.POKESCOUT_ADMIN_EMAILS ?? "").split(",")
-        .some(value => value.trim().toLowerCase() === email.toLowerCase());
     const requireAdmin: RequestHandler = async (req, res, next) => {
         privateResponse(res);
         const account = await signedIn(req);
         if (!account) { res.status(401).json({ error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" }); return; }
-        if (!adminEmail(account.email)) { res.status(403).json({ error: "Administrator access required.", code: "ADMIN_ONLY" }); return; }
+        if (!isAdmin(account.email)) { res.status(403).json({ error: "Administrator access required.", code: "ADMIN_ONLY" }); return; }
         res.locals.account = account;
         next();
     };
@@ -71,7 +69,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
             res.cookie(DEVICE_COOKIE, device, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: 400 * 24 * 60 * 60_000 });
         }
         const account = await signedIn(req);
-        res.json({ isAdmin: !!account && adminEmail(account.email), signInRequired: deps.required(), available: deps.settings() !== null,
+        res.json({ isAdmin: !!account && isAdmin(account.email), signInRequired: deps.required(), available: deps.settings() !== null,
             account: account && { email: account.email, name: account.name },
             searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email, undefined, account.unlimited) } : null });
     });

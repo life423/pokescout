@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isAdmin } from "./unlimited.ts";
 
 /** One ceiling for all non-exempt AI spending. Never let a legacy free-only
  * setting silently raise the former $3 shared ceiling. Zero pauses spending. */
@@ -12,9 +13,10 @@ export function dailyAiLimit(env: NodeJS.ProcessEnv = process.env) {
 }
 const exemptRequest = new AsyncLocalStorage<boolean>();
 
+/** Administrators and POKESCOUT_SPENDING_EXEMPT_EMAILS skip the shared daily AI budget. */
 export function exemptFromDailyBudget(email?: string | null) {
-    return !!email && (process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS ?? "").split(",")
-        .some(entry => entry.trim().toLowerCase() === email.trim().toLowerCase());
+    return !!email && (isAdmin(email) || (process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS ?? "").split(",")
+        .some(entry => entry.trim().toLowerCase() === email.trim().toLowerCase()));
 }
 
 export function withSpendingIdentity<T>(email: string | undefined, run: () => T) {

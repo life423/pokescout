@@ -13,6 +13,8 @@ import { accountRoutes } from "../../server/accounts/routes.ts";
 import { adminRoutes } from "../../server/accounts/admin.ts";
 import { createBalanceStore } from "../../server/accounts/balance.ts";
 import { createAiSpendingGuard, estimateRequestUsd } from "../../server/ai/spending.ts";
+import { isAdmin, isUnlimited } from "../../server/accounts/unlimited.ts";
+import { exemptFromDailyBudget } from "../../server/accounts/provider-budget.ts";
 import { dailyAiLimit, withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
 import { localApi } from "../../server/lib/local-api.ts";
 
@@ -156,4 +158,18 @@ test("blocked sign-in leaves the last successful sign-in intact", async () => {
     const saved = await createAccountStore(file).signIn({ subject: account.googleSubject, name: null, email: account.email });
     assert.equal(saved.status, "blocked");
     assert.equal(saved.lastSignInAt, original);
+});
+
+test("administrators search without limits and skip the shared daily AI budget", t => {
+    const prior = process.env.POKESCOUT_ADMIN_EMAILS;
+    process.env.POKESCOUT_ADMIN_EMAILS = " Owner@Example.com ,staff@example.com";
+    t.after(() => { if (prior === undefined) delete process.env.POKESCOUT_ADMIN_EMAILS; else process.env.POKESCOUT_ADMIN_EMAILS = prior; });
+    for (const email of ["owner@example.com", "STAFF@example.com"]) {
+        assert.equal(isAdmin(email), true);
+        assert.equal(isUnlimited(email), true);
+        assert.equal(exemptFromDailyBudget(email), true);
+    }
+    assert.equal(isAdmin("collector@example.com"), false);
+    assert.equal(isUnlimited("collector@example.com"), false, "everyone else keeps the normal limits");
+    assert.equal(exemptFromDailyBudget("collector@example.com"), false);
 });
