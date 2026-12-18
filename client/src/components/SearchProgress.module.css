@@ -1,5 +1,5 @@
 /* The searching panel: a five-stage track, a funnel of live counts and the photos being checked. */
-.panel { position: relative; display: grid; gap: 14px; padding: 18px 20px; border-radius: 18px; background: var(--surface-panel); border: 1px solid var(--border-chosen); }
+.panel { position: relative; display: grid; gap: 14px; padding: 18px 20px; border-radius: 18px; background: var(--surface-panel); border: 1px solid var(--border-selected); }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -8,16 +8,16 @@
 .track li[data-state="done"] .bar { background: var(--stage); }
 /* The active stage carries the comet: the brand colours travelling along it. */
 .track li[data-state="active"] .bar::after { content: ""; position: absolute; inset: 0; width: 60%;
-    background: linear-gradient(90deg, transparent, var(--stage), #fff, var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+    background: linear-gradient(90deg, transparent, var(--stage), var(--text), var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
 @keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(170%); } }
 .stageLabel { overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
-.track li[data-state="active"] .bar { background: color-mix(in srgb, var(--stage) 25%, var(--border-soft)); }
+.track li[data-state="active"] .bar { background: color-mix(in oklch, var(--stage) 25%, var(--border-soft)); }
 .track li[data-state="active"] .stageLabel { color: var(--stage); font-weight: 650; }
 .track li[data-state="done"] .stageLabel { color: var(--text-soft); }
 
 .headline { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
-.timeLeft { color: var(--action-text); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeLeft { color: var(--link); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .funnel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
 .count { display: inline-flex; align-items: baseline; gap: 6px; }
@@ -30,13 +30,13 @@
 .sheet li { flex: none; width: 44px; height: 60px; border-radius: 6px; overflow: hidden; background: var(--surface-image); box-shadow: 0 0 0 1px var(--border-soft);
     animation: arrive 380ms var(--ease-out) both; transition: opacity 500ms ease, filter 500ms ease, box-shadow 300ms ease; }
 .sheet img { width: 100%; height: 100%; object-fit: cover; }
-.sheet li[data-verdict="busy"] { box-shadow: 0 0 0 1.5px var(--accent); animation: arrive 380ms var(--ease-out) both, looking 1.2s ease-in-out 380ms infinite; }
+.sheet li[data-verdict="busy"] { box-shadow: 0 0 0 1.5px var(--focus); animation: arrive 380ms var(--ease-out) both, looking 1.2s ease-in-out 380ms infinite; }
 .sheet li[data-verdict="pass"] { box-shadow: 0 0 0 1.5px var(--grade); }
 .sheet li[data-verdict="fail"], .sheet li[data-verdict="unchecked"] { opacity: .6; box-shadow: 0 0 0 1.5px var(--grade); }
 .sheet li[data-verdict="fail"]:hover, .sheet li[data-verdict="fail"]:focus-visible,
 .sheet li[data-verdict="unchecked"]:hover, .sheet li[data-verdict="unchecked"]:focus-visible { opacity: 1; }
 @keyframes arrive { from { opacity: 0; transform: translateX(-12px) scale(.92); } }
-@keyframes looking { 50% { box-shadow: 0 0 0 1.5px var(--action-text); } }
+@keyframes looking { 50% { box-shadow: 0 0 0 1.5px var(--link); } }
 
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .stop:hover { color: var(--text); }
@@ -45,16 +45,16 @@
 
 /* Hover or focus a photo for a larger look. */
 .sheet li { cursor: zoom-in; }
-.sheet li:focus-visible { outline: 2px solid var(--action-text); outline-offset: 2px; }
+.sheet li:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .preview { position: absolute; bottom: 146px; z-index: 6; width: 190px; aspect-ratio: 3 / 4; margin-left: -95px; border-radius: 12px; overflow: hidden; pointer-events: none;
-    background: var(--surface-image); box-shadow: 0 24px 60px rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .08); animation: grow 200ms var(--ease-out) both; transform-origin: bottom center; }
+    background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); animation: grow 200ms var(--ease-out) both; transform-origin: bottom center; }
 .preview img { width: 100%; height: 100%; object-fit: contain; }
-.previewNote { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: color-mix(in srgb, var(--bg) 82%, transparent);
+.previewNote { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: color-mix(in oklch, var(--bg) 82%, transparent);
     color: var(--text); font-size: var(--text-sm); font-weight: 600; text-align: center; }
 @keyframes grow { from { opacity: 0; transform: translateY(8px) scale(.6); } }
 
 /* Picks are already on screen below: the panel stays pinned and live, in a compact form that covers less of them. Photos keep sliding in from the left at every width. */
-.panel[data-has-picks] { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 16px; box-shadow: 0 12px 28px rgb(0 0 0 / .45); }
+.panel[data-has-picks] { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 12px 16px; box-shadow: var(--lift); }
 .panel[data-has-picks] .track, .panel[data-has-picks] .sheet { grid-column: 1 / -1; }
 .panel[data-has-picks] .headline h3 { font-size: var(--text-sm); }
 .panel[data-has-picks] .funnel { grid-column: 1; }

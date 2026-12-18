@@ -13,7 +13,7 @@
 .backdrop {
     position: absolute;
     inset: 0;
-    background: rgb(0 0 0 / 0.55);
+    background: var(--scrim);
     opacity: 0;
     transition: opacity var(--dur-base) var(--ease-out);
 }
@@ -35,7 +35,7 @@
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--surface);
     border-left: 1px solid var(--border);
-    box-shadow: -16px 0 40px rgb(0 0 0 / 0.45);
+    box-shadow: var(--lift-side);
     transform: translateX(100%);
     transition: transform var(--dur-base) var(--ease-out);
 }
@@ -61,7 +61,7 @@
     height: var(--tap);
     border: 0;
     border-radius: var(--radius-pill);
-    background: var(--surface-alt);
+    background: var(--surface-raised);
     font-size: 1.4rem;
     line-height: 1;
     cursor: pointer;

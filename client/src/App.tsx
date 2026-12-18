@@ -55,7 +55,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     return <div className={styles.shell}>
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home">
-            <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="none" stroke="var(--brand-teal)" strokeWidth="2" /><path d="M1.5 14h25" stroke="var(--brand-teal)" strokeWidth="2" /><circle cx="14" cy="14" r="4" fill="var(--bg)" stroke="var(--accent)" strokeWidth="2" /></svg>
+            <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="12.5" fill="none" stroke="var(--foil-cyan)" strokeWidth="2" /><path d="M1.5 14h25" stroke="var(--foil-cyan)" strokeWidth="2" /><circle cx="14" cy="14" r="4" fill="var(--bg)" stroke="var(--focus)" strokeWidth="2" /></svg>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && <nav className={styles.nav} aria-label="Workspace">

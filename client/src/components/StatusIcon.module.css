@@ -1,0 +1,5 @@
+/* Sits on the first line of the text beside it and takes that text's status color. */
+.icon { flex: none; display: inline-block; vertical-align: -0.2em; margin-top: 0.1em; }
+.icon[data-tone="deal"] { color: var(--deal); }
+.icon[data-tone="warning"] { color: var(--warning); }
+.icon[data-tone="error"] { color: var(--error); }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { normalizedPhoto } from "../../../shared/listing-evidence.ts";
 import styles from "./SellerPhotoGallery.module.css";
+import { StatusIcon } from "./StatusIcon";
 
 type PhotoAlias = { url: string; duplicateOf: string };
 /** Aliases come only from a byte comparison of this exact listing evidence version. */
@@ -154,7 +155,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
             </button>)}</div>}
         </> : <div className={styles.empty}>No seller photos are available yet.</div>}
         {loading && <p className={styles.status} role="status">Loading the full gallery…</p>}
-        {error && <div className={styles.loadError} role="status"><p>{error}</p>{onRetry && <button type="button" onClick={onRetry} disabled={loading}>Retry loading photos</button>}</div>}
+        {error && <div className={styles.loadError} role="status"><p><StatusIcon tone="warning" size={14} /> {error}</p>{onRetry && <button type="button" onClick={onRetry} disabled={loading}>Retry loading photos</button>}</div>}
         {open && <dialog ref={dialog} className={styles.lightbox} aria-labelledby={headingId} onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}
             onKeyDown={event => {
                 if (event.altKey || event.ctrlKey || event.metaKey) return;

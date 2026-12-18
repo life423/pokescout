@@ -8,6 +8,7 @@ import styles from "./SearchListingCard.module.css";
 import { sellerConditionClass } from "../../../shared/condition-wording.ts";
 import { excludedReview, sellerFeedbackNote } from "../search-workflow.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
+import { StatusIcon } from "./StatusIcon";
 
 const gradedLabels: Record<NonNullable<DealRecommendation["alternative"]>, string> = {
     next: "Next best deal", third: "Third best deal", tie: "Tied for best deal", "tie-second": "Tied for second",
@@ -154,7 +155,7 @@ function CardQuestions({ onAsk, graded, disabled, disabledReason, resetKey, rend
                 {message.photoIndices?.length ? renderPhotos(message.photoIndices, "answer") : null}
             </div>)}</div>}
             {pending && <p className={styles.chatPending} role="status"><span className={styles.spinner} aria-hidden="true" />Checking the saved listing evidence…</p>}
-            {error && <p className={styles.error} role="alert">{error}</p>}
+            {error && <p className={styles.error} role="alert"><StatusIcon tone="error" />{error}</p>}
             {disabled && <p className={styles.caption}>{disabledReason || "Assess this listing to ask about its photos and condition."}</p>}
             <form className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
                 <label htmlFor={fieldId} className={styles.visuallyHidden}>Your question about this copy</label>
@@ -337,7 +338,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         .filter(option => option.key === "all" || option.urls.length > 0);
     return <article className={`${styles.card} ${topPick ? styles.best : ""}`} data-expanded={expanded} aria-labelledby={dealBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
         {outcome && !dealBadge && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
-            {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest ? <span aria-hidden="true">✓</span> : null}
+            {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
             <span>{outcome.label}</span>
         </div>}
         <div className={styles.body}>
@@ -357,9 +358,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     <div><dt>Printing</dt><dd>{slabPrinting}</dd></div>
                 </dl>}
                 {slab?.holderWarning && <p className={styles.holderWarning}>
-                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3h.01" />
-                    </svg>
+                    <StatusIcon tone="warning" />
                     {slab.holderWarning}
                 </p>}
                 {conditionPending && !excluded && <p className={review?.queued || review?.loading ? styles.conditionPending : styles.caption}>{review?.state?.error ? "Condition review could not finish. Saved evidence is retained." : review?.loading && review.loadingMode !== "initial" ? "Assessing condition…" : review?.queued ? "Condition analysis is pending." : "Condition has not been assessed yet."}</p>}
@@ -375,14 +374,14 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {showBest && pickReason && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{pickReason}</p>}
                 {seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · Feedback score ${seller.feedbackScore.toLocaleString()}` : ""}</p>}
                 {slab && <div className={styles.sellerChecks}>
-                    {feedbackNote && <span className={styles.sellerWarning}>{feedbackNote}</span>}
+                    {feedbackNote && <span className={styles.sellerWarning}><StatusIcon tone="warning" size={14} /> {feedbackNote}</span>}
                     {guarantee !== undefined && <span>{guarantee ? "eBay Authenticity Guarantee" : "No eBay authentication shown"}</span>}
                     {seller?.username && <a href={`https://www.ebay.com/fdbk/feedback_profile/${encodeURIComponent(seller.username)}`} target="_blank" rel="noopener noreferrer">Seller feedback ↗</a>}
                 </div>}
                 {cautions.length > 0 && <ul className={`${styles.questions} ${conflict ? styles.conflictQuestions : ""}`}>{cautions.map(question => <li key={question}>{question}</li>)}</ul>}
                 {refine && onRefineSearch && <button type="button" className={styles.refineButton} onClick={() => onRefineSearch(refine)}>Choose {refine} <span aria-hidden="true">↑</span></button>}
                 {report && !eligible && !(conditionPending && identityConfirmed) && !cautions.length && <p className={styles.questions}>{report.photos.length ? "Some required listing details could not be confirmed. Check the evidence below." : "No usable photos were checked. Open eBay to inspect the card."}</p>}
-                {!report && review?.state?.error && !review.loading && <p className={styles.error} role="alert">{review.state.error}</p>}
+                {!report && review?.state?.error && !review.loading && <p className={styles.error} role="alert"><StatusIcon tone="error" />{review.state.error}</p>}
                 {!report && review?.state?.stopped && !review.loading && <p className={styles.caption}>The listing is retained. Continue the search to resume analysis.</p>}
             </div>
             <div className={styles.price}>

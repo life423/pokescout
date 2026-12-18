@@ -2,12 +2,12 @@
 .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); max-width: 75rem; margin-inline: auto; padding: 22px 32px; border-bottom: 1px solid var(--border-soft); }
 .brand { min-height: 44px; text-decoration: none; display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .logo { flex: none; }
-.title { font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; background: var(--identity-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.title { font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; background: var(--foil); -webkit-background-clip: text; background-clip: text; color: transparent; }
 @media (forced-colors: active) { .title { background: none; color: LinkText; } .logo { stroke: LinkText; } .logo * { stroke: inherit; } }
 .nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .navButton { min-height: var(--tap); padding: 10px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet-action); font-size: .9375rem; cursor: pointer; }
 .navButton:hover { color: var(--text); background: var(--surface); }
-.navButton[aria-current] { color: var(--action-text); background: var(--surface-chosen); box-shadow: inset 0 -2px var(--accent); }
+.navButton[aria-current] { color: var(--link); background: var(--surface-selected); box-shadow: inset 0 -2px var(--focus); }
 .main { width: 100%; max-width: 75rem; margin-inline: auto; padding: var(--space-5) 32px calc(var(--space-7) + env(safe-area-inset-bottom)); }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }

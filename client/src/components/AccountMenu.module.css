@@ -1,6 +1,6 @@
 .root { position: relative; }
-.avatar { display: grid; place-items: center; width: 36px; height: 36px; margin: 4px; border-radius: var(--radius-pill); border: 2px solid transparent; background: linear-gradient(var(--surface-alt), var(--surface-alt)) padding-box, var(--brand-gradient) border-box; color: var(--text); font-weight: 700; font-size: var(--text-sm); cursor: pointer; }
-.avatar:hover, .avatar[aria-expanded="true"] { background: linear-gradient(#2c2e3a, #2c2e3a) padding-box, var(--brand-gradient) border-box; }
+.avatar { display: grid; place-items: center; width: 36px; height: 36px; margin: 4px; border-radius: var(--radius-pill); border: 2px solid transparent; background: linear-gradient(var(--surface-raised), var(--surface-raised)) padding-box, var(--foil) border-box; color: var(--text); font-weight: 700; font-size: var(--text-sm); cursor: pointer; }
+.avatar:hover, .avatar[aria-expanded="true"] { background: linear-gradient(var(--surface-hover), var(--surface-hover)) padding-box, var(--foil) border-box; }
 .menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; display: grid; gap: var(--space-2); min-width: 15rem; padding: var(--space-4); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); box-shadow: var(--lift); }
 .email { color: var(--text); font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
 .balance { color: var(--text-muted); font-size: var(--text-sm); }

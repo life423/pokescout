@@ -1,0 +1,154 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+// The palette is authored in OKLCH in one file. These checks keep it honest: every text pair
+// passes WCAG 2 and APCA, the verified deal stays the most chromatic color, the deal / warning /
+// error trio stays apart for color-blind viewers, and no component invents its own colors.
+
+const root = path.resolve(import.meta.dirname, "../..");
+const tokensFile = path.join(root, "client/src/styles/tokens.css");
+const source = fs.readFileSync(tokensFile, "utf8");
+
+const raw = new Map<string, string>();
+for (const [, name, value] of source.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g)) raw.set(name, value.trim());
+
+type Rgb = [number, number, number];
+type Lch = [number, number, number];
+
+function resolve(name: string, seen = new Set<string>()): string {
+    const value = raw.get(name);
+    assert.ok(value, `--${name} is defined`);
+    const alias = value.match(/^var\(--([a-z0-9-]+)\)$/);
+    if (!alias) return value;
+    assert.ok(!seen.has(name), `--${name} does not reference itself`);
+    return resolve(alias[1], seen.add(name));
+}
+function lch(name: string): Lch {
+    const match = resolve(name).match(/^oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\)$/);
+    assert.ok(match, `--${name} is an opaque oklch() color`);
+    return [Number(match[1]) / 100, Number(match[2]), Number(match[3])];
+}
+/** OKLCH to linear sRGB (Björn Ottosson's OKLab), clipped to the gamut. */
+function linear([l, c, h]: Lch): Rgb {
+    const a = c * Math.cos(h * Math.PI / 180), b = c * Math.sin(h * Math.PI / 180);
+    const l_ = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m_ = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s_ = (l - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+    const clip = (v: number) => Math.min(1, Math.max(0, v));
+    return [clip(4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_),
+        clip(-1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_),
+        clip(-0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_)];
+}
+const encode = (v: number) => v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+const decode = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+const luminance = ([r, g, b]: Rgb) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+function wcag(text: string, background: string) {
+    const [hi, lo] = [luminance(linear(lch(text))), luminance(linear(lch(background)))].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+}
+/** APCA 0.0.98G lightness contrast, as an absolute Lc value. */
+function apca(text: string, background: string) {
+    const screen = (name: string) => {
+        const [r, g, b] = linear(lch(name)).map(encode);
+        const y = 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.0721750 * b ** 2.4;
+        return y > 0.022 ? y : y + (0.022 - y) ** 1.414;
+    };
+    const t = screen(text), b = screen(background);
+    const s = b > t ? (b ** 0.56 - t ** 0.57) * 1.14 : (b ** 0.65 - t ** 0.62) * 1.14;
+    return Math.abs(Math.abs(s) < 0.1 ? 0 : (s > 0 ? s - 0.027 : s + 0.027) * 100);
+}
+/** Machado, Oliveira and Fernandes (2009) simulation matrices at full severity, on linear RGB. */
+const deficiencies: Record<string, number[][]> = {
+    protanopia: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    deuteranopia: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+    tritanopia: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+};
+function oklab([r, g, b]: Rgb): Rgb {
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+function simulate(rgb: Rgb, matrix?: number[][]): Rgb {
+    if (!matrix) return rgb;
+    // The matrices apply to gamma-encoded-then-linearized display values; clip as a display would.
+    const display = rgb.map(encode).map(decode) as Rgb;
+    return matrix.map(row => Math.min(1, Math.max(0, row[0] * display[0] + row[1] * display[1] + row[2] * display[2]))) as Rgb;
+}
+const distance = (a: Rgb, b: Rgb) => Math.hypot(...oklab(a).map((v, i) => (v - oklab(b)[i]) * 100));
+
+const surfaces = ["bg", "surface-panel", "surface", "surface-raised"];
+// Body copy wants APCA Lc 75; secondary text, links and status text Lc 60 (both well past WCAG AA).
+const bodyText = ["text"];
+const secondaryText = ["text-soft", "text-muted", "quiet-action", "link", "focus", "deal", "warning", "error-text", "grade-text", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"];
+
+test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
+    for (const background of surfaces) {
+        for (const text of [...bodyText, ...secondaryText]) {
+            assert.ok(wcag(text, background) >= 4.5, `--${text} on --${background}: WCAG ${wcag(text, background).toFixed(2)} < 4.5`);
+            const floor = bodyText.includes(text) ? 75 : 60;
+            assert.ok(apca(text, background) >= floor, `--${text} on --${background}: APCA Lc ${apca(text, background).toFixed(1)} < ${floor}`);
+        }
+    }
+});
+
+test("text placed on filled colors reads", () => {
+    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"]]) {
+        assert.ok(wcag(text, fill) >= 4.5, `--${text} on --${fill}: WCAG ${wcag(text, fill).toFixed(2)}`);
+        assert.ok(apca(text, fill) >= 60, `--${text} on --${fill}: APCA Lc ${apca(text, fill).toFixed(1)}`);
+    }
+    // The red label edge is a 3px stripe on white, never text on a dark surface.
+    assert.ok(wcag("grade-label-edge", "grade-label") >= 3, "label edge stands out on the label");
+});
+
+test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {
+    for (const background of surfaces) for (const signal of ["border-control", "error", "focus", "deal", "warning"]) {
+        assert.ok(wcag(signal, background) >= 3, `--${signal} on --${background}: ${wcag(signal, background).toFixed(2)}`);
+    }
+});
+
+test("the verified deal is the most chromatic color in the interface", () => {
+    const deal = lch("deal")[1];
+    for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"]) {
+        assert.ok(lch(name)[1] < deal, `--${name} chroma ${lch(name)[1]} must stay below the deal's ${deal}`);
+    }
+});
+
+test("neutrals share one hue and step up in lightness", () => {
+    const steps = ["surface-image", "bg", "surface-panel", "surface", "surface-raised", "surface-hover"].map(lch);
+    for (let i = 1; i < steps.length; i++) assert.ok(steps[i][0] > steps[i - 1][0], "each surface is lighter than the one beneath it");
+    for (const [, chroma, hue] of steps) { assert.ok(chroma <= 0.04, "neutrals stay low-chroma"); assert.ok(Math.abs(hue - 278) <= 2, "neutrals share hue 278"); }
+});
+
+test("deal, warning and error stay apart for color-blind viewers", () => {
+    const trio = ["deal", "warning", "error"].map(name => linear(lch(name)));
+    for (const [kind, matrix] of [["typical vision", undefined], ...Object.entries(deficiencies)] as Array<[string, number[][] | undefined]>) {
+        const seen = trio.map(color => simulate(color, matrix));
+        const closest = Math.min(distance(seen[0], seen[1]), distance(seen[0], seen[2]), distance(seen[1], seen[2]));
+        // About 10 or more reads as clearly different; status shapes (✓ ▲ ✕) back it up regardless.
+        assert.ok(closest >= 12, `${kind}: closest pair is ΔE ${closest.toFixed(1)}`);
+    }
+});
+
+test("components use tokens instead of their own colors", () => {
+    const files: string[] = [];
+    const walk = (dir: string) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full); else if (/\.(css|tsx?)$/.test(entry.name) && full !== tokensFile) files.push(full);
+    } };
+    walk(path.join(root, "client/src"));
+    const offenders: string[] = [];
+    for (const file of files) {
+        const text = fs.readFileSync(file, "utf8")
+            // Mask stencils are geometry, not color.
+            .replace(/linear-gradient\(#000 0 0\)/g, "").replace(/linear-gradient\(90deg, #000 \d+%, transparent\)/g, "");
+        for (const match of text.matchAll(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(|\b(?:white|black)\b(?=[\s;,)])/g)) {
+            const line = text.slice(0, match.index).split("\n").length;
+            offenders.push(`${path.relative(root, file)}:${line} ${match[0]}`);
+        }
+    }
+    assert.deepEqual(offenders, [], "colors belong in client/src/styles/tokens.css");
+});

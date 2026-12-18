@@ -38,11 +38,11 @@ img {
 }
 
 a {
-    color: var(--action-text);
+    color: var(--link);
 }
 
 input::placeholder { color: var(--text-muted); opacity: 1; }
-::selection { background: var(--accent-strong); color: var(--on-accent); }
+::selection { background: var(--primary); color: var(--on-primary); }
 
 h1,
 h2,
@@ -53,7 +53,7 @@ p {
 }
 
 :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
 }
 
@@ -100,7 +100,7 @@ button:active:not(:disabled) {
 
 /* Links: the underline fills in on hover. */
 a {
-    text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+    text-decoration-color: color-mix(in oklch, currentColor 35%, transparent);
     text-underline-offset: 3px;
 }
 

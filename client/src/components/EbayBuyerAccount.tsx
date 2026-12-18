@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BuyerAccount, BuyerEnvironment } from "../../../shared/ebay-connection.ts";
 import { disconnectBuyerAccount, fetchBuyerAccount, startBuyerConnection } from "../api";
 import styles from "./AuctionSniper.module.css";
+import { StatusIcon } from "./StatusIcon";
 
 export function EbayBuyerAccount({ returnNotice, environment }: { returnNotice?: string; environment: BuyerEnvironment }) {
     const [account, setAccount] = useState<BuyerAccount | null>(null);
@@ -69,7 +70,7 @@ export function EbayBuyerAccount({ returnNotice, environment }: { returnNotice?:
             </button>}
         </div>
         {!account && !error && <p role="status">Checking your eBay connection…</p>}
-        {error && <div className={styles.error}><p role="alert">{error}</p>
+        {error && <div className={styles.error}><p role="alert" className={styles.failure}><StatusIcon tone="error" />{error}</p>
             <button type="button" className={styles.secondary} disabled={busy} onClick={() => void refresh()}>Check connection</button>
         </div>}
     </section>;

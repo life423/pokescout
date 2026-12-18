@@ -9,13 +9,13 @@
     padding: 0 var(--space-1);
     border: 0;
     background: none;
-    color: var(--action-text);
+    color: var(--link);
     cursor: pointer;
     font-size: var(--text-sm);
     font-weight: 600;
 }
 .shuffle:hover { color: var(--text); }
-.shuffle:active { color: var(--accent); }
+.shuffle:active { color: var(--focus); }
 .shuffle[aria-disabled="true"] { cursor: progress; color: var(--text-muted); }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
 .placeholder { height: 116px; background: var(--surface-panel); border-radius: var(--radius-card); }
@@ -33,7 +33,7 @@
     transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .card:hover, .card:focus-visible { border-color: var(--border-control); background: var(--surface); }
-.card:active { background: var(--surface-chosen); }
+.card:active { background: var(--surface-selected); }
 .card > span { min-width: 0; overflow-wrap: anywhere; }
 .card strong { display: block; font-size: .9375rem; font-weight: 650; }
 .card small { display: block; margin-top: var(--space-1); color: var(--quiet-action); font-size: .8125rem; }

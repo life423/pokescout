@@ -1,58 +1,88 @@
-/* User's purple/lavender palette; grading stays neutral, outcomes stay distinct. */
+/* Pokescout · Holo foil.
+   Authored in OKLCH so lightness is perceptual and chroma compares across hues.
+   60-30-10: midnight neutrals (hue 278, low chroma) carry the page; surface and text tiers
+   support; foil and the deal color are the 10% that move the eye.
+   Saturation is a budget: the verified deal (--deal) is the most chromatic color on screen.
+   Every text pair here is checked for WCAG 2 and APCA contrast, and the deal, warning and
+   error trio for color-blind separation, in test/client/color-tokens.test.ts. */
 :root {
     color-scheme: dark;
 
-    --bg: #0f1017;
-    --surface: #171923;
-    --surface-alt: #242630;
-    --surface-feature: #1b2029;
-    --border: #353344;
-    --border-control: #77758a;
-    --text: #f3f0fa;
-    --text-muted: #b6b2c7;
-    --text-soft: #d9d6e6;
-    /* Quiet panels and hairlines from the redesign. */
-    --surface-panel: #141620;
-    --surface-option: #151724;
-    --border-soft: #2a2c3b;
-    /* A chosen option: lavender edge on a deep violet fill. */
-    --border-chosen: #2f2a4a;
-    --surface-chosen: #1e1636;
-    --surface-chosen-strong: #2a1f4d;
+    /* Neutrals: one cool violet hue, stepped by lightness. */
+    --bg: oklch(16.3% 0.019 279);
+    --surface-image: oklch(12.5% 0.012 279);
+    --surface-panel: oklch(18.8% 0.024 278);
+    --surface: oklch(21.4% 0.028 278);
+    --surface-raised: oklch(25.5% 0.033 278);
+    --surface-hover: oklch(28.5% 0.037 278);
+    --border-soft: oklch(26.5% 0.034 278);
+    --border: oklch(30.6% 0.043 278);
+    /* Control outlines must reach 3:1 against every surface they sit on. */
+    --border-control: oklch(55% 0.04 278);
 
-    --success: #22c55e;
-    --warning: #f59e0b;
-    --danger: #ef4444;
-    --accent: #a78bfa;
-    --accent-strong: #7c3aed;
-    --accent-hover: #6d28d9;
-    --on-accent: #ffffff;
-    --on-success: #10281f;
-    --grade: #94a3b8;
-
-    /* What each color means, everywhere it appears. */
-    --tone-buy: var(--success);
-    --tone-grade: var(--grade);
-    --tone-watch: var(--warning);
-    --tone-pass: var(--danger);
-    --tone-action: var(--accent);
-    --tone-running: var(--accent);
-    --buy-hover: color-mix(in srgb, var(--success) 88%, var(--bg));
-    --surface-image: #08090d;
-    /* The same colors as text on dark surfaces, light enough to read. */
-    --grade-text: #d6deea;
-    --action-text: #c4b5fd;
-    --pass-text: #fca5a5;
-
-    /* Where the eye goes: green marks the one deal to buy and the one main action;
-       lavender marks a next step the user should take; every other control is quiet. */
-    /* Neutral gray (no lavender tint) so it never competes with --action-text. 6.9:1 on --surface. */
-    --quiet-action: #a19fab;
+    --text: oklch(96.9% 0.016 294);
+    --text-soft: oklch(88% 0.024 285);
+    --text-muted: oklch(80% 0.034 278);
+    /* Quiet controls: nearly neutral so they never compete with links. */
+    --quiet-action: oklch(78.5% 0.02 278);
     --quiet-action-hover: var(--text);
-    /* Shared by the Pokescout wordmark and search headline. */
-    --brand-teal: #5eead4;
-    --identity-gradient: linear-gradient(90deg, var(--brand-teal), #4ade80 30%, color-mix(in srgb, var(--accent-strong) 35%, var(--accent)) 70%, var(--action-text));
-    --brand-gradient: linear-gradient(90deg, var(--accent), var(--action-text));
+
+    /* Focus, selection and links: cool cyan, analogous to the base, so it guides without shouting. */
+    --focus: oklch(82.8% 0.101 230);
+    --link: oklch(85% 0.085 222);
+    --surface-selected: oklch(25% 0.045 232);
+    --surface-selected-strong: oklch(30% 0.06 232);
+    --border-selected: oklch(40% 0.07 232);
+
+    /* The primary action at rest is neutral off-white; color is saved for outcomes. */
+    --primary: var(--text);
+    --primary-hover: oklch(99.5% 0.006 294);
+    --on-primary: var(--bg);
+
+    /* Outcomes: mint, gold and red, spread in hue (168 / 90 / 22) and in lightness (83 / 80 / 66)
+       so they stay apart for protanopia, deuteranopia and tritanopia too, and always paired with
+       a shape (✓ ▲ ✕). Red is a signal color for borders, icons and fills; error copy uses the
+       lighter --error-text, which reads on every surface. */
+    --deal: oklch(83% 0.175 168);
+    --deal-hover: oklch(78% 0.165 168);
+    --on-deal: oklch(26% 0.055 168);
+    --warning: oklch(80% 0.16 90);
+    --error: oklch(66% 0.17 22);
+    --error-text: oklch(84% 0.09 18);
+
+    /* Grading is neutral silver: a grade must never look like a sales pitch. */
+    --grade: oklch(80% 0.022 255);
+    --grade-text: oklch(91% 0.015 255);
+    /* The printed slab label: black on white, with a thin red top edge that only ever sits on white. */
+    --grade-label: oklch(96.7% 0.003 106);
+    --grade-label-ink: oklch(18% 0.005 270);
+    --grade-label-muted: oklch(42% 0.008 270);
+    --grade-label-edge: oklch(53.5% 0.203 28);
+
+    /* Foil: the only place a full-spectrum arc is allowed, because iridescence is every hue. */
+    --foil-cyan: oklch(86.5% 0.115 207);
+    --foil-lavender: oklch(80.5% 0.09 293);
+    --foil-pink: oklch(82.3% 0.11 346);
+    --foil-gold: oklch(92.4% 0.115 96);
+    --foil-mint: oklch(87% 0.13 155);
+    --foil: linear-gradient(100deg, var(--foil-cyan), var(--foil-mint) 22%, var(--foil-gold) 42%, var(--foil-pink) 62%, var(--foil-lavender) 80%, var(--foil-cyan));
+
+    /* Search stages walk the foil spectrum clockwise and land on the deal color:
+       cool anticipation first, warmth as the answer gets close, mint when it arrives. */
+    --stage-find: var(--foil-cyan);
+    --stage-search: var(--foil-lavender);
+    --stage-confirm: var(--foil-pink);
+    --stage-condition: var(--foil-gold);
+    --stage-pick: var(--deal);
+
+    /* Light and shade carry no hue: pure white sheens and black shadows only. */
+    --sheen: oklch(100% 0 0 / 0.08);
+    --sheen-strong: oklch(100% 0 0 / 0.5);
+    --lift: 0 12px 28px oklch(0% 0 0 / 0.35);
+    --lift-strong: 0 24px 60px oklch(0% 0 0 / 0.6);
+    --lift-side: -16px 0 40px oklch(0% 0 0 / 0.45);
+    --scrim: oklch(0% 0 0 / 0.55);
+    --scrim-strong: oklch(0% 0 0 / 0.86);
 
     --font: Archivo, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
@@ -82,7 +112,6 @@
     --dur-fast: 150ms;
     --dur-base: 220ms;
     --dur-slow: 300ms;
-    --lift: 0 12px 28px rgb(0 0 0 / 0.35);
 
     /* Minimum touch target. */
     --tap: 44px;

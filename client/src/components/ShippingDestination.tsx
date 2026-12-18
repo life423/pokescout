@@ -2,6 +2,7 @@ import { validShippingZip } from "../../../shared/shipping-zip.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import { fetchShippingDestination, saveShippingDestination } from "../api";
 import styles from "./ShippingDestination.module.css";
+import { StatusIcon } from "./StatusIcon";
 
 export const SHIPPING_DESTINATION_SAVED = "pokemon-flipper:shipping-destination-saved";
 export const SHIPPING_DESTINATION_REVISION = "pokemon-flipper:shipping-destination-revision";
@@ -60,7 +61,7 @@ export function ShippingDestination({ busy = false, onSaved }: ShippingDestinati
             </button>
         </div>
         <p id={`${id}-help`}>{busy ? "Saving will stop the current search. Run it again for updated delivery quotes." : saved ? "Used for eBay delivery quotes. Change it before starting a new search." : "Add your destination so calculated shipping can be included in auction estimates."}</p>
-        {error && <p id={`${id}-error`} role="alert" className={styles.error}>{error}</p>}
+        {error && <p id={`${id}-error`} role="alert" className={styles.error}><StatusIcon tone="error" />{error}</p>}
         {notice && <p role="status">{notice}</p>}
     </div>;
 }

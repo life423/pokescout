@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { parseAuctionLink } from "../../../shared/listing-link.ts";
+import { StatusIcon } from "./StatusIcon";
 import { DEFAULT_SNIPER_LEAD_SECONDS } from "../../../shared/sniper.ts";
 import type { SniperJob, SniperMode, SniperQuote } from "../../../shared/sniper.ts";
 import { REMINDER_WINDOW_HOURS, withinReminderWindow } from "../../../shared/sniper.ts";
@@ -102,7 +103,7 @@ function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
         {otherMode && <p role="status" className={styles.caution}>{otherMode === "reminder"
             ? "This is a live eBay listing. Pokescout can remind you before it ends."
             : allowSandbox ? "This link opens an eBay Sandbox test listing." : "Sandbox test bids require an administrator account."}</p>}
-        {error && <p role="alert" className={styles.caution}>{error}</p>}
+        {error && <p role="alert" className={styles.failure}><StatusIcon tone="error" />{error}</p>}
         {quote && <form className={styles.terms} onSubmit={arm}>
             <h4><a href={quote.url} target="_blank" rel="noreferrer">{quote.title} ↗</a></h4>
             <dl className={styles.facts}>
@@ -122,7 +123,7 @@ function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
                 </select>
             </label>}
             {mode === "sandbox" && canArm && <p role="status">Pokescout will attempt a test bid of up to <strong>{dollars(maxBid)}</strong> with {leadSeconds} seconds left.</p>}
-            {blocked && <p className={styles.caution}>{blocked}</p>}
+            {blocked && <p className={styles.caution}><StatusIcon tone="warning" />{blocked}</p>}
             <div className={styles.confirm}>
                 <button className={styles.primary} type="submit" disabled={!canArm}>{working === "arm" ? "Scheduling…" : mode === "sandbox" ? "Schedule test bid" : "Set reminder"}</button>
                 <p>{mode === "sandbox" ? "Keep the local server running. It rechecks the auction before submitting your maximum bid." : "Keep the app open for your one-minute reminder. You place the bid on eBay."}</p>
@@ -207,7 +208,7 @@ export function AuctionSniper({ returnNotice, allowSandbox }: { returnNotice?: s
             <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
             <section className={styles.roster} aria-labelledby="sniper-jobs"><h3 id="sniper-jobs">Your auctions</h3>
                 {notice && <p role="status">{notice}</p>}
-                {error && <div className={styles.error}><p role="alert">{error}</p><button type="button" className={styles.secondary} onClick={() => void refresh()}>Refresh auctions</button></div>}
+                {error && <div className={styles.error}><p role="alert" className={styles.failure}><StatusIcon tone="error" />{error}</p><button type="button" className={styles.secondary} onClick={() => void refresh()}>Refresh auctions</button></div>}
                 {!jobs && !error && <p role="status">Loading auctions…</p>}
                 {jobs?.length === 0 && <p>No auctions scheduled.</p>}
                 {!!jobs?.length && <ul>{[...jobs].sort((a, b) => {
