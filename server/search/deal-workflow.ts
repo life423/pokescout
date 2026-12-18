@@ -40,7 +40,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const unusableAssessments = new Set<string>();
     const failedListings = new Set<string>();
     const attemptedConditions = new Set<string>();
-    const ceilingSkipped = new Set<string>();
+    const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let reviewLimited = false;
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
@@ -62,7 +62,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
-        if (ceilingSkipped.size && status !== "needs-selection") console.info(`Price ceiling skipped ${ceilingSkipped.size} full checks that could not beat five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
+        if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
+            console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks of copies that could not beat five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
         if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
             const message = evaluation?.recommendations.length
                 ? "These picks compare the copies reviewed within the search budget."
@@ -137,6 +138,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const append = (batch: CardSearchResponse) => {
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch, criteria)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
+            // With the printing known, cheaper copies are triaged first so the price ceiling can form early.
+            if (criteria.set && criteria.number) identities.sort(byTotal);
             events.received?.(batch); wake();
         };
         append(data); events.phase("reviewing", identities.length);
@@ -163,6 +166,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     }
                     else {
                         const saved = reviews[listing.id]?.result;
+                        // A copy priced above five cheaper top-grade copies of the known printing cannot win: skip its first look too.
+                        if (!saved && criteria.set && criteria.number && ceilingReached(listing)) { ceilingSkippedFirstLook.add(listing.id); continue; }
                         events.started(listing.id);
                         const report = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
                             ? saved : await services.review(listing, criteria, "initial", signal);
