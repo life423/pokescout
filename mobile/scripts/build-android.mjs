@@ -1,9 +1,8 @@
 // Builds the Android debug APK: npm run android (in mobile/), or npm run android from the repo root.
 //
-//   POKESCOUT_APP_URL    the https address of your Pokescout server, opened at launch (optional:
-//                        without it the app asks on first launch, and it can be changed in the app)
-//   POKESCOUT_APP_HOSTS  extra hosts the app may open inside itself, comma separated
-//                        (default: *.trycloudflare.com, *.ts.net and the host of POKESCOUT_APP_URL)
+// The app opens Pokescout from the PC over the phone's USB or wireless debugging link, never the
+// internet: with the phone connected, run `adb reverse tcp:3019 tcp:3019` so the phone's
+// localhost:3019 is the PC's. POKESCOUT_APP_URL changes the address (http only for localhost).
 //
 // The APK lands in mobile/android/app/build/outputs/apk/debug/app-debug.apk.
 import fs from "node:fs";
@@ -15,17 +14,13 @@ const mobile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
 
 function appUrl() {
-    const value = process.env.POKESCOUT_APP_URL?.trim();
-    if (!value) return "";
-    const url = new URL(value);
-    if (url.protocol !== "https:") throw new Error("POKESCOUT_APP_URL must be an https:// address.");
+    const url = new URL(process.env.POKESCOUT_APP_URL?.trim() || "http://localhost:3019");
+    const local = ["localhost", "127.0.0.1"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new Error("POKESCOUT_APP_URL must be https://, or http://localhost.");
     return url.origin;
 }
 
 const url = appUrl();
-const hosts = [...new Set(["*.trycloudflare.com", "*.ts.net", ...(url ? [new URL(url).hostname] : []),
-    ...(process.env.POKESCOUT_APP_HOSTS ?? "").split(",").map(host => host.trim()).filter(Boolean)])];
-
 const config = {
     appId: "app.pokescout",
     appName: "Pokescout",
@@ -33,13 +28,13 @@ const config = {
     // The server tells the app's sign-in apart from a browser's by this.
     appendUserAgent: "PokescoutApp/1",
     backgroundColor: "#13121f",
-    server: { androidScheme: "https", allowNavigation: hosts, errorPath: "index.html#unreachable" },
+    // The app's own page (the "can't reach your PC" screen) lives at app.pokescout, apart from localhost.
+    server: { url, hostname: "app.pokescout", androidScheme: "https", errorPath: "index.html" },
     android: { allowMixedContent: false },
 };
 fs.writeFileSync(path.join(mobile, "capacitor.config.json"), JSON.stringify(config, null, 2) + "\n");
-fs.writeFileSync(path.join(mobile, "www", "config.js"), `window.POKESCOUT_DEFAULT_URL = ${JSON.stringify(url)};\n`);
-console.log(url ? `Default server: ${url}` : "No default server: the app will ask for one on first launch.");
-console.log(`Opens inside the app: ${hosts.join(", ")}`);
+fs.writeFileSync(path.join(mobile, "www", "config.js"), `window.POKESCOUT_SERVER_URL = ${JSON.stringify(url)};\n`);
+console.log(`Server: ${url}`);
 
 function run(command, args, cwd) {
     const result = spawnSync(command, args, { cwd, stdio: "inherit", shell: windows });

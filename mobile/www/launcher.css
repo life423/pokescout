@@ -11,13 +11,8 @@ h1 {
     background: linear-gradient(100deg, oklch(86.5% 0.115 207), oklch(87% 0.13 155) 22%, oklch(92.4% 0.115 96) 42%, oklch(82.3% 0.11 346) 62%, oklch(80.5% 0.09 293) 80%);
     -webkit-background-clip: text; background-clip: text; color: transparent;
 }
-#status { color: oklch(88% 0.024 285); min-height: 3em; overflow-wrap: anywhere; }
-form { display: grid; gap: 8px; text-align: left; margin-top: 8px; }
-label { font-weight: 600; }
-input {
-    font: inherit; padding: 12px; border-radius: 12px; border: 1px solid oklch(28.5% 0.037 278);
-    background: oklch(21.4% 0.028 278); color: inherit;
-}
+#status { color: oklch(88% 0.024 285); overflow-wrap: anywhere; }
+code { font-size: 0.85em; color: oklch(96.9% 0.016 294); }
 .hint { margin: 0; color: oklch(80% 0.034 278); font-size: 0.875rem; }
 .actions { display: grid; gap: 8px; margin-top: 16px; }
 button {

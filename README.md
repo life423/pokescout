@@ -35,11 +35,11 @@ For a new independent installation, run `npm run setup:local` to enable local AI
 
 ## Android app
 
-The Android app is a thin shell (Capacitor, in `mobile/`) that opens the app served by your own PC, so the phone always runs the same version as the server. It needs an https address that reaches the server, such as a Cloudflare tunnel (`cloudflared tunnel --url http://localhost:3019`) or Tailscale Funnel.
+The Android app is a thin shell (Capacitor, in `mobile/`) that opens Pokescout from your PC over the phone's USB or wireless debugging link. Nothing is exposed to the internet; the server stays bound to localhost.
 
-1. In the server's `.env`, set `POKESCOUT_PUBLIC_HOSTS` to the tunnel's host (`*.trycloudflare.com` allows any quick tunnel) and `POKESCOUT_TRUST_PROXY=loopback`, then restart the server. Requests through the tunnel get the built client, so run `npm run build` after client changes; Vite's development server stays on localhost.
-2. In Google Cloud console, add `https://TUNNEL-HOST/account/google/callback` to the OAuth client's authorized redirect URIs. Sign-in opens in the phone's browser and hands back to the app.
-3. Run `npm run android` (Android Studio installed; optional `POKESCOUT_APP_URL=https://TUNNEL-HOST` sets the default address). The APK is `mobile/android/app/build/outputs/apk/debug/app-debug.apk`; install it with `adb install -r` over USB or wireless debugging. The address can be changed in the app's start screen.
+1. Connect the phone with `adb` (USB or wireless debugging) and run `adb reverse tcp:3019 tcp:3019`, so the phone's `localhost:3019` is the PC's. Run it again after each reconnect.
+2. Run `npm run android` (Android Studio installed) and install `mobile/android/app/build/outputs/apk/debug/app-debug.apk` with `adb install -r`.
+3. Google sign-in opens in the phone's browser, returns through the already registered `http://localhost:3019/account/google/callback`, and hands back to the app.
 
 ## Switch between Windows and Mac
 

@@ -3,7 +3,6 @@ package app.pokescout;
 import android.content.Intent;
 import android.net.Uri;
 import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.util.HostMask;
 
 /**
  * Google refuses sign-in inside an app's WebView, so the app opens it in the phone's browser.
@@ -24,11 +23,11 @@ public class MainActivity extends BridgeActivity {
         Uri link = intent == null ? null : intent.getData();
         if (link == null || !"pokescout".equals(link.getScheme()) || !"signin".equals(link.getHost()) || getBridge() == null) return;
         Uri origin = Uri.parse(link.getQueryParameter("origin") == null ? "" : link.getQueryParameter("origin"));
-        // Only a server the app already opens inside itself may finish a sign-in.
-        String host = origin.getHost();
-        if (!"https".equals(origin.getScheme()) || host == null ||
-            !HostMask.Parser.parse(getBridge().getConfig().getAllowNavigation()).matches(host)) return;
-        Uri.Builder finish = new Uri.Builder().scheme("https").encodedAuthority(origin.getEncodedAuthority())
+        // Only the server the app opens may finish a sign-in.
+        Uri server = Uri.parse(getBridge().getServerUrl() == null ? "" : getBridge().getServerUrl());
+        if (origin.getScheme() == null || !origin.getScheme().equals(server.getScheme()) ||
+            origin.getEncodedAuthority() == null || !origin.getEncodedAuthority().equalsIgnoreCase(server.getEncodedAuthority())) return;
+        Uri.Builder finish = new Uri.Builder().scheme(server.getScheme()).encodedAuthority(origin.getEncodedAuthority())
             .path("/account/google/app-finish");
         String outcome = link.getQueryParameter("outcome"), code = link.getQueryParameter("code");
         if (outcome != null) finish.appendQueryParameter("outcome", outcome);
