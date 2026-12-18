@@ -14,6 +14,9 @@ import { appendEvidence } from "./durable.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
+/** The finalist re-grade uses a stronger model. In a 40-copy test luna matched the
+ * strongest model's PSA estimate on 14 copies and terra on 25 (December 18). */
+export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL ?? "gpt-6.1-terra";
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });
@@ -142,7 +145,7 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         analysisStage: prompt.analysisStage, ...(prompt.analysisStage === "condition" && { identityEvidence: Object.fromEntries(
             ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }) };
     return {
-        model: TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
+        model: prompt.analysisMode === "verify" ? VERIFY_MODEL : TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
         store: false, max_output_tokens: prompt.analysisStage === "identity" ? 3600 : 9000,
         // Phase 2 (full condition and grade) thinks before answering so its grades follow its findings.
         reasoning: { effort: prompt.analysisStage === "condition" ? "low" : "none" },

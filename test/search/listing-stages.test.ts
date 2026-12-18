@@ -594,10 +594,10 @@ test("unknown availability preserves the photographic assessment without inventi
     assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
 });
 
-test("verify mode keeps the stricter of two grades and refuses an ungraded copy", async () => {
+test("verify mode replaces the first grade with the stronger model's and refuses an ungraded copy", async () => {
     const strict = { ...condition(), condition: "lightly-played", grade: 5, cgcGrade: 5 };
     const kind = { ...condition(), condition: "mint", grade: 10, cgcGrade: 10 };
-    for (const [second, expected, searchId] of [[strict, 5, "b13e726a-0323-442a-bd36-e57d5bed6015"], [kind, 8, "b23e726a-0323-442a-bd36-e57d5bed6015"]] as const) {
+    for (const [second, expected, searchId] of [[strict, 5, "b13e726a-0323-442a-bd36-e57d5bed6015"], [kind, 10, "b23e726a-0323-442a-bd36-e57d5bed6015"]] as const) {
         const local = { ...input, searchId };
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
             JSON.parse(request.prompt).analysisMode === "verify" ? fullOutput(identity(), second) : fullOutput());

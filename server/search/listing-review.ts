@@ -724,7 +724,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             let resultMode: ListingReviewMode = graded ? "deep" : mode;
             let identityTriage: ListingReview["identityTriage"] = preflightExcluded ? "rejected" : undefined;
             let photoEvidence: ReviewPhotoEvidence | undefined;
-            /** A second, more careful Phase 2 check of a graded copy. The stricter grade wins; nothing else changes. */
+            /** The finalist re-grade by the stronger verify model. Its condition and both
+             * estimates replace the first full check's; identity and evidence are unchanged. */
             const verifyGrade = async (): Promise<ListingReview> => {
                 const graded = savedContext?.review;
                 if (!graded || graded.sourceFingerprint !== sourceFingerprint || graded.reviewStage !== "condition" || graded.reviewStatus !== "complete" ||
@@ -738,10 +739,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 let fresh: ConditionAssessment;
                 try { fresh = validateConditionAssessment(validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: [] }, images.length).assessment, images.length); }
                 catch (error) { if (error instanceof ListingReviewError) return graded; throw error; }
-                const before = graded.conditionAssessment!;
-                const stricter = typeof fresh.grade === "number" && (fresh.grade < before.grade! ||
-                    fresh.grade === before.grade && typeof fresh.cgcGrade === "number" && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade);
-                if (!stricter) return graded;
+                // An unusable re-grade keeps the first check's supported estimates.
+                if (fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") return graded;
+                if (JSON.stringify(fresh) === JSON.stringify(graded.conditionAssessment)) return graded;
                 return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, photoEvidence);
             };
             const finish = async (result: ListingReview, assessment = unknownCondition("Condition has not been reviewed yet."),

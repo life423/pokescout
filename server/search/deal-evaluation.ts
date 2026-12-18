@@ -27,7 +27,9 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 
 export const MARKET_CONTEXT_BUDGET_MS = 15_000;
-export const VERIFY_BUDGET_MS = 60_000, VERIFY_ROUNDS = 6;
+export const VERIFY_BUDGET_MS = 90_000, VERIFY_ROUNDS = 6;
+/** Copies re-graded by the stronger model before the picks are chosen (December 18 decision). */
+export const VERIFY_FRONT_COUNT = 20;
 const object = (value: unknown): value is Record<string, any> => value !== null && typeof value === "object" && !Array.isArray(value);
 export class DealEvaluationError extends Error {}
 type Candidate = { details: ListingDetails; review: ListingReview };
@@ -379,15 +381,19 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 signal?.throwIfAborted();
                 return recommendations(output, pool, criteria);
             };
-            let selected = await choose(candidates);
-            // Second opinion: each raw copy that reaches the top picks gets one more careful grade check.
-            // A stricter grade replaces the first one and the picks are chosen again; copies that move
-            // into the picks are checked too, for a few rounds within one time budget.
+            // Second opinion: the stronger model re-grades the copies closest to the best value
+            // (fewest cheaper copies at an equal or higher grade) and its grades replace the
+            // first ones. The picks are then chosen; copies that move into the picks are
+            // re-graded too, for a few rounds within one time budget.
             const budget = signal ? AbortSignal.any([signal, AbortSignal.timeout(VERIFY_BUDGET_MS)]) : AbortSignal.timeout(VERIFY_BUDGET_MS);
             const checked = new Set<string>(), verifiedReviews: ListingReview[] = [];
             let pool = candidates;
+            const front = [...candidates].map(candidate => ({ candidate, beaten: strongerLowerPricedCopies(candidate, candidates, criteria, VERIFY_FRONT_COUNT).length }))
+                .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total!)
+                .slice(0, VERIFY_FRONT_COUNT).map(({ candidate }) => candidate.details.id);
+            let selected: Awaited<ReturnType<typeof choose>> | null = null;
             for (let round = 0; round < VERIFY_ROUNDS && !budget.aborted; round++) {
-                const fresh = selected.picks.map(pick => pick.listingId).filter(id => !checked.has(id));
+                const fresh = (selected ? selected.picks.map(pick => pick.listingId) : front).filter(id => !checked.has(id));
                 if (!fresh.length) break;
                 fresh.forEach(id => checked.add(id));
                 const corrected = (await Promise.all(fresh.map(listingId => deps.verify({ searchId, listingId, criteria, mode: "verify" }, budget)
@@ -401,12 +407,14 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     .filter((review): review is ListingReview => Boolean(review) && JSON.stringify(review!.conditionAssessment) !==
                         JSON.stringify(pool.find(row => row.details.id === review!.listingId)?.review.conditionAssessment));
                 signal?.throwIfAborted();
-                if (!corrected.length) break;
-                verifiedReviews.push(...corrected);
-                pool = pool.map(row => ({ ...row, review: corrected.find(review => review.listingId === row.details.id) ?? row.review }))
-                    .filter(row => current(row, criteria, destination, now.getTime()));
+                if (corrected.length) {
+                    verifiedReviews.push(...corrected);
+                    pool = pool.map(row => ({ ...row, review: corrected.find(review => review.listingId === row.details.id) ?? row.review }))
+                        .filter(row => current(row, criteria, destination, now.getTime()));
+                } else if (selected) break;
                 selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
             }
+            selected ??= pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
             if (verifiedReviews.length) {
                 result.verifiedReviews = verifiedReviews;
                 result.evaluatedListingIds = pool.map(row => row.details.id);
