@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+// The grade store gets its own private data folder; never the app's data or ledger.
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "pokescout-grade-store-"));
+process.env.POKEMON_FLIPPER_STORAGE = "file";
+process.env.POKEMON_FLIPPER_DATA_DIR = temporary;
+process.env.OPENAI_TEXT_MODEL = "gpt-6-luna";
+delete process.env.OPENAI_API_KEY;
+const { createGradeStore, gradeAnswers, gradeRequestFor, rubricFor } = await import("../../server/ai/grade-store.ts");
+const { GRADE_RUBRICS } = await import("../../server/ai/grade-rubrics.ts");
+const { publicListingAnalysisBody, runPublicListingAnalysis } = await import("../../server/ai/text.ts");
+const { writeCache } = await import("../../server/lib/cache.ts");
+test.after(() => {
+    const target = fs.realpathSync(temporary), parent = fs.realpathSync(os.tmpdir());
+    assert.ok(target.startsWith(parent + path.sep) && path.basename(target).startsWith("pokescout-grade-store-"));
+    fs.rmSync(target, { recursive: true, force: true });
+});
+
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const rubrics = { listing_full_assessment_v2: { 1: [sha("words A"), sha("words B")], 2: [sha("stricter")] } };
+const request = (overrides: Record<string, unknown> = {}) => ({
+    listingId: "v1|120000000009|0", stage: { analysisStage: "condition", analysisMode: "deep", schemaName: "listing_full_assessment_v2" },
+    model: "gpt-6-luna", instructionsHash: sha("words A"), schemaHash: "s", textHash: "t", photoHashes: ["p1", "p2"], ...overrides,
+}) as Parameters<ReturnType<typeof createGradeStore>["find"]>[0];
+const store = (name: string) => createGradeStore({ directory: path.join(temporary, name), rubrics });
+
+test("a saved grade answers the same listing, photos, text and question", async () => {
+    const grades = store("roundtrip");
+    assert.equal(await grades.find(request()), null);
+    const saved = await grades.save(request(), { grade: 8 }, { receipt: { tier: "priority", usage: { input_tokens: 10, output_tokens: 5 } } });
+    assert.equal(saved?.rubric, "listing_full_assessment_v2@1");
+    assert.deepEqual((await grades.find(request()))?.output, { grade: 8 });
+    for (const changed of [{ photoHashes: ["p1", "p3"] }, { photoHashes: ["p2", "p1"] }, { textHash: "t2" }, { schemaHash: "s2" },
+        { listingId: "v1|120000000010|0" }, { stage: { analysisStage: "condition", analysisMode: "verify", schemaName: "listing_full_assessment_v2" } }])
+        assert.equal(await grades.find(request(changed)), null, `changed ${Object.keys(changed)[0]} must be graded again`);
+});
+
+test("reworded instructions under one rubric share grades; a new rubric grades again", async () => {
+    const grades = store("rubric");
+    await grades.save(request(), { grade: 7 });
+    assert.deepEqual((await grades.find(request({ instructionsHash: sha("words B") })))?.output, { grade: 7 });
+    assert.equal(await grades.find(request({ instructionsHash: sha("stricter") })), null);
+    // Unregistered instructions match only themselves.
+    assert.equal(await grades.find(request({ instructionsHash: sha("new words") })), null);
+    await grades.save(request({ instructionsHash: sha("new words") }), { grade: 6 });
+    assert.deepEqual((await grades.find(request({ instructionsHash: sha("new words") })))?.output, { grade: 6 });
+    assert.equal(rubricFor("listing_full_assessment_v2", sha("new words"), rubrics), null);
+});
+
+test("a stronger model's grade answers a weaker model's request, never the reverse", async () => {
+    const grades = store("models");
+    await grades.save(request({ model: "gpt-6.1-terra" }), { grade: 9 });
+    assert.deepEqual((await grades.find(request()))?.output, { grade: 9 });
+    const weaker = store("models-weaker");
+    await weaker.save(request(), { grade: 5 });
+    assert.equal(await weaker.find(request({ model: "gpt-6.1-terra" })), null);
+    assert.equal(gradeAnswers({ ...request({ model: "some-new-model" }), version: 1, id: "x", rubric: null, gradedAt: "", source: "provider", receipt: null, output: {} }, request(), rubrics), false);
+});
+
+test("the strongest, newest grade wins and repeated saves are kept once", async () => {
+    let clock = Date.parse("2026-12-18T00:00:00Z");
+    const grades = createGradeStore({ directory: path.join(temporary, "order"), rubrics, now: () => new Date(clock += 1000) });
+    await grades.save(request(), { grade: 6 });
+    await grades.save(request(), { grade: 6 });
+    await grades.save(request(), { grade: 7 });
+    assert.equal((await grades.list(request().listingId)).length, 2);
+    assert.deepEqual((await grades.find(request()))?.output, { grade: 7 });
+    await grades.save(request({ model: "gpt-6.1-terra" }), { grade: 9 });
+    assert.deepEqual((await grades.find(request()))?.output, { grade: 9 });
+    assert.equal(await grades.save(request(), null), null, "an unusable answer is not a grade");
+});
+
+test("concurrent saves for one listing keep every grade", async () => {
+    const grades = store("concurrent");
+    await Promise.all(Array.from({ length: 8 }, (_, index) => grades.save(request({ photoHashes: [`p${index}`] }), { grade: index })));
+    assert.equal((await grades.list(request().listingId)).length, 8);
+});
+
+test("a corrupt grade document stops instead of buying a replacement", async () => {
+    const directory = path.join(temporary, "corrupt");
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "120000000009.json"), "{not json");
+    await assert.rejects(createGradeStore({ directory, rubrics }).find(request()), { code: "STORAGE_UNAVAILABLE" });
+});
+
+test("the grade request is read from the public analysis body and photo bytes", () => {
+    const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 1]).toString("base64")}`;
+    const body = publicListingAnalysisBody({ prompt: JSON.stringify({ listingId: "v1|120000000009|0", sourceFingerprint: "a".repeat(64), listingTitle: "Mewtwo", itemSpecifics: {},
+        sellerCondition: "", conditionNotes: [], photoOrder: [1], analysisStage: "identity", analysisMode: "initial" }),
+        images: [image], instructions: "fixture", schemaName: "listing_identity_reading_v2", schema: { type: "object" } }, false);
+    const grade = gradeRequestFor(body, [image]);
+    assert.equal(grade.listingId, "v1|120000000009|0");
+    assert.deepEqual(grade.stage, { analysisStage: "identity", analysisMode: "initial", schemaName: "listing_identity_reading_v2" });
+    assert.deepEqual(grade.photoHashes, [createHash("sha256").update(Buffer.from([255, 216, 255, 1])).digest("hex")]);
+    assert.equal(grade.instructionsHash, sha("fixture"));
+});
+
+test("every grading schema in use has a registered rubric", () => {
+    for (const schema of ["listing_identity_reading_v2", "listing_full_assessment_v2", "listing_slab_label_v3"]) {
+        const versions = GRADE_RUBRICS[schema];
+        assert.ok(versions && Object.values(versions).some(hashes => hashes.length), `${schema} needs a rubric`);
+        for (const hashes of Object.values(versions)) for (const hash of hashes) assert.match(hash, /^[a-f0-9]{64}$/);
+    }
+});
+
+test("listing analysis reuses a grade made under reworded instructions with no provider call", async t => {
+    t.mock.method(globalThis, "fetch", () => assert.fail("a stored grade must stay offline"));
+    const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 2]).toString("base64")}`;
+    const analysis = (instructions: string) => ({ prompt: JSON.stringify({ listingId: "v1|120000000011|0", sourceFingerprint: "a".repeat(64), listingTitle: "Mewtwo 10/102",
+        itemSpecifics: {}, sellerCondition: "", conditionNotes: [], photoOrder: [1], analysisStage: "identity", analysisMode: "initial" }),
+        images: [image], instructions, schemaName: "listing_identity_reading_v2", schema: { type: "object" } });
+    // An answer saved before the grade store existed is served and copied into the store.
+    const first = analysis("identity words, first draft");
+    const hash = sha(JSON.stringify(publicListingAnalysisBody(first, false)));
+    await writeCache(`public-listing-analysis:v1:${hash}`, { version: 1, output: { reading: "Mewtwo" } });
+    assert.deepEqual(await runPublicListingAnalysis(first), { reading: "Mewtwo" });
+    // Without a rubric entry the reworded prompt would need a new paid answer (no key here, so it fails).
+    await assert.rejects(runPublicListingAnalysis(analysis("identity words, reworded")), /OpenAI is not configured/);
+    // Registered as the same rubric, it is answered from the store.
+    const registered = GRADE_RUBRICS.listing_identity_reading_v2["1"];
+    registered.push(sha("identity words, first draft"), sha("identity words, reworded"));
+    try { assert.deepEqual(await runPublicListingAnalysis(analysis("identity words, reworded")), { reading: "Mewtwo" }); }
+    finally { registered.splice(-2, 2); }
+    // POKESCOUT_AI_FRESH asks again instead of reusing anything.
+    process.env.POKESCOUT_AI_FRESH = "1";
+    try { await assert.rejects(runPublicListingAnalysis(first), /OpenAI is not configured/); }
+    finally { delete process.env.POKESCOUT_AI_FRESH; }
+});

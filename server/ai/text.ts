@@ -11,6 +11,7 @@ import { withStructuredAiSlot } from "./concurrency.ts";
 import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "./usage-context.ts";
 import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
+import { gradeStore, gradeRequestFor, type GradeReceipt } from "./grade-store.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
@@ -170,12 +171,26 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
     const content = publicListingAnalysisBody(request, false);
     const prefix = "public-listing-analysis:v1";
     const key = responseKey(prefix, content);
+    // The shared grade store answers first: a grade of the same photos and text, for the same
+    // question, by an equal or stronger model under the same rubric, from any search or account.
+    const grade = gradeRequestFor(content, request.images);
     return shared(key, async active => {
-        const prior = process.env.POKESCOUT_AI_FRESH === "1" ? null : await readAnswer(prefix, content, key);
-        if (prior !== null) return prior.output;
+        const fresh = process.env.POKESCOUT_AI_FRESH === "1";
+        const stored = fresh ? null : await gradeStore.find(grade);
+        if (stored) {
+            await logUsage({ step, model: stored.model, images: request.images.length, reused: true, gradeStore: stored.id });
+            return stored.output;
+        }
+        const prior = fresh ? null : await readAnswer(prefix, content, key);
+        if (prior !== null) {
+            await gradeStore.save(grade, prior.output, { source: "saved-answer" });
+            return prior.output;
+        }
+        let receipt: GradeReceipt | null = null;
         const output = await runStructured(body, prefix, step, "Listing analysis",
-            analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch);
+            analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch, settled => { receipt = settled; });
         await writeCache(key, { version: 1, output });
+        await gradeStore.save(grade, output, { receipt });
         return output;
     }, signal);
 }
@@ -213,7 +228,8 @@ async function logUsage(entry: Record<string, unknown>) {
     try { await appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, ...entry }) + "\n"); }
     catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
 }
-async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
+async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch,
+    onSettled?: (receipt: GradeReceipt) => void): Promise<unknown> {
     const serialized = JSON.stringify(body), wire = wireBody(body);
     const hash = createHash("sha256").update(serialized).digest("hex");
     const key = `${prefix}:${hash}`;
@@ -279,6 +295,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
             await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
                 status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
+            onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(performance.now() - sentAt) });
         })), active);
         const result: any = await response.json();
         creditGate.reject(result);
