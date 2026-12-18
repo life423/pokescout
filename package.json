@@ -4,6 +4,7 @@
   "description": "Local Pok\u00c3\u00a9mon auction workspace with eBay connection and auction sniper.",
   "main": "server/app.ts",
   "scripts": {
+    "ebay:package": "node scripts/package-ebay.mjs",
     "ebay:deletions": "node --import tsx scripts/ebay-deletions.ts",
     "dev": "tsx watch --clear-screen=false server/app.ts",
     "start": "node --import tsx scripts/start.mjs",
@@ -24,6 +25,7 @@
   "type": "module",
   "dependencies": {
     "@azure/identity": "^4.14.1",
+    "@azure/storage-queue": "^12.32.0",
     "dotenv": "^18.0.4",
     "express": "^5.2.1",
     "mssql": "^12.7.13",
@@ -33,6 +35,8 @@
     "htmlparser2": "10.1.0"
   },
   "devDependencies": {
+    "@azure/functions": "^4.17.1",
+    "esbuild": "^0.25.12",
     "@types/express": "^5.0.6",
     "@types/mssql": "^12.3.0",
     "@types/node": "^26.6.3",

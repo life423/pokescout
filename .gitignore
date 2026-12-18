@@ -32,3 +32,7 @@ output/restart-log.txt
 # Keep project notes local. Publish only the root README.
 *.[mM][dD]
 !/README.md
+
+# Azure validation, local configuration and staged deployment packages
+.azure/
+infra/main.json

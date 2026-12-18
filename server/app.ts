@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import express from "express";
 import { CLIENT_ROOT } from "./lib/paths.ts";
+import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
 import { localApi } from "./lib/local-api.ts";
@@ -189,7 +190,10 @@ catch (error) {
     process.exit(1);
 }
 server.listen(PORT, "127.0.0.1", () => {
-    if (storageBackend() === "file") scheduleSellerCleanup(shutdown.signal);
+    if (storageBackend() === "file") {
+        scheduleSellerCleanup(shutdown.signal);
+        void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));
+    }
     const address = server.address();
     console.log(`Server listening on http://localhost:${typeof address === "object" && address ? address.port : PORT}`);
     if (!process.env.CI && !process.env.NODE_TEST_CONTEXT) favorites.start(shutdown.signal);

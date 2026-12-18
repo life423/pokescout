@@ -79,3 +79,13 @@ Customer billing, calibrated value-based outlier filtering, monetary valuation a
 Real `.env` files, data, caches, credentials, build outputs and local handoff notes are ignored. Only the blank `.env.example` is versioned. Keep provider keys on the server; do not put them into browser code or commit history.
 
 See [search behavior and verification](docs/CARD_SEARCH.md), the [approved product plan](docs/PRODUCT_PLAN.md), and the [UI palette](docs/PALETTE.md).
+
+### Azure queue mode for a local search app
+
+The public Azure Function handles GET and signed POST at `/ebay/account-deletion`. In this mode leave the standalone loopback receiver off. The Function uses the same signature verifier and writes only the hashed notification ID and hashed seller identifiers. The queue retains unprocessed messages across outages. No seller records, app data, OAuth tokens or environment files are packaged.
+
+Build with `npm run ebay:package` using Node 24. The subscription template in `infra/main.bicep` provisions a dedicated resource group, a scale-to-zero Linux Flex Consumption Function, managed identity and standard LRS storage. Pass the local Azure user's object ID as `processorObjectId` and supply `clientId`, `clientSecret` and `verificationToken` in the secure `receiverCredentials` parameter. Use secure deployment inputs and preserve the registered token across deployments. The template outputs the exact public endpoint and queue URL. Publish only `.azure/receiver.zip` with remote build disabled.
+
+To poll, sign in to the Azure CLI as the queue processor. Store the output queue URL in the ignored file `secrets/ebay-queue.json` as `{"url":"https://ACCOUNT.queue.core.windows.net/ebay-deletions"}`, or pass it as `EBAY_DELETION_QUEUE_URL`. Start PokéScout with the normal file backend. The app polls immediately, then every five minutes while running. A full batch schedules another poll within a second. Authentication or cleanup failures retry after a minute. Renew expired Azure CLI sign-in if the app logs a queue warning. Only the designated active installation should consume the queue. Other installations and archived copies need separate reconciliation.
+
+Messages become invisible for ten minutes during processing. Acknowledgment follows local journal persistence and a successful cleanup scan. Redeliveries are safe. For Azure, use the output endpoint when enabling notifications in eBay and verify a real portal test after registration. The deployment alone does not subscribe the application.

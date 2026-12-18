@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { identifiers, notice, validNotice, type Notice } from "./deletion-notice.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
@@ -10,22 +10,10 @@ import { StorageUnavailableError } from "../storage/config.ts";
 
 const week = 7 * 86400_000;
 const locked = createKeyedLock();
-const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
 type Entry = { savedAt: string; data: unknown; sellerExpiresAt?: number };
 type Receipt = { id: string; identifiers: string[]; received: number; pending: boolean };
 type Fields = Record<string, unknown>;
 const expiry = new WeakMap<object, number>();
-
-function identifiers(seller: Fields) {
-    const keys: string[] = [];
-    for (const field of ["username", "userId", "eiasToken"]) {
-        const value = seller[field];
-        if (typeof value === "string" && value.trim()) {
-            keys.push(fingerprint(field + ":" + (field === "username" ? value.trim().toLowerCase() : value)));
-        }
-    }
-    return keys;
-}
 
 // The same seller can occur in raw Browse pages, details, inventories,
 // refreshedTerms and listingSnapshot. Never match free text or app logins.
@@ -53,7 +41,6 @@ function scrub(entry: Entry, blocked: Set<string>, now: number, parents = seller
     return removed;
 }
 const blockedKeys = (rows: Receipt[]) => new Set(rows.flatMap(row => row.identifiers));
-const hashPattern = /^[a-f0-9]{64}$/;
 
 export function sellerPrivacy(directory: string, now = Date.now) {
     const journal = path.join(directory, ".ebay-deletions");
@@ -63,8 +50,7 @@ export function sellerPrivacy(directory: string, now = Date.now) {
     async function receipts(): Promise<Receipt[]> {
         try {
             const rows: Receipt[] = JSON.parse(await fs.readFile(journal, "utf8"));
-            if (!Array.isArray(rows) || rows.some(r => !r || !hashPattern.test(r.id) || !Array.isArray(r.identifiers) ||
-                !r.identifiers.length || r.identifiers.some(id => !hashPattern.test(id)) ||
+            if (!Array.isArray(rows) || rows.some(r => !validNotice(r) ||
                 !Number.isSafeInteger(r.received) || typeof r.pending !== "boolean")) throw new Error();
             return rows;
         } catch (error) {
@@ -73,20 +59,23 @@ export function sellerPrivacy(directory: string, now = Date.now) {
         }
     }
 
+    // Persist fingerprints only. A redelivery after a crash or lost queue
+    // acknowledgment can safely retry the same pending work.
+    function acceptNotice(input: Notice) {
+        if (!validNotice(input)) throw new Error("Invalid eBay deletion notice.");
+        const { id, identifiers } = input;
+        return exclusive(async () => {
+            const rows = await receipts();
+            if (rows.some(row => row.id === id)) return false;
+            rows.push({ id, identifiers, received: now(), pending: true });
+            await writeJsonAtomic(journal, rows);
+            return true;
+        });
+    }
+
     return {
-        // Persist only fingerprints. Pending work survives restarts. Keep completed
-        // receipts for the cache lifetime to suppress retries and stale rewrites.
-        accept(notificationId: string, data: Fields) {
-            const id = fingerprint(notificationId), keys = identifiers(data);
-            if (!keys.length) throw new Error("Missing eBay identity.");
-            return exclusive(async () => {
-                const rows = await receipts();
-                if (rows.some(row => row.id === id)) return false;
-                rows.push({ id, identifiers: keys, received: now(), pending: true });
-                await writeJsonAtomic(journal, rows);
-                return true;
-            });
-        },
+        acceptNotice,
+        accept: (notificationId: string, data: Fields) => acceptNotice(notice(notificationId, data)),
         async redactLive(data: unknown) {
             const blocked = blockedKeys(await receipts());
             if (blocked.size) scrub({ data, savedAt: new Date(now()).toISOString() }, blocked, now());
