@@ -6,6 +6,9 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 
+/** A copy is skipped once this many cheaper copies hold at least this grade (luna's top PSA estimate). */
+export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
+
 /** Reviews a search keeps in flight at once. OpenAI allows this account 10,000
  * requests a minute; each Flex review takes about half a minute. */
 export const SEARCH_REVIEW_WORKERS = 96;
@@ -37,6 +40,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const unusableAssessments = new Set<string>();
     const failedListings = new Set<string>();
     const attemptedConditions = new Set<string>();
+    const ceilingSkipped = new Set<string>();
     let reviewLimited = false;
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
@@ -58,6 +62,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
+        if (ceilingSkipped.size && status !== "needs-selection") console.info(`Price ceiling skipped ${ceilingSkipped.size} full checks that could not beat five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
         if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
             const message = evaluation?.recommendations.length
                 ? "These picks compare the copies reviewed within the search budget."
@@ -85,8 +90,24 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             events.reviewed(listing.id, reviews[listing.id]!, completed);
         }, listing => events.started(listing.id), signal, failed, () => reviewLimited, workers);
     };
+    // Price ceiling (December 18 decision): once five cheaper copies of the selected printing
+    // already hold the top grade, a pricier copy cannot beat them on grade, so its full check is
+    // skipped. On five saved searches this skipped about 60% of full checks and moved one
+    // fifth-place pick of 25. Cheaper copies are checked first so the ceiling forms early.
+    const ceilingReached = (listing: SearchListing) => {
+        if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total)) return false;
+        let stronger = 0;
+        for (const other of all) {
+            if (other.id === listing.id || other.total == null || !(other.total < listing.total)) continue;
+            const review = reviews[other.id]?.result;
+            if (review?.identityAnalysis === "full-photo-assessment" && (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
+                supportedReview(review, criteria, true) && ++stronger >= PRICE_CEILING_COPIES) return true;
+        }
+        return false;
+    };
+    const byTotal = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity);
     const assess = async (queue: SearchListing[], quiet = false) => {
-        const pending = queue.filter(listing => {
+        const pending = [...queue].sort(byTotal).filter(listing => {
             if (failedListings.has(listing.id)) return false;
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
             const saved = reviews[listing.id]?.result;
@@ -96,6 +117,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!pending.length) return;
         if (!quiet) events.phase("assessing", pending.length);
         await autoReviewListings(pending, async listing => {
+            const before = reviews[listing.id]?.result;
+            if (before && ceilingReached(listing)) { ceilingSkipped.add(listing.id); return before; }
             attemptedConditions.add(JSON.stringify([listing.id, criteria]));
             // Phase 2 is one full-gallery assessment.
             return trackAssessmentOutcome(await services.review(listing, criteria, "deep", signal));
@@ -149,7 +172,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
-                            conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional);
+                        { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byTotal); }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
                 finally { active--; wake(); }

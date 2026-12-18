@@ -576,8 +576,18 @@ test("copies whose finish is open join each finish-specific group of the same pr
         [[card().number, "non-holo", 3], [card().number, "reverse-holo", 3], ["H01/H32", "any", 1]]);
 });
 
+/** Grades below the price ceiling's grade, so every copy still needs its full check. */
+function belowCeiling(f: ReturnType<typeof harness>) {
+    const original = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await original(...args);
+        return value.conditionAssessment ? { ...value, conditionAssessment: { ...value.conditionAssessment, grade: 6, cgcGrade: 6.5 } } : value;
+    };
+}
+
 test("all 200 eligible identities reach condition and comparison without stage quotas", async () => {
     const f = harness(Array.from({ length: 200 }, () => card()));
+    belowCeiling(f);
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");
     assert.equal(f.calls.filter(call => call.stage === "initial").length, 200);
@@ -708,6 +718,7 @@ test("one failed listing does not prevent other completed copies reaching compar
 
 test("condition assessment overlaps remaining identification and later page arrival within four workers", async () => {
     const f = harness(Array.from({ length: 8 }, () => card()));
+    belowCeiling(f);
     const first = { ...f.data, candidates: f.rows.slice(0, 4), identityCandidateIds: f.rows.slice(0, 4).map(r => r.id) };
     const original = f.services.review;
     let release!: () => void;
@@ -978,4 +989,15 @@ test("Expedition Charizard BGS 8 finds the $2170.53 copy by the set name sellers
     assert.deepEqual(result.evaluation?.recommendations.map(p => [p.listingId, p.total]), [[winner.id, 2170.53]]);
     assert.deepEqual(queries, ["Charizard Expedition BGS 8", "Charizard 6/165 BGS 8"], "the fallback finds nothing new");
     assert.equal(screened.length, new Set(screened).size, "overlapping listings get one photo check");
+});
+
+test("once five cheaper copies hold the top grade, pricier copies skip their full check", async () => {
+    const f = harness(Array.from({ length: 20 }, () => card()));
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.status, "complete");
+    const deep = f.calls.filter(call => call.stage === "deep").map(call => call.id);
+    const totals = [...f.rows].sort((a, b) => a.total! - b.total!).map(row => row.id);
+    assert.equal(f.calls.filter(call => call.stage === "initial").length, 20);
+    assert.ok(deep.length >= 5 && deep.length < 20, `full checks: ${deep.length}`);
+    assert.deepEqual(totals.slice(0, 5).filter(id => deep.includes(id)).length, 5, "the cheapest copies are checked first");
 });
