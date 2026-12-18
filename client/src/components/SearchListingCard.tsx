@@ -392,10 +392,11 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     </svg>}
                     {dealBadge}
                 </span>}
-                <span className={styles.totalLabel}>eBay item price</span>
-                <strong className={styles.total}>{money(listing.price)}</strong>
-                <span className={styles.breakdown}>{listing.shipping === 0 ? "Free shipping" : listing.shipping === null ? "Shipping not quoted" : `+ ${money(listing.shipping)} shipping`}</span>
-                <span id={totalId} className={styles.tax}>{listing.total === null ? "Total unknown" : `${money(listing.total)} total before tax`}</span>
+                {/* Picks are ranked by the delivered price, so it leads. */}
+                <span className={styles.totalLabel}>Item + shipping</span>
+                <strong id={totalId} className={styles.total}>{listing.total === null ? "Total unknown" : money(listing.total)}</strong>
+                <span className={styles.breakdown}>{money(listing.price)} + {listing.shipping === 0 ? "free shipping" : listing.shipping === null ? "shipping not quoted" : `${money(listing.shipping)} shipping`}</span>
+                <span className={styles.tax}>Before tax</span>
                 {href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>}
             </div>
         </div>

@@ -2,6 +2,7 @@ import type { IdentityField, ListingReview } from "../../../shared/listing-revie
 import type { CardSearchRequest } from "../../../shared/card-search.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../../shared/card-number.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
+import { catalogSetName } from "../../../shared/sets.ts";
 import { plainText as norm } from "../../../shared/text.ts";
 import type { Extraction } from "../listing-review.ts";
 import { copyrightPrint } from "../listing-printing.ts";
@@ -40,7 +41,7 @@ export function prepareSlabReading(reading: Extraction, views: LabelView[]): Ext
         if (item.source !== "photo") continue;
         if (item.field === "grader" && /^(?:psa|cgc|bgs(?: beckett)?|professional sports authenticator|certified guaranty company|beckett(?: grading services)?)$/.test(norm(item.value)))
             item.value = normalizedValue("grader", item.value).toUpperCase();
-        if (item.field === "set" && norm(item.value) === "expedition") item.value = "Expedition Base Set";
+        if (item.field === "set") item.value = catalogSetName(item.value);
         if (item.field === "set" && /^(?:1999 )?(?:pokemon )?(?:english )?base(?: set)?(?: 1999)?$/.test(norm(item.value)) &&
             views.some(v => v.photoIndex === item.photoIndex && labelRelease(v.text) === "Base Set")) item.value = "Base Set";
         // A label's grade line ("MINT 9", "GEM MT 10") is the grade; a qualifier never matches.

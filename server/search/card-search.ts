@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { setKey } from "../../shared/sets.ts";
+import { catalogSetName, sellerSetName, setKey } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -164,7 +164,7 @@ const SET_ALIASES: Record<string, string> = {
     base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151",
     "sword shield evolving skies": "evolving skies", "swsh evolving skies": "evolving skies", "swsh07 evolving skies": "evolving skies",
 };
-const normalizedSet = (value: string) => { const key = setKey(value); return SET_ALIASES[key] ?? key; };
+const normalizedSet = (value: string) => { const key = setKey(catalogSetName(value)); return SET_ALIASES[key] ?? key; };
 function speciesOf(name: string) {
     let result = plainText(name).replace(/^(?:team )?[a-z]+ s /, "");
     for (const form of FORM_WORDS) result = result.replace(new RegExp(`\\b${form}\\b`, "g"), " ");
@@ -347,7 +347,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Base Set slab without naming the set. Browse accepts comma-separated
     // alternatives in parentheses. Keep the name, short number, grader and grade.
     const baseLabel = baseSet && (!request.year || request.year === 1999);
-    const printing = baseLabel ? "(Base Set,1999)" : request.set;
+    const printing = baseLabel ? "(Base Set,1999)" : sellerSetName(request.set);
     // Browse requires every word, so graded queries name only what nearly every
     // seller writes. The card number ("#2", "2/102"), the year and "pokemon" are left out:
     // the category already limits results to Pokemon cards and photos check the rest.

@@ -924,7 +924,7 @@ test("second looks stop at the per-search limit even when they stay unsure", asy
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [150]);
 });
 
-test("Expedition Charizard BGS 8 recovers the $2170.53 mixed-title copy after the default pool is exhausted", async () => {
+test("Expedition Charizard BGS 8 finds the $2170.53 copy by the set name sellers write, without the card-number fallback", async () => {
     const printing = card({ name: "Charizard", number: "6/165", set: "Expedition Base Set", year: 2002 });
     const f = gradedFixture([2819.30, 3335.96, 2170.53], printing, "BGS", "8");
     const ids = ["v1|407432488851|0", "v1|158313003461|0", "v1|327409316642|0"];
@@ -950,8 +950,8 @@ test("Expedition Charizard BGS 8 recovers the $2170.53 mixed-title copy after th
         search: async (params: URLSearchParams) => {
             const q = params.get("q")!;
             queries.push(q);
-            const items = q === "Charizard Expedition Base Set BGS 8" ? captured.filter(([id]) => ids.slice(0, 2).includes(id))
-                : q === "Charizard 6/165 BGS 8" ? captured : [];
+            // eBay requires every word: sellers write "Expedition", rarely "Expedition Base Set".
+            const items = q === "Charizard Expedition BGS 8" || q === "Charizard 6/165 BGS 8" ? captured : [];
             return { itemSummaries: items.map(([itemId, title]): SearchItem => ({ itemId, title, buyingOptions: ["FIXED_PRICE"] })) };
         },
     };
@@ -961,12 +961,10 @@ test("Expedition Charizard BGS 8 recovers the $2170.53 mixed-title copy after th
         screened.push(row.id);
         return { plausible: row.id === winner.id };
     };
-    f.hooks.fallback = async () => {
-        assert.deepEqual(new Set(screened), new Set(ids.slice(0, 2)));
-        return searchByCardNumber(criteria, inventory, signal, browse);
-    };
+    assert.ok(inventory.identityCandidateIds?.includes(winner.id), "the default search already holds the mixed-title copy");
+    f.hooks.fallback = () => searchByCardNumber(criteria, inventory, signal, browse);
     const result = await runDealWorkflow(inventory, criteria, f.services, f.events, signal);
     assert.deepEqual(result.evaluation?.recommendations.map(p => [p.listingId, p.total]), [[winner.id, 2170.53]]);
-    assert.deepEqual(queries, ["Charizard Expedition Base Set BGS 8", "Charizard 6/165 BGS 8"]);
+    assert.deepEqual(queries, ["Charizard Expedition BGS 8", "Charizard 6/165 BGS 8"], "the fallback finds nothing new");
     assert.equal(screened.length, new Set(screened).size, "overlapping listings get one photo check");
 });
