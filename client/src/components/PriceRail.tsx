@@ -31,9 +31,12 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
     const kept = points.filter(point => point.state === "kept");
     // Copies with room keep a photo and price on a stem; in a crowded stretch the rest are kept points on the axis.
     // Phones get one row of photos: a second row would sit on the labels of the first.
-    const levels = stemLevels(kept.map(point => point.x), labelPx / width, width < 480 ? 1 : 2);
-    const best = finished ? kept.find(point => point.listing.id === bestId) : undefined;
-    if (best && levels[kept.indexOf(best)] === -1) levels[kept.indexOf(best)] = 0;
+    const rows = width < 480 ? 1 : 2, best = finished ? kept.find(point => point.listing.id === bestId) : undefined;
+    const others = kept.filter(point => point !== best), otherLevels = stemLevels(others.map(point => point.x), labelPx / width, rows);
+    // The best deal stands above every row with its crown; neighbours its stem would cross become points.
+    const levels = kept.map(point => point === best ? rows : best && Math.abs(point.x - best.x) * width < labelPx / 2 ? -1 : otherLevels[others.indexOf(point)]!);
+    const crownPx = width < 480 ? 120 : 140;
+    const crownShift = best ? Math.max(0, crownPx / 2 - best.x * width) - Math.max(0, crownPx / 2 - (1 - best.x) * width) : 0;
     const keptPrices = kept.map(point => point.listing.price).sort((a, b) => a - b);
     const summary = `Price rail: ${listings.length} listings from ${money(axis.min)} to ${money(axis.max)}. ${kept.length} kept${keptPrices.length ? `, ${money(keptPrices[0]!)} to ${money(keptPrices.at(-1)!)}` : ""}.`
         + (best ? ` Best deal ${money(best.listing.price)}.` : "");
@@ -43,7 +46,7 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
             {!finished && <p className={styles.status}>{remaining > 0 ? `No deal called yet · ${remaining.toLocaleString("en-US")} ${remaining === 1 ? "listing" : "listings"} still to check` : "No deal called until every listing is checked"}</p>}
             <p className={styles.legend} aria-hidden="true"><span className={styles.ring} /> listed <span className={styles.dot} /> kept <span className={styles.cross}>✕</span> ruled out</p>
         </div>
-        <div ref={rail} className={styles.rail} data-empty={kept.length ? undefined : true} role="img" aria-label={summary}>
+        <div ref={rail} className={styles.rail} data-empty={kept.length ? undefined : true} data-crowned={best ? true : undefined} role="img" aria-label={summary}>
             <span className={styles.axis} />
             {axis.ticks.map(tick => <span key={tick} className={styles.tick} style={{ left: `${railPosition(tick, axis) * 100}%` }}>{money(tick)}</span>)}
             {points.map(({ listing, state, x }) => state !== "kept" && (state === "ruled-out"
@@ -53,7 +56,7 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
                 const crowned = best?.listing.id === listing.id, level = levels[index]!;
                 if (level === -1) return <span key={listing.id} className={styles.keptPoint} style={{ left: `${x * 100}%` }} />;
                 return <span key={listing.id} className={styles.drop} data-best={crowned || undefined} style={{ left: `${x * 100}%`, "--level": level, zIndex: crowned ? 9 : 3 - level } as CSSProperties}>
-                    {crowned ? <span className={styles.crown}>✓ Best deal {money(listing.price)}</span> : <span className={styles.price}>{railMoney(listing.price)}{listing.delivered ? "" : " + ship"}</span>}
+                    {crowned ? <span className={styles.crown} style={{ translate: `${crownShift}px 0` }}>✓ Best deal {money(listing.price)}</span> : <span className={styles.price}>{railMoney(listing.price)}{listing.delivered ? "" : " + ship"}</span>}
                     {listing.image && <img src={listing.image} alt="" width="30" height="42" decoding="async" referrerPolicy="no-referrer" />}
                     <span className={styles.stem} /><span className={styles.dot} />
                 </span>;
