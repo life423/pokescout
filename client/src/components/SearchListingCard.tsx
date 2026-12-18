@@ -12,10 +12,8 @@ import { StatusIcon } from "./StatusIcon";
 import { SlabLabel } from "./SlabLabel";
 import foil from "./Foil.module.css";
 
-/** While a graded search is still checking, picks are ranked by verified delivered price, not crowned. */
-const provisionalLabels: Record<NonNullable<DealRecommendation["alternative"]> | "lowest", string> = {
-    lowest: "Lowest verified price so far", next: "Next lowest so far", third: "Third lowest so far", tie: "Tied for lowest so far", "tie-second": "Tied for next lowest so far",
-};
+/** Until the search is completely done, a copy that passed is only marked as passing: no deal, best or lowest wording. */
+const PROVISIONAL_LABEL = { graded: "Verified copy", raw: "Passed checks" } as const;
 const gradedLabels: Record<NonNullable<DealRecommendation["alternative"]>, string> = {
     next: "Next best deal", third: "Third best deal", tie: "Tied for best deal", "tie-second": "Tied for second",
 };
@@ -229,8 +227,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const displayTitle = slabCard?.every(Boolean) ? slabCard.join(" · ") : photographedCard || listing.title;
     // Editions only exist for the WOTC sets that were printed in more than one; elsewhere "Unlimited" says nothing.
     const slabPrinting = slab && [...(slab.edition !== "unlimited" || !slabCard?.[2] || isTwoEditionSet(slabCard[2]) ? [valueLabel("edition", slab.edition)] : []), valueLabel("finish", slab.finish)].join(" · ");
-    // The single-offer reason is written for a finished search; while checking continues it is not final.
-    const pickReason = provisional && whyThisPick?.endsWith(" No second offer to compare.") ? whyThisPick.replace(/ No second offer to compare\.$/, " No other matching offer yet. Still checking.") : whyThisPick;
+    // A pick's reason compares it with the other copies, so it waits for the finished search.
+    const pickReason = provisional ? undefined : whyThisPick;
     const eligible = report ? report.eligibleForComparison === true && !conflict : false;
     const resolved = report?.resolvedQuestions ?? [];
     const answered = new Set(resolved.map(item => item.question));
@@ -255,7 +253,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const showBest = Boolean(report && eligible && !conditionPending && recommendationLabel && !review?.loading);
     const outcome = review?.loading ? { label: review.loadingMode === "initial" ? "Identifying the card…" : "Assessing condition…", tone: "running" }
         : excluded ? { label: "Excluded from your deals", tone: "neutral" }
-                    : showBest ? provisional && slab ? { label: provisionalLabels[alternative ?? "lowest"], tone: "running" } : { label: recommendationLabel!, tone: crowned ? "positive" : "supported" }
+                    : showBest ? provisional ? { label: PROVISIONAL_LABEL[slab ? "graded" : "raw"], tone: "neutral" } : { label: recommendationLabel!, tone: crowned ? "positive" : "supported" }
                         : !report && review?.state?.error ? { label: "Not checked yet", tone: "neutral" }
                             : !report && review?.state?.stopped ? { label: "Assessment stopped", tone: "neutral" }
                         : eligible ? null
@@ -327,7 +325,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         if (expanded) focus(); else { toggle(); setTimeout(focus, 460); }
     };
     const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Assessment unavailable";
-    // Mint, the star and "Best deal" wait for the finished comparison; until then picks are a live ranking.
+    // Mint, the star and "Best deal" wait for the finished comparison; until then copies are only marked as passing.
     const topPick = showBest && crowned && !provisional;
     const dealBadge = showBest && slab ? outcome?.label : null;
     const badgeId = useId(), totalId = useId();
