@@ -758,7 +758,7 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     const { createOfferRefresher } = await import("../../server/search/listing-review.ts");
     const { createDealEvaluator } = await import("../../server/search/deal-evaluation.ts");
     const { searchListingFromDetails } = await import("../../server/search/card-search.ts");
-    const { runDealWorkflow } = await import("../../client/src/deal-workflow.ts");
+    const { runDealWorkflow } = await import("../../server/search/deal-workflow.ts");
     const { runGradedSelection } = await import("../../server/search/graded/run.ts");
     const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9", condition: "near-mint" });
     assert.equal(target.condition, "any");

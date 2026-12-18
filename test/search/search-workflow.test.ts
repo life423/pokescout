@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listingChatReady, sellerFeedbackNote, REVIEW_CONCURRENCY, applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
+import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
+import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates } from "../../shared/search-pipeline.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
@@ -92,7 +93,7 @@ test("server-planned summaries with unknown delivery or no summary photo still r
     assert.deepEqual(reviewCandidates(data), [summary]);
 });
 
-test("parallel review never exceeds four and retains out-of-order results without cheap-price early stop", async () => {
+test("parallel review never exceeds its worker count and retains out-of-order results without cheap-price early stop", async () => {
     let active = 0, peak = 0; const completed: string[] = [];
     let releaseFirst!: () => void;
     const first = new Promise<void>(resolve => { releaseFirst = resolve; });
@@ -101,8 +102,8 @@ test("parallel review never exceeds four and retains out-of-order results withou
         active++; peak = Math.max(active, peak);
         await (item.id === "1" ? first : Promise.resolve());
         active--; return review(item.id, 1);
-    }, item => { completed.push(item.id); if (completed.length === 8) releaseFirst(); }, () => {}, new AbortController().signal);
-    assert.equal(count, 9); assert.equal(peak, REVIEW_CONCURRENCY);
+    }, item => { completed.push(item.id); if (completed.length === 8) releaseFirst(); }, () => {}, new AbortController().signal, undefined, undefined, 4);
+    assert.equal(count, 9); assert.equal(peak, 4);
     assert.equal(completed.at(-1), "1"); assert.equal(new Set(completed).size, 9);
 });
 

@@ -13,6 +13,7 @@ import { sniperRoutes } from "./sniper/routes.ts";
 import { ebayConnectionRoutes } from "./ebay/connection-routes.ts";
 import { buyerConnection } from "./ebay/buyer-connection.ts";
 import { cardSearchRoutes } from "./search/routes.ts";
+import { activeSearchRuns } from "./search/search-run.ts";
 import { accountRoutes, defaultAccountDependencies } from "./accounts/routes.ts";
 import { createSearchAccess } from "./accounts/search-access.ts";
 import { exemptFromDailyBudget, withSpendingIdentity } from "./accounts/provider-budget.ts";
@@ -43,7 +44,7 @@ process.on("message", message => {
     if (!message || typeof message !== "object" || (message as { type?: unknown }).type !== "restart-when-idle") return;
     const idleMs = 10_000;
     const check = () => {
-        if (activeApiRequests === 0 && Date.now() - lastApiActivity >= idleMs) void stopServer();
+        if (activeApiRequests === 0 && activeSearchRuns() === 0 && Date.now() - lastApiActivity >= idleMs) void stopServer();
         else setTimeout(check, 1_000);
     };
     check();

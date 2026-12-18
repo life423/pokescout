@@ -1,0 +1,230 @@
+import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
+import { applyListingSnapshot, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
+import type { DealEvaluation } from "../../shared/deals.ts";
+import { usesGradedQueue } from "../../shared/graded-queue.ts";
+import { SearchRequestFailure } from "../../shared/search-failure.ts";
+import { EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
+import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
+import { StorageUnavailableError } from "../storage/config.ts";
+import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
+import { withProviderContext } from "../lib/provider-context.ts";
+import { searchCards, SearchInputError } from "./card-search.ts";
+import { reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
+import { evaluateCurrentDeals } from "./deal-evaluation.ts";
+import { admitSearchReview, loadGradedInventory } from "./search-work-plan.ts";
+import { selectGradedOffers } from "./graded/run.ts";
+import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
+
+// The server runs the whole search: eBay retrieval, every AI review, the
+// queue, ranking and cost tracking. A run belongs to its search, not to the
+// browser connection, so a refresh or a closed tab does not stop it. The
+// browser watches one event stream and may stop the run on request.
+
+const KEEP_FINISHED_MS = 60 * 60_000;
+let workingRuns = 0;
+/** Runs still working in this process; the development runner waits for none before restarting. */
+export const activeSearchRuns = () => workingRuns;
+
+interface Run {
+    searchId: string;
+    events: SearchRunEvent[];
+    listeners: Set<(event: SearchRunEvent) => void>;
+    controller: AbortController;
+    finished: Promise<void>;
+    done: boolean;
+    data?: CardSearchResponse;
+    criteria?: CardSearchRequest;
+    reviews: Record<string, ReviewEntry>;
+    groups: PrintingGroup[];
+}
+
+/** A new search retrieves listings; a continuation reuses the search's saved state. */
+export type SearchRunJob =
+    | { kind: "new"; criteria: unknown }
+    | { kind: "continue"; selected?: string };
+
+export interface SearchRunDependencies {
+    search: typeof searchCards;
+    review: typeof reviewListing;
+    admit: typeof admitSearchReview;
+    refresh: typeof refreshListingOffer;
+    compare: typeof evaluateCurrentDeals;
+    graded: typeof selectGradedOffers;
+    inventory: typeof loadGradedInventory;
+    workers?: number;
+}
+const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
+    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadGradedInventory, workers: SEARCH_REVIEW_WORKERS };
+
+/** The user-facing reason a review stopped, and whether it stops only that listing or the whole search. */
+export function reviewFailure(error: unknown): SearchRequestFailure {
+    if (error instanceof SearchRequestFailure) return error;
+    const guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
+    if (guard instanceof SearchCostLimitError) return new SearchRequestFailure("The photo review budget has been reached.", "limit");
+    const message = error instanceof SearchInputError ? error.message : ebayRateLimited(error) ? rateLimitMessage
+        : guard ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
+        : budget ? budget.message : error instanceof ListingReviewError ? error.message
+        : error instanceof StorageUnavailableError ? "Saved evidence could not be read safely. Completed reviews are retained."
+        : "This listing could not be reviewed. Other listings can continue.";
+    const searchWide = guard ? (guard.scope ?? "search") === "search"
+        : ebayRateLimited(error) || Boolean(budget) || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError;
+    return new SearchRequestFailure(message, searchWide ? "search" : "listing");
+}
+function offerFailure(error: unknown): SearchRequestFailure {
+    const budget = ebayBudgetFailure(error);
+    const message = error instanceof SearchInputError ? error.message : ebayRateLimited(error) ? rateLimitMessage : budget ? budget.message
+        : "Could not confirm the current listing price and availability.";
+    return new SearchRequestFailure(message, ebayRateLimited(error) || budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing");
+}
+function comparisonFailure(error: unknown): Error {
+    if (aiSpendingFailure(error) instanceof SearchCostLimitError) return new SearchRequestFailure("The remaining search budget could not cover the final comparison.", "limit");
+    return new Error(aiSpendingFailure(error) ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
+        : "The deal comparison could not finish. Your reviewed listings remain available.");
+}
+const rethrow = (wrap: (error: unknown) => Error) => (error: unknown): never => { throw wrap(error); };
+
+export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = {}, shutdownSignal?: AbortSignal) {
+    const deps = { ...defaults, ...dependencies };
+    const runs = new Map<string, Run>();
+
+    function services(searchId: string): WorkflowServices {
+        return {
+            graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
+            review: async (listing, criteria, mode, signal) => {
+                const body = { listingId: listing.id, searchId, criteria, mode };
+                try { await deps.admit(body, signal); return await deps.review(body, signal); }
+                catch (error) { signal.throwIfAborted(); throw reviewFailure(error); }
+            },
+            refresh: (listing, criteria, signal) => deps.refresh({ listingId: listing.id, searchId, criteria }, signal)
+                .catch(error => { signal.throwIfAborted(); return rethrow(offerFailure)(error); }),
+            compare: async (criteria, listingIds, signal) => !listingIds.length ? null
+                : deps.compare({ searchId, criteria, listingIds }, signal).catch(error => { signal.throwIfAborted(); return rethrow(comparisonFailure)(error); }),
+        };
+    }
+
+    /** Batches arrive while reviews already run on the first page. */
+    function retrieve(criteria: unknown, searchId: string, signal: AbortSignal) {
+        const queue: CardSearchResponse[] = [];
+        let finished = false, failure: unknown, wake = () => {};
+        const retrieval = deps.search(criteria, signal, async batch => { queue.push(batch); wake(); }, { searchId })
+            .then(result => { queue.push(result); }, error => { failure = error; })
+            .finally(() => { finished = true; wake(); });
+        const next = async () => {
+            while (!queue.length && !finished) await new Promise<void>(resolve => { wake = resolve; });
+            return queue.shift();
+        };
+        return { next, retrieval, failure: () => failure };
+    }
+
+    function emit(run: Run, event: SearchRunEvent) {
+        if (event.type === "batch") run.data = event.data;
+        if (event.type === "resolved") run.criteria = event.group.criteria;
+        if (event.type === "reviewed") {
+            run.reviews = { ...run.reviews, [event.listingId]: event.entry };
+            const snapshot = event.entry.result?.listingSnapshot;
+            if (snapshot && run.data) run.data = applyListingSnapshot(run.data, snapshot);
+        }
+        if (event.type === "outcome") { run.reviews = event.outcome.reviews; run.criteria = event.outcome.criteria; run.groups = event.outcome.groups; }
+        run.events.push(event);
+        for (const listener of run.listeners) listener(event);
+    }
+
+    async function execute(run: Run, job: SearchRunJob) {
+        const signal = run.controller.signal;
+        let incoming: AsyncIterable<CardSearchResponse> | undefined, retrieval: Promise<void> | undefined;
+        let selected: PrintingGroup | undefined;
+        if (job.kind === "new") {
+            const source = retrieve(job.criteria, run.searchId, signal);
+            retrieval = source.retrieval;
+            const first = await source.next();
+            if (!first) throw source.failure() ?? new Error("The search returned no result.");
+            run.criteria = { ...(job.criteria as CardSearchRequest) };
+            emit(run, { type: "batch", data: first, criteria: run.criteria });
+            incoming = (async function* () {
+                for (let batch = await source.next(); batch; batch = await source.next()) yield batch;
+                // Earlier pages stay usable when a later page fails.
+                if (source.failure() && !signal.aborted) console.error("Listing retrieval stopped early", { searchId: run.searchId });
+            })();
+        } else {
+            if (!run.data || !run.criteria) {
+                // Only a graded search keeps its listings on disk; a raw search is held while its run is remembered.
+                const saved = await deps.inventory(run.searchId).catch(() => { throw new SearchInputError("This search has expired. Run it again."); });
+                run.data = saved.data; run.criteria = saved.criteria;
+            }
+            // A watcher that reattaches after a refresh starts from these listings.
+            emit(run, { type: "batch", data: run.data, criteria: run.criteria });
+            selected = job.selected ? run.groups.find(group => group.key === job.selected) : undefined;
+            if (job.selected && !selected) throw new SearchInputError("Choose one of the printings found in this search.");
+        }
+        const events = {
+            phase: (phase: WorkflowPhase, total: number) => emit(run, { type: "phase", phase, total }),
+            started: (listingId: string) => emit(run, { type: "started", listingId }),
+            reviewed: (listingId: string, entry: ReviewEntry, completed: number) => emit(run, { type: "reviewed", listingId, entry, completed }),
+            resolved: (group: PrintingGroup) => emit(run, { type: "resolved", group }),
+            received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
+            preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
+        };
+        const graded = usesGradedQueue(run.criteria!);
+        let outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId), events, signal,
+            { seed: run.reviews, selected, incoming, workers: deps.workers });
+        await retrieval;
+        // Unfinished listing checks are retried once; saved work is reused.
+        if (!graded && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !signal.aborted)
+            outcome = await runDealWorkflow(run.data!, outcome.criteria, services(run.searchId), events, signal,
+                { seed: outcome.reviews, selected, workers: deps.workers });
+        emit(run, { type: "outcome", outcome });
+    }
+
+    function failureMessage(error: unknown) {
+        if (error instanceof SearchInputError || error instanceof SearchRequestFailure) return error.message;
+        const budget = ebayBudgetFailure(error);
+        return ebayRateLimited(error) ? "eBay is temporarily limiting listing searches. Try again later."
+            : budget ? budget.message : error instanceof EbayAuthenticationError ? "eBay search is not connected. Check the app’s eBay application credentials."
+            : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
+            : aiSpendingFailure(error) ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
+            : "The search could not finish. Completed checks are retained; continue to retry.";
+    }
+
+    return {
+        /** Start a search or continue one. A run already working on this search is stopped first. */
+        async start(searchId: string, job: SearchRunJob): Promise<void> {
+            const previous = runs.get(searchId);
+            if (previous && !previous.done) { previous.controller.abort(); await previous.finished; }
+            const controller = new AbortController();
+            const stop = () => controller.abort();
+            shutdownSignal?.addEventListener("abort", stop, { once: true });
+            const run: Run = { searchId, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
+                data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [] };
+            runs.set(searchId, run);
+            workingRuns++;
+            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => execute(run, job)).then(
+                () => {},
+                error => {
+                    if (controller.signal.aborted) emit(run, { type: "stopped" });
+                    else {
+                        console.error("Search run failed", { searchId, name: error instanceof Error ? error.name : "UnknownError" });
+                        emit(run, { type: "error", message: failureMessage(error) });
+                    }
+                }).finally(() => {
+                run.done = true; run.listeners.clear(); workingRuns--;
+                shutdownSignal?.removeEventListener("abort", stop);
+                setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();
+            });
+        },
+        /** Replay this run's events, then follow it until it ends. Returns null when no run is known. */
+        watch(searchId: string, listener: (event: SearchRunEvent) => void): { done: Promise<void>; close: () => void } | null {
+            const run = runs.get(searchId);
+            if (!run) return null;
+            for (const event of run.events) listener(event);
+            if (run.done) return { done: Promise.resolve(), close: () => {} };
+            run.listeners.add(listener);
+            return { done: run.finished, close: () => run.listeners.delete(listener) };
+        },
+        /** Whether reattaching can simply watch: the run is working, or finished with a final outcome. */
+        replayable(searchId: string) {
+            const run = runs.get(searchId), last = run?.events.at(-1);
+            return Boolean(run && (!run.done || last?.type === "outcome" && last.outcome.status !== "partial"));
+        },
+        stop(searchId: string) { runs.get(searchId)?.controller.abort(); },
+    };
+}

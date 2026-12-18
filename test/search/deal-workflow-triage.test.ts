@@ -4,8 +4,8 @@ import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../..
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { dealCriteriaKey, dealEvidenceKey, supportedQuality } from "../../shared/deals.ts";
-import { runDealWorkflow, type WorkflowServices, type WorkflowEvents } from "../../client/src/deal-workflow.ts";
-import type { ReviewEntry } from "../../client/src/search-workflow.ts";
+import { runDealWorkflow, type WorkflowServices, type WorkflowEvents } from "../../server/search/deal-workflow.ts";
+import type { ReviewEntry } from "../../shared/search-pipeline.ts";
 
 const at = "2026-11-27T18:00:00.000Z", zip = "60601";
 const broad: CardSearchRequest = { name: "Shining Magikarp", condition: "any", grader: "raw", finish: "any", edition: "any", minPrice: null, maxPrice: null };

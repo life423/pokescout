@@ -57,8 +57,7 @@ async function serve(t: test.TestContext, search: (body: any, signal?: AbortSign
         planned.push(getBudgetContext().searchId!);
         return { input: "Lugia", year: null, criteria: { name: "Lugia" }, choices: [], source: "ai",
             notes: [], requiresReview: true, catalogStatus: "ambiguous" };
-    }, search: async (body, signal, onBatch, options) => { seen.push(options!.searchId!); return search(body, signal, onBatch, options); },
-        review: async () => ({ reviewed: true }) as any, deals: async () => ({ status: "complete", recommendations: [] }) as any }));
+    }, search: async (body, signal, onBatch, options) => { seen.push(options!.searchId!); return search(body, signal, onBatch, options); } }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
@@ -78,18 +77,17 @@ test("the search route charges once, refuses the second free search, and checks 
     assert.equal(body.code, "NO_SEARCHES_LEFT");
     assert.match(body.nextFreeAt, /^2026-12-02T06:00:00/);
     assert.equal(seen.length, 1, "a refused search never runs");
-    assert.equal((await post("/review", { searchId: seen[0] })).status, 200, "the owner can continue their search");
-    assert.equal((await post("/review", { searchId: seen[0] }, "someone-else")).status, 404, "nobody else can use it");
-    assert.equal((await post("/review", { searchId: "made-up" })).status, 404);
+    assert.equal((await post("/run/stop", { searchId: seen[0] })).status, 204, "the owner can control their search");
+    assert.equal((await post("/run/stop", { searchId: seen[0] }, "someone-else")).status, 404, "nobody else can use it");
+    assert.equal((await post("/run/stop", { searchId: "made-up" })).status, 404);
 });
 
 test("every started search counts, including failed, empty and no-pick searches", async t => {
     let mode: "empty" | "fail" | "found" = "empty";
     const { post, seen } = await serve(t, async () => { if (mode === "fail") throw new Error("eBay down"); return mode === "empty" ? { candidates: [] } : found; });
     assert.equal((await post("", card("Blastoise"))).status, 200);
-    assert.equal((await post("/deals", { searchId: seen[0] })).status, 200);
     mode = "found";
-    assert.equal((await post("", card("Lugia"))).status, 402, "an empty search and a comparison with no picks keep their charge");
+    assert.equal((await post("", card("Lugia"))).status, 402, "an empty search keeps its charge");
     mode = "fail";
     assert.equal((await post("", card("Ampharos"), "b")).status, 503);
     mode = "found";
@@ -149,7 +147,7 @@ test("preparation, edits and a catalog choice share a single server ID and one c
     const id = plan.preparationId;
     assert.ok(id && id !== "client-controlled");
     assert.equal((await balance.status("a")).freeToday, true);
-    assert.equal((await post("/review", { searchId: id })).status, 404);
+    assert.equal((await post("/run/stop", { searchId: id })).status, 404);
     assert.equal((await (await post("/interpret", { input: "Lugia holo" })).json()).preparationId, id);
     assert.deepEqual(planned, [id, id]);
     const request = { ...card("Lugia"), preparationId: id };
@@ -266,8 +264,8 @@ test("accounts on the unlimited list search without limits and still own their s
     t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_UNLIMITED_EMAILS; else process.env.POKESCOUT_UNLIMITED_EMAILS = previous; });
     const { post, seen, balance } = await serve(t, async () => found, async () => 0, async () => true);
     for (const name of ["Blastoise", "Ampharos", "Lugia"]) assert.equal((await post("", card(name), "owner")).status, 200, "no search-credit or VPN limit");
-    assert.equal((await post("/review", { searchId: seen[2] }, "owner")).status, 200);
-    assert.equal((await post("/review", { searchId: seen[2] }, "someone")).status, 404);
+    assert.equal((await post("/run/stop", { searchId: seen[2] }, "owner")).status, 204);
+    assert.equal((await post("/run/stop", { searchId: seen[2] }, "someone")).status, 404);
     assert.equal((await balance.status("owner")).freeToday, true, "unlimited searches don't use up the free search");
     assert.equal((await post("", card("Celebi"), "someone")).status, 402, "everyone else keeps the normal limits");
 });

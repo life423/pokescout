@@ -24,7 +24,7 @@ import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 // Every fresh request still goes through the existing daily-reserve guard.
 export const SEARCH_PAGE_SIZE = 200;
 export const SEARCH_QUERY_LIMIT = SEARCH_POOL_SIZE / SEARCH_PAGE_SIZE;
-export const DETAIL_CONCURRENCY = 4;
+export const DETAIL_CONCURRENCY = 16;
 export const limitSearchDetails = createLimiter(DETAIL_CONCURRENCY);
 
 interface Amount { value: string; currency: string }

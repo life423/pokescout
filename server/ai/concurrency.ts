@@ -32,4 +32,7 @@ export function createAiConcurrency(limit: number) {
     };
 }
 
-export const withStructuredAiSlot = createAiConcurrency(8);
+/** OpenAI allows this account 10,000 requests and 10M tokens a minute, so a
+ * server-run search can keep many reviews in flight. POKESCOUT_AI_CONCURRENCY overrides it. */
+export const AI_CONCURRENCY = Math.max(1, Math.floor(Number(process.env.POKESCOUT_AI_CONCURRENCY) || 64));
+export const withStructuredAiSlot = createAiConcurrency(AI_CONCURRENCY);

@@ -1,76 +1,52 @@
-// Runs one real card search end to end without the browser and prints where
-// its AI money went, call by call. It uses the same server code, ledgers and
-// saved evidence as the app, so it spends real money and real eBay calls.
+// Runs one real card search end to end without the browser, through the same
+// server search run the app streams, and prints where its AI money went, call
+// by call. It uses the same ledgers and saved evidence as the app, so it
+// spends real money and real eBay calls.
 //   node --import tsx scripts/live-search.ts "1999 Blastoise 2/102 base set unlimited holo"
-// Add --ungraded-only to refuse graded requests. Nothing is bought or bid on.
+// Add --ungraded-only to refuse graded requests and --workers N to change how
+// many reviews run at once. Nothing is bought or bid on.
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import "dotenv/config";
 import { DATA_DIR } from "../server/lib/paths.ts";
 import { prepareCardSearch } from "../server/search/plan.ts";
-import { searchCards } from "../server/search/card-search.ts";
-import { reviewListing, refreshListingOffer } from "../server/search/listing-review.ts";
-import { evaluateCurrentDeals } from "../server/search/deal-evaluation.ts";
-import { admitSearchReview } from "../server/search/search-work-plan.ts";
 import { withProviderContext } from "../server/lib/provider-context.ts";
 import { withAiUsageContext } from "../server/ai/usage-context.ts";
 import { aiSpending } from "../server/ai/spending.ts";
-import { runDealWorkflow } from "../client/src/deal-workflow.ts";
-import type { CardSearchRequest, CardSearchResponse } from "../shared/card-search.ts";
+import { createSearchRuns } from "../server/search/search-run.ts";
 
-const text = process.argv.slice(2).filter(arg => !arg.startsWith("--")).join(" ").trim();
+const flag = (name: string) => { const at = process.argv.indexOf(name); return at >= 0 ? process.argv[at + 1] : undefined; };
+const workers = flag("--workers") ? Number(flag("--workers")) : undefined;
+const text = process.argv.slice(2).filter((arg, at, all) => !arg.startsWith("--") && all[at - 1] !== "--workers").join(" ").trim();
 if (!text) { console.error("Describe the card, for example: \"1999 Blastoise 2/102 base set unlimited holo\""); process.exit(2); }
 const started = Date.now();
 const elapsed = () => `${((Date.now() - started) / 1000).toFixed(0)}s`;
 const searchId = randomUUID();
-const signal = new AbortController().signal;
 
-// The interactive search route owns this scope; the script runs the same work.
-await withProviderContext({ browseMode: "interactive-card-search" }, async () => {
-    const plan = await withAiUsageContext({ searchId }, () => prepareCardSearch({ input: text }, signal));
-    console.log(`[${elapsed()}] Interpreted: ${JSON.stringify(plan.criteria)} (${plan.catalogStatus}${plan.requiresReview ? ", needs a printing choice" : ""})`);
-    if (plan.criteria.grader !== "raw" && process.argv.includes("--ungraded-only")) throw new Error("This request is graded.");
-    const criteria = { ...plan.criteria, year: plan.year ?? 0 } as CardSearchRequest;
+const plan = await withProviderContext({ browseMode: "interactive-card-search" }, () =>
+    withAiUsageContext({ searchId }, () => prepareCardSearch({ input: text }, new AbortController().signal)));
+console.log(`[${elapsed()}] Interpreted: ${JSON.stringify(plan.criteria)} (${plan.catalogStatus}${plan.requiresReview ? ", needs a printing choice" : ""})`);
+if (plan.criteria.grader !== "raw" && process.argv.includes("--ungraded-only")) throw new Error("This request is graded.");
 
-    // Stream Browse pages into the workflow the way the browser does.
-    const queue: CardSearchResponse[] = [];
-    let finished = false, wake = () => {};
-    const retrieval = searchCards(criteria, signal, async batch => { queue.push(batch); wake(); }, { searchId })
-        .then(result => { queue.push(result); }, error => { console.error("Retrieval stopped:", error instanceof Error ? error.message : error); })
-        .finally(() => { finished = true; wake(); });
-    const next = async () => {
-        while (!queue.length && !finished) await new Promise<void>(resolve => { wake = resolve; });
-        return queue.shift();
-    };
-    const first = await next();
-    if (!first) throw new Error("The search returned no listings.");
-    console.log(`[${elapsed()}] First page: ${first.searched} listings`);
-    const incoming = (async function* () { for (let batch = await next(); batch; batch = await next()) yield batch; })();
-
-    let reviewed = 0;
-    const outcome = await runDealWorkflow(first, criteria, {
-        review: async (listing, wanted, mode, abort) => {
-            const body = { listingId: listing.id, searchId, criteria: wanted, mode };
-            await admitSearchReview(body, abort);
-            return reviewListing(body, abort);
-        },
-        refresh: (listing, wanted, abort) => refreshListingOffer({ listingId: listing.id, searchId, criteria: wanted }, abort),
-        compare: (wanted, listingIds, abort) => evaluateCurrentDeals({ searchId, criteria: wanted, listingIds }, abort),
-    }, {
-        phase: (phase, total) => console.log(`[${elapsed()}] ${phase} (${total})`),
-        started: () => {},
-        reviewed: () => { if (++reviewed % 25 === 0) console.log(`[${elapsed()}] ${reviewed} reviews done`); },
-        resolved: group => console.log(`[${elapsed()}] Printing chosen: ${group.card.name} ${group.card.set} ${group.card.number}`),
-        received: batch => console.log(`[${elapsed()}] Listings so far: ${batch.searched}`),
-    }, signal, { incoming });
-    await retrieval;
-
-    console.log(`\n[${elapsed()}] Outcome: ${outcome.status}${outcome.note ? ` (${outcome.note})` : ""}`);
-    for (const pick of outcome.evaluation?.recommendations ?? [])
-        console.log(`  ${pick.label}: ${pick.listingId} — ${pick.reason}`);
-    await report();
-});
+const runs = createSearchRuns({ ...(workers && { workers }) });
+await runs.start(searchId, { kind: "new", criteria: { ...plan.criteria, year: plan.year ?? 0 } });
+let reviewed = 0;
+await runs.watch(searchId, event => {
+    switch (event.type) {
+        case "batch": console.log(`[${elapsed()}] Listings so far: ${event.data.searched}`); break;
+        case "phase": console.log(`[${elapsed()}] ${event.phase} (${event.total})`); break;
+        case "reviewed": if (++reviewed % 25 === 0) console.log(`[${elapsed()}] ${reviewed} reviews done`); break;
+        case "resolved": console.log(`[${elapsed()}] Printing chosen: ${event.group.card.name} ${event.group.card.set} ${event.group.card.number}`); break;
+        case "outcome":
+            console.log(`\n[${elapsed()}] Outcome: ${event.outcome.status}${event.outcome.note ? ` (${event.outcome.note})` : ""}`);
+            for (const pick of event.outcome.evaluation?.recommendations ?? []) console.log(`  ${pick.label}: ${pick.listingId} — ${pick.reason}`);
+            break;
+        case "stopped": console.log(`[${elapsed()}] Stopped`); break;
+        case "error": console.log(`[${elapsed()}] Error: ${event.message}`); break;
+    }
+})!.done;
+await report();
 
 /** Group this search's usage log by step: calls, reuses, tokens, photos and cost. */
 async function report() {

@@ -14,36 +14,49 @@ import { AiSpendingError, SearchCostLimitError } from "../../server/ai/spending.
 import { getBudgetContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 
-test("graded streams check ownership, ignore client scheduling and stream provisional results before completion", async t => {
+test("a search run streams every stage from the server, checks ownership and keeps going without a watcher", async t => {
     const id = "fa50dba1-f336-49c6-81d2-6324c83c50b7";
+    const criteria = { name: "Charizard", set: "Base Set", number: "4", grader: "PSA", grade: "9" };
+    const data = { searchId: id, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
+        detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] };
     let runs = 0;
-    const gate = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>(), finished = Promise.withResolvers<void>();
     const app = express().use(express.json()).use(cardSearchRoutes({
         access: { allowed: async (_res, value) => value === id } as any,
-        graded: async (search, emit) => {
-            runs++;
-            assert.equal(getProviderContext().searchId, id);
-            assert.equal(getProviderContext().browseMode, "interactive-card-search");
-            assert.equal(search, id);
-            emit({ type: "started", id: "one" });
-            await gate.promise;
-            return { status: "no-eligible", note: "", evaluation: null };
+        run: {
+            inventory: (async () => ({ data, criteria })) as any,
+            graded: async (search, emit) => {
+                runs++;
+                assert.equal(getProviderContext().searchId, id);
+                assert.equal(getProviderContext().browseMode, "interactive-card-search");
+                assert.equal(search, id);
+                emit({ type: "started", id: "one" });
+                await gate.promise;
+                finished.resolve();
+                return { status: "no-eligible", note: "", evaluation: null };
+            },
         },
     }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => { gate.resolve(); server.closeAllConnections(); server.close(); });
-    const post = (body: object) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/graded`,
+    const post = (body: object) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/run/continue`,
         { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) });
-    assert.equal((await post({ searchId: "other" })).status, 404);
-    assert.equal((await post({ searchId: id, listingIds: ["one"] })).status, 400);
-    assert.equal((await post({ searchId: id, printing: { name: "x" } })).status, 400);
+    assert.equal((await post({ searchId: "9b3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d" })).status, 404);
     assert.equal(runs, 0);
-    const response = await post({ searchId: id });
+    const watcher = new AbortController();
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/run/continue`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: id }), signal: watcher.signal });
     assert.match(response.headers.get("content-type")!, /ndjson/);
-    const reader = response.body!.getReader();
-    assert.equal(JSON.parse(new TextDecoder().decode((await reader.read()).value)).type, "started");
-    gate.resolve();
-    assert.equal(JSON.parse(new TextDecoder().decode((await reader.read()).value)).type, "complete");
+    const reader = response.body!.getReader(), decoder = new TextDecoder();
+    let text = "";
+    while (!text.includes('"started"')) text += decoder.decode((await reader.read()).value);
+    assert.deepEqual(text.trim().split("\n").map(line => JSON.parse(line).type), ["batch", "phase", "started"]);
+    // Leaving the page does not stop the search; reattaching replays it to the end.
+    watcher.abort();
+    gate.resolve(); await finished.promise;
+    const replay = (await (await post({ searchId: id })).text()).trim().split("\n").map(line => JSON.parse(line));
+    assert.equal(replay.at(-1).type, "outcome");
+    assert.equal(replay.at(-1).outcome.status, "no-eligible");
     assert.equal(runs, 1);
 });
 
@@ -103,8 +116,7 @@ test("an immediate graded retry waits for an accepted label to save and never re
     assert.deepEqual(events, ["comparing"]);
 });
 
-test("search planning has a shared server budget and review caps are distinct from provider outages", async t => {
-    const limited = async () => { throw new SearchCostLimitError(); };
+test("search planning has a shared server budget", async t => {
     const prepare = async () => {
         const id = getBudgetContext().searchId;
         assert.ok(id);
@@ -113,18 +125,12 @@ test("search planning has a shared server budget and review caps are distinct fr
         return { input: "Ampharos", criteria: { name: "Ampharos" }, year: null, source: "ai" as const,
             requiresReview: false, catalogStatus: "skipped" as const, choices: [], notes: [id] };
     };
-    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ prepare, review: limited, deals: limited }));
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ prepare }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
-    const post = (route: string) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/${route}`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"searchId":"client"}' });
-    const plan = await (await post("interpret")).json();
+    const plan = await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/interpret`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"searchId":"client"}' })).json();
     assert.ok(plan.notes[0] && plan.notes[0] !== "client");
-    for (const route of ["review", "deals"]) {
-        const response = await post(route);
-        assert.equal(response.status, 409);
-        assert.equal((await response.json()).failureScope, "limit");
-    }
 });
 
 test("only the card-search server route assigns interactive Browse scope across asynchronous nested work", async t => {
@@ -136,16 +142,16 @@ test("only the card-search server route assigns interactive Browse scope across 
         });
         throw new Error("Offline route reached");
     };
-    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ search: action, review: action, details: action, refresh: action, deals: action, chat: action, prepare: action }));
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ search: action, details: action, chat: action, prepare: action }));
     app.post("/automation", (_req, res) => res.json({ mode: getProviderContext().browseMode ?? null }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const results = await Promise.all(["", "/review", "/details", "/refresh", "/deals", "/chat", "/interpret"].map(route => fetch(`${base}/api/card-search${route}`, {
+    const results = await Promise.all(["", "/details", "/chat", "/interpret"].map(route => fetch(`${base}/api/card-search${route}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browseMode: "client-controlled-value" }),
     })));
     assert.ok(results.every(response => response.status === 503));
-    assert.deepEqual(modes, Array(7).fill("interactive-card-search"));
+    assert.deepEqual(modes, Array(4).fill("interactive-card-search"));
     const outside = await fetch(`${base}/automation`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browseMode: "interactive-card-search" }) });
     assert.deepEqual(await outside.json(), { mode: null });
     assert.equal(getProviderContext().browseMode, undefined);
@@ -164,41 +170,36 @@ test("a first-page Browse rate limit explains why the search has no listings", a
     assert.match((await response.json()).error, /eBay is temporarily limiting listing searches/);
 });
 
-test("card chat and deal selection require same-origin headers and never return cached/private failures", async t => {
+test("card chat requires same-origin headers and never return cached/private failures", async t => {
     let calls = 0;
     const fail = async () => { calls++; throw new Error("secret provider detail"); };
-    const app = express().use("/api", localApi).use(express.json()).use("/api/card-search", cardSearchRoutes({ chat: fail, deals: fail }));
+    const app = express().use("/api", localApi).use(express.json()).use("/api/card-search", cardSearchRoutes({ chat: fail }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
-    for (const route of ["chat", "deals"]) {
+    for (const route of ["chat"]) {
         assert.equal((await fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 403);
         const reply = await fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: "{}" });
         assert.equal(reply.status, 503); assert.equal(reply.headers.get("cache-control"), "no-store");
         assert.doesNotMatch(await reply.text(), /secret provider/);
     }
-    assert.equal(calls, 2);
+    assert.equal(calls, 1);
 });
 
-test("gallery and offer-refresh endpoints remain local, uncached and independent of AI", async t => {
-    let reviews = 0, details = 0, refreshes = 0;
+test("the gallery endpoint stays local, uncached and independent of AI", async t => {
+    let details = 0;
     const app = express().use("/api", localApi).use(express.json()).use("/api/card-search", cardSearchRoutes({
-        review: async () => { reviews++; throw new Error("AI must not run"); },
         details: async () => { details++; return { id: "fixture", title: "Listing", image: null, url: "https://www.ebay.com/itm/123456789012", images: [],
             price: 20, shipping: 0, total: 20, condition: null, seller: null, checkedAt: "2026-11-27T16:00:00Z", match: "candidate", reasons: [] }; },
-        refresh: async () => { refreshes++; return { listingId: "fixture", sourceFingerprint: "a".repeat(64), offerAvailable: true, reasons: [],
-            refreshedTerms: { price: 20, shipping: 0, total: 20, shippingDestination: null, checkedAt: "2026-11-27T16:00:00Z", availability: "ACTIVE" } }; },
     }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
-    for (const route of ["details", "refresh"]) {
-        const denied = await fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-        assert.equal(denied.status, 403);
-        const result = await fetch(`${base}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: "{}" });
-        assert.equal(result.status, 200); assert.equal(result.headers.get("cache-control"), "no-store");
-    }
-    assert.equal(details, 1); assert.equal(refreshes, 1); assert.equal(reviews, 0);
+    const denied = await fetch(`${base}/details`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(denied.status, 403);
+    const result = await fetch(`${base}/details`, { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" }, body: "{}" });
+    assert.equal(result.status, 200); assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.equal(details, 1);
 });
 
 test("card search is same-origin protected and returns uncached validation/provider errors", async t => {
@@ -244,49 +245,15 @@ test("a disconnected client cancels the search signal", async t => {
     await stopped;
 });
 
-test("photo review is same-origin protected and does not expose provider errors", async t => {
-    let calls = 0, failure: Error | null = null;
-    const app = express().use("/api", localApi).use(express.json()).use("/api/card-search", cardSearchRoutes({ review: async () => {
-        calls++; if (failure) throw failure;
-        return { listingId: "v1|120000000001|0", checkedAt: "2026-11-27T19:00:00Z", verdict: "unclear", summary: "Offline fixture", observations: [], warnings: [], photos: [], limitations: "Offline" };
-    } }));
-    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
-    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/review`;
-    const headers = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
-    assert.equal((await fetch(url, { method: "POST", headers: { ...headers, Origin: "https://untrusted.example" }, body: "{}" })).status, 403);
-    assert.equal(calls, 0);
-    const success = await fetch(url, { method: "POST", headers, body: "{}" });
-    assert.equal(success.status, 200); assert.equal(success.headers.get("cache-control"), "no-store");
-    for (const error of [new AiSpendingError("AI_PAUSED", "secret upstream message"), new Error("secret upstream message")]) {
-        failure = error; const response = await fetch(url, { method: "POST", headers, body: "{}" });
-        assert.equal(response.status, 503); assert.doesNotMatch(await response.text(), /secret upstream message/);
-    }
-});
-
-test("review work admission runs before provider work and rejects an unplanned listing", async t => {
-    const events: string[] = [];
-    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({
-        admitReview: async input => { events.push("admit"); if ((input as any).listingId !== "planned") throw new SearchInputError("Choose a planned listing."); },
-        review: async () => { events.push("review"); return { listingId: "planned" } as any; },
-    }));
-    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
-    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/review`;
-    const send = (listingId: string) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listingId }) });
-    assert.equal((await send("arbitrary")).status, 400); assert.deepEqual(events, ["admit"]);
-    assert.equal((await send("planned")).status, 200); assert.deepEqual(events, ["admit", "admit", "review"]);
-});
-
 test("all search routes finish their response when aborted work ignores cancellation", async t => {
-    for (const endpoint of ["", "/interpret", "/review", "/details", "/refresh"]) await t.test(endpoint || "/", async child => {
+    for (const endpoint of ["", "/interpret", "/details"]) await t.test(endpoint || "/", async child => {
         const deadline = new AbortController();
         let announce!: () => void, finish!: (value: any) => void, workFinished = false;
         const started = new Promise<void>(resolve => { announce = resolve; });
         const work = new Promise<any>(resolve => { finish = resolve; });
         const ignoresAbort = async () => { announce(); const result = await work; workFinished = true; return result; };
         const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({
-            shutdownSignal: deadline.signal, search: ignoresAbort, prepare: ignoresAbort, review: ignoresAbort, details: ignoresAbort, refresh: ignoresAbort,
+            shutdownSignal: deadline.signal, search: ignoresAbort, prepare: ignoresAbort, details: ignoresAbort,
         }));
         const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
         child.after(() => new Promise<void>(resolve => server.close(() => resolve())));

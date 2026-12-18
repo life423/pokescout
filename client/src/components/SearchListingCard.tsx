@@ -6,7 +6,8 @@ import type { ListingChatMessage, ListingChatResponse } from "../../../shared/li
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
 import { sellerConditionClass } from "../../../shared/condition-wording.ts";
-import { excludedReview, sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
+import { sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
+import { excludedReview } from "../../../shared/search-pipeline.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
 import { StatusIcon } from "./StatusIcon";
 import { SlabLabel } from "./SlabLabel";

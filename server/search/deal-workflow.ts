@@ -1,19 +1,14 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
-import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
-import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
-import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates, REVIEW_CONCURRENCY, type ReviewEntry } from "./search-workflow.ts";
+import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, rankOffers, reviewCandidates,
+    type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 
-export type WorkflowPhase = "reviewing" | "assessing" | "refreshing" | "comparing";
-export type WorkflowStatus = "complete" | "partial" | "limited" | "needs-selection" | "no-eligible" | "no-listings";
-export interface PrintingGroup { key: string; card: CatalogChoice; criteria: CardSearchRequest; listingIds: string[] }
-export interface WorkflowOutcome {
-    status: WorkflowStatus; note: string; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry>;
-    groups: PrintingGroup[]; evaluation: DealEvaluation | null;
-}
+/** Reviews a search keeps in flight at once. OpenAI allows this account 10,000
+ * requests a minute; each Flex review takes about half a minute. */
+export const SEARCH_REVIEW_WORKERS = 48;
 export interface WorkflowServices {
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
@@ -28,42 +23,14 @@ export interface WorkflowEvents {
     received?(data: CardSearchResponse): void;
     preview?(evaluation: DealEvaluation | null): void;
 }
-const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().toLowerCase();
-
-/** Advance a returned summary once its existing review/detail request has
- * fetched the seller listing. Repeated AI stages never inflate detail counts. */
-export function applyListingSnapshot(data: CardSearchResponse, snapshot: SearchListing): CardSearchResponse {
-    const previous = [...data.verified, ...data.candidates].find(row => row.id === snapshot.id);
-    if (!previous) return data;
-    const merged = mergeListingSnapshot(previous, snapshot);
-    if (merged === previous) return data;
-    const replace = (rows: SearchListing[]) => rows.map(row => row.id === snapshot.id ? merged : row);
-    const newlyChecked = previous.detailStatus !== "refreshed" ? 1 : 0;
-    return { ...data, verified: replace(data.verified), candidates: replace(data.candidates),
-        detailChecks: data.detailChecks + newlyChecked, detailAttempts: (data.detailAttempts ?? data.detailChecks) + newlyChecked };
-}
-export function groupIdentifiedPrintings(reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest): PrintingGroup[] {
-    const groups = new Map<string, PrintingGroup>();
-    for (const [id, entry] of Object.entries(reviews)) {
-        const review = entry.result, card = review?.identifiedCard, resolved = review?.resolvedCriteria;
-        if (!review || review.preflightExcluded || review.identityTriage === "rejected" ||
-            review.identityStatus === "conflicting" || review.verdict === "conflicting-evidence" ||
-            (review.identityStatus !== "confirmed" && review.identityTriage !== "plausible") || !card || !resolved?.set || !resolved.number) continue;
-        const key = JSON.stringify([normalize(card.name), normalize(card.set), normalizeCardNumber(card.number), resolved.finish ?? "any"]);
-        const existing = groups.get(key);
-        if (existing) existing.listingIds.push(id);
-        else groups.set(key, { key, card, criteria: { ...criteria, name: card.name, set: resolved.set, number: resolved.number,
-            finish: resolved.finish, ...(criteria.year ? { year: criteria.year } : {}) }, listingIds: [id] });
-    }
-    return [...groups.values()].sort((a, b) => b.listingIds.length - a.listingIds.length || a.key.localeCompare(b.key));
-}
-
 /** One coordinator for new searches, printing selection and failed-stage retry.
  * Accepted analysis stays on the server; cancellation never starts another stage.
  */
 export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
     services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
-    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse> } = {}): Promise<WorkflowOutcome> {
+    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse>; workers?: number } = {}): Promise<WorkflowOutcome> {
+    // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
+    const workers = Math.max(1, options.workers ?? 4);
     let criteria = { ...initialCriteria }, reviews = { ...options.seed }, evaluation: DealEvaluation | null = null;
     let selectedCandidates: Set<string> | undefined;
     const graded = Boolean(criteria.grader && criteria.grader !== "raw");
@@ -116,7 +83,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             reviews[listing.id] = { result: report };
             if (report.listingSnapshot) data = applyListingSnapshot(data, report.listingSnapshot);
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed, () => reviewLimited);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited, workers);
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
         const pending = queue.filter(listing => {
@@ -135,9 +102,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }, (listing, report, completed) => {
             reviews[listing.id] = { result: report };
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed, () => reviewLimited);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited, workers);
     };
-    // Four shared slots process ready work. Discovery remains open until the
+    // Shared worker slots process ready work. Discovery remains open until the
     // last page arrives; condition work can overlap triage for a known target.
     const pipeline = async () => {
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
@@ -188,12 +155,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 finally { active--; wake(); }
             }
         };
-        try { await Promise.all(Array.from({ length: 4 }, worker)); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
+        try { await Promise.all(Array.from({ length: workers }, worker)); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
         finally { signal.removeEventListener("abort", wake); }
     };
     const checkOffers = async (rows: SearchListing[], check: (row: SearchListing) => Promise<void>) => {
         let cursor = 0, failure: unknown;
-        await Promise.all(Array.from({ length: Math.min(REVIEW_CONCURRENCY, rows.length) }, async () => {
+        await Promise.all(Array.from({ length: Math.min(workers, rows.length) }, async () => {
             while (!failure && !signal.aborted && cursor < rows.length) {
                 const row = rows[cursor++]!;
                 try { await check(row); }

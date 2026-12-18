@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createSearchRuns, reviewFailure } from "../../server/search/search-run.ts";
+import { SearchInputError } from "../../server/search/card-search.ts";
+import { AiSpendingError, SearchCostLimitError } from "../../server/ai/spending.ts";
+import { StorageUnavailableError } from "../../server/storage/config.ts";
+import { EbayError } from "../../server/ebay/api.ts";
+import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
+
+const searchId = "0d6c1a3e-8f7b-4a2c-9e1d-5b4a3c2d1e0f";
+const listing = (id: string) => ({ id, title: "Lugia 9/111", image: "https://i.ebayimg.com/x.jpg", url: `https://www.ebay.com/itm/${id}`, images: [],
+    price: 100, shipping: 0, total: 100, condition: null, seller: null, checkedAt: "2026-12-18T00:00:00Z", match: "candidate", reasons: [] });
+const data = (ids: string[]) => ({ searchId, query: "Lugia", checkedAt: "2026-12-18T00:00:00Z", shippingDestination: null, totalFound: ids.length,
+    searched: ids.length, detailChecks: 0, excluded: 0, verified: [], candidates: ids.map(listing), best: null, identityCandidateIds: ids }) as any;
+
+test("review failures keep the listing-or-search scope and never expose provider text", () => {
+    assert.equal(reviewFailure(new SearchCostLimitError()).scope, "limit");
+    assert.equal(reviewFailure(new StorageUnavailableError()).scope, "search");
+    assert.equal(reviewFailure(new EbayError("Too many requests", 429)).scope, "search");
+    const paused = reviewFailure(new AiSpendingError("AI_PAUSED", "secret upstream message"));
+    assert.equal(paused.scope, "search"); assert.doesNotMatch(paused.message, /secret/);
+    const plain = reviewFailure(new Error("secret upstream message"));
+    assert.equal(plain.scope, "listing"); assert.doesNotMatch(plain.message, /secret/);
+    assert.equal(reviewFailure(new SearchInputError("Choose a planned listing.")).message, "Choose a planned listing.");
+});
+
+test("a run admits each review before paying for it and streams the listings, phases and every review", async () => {
+    const order: string[] = [];
+    const runs = createSearchRuns({
+        search: (async (_body: unknown, _signal: AbortSignal, onBatch: (batch: unknown) => Promise<void>) => { await onBatch(data(["a", "b"])); return data(["a", "b"]); }) as any,
+        admit: async body => { order.push(`admit ${(body as any).listingId}`); if ((body as any).listingId === "b") throw new SearchInputError("Choose a planned listing."); },
+        review: async body => { order.push(`review ${(body as any).listingId}`); throw new Error("offline"); },
+        workers: 1,
+    });
+    await runs.start(searchId, { kind: "new", criteria: { name: "Lugia", grader: "raw" } });
+    const events: SearchRunEvent[] = [];
+    await runs.watch(searchId, event => events.push(event))!.done;
+    // A partial run retries its unfinished checks once.
+    assert.deepEqual(order, ["admit a", "review a", "admit b", "admit a", "review a", "admit b"]);
+    assert.equal(events[0]!.type, "batch");
+    assert.ok(events.some(event => event.type === "phase" && event.phase === "reviewing"));
+    const reviewed = events.filter(event => event.type === "reviewed") as Extract<SearchRunEvent, { type: "reviewed" }>[];
+    assert.deepEqual(reviewed.map(event => event.listingId).sort(), ["a", "a", "b", "b"]);
+    assert.equal(reviewed.find(event => event.listingId === "b")!.entry.error, "Choose a planned listing.");
+    assert.equal(events.at(-1)!.type, "outcome");
+    assert.equal(runs.replayable(searchId), false, "a search that ended partial continues as a fresh run");
+});
+
+test("stopping a run ends it with a stopped event; a later watcher replays what happened", async () => {
+    let reviewing!: () => void;
+    const started = new Promise<void>(resolve => { reviewing = resolve; });
+    const runs = createSearchRuns({
+        search: (async () => data(["a"])) as any,
+        admit: async () => {},
+        review: (async (_body: unknown, signal: AbortSignal) => { reviewing(); await new Promise((_r, reject) => signal.addEventListener("abort", () => reject(signal.reason))); }) as any,
+    });
+    await runs.start(searchId, { kind: "new", criteria: { name: "Lugia", grader: "raw" } });
+    await started;
+    runs.stop(searchId);
+    const events: SearchRunEvent[] = [];
+    await runs.watch(searchId, event => events.push(event))!.done;
+    assert.equal(events.at(-1)!.type, "stopped");
+    assert.equal(runs.replayable(searchId), false, "a stopped search continues as a fresh run");
+});

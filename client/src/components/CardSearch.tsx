@@ -16,16 +16,14 @@ import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
 import { SlabLabel } from "./SlabLabel";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
-import { listingChatReady, rankOffers, selectedReference, interpretationText, excludedReview, photoCheckNote, type ReviewEntry } from "../search-workflow";
-import { runDealWorkflow, applyListingSnapshot, type PrintingGroup, type WorkflowStatus } from "../deal-workflow.ts";
-import { SearchRequestFailure } from "../../../shared/search-failure.ts";
+import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
+import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
-import { pendingGradedSearch, rememberGradedSearch, resumeGradedInventory, streamGradedSearch } from "../graded-stream.ts";
-import { searchBatches } from "../search-stream.ts";
+import { pendingSearch, rememberSearch, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
 import { labelGrades, typedSlab, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
 import { validShippingZip } from "../../../shared/shipping-zip.ts";
-import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../../shared/listing-review.ts";
+import type { ListingReviewMode } from "../../../shared/listing-review.ts";
 import type { DealEvaluation } from "../../../shared/deals.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
 import { stopPendingListingRequests, type GalleryLoadStates } from "../listing-request-cancellation.ts";
@@ -114,7 +112,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     const [limitNote, setLimitNote] = useState("");
     const [result, setResult] = useState<SearchResult | null>(null);
     const [error, setError] = useState("");
-    const [resumeId, setResumeId] = useState(pendingGradedSearch);
+    const [resumeId, setResumeId] = useState(pendingSearch);
     const [searchStopped, setSearchStopped] = useState(false);
     const [zip, setZip] = useState<string | null>(null);
     const [shippingError, setShippingError] = useState(false);
@@ -192,7 +190,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         return () => { active = false; shipping.abort(); seq.current++; galleryRequests.current.forEach(request => request.abort()); controller.current?.abort(); window.removeEventListener(SHIPPING_DESTINATION_SAVED, saved); window.removeEventListener("focus", saved); window.removeEventListener("storage", storage); };
     }, []);
     function clearReviews() {
-        rememberGradedSearch(null); setResumeId(null);
+        rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
         galleryRequests.current.forEach(request => request.abort()); galleryRequests.current.clear(); setGalleryStates({});
@@ -305,57 +303,20 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             setPhase("searching");
             // Switching printings after retrieval starts needs a new search, not a replay of this permit.
             if (preparationId) setPlan(previous => previous && { ...previous, preparationId: undefined });
-            const response = await fetch("/api/card-search", { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/x-ndjson", "X-Pokemon-Flipper": "1" }, body: JSON.stringify({ ...body, preparationId }), signal: request.signal });
-            gate?.onSearchSent();
+            const started = await executeRun("run", { ...body, preparationId }, body as unknown as CardSearchRequest, request, current,
+                () => { setResultCriteria({ ...body }); setCandidatesOpen(false); }, () => gate?.onSearchSent());
             // Out of searches for today is a calm note, not an error.
-            if (response.status === 402) {
-                const refusal = await response.json().catch(() => null) as { error?: string } | null;
-                if (current === seq.current) setLimitNote(refusal?.error ?? "You've used today's free search. Your next free search is ready at midnight Central.");
-                return;
-            }
-            const batches = searchBatches(response, request.signal);
-            const first = await batches.next();
-            if (first.done) throw new Error("The search returned no result.");
-            const data = first.value;
-            if (current !== seq.current || request.signal.aborted) return;
-            setResult(data); setResultCriteria({ ...body }); setCandidatesOpen(false);
-            try { await executeWorkflow(data, body as unknown as CardSearchRequest, request, current, undefined, batches); }
-            finally { await batches.return(undefined); }
+            if (started.kind === "refused") { if (current === seq.current) setLimitNote(started.message); return; }
             requestAnimationFrame(() => resultsHeading.current?.focus({ preventScroll: true }));
         } catch (cause) {
             if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
         } finally { if (current === seq.current) setBusy(false); }
     }
     function cancel() {
+        stopSearchRun(workflow.current?.data.searchId);
         controller.current?.abort(); seq.current++;
         stopPendingListingRequests(galleryRequests.current, chatRequests.current, setGalleryStates);
         setBusy(false); setReviewBusyIds([]); setError(""); setCompletion(null); setSearchStopped(true);
-    }
-    async function requestReview(listing: Listing, searchId: string, criteria: unknown, signal: AbortSignal, mode: ListingReviewMode = "initial"): Promise<ListingReview> {
-        const response = await fetch("/api/card-search/review", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-            body: JSON.stringify({ listingId: listing.id, searchId, criteria, mode }), signal });
-        const data = await response.json();
-        if (!response.ok) throw new SearchRequestFailure(data.error || "This listing could not be assessed.",
-            data.failureScope === "limit" || data.failureScope === "search" ? data.failureScope : "listing");
-        if (data.listingId !== listing.id || data.listingSnapshot && data.listingSnapshot.id !== listing.id || !["likely-match", "conflicting-evidence", "unclear"].includes(data.verdict) || !Array.isArray(data.observations) || !Array.isArray(data.warnings) || !Array.isArray(data.photos))
-            throw new Error("The photo check returned an unexpected result. The listing is unchanged.");
-        return data;
-    }
-    async function refreshOffer(listingId: string, searchId: string, criteria: unknown, signal: AbortSignal): Promise<ListingOfferRefresh> {
-        const response = await fetch("/api/card-search/refresh", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-            body: JSON.stringify({ listingId, searchId, criteria }), signal });
-        const data = await response.json();
-        if (!response.ok || data.listingId !== listingId || !data.refreshedTerms) throw new SearchRequestFailure(data.error || "Could not confirm the current listing price and availability.", data.failureScope === "search" ? "search" : "listing");
-        return data;
-    }
-    async function compareDeals(data: SearchResult, criteria: unknown, listingIds: string[], signal: AbortSignal): Promise<DealEvaluation | null> {
-        if (!listingIds.length) return null;
-        const response = await fetch("/api/card-search/deals", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-            body: JSON.stringify({ searchId: data.searchId, criteria, listingIds }), signal });
-        const evaluation = await response.json();
-        if (!response.ok && evaluation.failureScope === "limit") throw new SearchRequestFailure(evaluation.error, "limit");
-        if (!response.ok || evaluation.searchId !== data.searchId || !Array.isArray(evaluation.recommendations)) throw new Error(evaluation.error || "The deal comparison could not finish. Reviewed listings remain available.");
-        return evaluation;
     }
     async function askAboutListing(listing: Listing, question: string, history: ListingChatMessage[]): Promise<ListingChatResponse> {
         if (!result || !freshResults) throw new Error("Search again before asking about this listing.");
@@ -400,48 +361,46 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             if (current === seq.current && !request.signal.aborted) setGalleryStates(previous => ({ ...previous, [listing.id]: { error: cause instanceof Error ? cause.message : "Could not load photos." } }));
         } finally { if (galleryRequests.current.get(listing.id) === request) galleryRequests.current.delete(listing.id); }
     }
-    async function executeWorkflow(data: SearchResult, criteria: CardSearchRequest, request: AbortController, current: number, selected?: PrintingGroup, incoming?: AsyncIterable<CardSearchResponse>, retried = false): Promise<void> {
+    /** Follow one server search run and draw its events. The server reviews,
+     * prices and ranks; this only updates what the page shows. */
+    async function executeRun(route: "run" | "run/continue", body: object, initialCriteria: CardSearchRequest, request: AbortController, current: number,
+        onFirstBatch?: (data: SearchResult, criteria: CardSearchRequest) => void, onResponse?: () => void) {
         const active = () => current === seq.current && !request.signal.aborted;
-        const saved = workflow.current?.data.searchId === data.searchId ? workflow.current.reviews : {};
-        workflow.current = { data, criteria, reviews: saved };
-        const outcome = await runDealWorkflow(data, criteria, {
-            graded: (snapshot, emit, signal) => streamGradedSearch(snapshot.searchId, emit, signal),
-            review: (listing, target, mode, signal) => requestReview(listing, data.searchId, target, signal, mode),
-            refresh: (listing, target, signal) => refreshOffer(listing.id, data.searchId, target, signal),
-            compare: (target, ids, signal) => compareDeals(data, target, ids, signal),
-        }, {
+        let criteria = initialCriteria, first = true;
+        const handlers: SearchRunHandlers = {
             preview: evaluation => { if (active()) setDealEvaluation(evaluation); },
-            received: batch => { if (active()) {
-                const retained = workflow.current?.reviews ?? saved;
+            batch: (batch, batchCriteria) => { if (active()) {
+                criteria = batchCriteria;
+                const same = workflow.current?.data.searchId === batch.searchId;
+                const retained = same ? workflow.current!.reviews : {};
                 let merged = batch;
                 // Graded quote events already include every snapshot received so far.
                 if (!usesGradedQueue(criteria)) for (const entry of Object.values(retained))
                     if (entry.result?.listingSnapshot) merged = applyListingSnapshot(merged, entry.result.listingSnapshot);
                 setResult(merged);
-                workflow.current = { data: merged, criteria, reviews: retained };
+                workflow.current = { data: merged, criteria: same ? workflow.current!.criteria : criteria, reviews: retained };
+                if (first) { first = false; onFirstBatch?.(merged, criteria); }
             } },
             phase: (value, total) => { if (active()) { if (value === "reviewing") setPlannedChecks(previous => Math.max(previous, total)); setPhase(value); setReviewMode(value === "reviewing" ? "initial" : "deep"); setReviewBusyIds([]); } },
             started: id => { if (active()) {
                 setReviewBusyIds(previous => [...previous, id]);
-                const source = workflow.current?.data ?? data, listing = [...source.verified, ...source.candidates].find(item => item.id === id), image = listing?.image;
+                const source = workflow.current?.data, listing = source && [...source.verified, ...source.candidates].find(item => item.id === id), image = listing?.image;
                 // A listing that already has a first look is back for its condition check.
                 const look = usesGradedQueue(workflow.current?.criteria ?? criteria) ? "label" as const : workflow.current?.reviews[id]?.result ? "condition" as const : "identity" as const;
                 if (image) setCheckedPhotos(previous => [{ id, image, title: listing?.title, verdict: "busy" as const, look }, ...previous.filter(photo => photo.id !== id)]);
             } },
-            reviewed: (id, entry, completed) => { if (active()) {
+            reviewed: (id, entry) => { if (active() && workflow.current) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
                 setCheckedPhotos(previous => previous.map(photo => photo.id === id ? { ...photo, ...photoCheckNote(entry) } : photo));
-                const snapshot = entry.result?.listingSnapshot;
-                if (snapshot) setResult(previous => previous?.searchId === data.searchId ? applyListingSnapshot(previous, snapshot) : previous);
+                const snapshot = entry.result?.listingSnapshot, searchId = workflow.current.data.searchId;
+                if (snapshot) setResult(previous => previous?.searchId === searchId ? applyListingSnapshot(previous, snapshot) : previous);
                 setReviewBusyIds(previous => previous.filter(value => value !== id));
-                const retained = workflow.current?.data.searchId === data.searchId ? workflow.current : { data, criteria, reviews: saved };
+                const retained = workflow.current;
                 workflow.current = { ...retained, data: snapshot ? applyListingSnapshot(retained.data, snapshot) : retained.data,
                     reviews: { ...retained.reviews, [id]: entry } };
             } },
-            resolved: group => { if (active()) {
-                const retained = workflow.current?.data.searchId === data.searchId ? workflow.current.reviews : saved;
-                workflow.current = { data: workflow.current?.data.searchId === data.searchId ? workflow.current.data : data, criteria: group.criteria,
-                    reviews: retained };
+            resolved: group => { if (active() && workflow.current) {
+                workflow.current = { ...workflow.current, criteria: group.criteria };
                 const next = fieldsFor(group.criteria);
                 setForm(next); setSubmitted(JSON.stringify(next)); setResultCriteria({ ...next, year: group.criteria.year ?? 0 });
                 setPlan({ input: originalIntent.current?.input ?? criteria.name, criteria: group.criteria, year: group.card.year, source: "ai",
@@ -449,39 +408,38 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 setSelectedCatalogId(group.card.catalogId); setChoicesOpen(false); setPrintingGroups([]);
                 originalIntent.current = { input: originalIntent.current?.input ?? criteria.name, name: group.card.name };
             } },
-        }, request.signal, { seed: saved, selected, incoming });
-        if (!active()) return;
-        workflow.current = { data: workflow.current?.data.searchId === data.searchId ? workflow.current.data : data, criteria: outcome.criteria, reviews: outcome.reviews };
-        // Unfinished listing checks are retried once automatically; saved work is reused.
-        // The graded queue keeps its own partial state for Finish checking instead.
-        const gradedSearch = criteria.grader !== "raw";
-        if (!gradedSearch && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !retried)
-            return executeWorkflow(workflow.current.data, outcome.criteria, request, current, selected, undefined, true);
+        };
+        const result = await streamSearchRun(route, body, handlers, request.signal, onResponse);
+        if (result.kind !== "outcome" || !active() || !workflow.current) return result;
+        const { outcome } = result, searchId = workflow.current.data.searchId;
+        workflow.current = { ...workflow.current, criteria: outcome.criteria, reviews: outcome.reviews };
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
         // Deals are complete for the listings that finished; unfinished checks are not shown.
+        const gradedSearch = outcome.criteria.grader !== "raw";
         const found = !gradedSearch && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
-        void fetchSearchCost(data.searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
+        void fetchSearchCost(searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
         setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !gradedSearch ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
         if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));
+        return result;
     }
-    async function resumeGraded() {
+    /** Reattach to a search after a refresh. A finished run replays; a running one continues. */
+    async function resumeSearch() {
         if (!resumeId || busy) return;
         const current = ++seq.current, request = new AbortController();
         controller.current = request;
         setBusy(true); setError(""); setPhase("searching");
         try {
-            const { data, criteria } = await resumeGradedInventory(resumeId, request.signal);
-            if (current !== seq.current || request.signal.aborted) return;
-            if (data.shippingDestination !== knownZip.current) throw new Error("The delivery ZIP changed. Run a new search for current prices.");
-            const fields = fieldsFor(criteria);
-            setResumeId(null); setResult(data); setForm(fields); setSubmitted(JSON.stringify(fields));
-            setResultCriteria({ ...fields, year: criteria.year });
-            await executeWorkflow(data, criteria, request, current);
+            await executeRun("run/continue", { searchId: resumeId }, { ...initial, year: 0 } as unknown as CardSearchRequest, request, current, (data, criteria) => {
+                if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
+                const fields = fieldsFor(criteria);
+                setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
+                setResultCriteria({ ...fields, year: criteria.year ?? 0 });
+            });
         } catch (cause) {
             if (current === seq.current && !request.signal.aborted) {
-                setResumeId(pendingGradedSearch());
+                setResumeId(pendingSearch());
                 setError(cause instanceof Error ? cause.message : "This search could not resume.");
             }
         } finally { if (current === seq.current) setBusy(false); }
@@ -492,7 +450,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         controller.current?.abort(); const request = new AbortController(); controller.current = request; const current = ++seq.current;
         setBusy(true); setCompletion(null); setSearchCost(null); setError(""); setAutoReviewNote(""); setSearchStopped(false); setPrintingGroups([]);
         if (usesGradedQueue(saved.criteria)) setDealEvaluation(null);
-        try { await executeWorkflow(saved.data, saved.criteria, request, current, selected); }
+        try { await executeRun("run/continue", { searchId: saved.data.searchId, ...(selected && { selected: selected.key }) }, saved.criteria, request, current); }
         catch (cause) { if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Analysis could not continue."); }
         finally { if (current === seq.current) setBusy(false); }
     }
@@ -673,7 +631,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             </button>)}</div>
         </section>}
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
-            <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeGraded()}>Resume graded search</button>}
+            <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />

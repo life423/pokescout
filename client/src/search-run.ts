@@ -1,0 +1,81 @@
+import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
+import type { DealEvaluation } from "../../shared/deals.ts";
+import type { PrintingGroup, ReviewEntry, SearchRunEvent, WorkflowOutcome, WorkflowPhase } from "../../shared/search-pipeline.ts";
+
+// The server runs every search stage. The browser starts or reattaches to a
+// run and draws its events; it never reviews, ranks or prices listings itself.
+
+const key = "pokescout.pendingSearch";
+/** The search to reattach to after a refresh, until it finishes. */
+export function rememberSearch(id: string | null) {
+    try {
+        if (id) sessionStorage.setItem(key, id);
+        else sessionStorage.removeItem(key);
+    } catch { /* Searches still run with browser storage disabled. */ }
+}
+export function pendingSearch() {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+}
+
+export interface SearchRunHandlers {
+    batch(data: CardSearchResponse, criteria: CardSearchRequest): void;
+    phase(phase: WorkflowPhase, total: number): void;
+    started(listingId: string): void;
+    reviewed(listingId: string, entry: ReviewEntry, completed: number): void;
+    resolved(group: PrintingGroup): void;
+    preview(evaluation: DealEvaluation | null): void;
+}
+export type SearchRunResult = { kind: "outcome"; outcome: WorkflowOutcome } | { kind: "refused"; message: string } | { kind: "stopped" };
+
+const headers = { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" };
+
+/** Start ("run") or reattach to ("run/continue") a search and follow it to its outcome. */
+export async function streamSearchRun(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
+    onResponse?: () => void): Promise<SearchRunResult> {
+    const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal });
+    onResponse?.();
+    if (!response.ok) {
+        const refusal = await response.json().catch(() => null) as { error?: string } | null;
+        // Out of searches for today is a calm note, not an error.
+        if (response.status === 402) return { kind: "refused", message: refusal?.error ?? "You've used today's free search. Your next free search is ready at midnight Central." };
+        if (response.status === 400 || response.status === 404) rememberSearch(null);
+        throw new Error(refusal?.error || "The search could not start. Try again.");
+    }
+    if (!response.body) throw new Error("No search updates were received.");
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = "";
+    try {
+        for (;;) {
+            const { value, done } = await reader.read();
+            signal.throwIfAborted();
+            buffer += decoder.decode(value, { stream: !done });
+            const lines = buffer.split("\n");
+            buffer = done ? "" : lines.pop()!;
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                const event: SearchRunEvent = JSON.parse(line);
+                switch (event.type) {
+                    case "batch": rememberSearch(event.data.searchId); handlers.batch(event.data, event.criteria); break;
+                    case "phase": handlers.phase(event.phase, event.total); break;
+                    case "started": handlers.started(event.listingId); break;
+                    case "reviewed": handlers.reviewed(event.listingId, event.entry, event.completed); break;
+                    case "resolved": handlers.resolved(event.group); break;
+                    case "preview": handlers.preview(event.evaluation); break;
+                    case "outcome":
+                        if (event.outcome.status !== "partial") rememberSearch(null);
+                        return { kind: "outcome", outcome: event.outcome };
+                    case "stopped": return { kind: "stopped" };
+                    case "error": throw new Error(event.message);
+                }
+            }
+            if (done) throw new Error("The connection ended early. Continue to finish the search.");
+        }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
+/** Stop a search on the server. Closing the page alone lets it finish. */
+export function stopSearchRun(searchId: string | undefined) {
+    if (!searchId) return;
+    rememberSearch(null);
+    void fetch("/api/card-search/run/stop", { method: "POST", headers, body: JSON.stringify({ searchId }), keepalive: true }).catch(() => {});
+}

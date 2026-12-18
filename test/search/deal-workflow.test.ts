@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
-import { runDealWorkflow, applyListingSnapshot, groupIdentifiedPrintings, type WorkflowEvents, type WorkflowServices } from "../../client/src/deal-workflow.ts";
-import { rankOffers, type ReviewEntry } from "../../client/src/search-workflow.ts";
+import { runDealWorkflow, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
+import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
+import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
