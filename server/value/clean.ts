@@ -19,6 +19,7 @@ export const SPIKE_RATIO = 1.3;
 export const SPIKE_LOOKBACK_DAYS = 60;
 export const RUNAWAY_AUCTION_RATIO = 1.5;
 export const US_SALES_ENOUGH = 5;
+export const TYPED_SALES_ENOUGH = 5;
 
 // A grader's name with a grade: "ACE SPEC" and "TAG TEAM" cards are not slabs.
 const GRADERS = /\b(?:psa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade[d]?\s*)?\d{1,2}(?:\.5)?\b/i;
@@ -52,11 +53,14 @@ function nameWords(printing: CardPrinting) { return `${printing.name} ${printing
 
 /** Filter 1, the card itself: null when the sale is this printing at this grade. */
 export function identityProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget): DropReason | null {
-    if (sale.attribution !== "exact" || sale.variant.trim().toLowerCase() !== printing.variant.trim().toLowerCase()) return "wrong-card";
+    if (sale.variant.trim().toLowerCase() !== printing.variant.trim().toLowerCase()) return "wrong-card";
     if (sale.currency !== "USD") return "not-usd";
     const title = sale.title, own = nameWords(printing);
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
+    // "Shared" comps belong to more than one catalog card (reprints listed twice). Keep one only
+    // when its title names this card's number; the AI title check still reads it.
+    if (sale.attribution !== "exact" && !(sale.attribution === "shared" && namesNumber(title, printing.number))) return "wrong-card";
     const edition = titleEdition(title);
     if (edition && edition !== (printing.edition ?? "unlimited") && !(printing.edition === "shadowless" && edition === "unlimited")) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
@@ -106,11 +110,15 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (verdict?.condition && target.kind === "raw" && !base.statedCondition && !(verdict.condition === "HP" && /\bhp\s?\d|\d\s?hp\b/i.test(sale.title)))
             base.statedCondition = verdict.condition;
         if (verdict && !verdict.keep) return { ...base, reason: "ai-title" as const, note: verdict.reason, graph: true };
-        if (!sale.saleType) return { ...base, reason: "no-sale-type" as const, graph: true };
         return { ...base, reason: null, counted: true, graph: true };
     });
     const live = () => checked.filter(sale => sale.counted);
     const drop = (sale: CheckedSale, reason: DropReason, note: string | null = null) => { sale.counted = false; sale.reason = reason; sale.note = note; };
+
+    // A sale with no sale type may show a Best Offer's asking price, not what was paid. Leave those out
+    // when enough typed sales remain; a thin card (a PSA 10 Base Set Blastoise) keeps them.
+    if (live().filter(sale => sale.saleType).length >= TYPED_SALES_ENOUGH)
+        for (const sale of live()) if (!sale.saleType) drop(sale, "no-sale-type");
 
     // US sellers alone when there are enough of them: overseas prices carry other shipping and fees.
     if (live().filter(sale => sale.sellerCountry === "US").length >= US_SALES_ENOUGH)
@@ -148,4 +156,13 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (fixed.length >= 3 && sale.price > median(fixed) * RUNAWAY_AUCTION_RATIO) drop(sale, "runaway-auction");
     }
     return checked;
+}
+
+/** Whether a title names this card's number: "138/128", "#138" or "138" as a word (leading zeros ignored). */
+export function namesNumber(title: string, number: string): boolean {
+    const fractions = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
+    if (fractions.some(fraction => compareCardNumbers(fraction, number) === true)) return true;
+    const own = number.split("/")[0]!.replace(/^0+(?=\d)/, "");
+    if (!/\d/.test(own)) return false;
+    return title.split(/[^a-z0-9]+/i).some(word => word.replace(/^0+(?=\d)/, "").toLowerCase() === own.toLowerCase());
 }

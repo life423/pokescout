@@ -9,6 +9,7 @@ import { AccountMenu } from "./components/AccountMenu";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import type { CheaperSearch } from "./components/CardValue";
+import { ValueLookup } from "./components/ValueLookup";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 import { foilTilt } from "./foil.ts";
@@ -36,9 +37,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // "Find it cheaper" on a scanned card opens a deal search for it.
     const [cheaper, setCheaper] = useState<CheaperSearch | null>(null);
     const findCheaper = useCallback((search: CheaperSearch) => { setCheaper(search); setView("search"); window.scrollTo({ top: 0 }); }, []);
-    const [view, setView] = useState<"search" | "grade" | "auctions" | "admin">(() => {
+    const [view, setView] = useState<"search" | "value" | "grade" | "auctions" | "admin">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
-        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : "search";
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : "search";
     });
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: false, available: false, account: null, searches: null }); }), []);
@@ -79,6 +80,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         {account && <nav className={styles.nav} aria-label="Workspace">
             {signedOut ? <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
                 <button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button>
+                <button type="button" className={styles.navButton} aria-current={view === "value" ? "page" : undefined} onClick={() => setView("value")}>Check value</button>
                 <button type="button" className={styles.navButton} aria-current={view === "grade" ? "page" : undefined} onClick={() => setView("grade")}>Grade a card</button>
                 <button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Sniper</button>
                 {account.isAdmin && <button type="button" className={styles.navButton} aria-current={view === "admin" ? "page" : undefined} onClick={() => setView("admin")}>Admin</button>}
@@ -90,7 +92,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         <main className={styles.main}>
             {account && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} /></div>
+                <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
+                {view === "value" && !signedOut && <ValueLookup onFindCheaper={findCheaper} />}
                 {view === "grade" && !signedOut && <PhotoGrader onFindCheaper={findCheaper} />}
                 {view === "admin" && account.isAdmin && <AdminPanel onChange={refreshAccount} />}
                 {view === "auctions" && !signedOut && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}

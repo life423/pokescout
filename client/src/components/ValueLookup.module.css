@@ -1,0 +1,16 @@
+/* Check a card's value: the same calm page shape as Grade a card, one field and one action. */
+.lookup { display: grid; gap: var(--space-4); max-width: 40rem; margin: 0 auto; padding: var(--space-6) 0 var(--space-7); }
+.lookup h2 { font-size: var(--text-xl); font-weight: 750; letter-spacing: -.02em; line-height: 1.15; }
+.lede { color: var(--text-soft); font-size: var(--text-md); max-width: 34rem; }
+.form { display: flex; gap: var(--space-2); }
+.field { flex: 1; min-width: 0; }
+.field input { width: 100%; min-height: calc(var(--tap) + 8px); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-control);
+    background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-md); }
+.field input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.submit { flex: none; min-height: calc(var(--tap) + 8px); padding: 0 var(--space-5); border: 0; border-radius: var(--radius-control);
+    background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 700; cursor: pointer; }
+.submit:hover:not(:disabled) { background: var(--primary-hover); }
+.submit:disabled { opacity: .5; cursor: default; }
+.hint { color: var(--text-muted); font-size: var(--text-sm); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 30rem) { .form { flex-direction: column; } }

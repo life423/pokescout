@@ -17,6 +17,7 @@ export const AUCTION_WEIGHT = 0.8;
 export const MAD_SCALE = 4.45;
 export const LOW_CUTOFF = 0.4;
 export const MIN_SALES = 3;
+const CONDITIONS: readonly ConditionCode[] = ["NM", "LP", "MP", "HP", "DMG"];
 
 const median = (values: number[]) => {
     const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
@@ -115,12 +116,16 @@ export function estimateValue(checked: CheckedSale[], target: ValueTarget, tcgpl
     // for those conditions sets how far to move TCGplayer's price for this one.
     if (reference) {
         const factors: { price: number; weight: number }[] = [], plans: Plan[] = [];
-        for (const condition of ["NM", "LP", "MP", "HP", "DMG"] as ConditionCode[]) {
+        // A worse condition is never worth more than a better one sells for (TCGplayer itself sometimes
+        // prices LP above NM), so the better conditions' eBay prices cap this one.
+        const better: number[] = [];
+        for (const condition of CONDITIONS) {
             const market = tcg.get(condition), group = pool.filter(sale => sale.statedCondition === condition);
             if (!market || group.length < 2) continue;
             const groupPlan = planSales(group, today);
             if (groupPlan.price === null || groupPlan.used.length < 2) continue;
             plans.push(groupPlan);
+            if (CONDITIONS.indexOf(condition) < CONDITIONS.indexOf(wanted)) better.push(groupPlan.price);
             factors.push({ price: groupPlan.price / market, weight: groupPlan.used.length });
         }
         const factor = weightedMedian(factors.map(item => ({ price: item.price * 10_000, weight: item.weight })));
@@ -131,13 +136,14 @@ export function estimateValue(checked: CheckedSale[], target: ValueTarget, tcgpl
             const counted = pool.filter(sale => sale.counted);
             const total = counted.reduce((sum, sale) => sum + saleWeight(sale, today), 0);
             for (const sale of counted) sale.weight = Math.round(saleWeight(sale, today) / total * 1000) / 1000;
-            const price = cents(reference * factor / 10_000);
+            const price = cents(Math.min(reference * factor / 10_000, ...better));
             return { price, method: "ebay-calibrated", confidence: "medium", salesUsed: used, windowDays: Math.max(...plans.map(item => item.windowDays)), check: check(price),
                 basis: `Based on ${salesText(used)} in other conditions, scaled by TCGplayer's ${targetLabel(target)} price` };
         }
         exclude(pool, wanted === "NM" ? "condition-unstated" : "other-condition");
         for (const sale of pool) if (!sale.statedCondition) sale.reason = "condition-unstated";
-        return { price: cents(reference), method: "tcgplayer", confidence: "low", salesUsed: 0, windowDays: null, check: null,
+        const betterTcg = CONDITIONS.slice(0, CONDITIONS.indexOf(wanted)).flatMap(condition => tcg.get(condition) ?? []);
+        return { price: cents(Math.min(reference, ...betterTcg)), method: "tcgplayer", confidence: "low", salesUsed: 0, windowDays: null, check: null,
             basis: `Too few eBay sales in this condition; TCGplayer's ${targetLabel(target)} market price` };
     }
 

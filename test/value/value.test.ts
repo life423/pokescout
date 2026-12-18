@@ -64,7 +64,9 @@ test("wrong printings, graded copies, lots and special printings never price a r
     assert.equal(check("Charizard 4/102 Base Set Holo Japanese"), "other-language");
     assert.equal(check("Charizard 4/102 Proxy Holo"), "altered");
     assert.equal(check("Charizard 4/102 Base Set 4th Print UK"), "special-printing");
-    assert.equal(check("Charizard 4/102 Base Set Holo", { attribution: "shared" }), "wrong-card");
+    assert.equal(check("Charizard 4/102 Base Set Holo", { attribution: "shared" }), null);
+    assert.equal(check("Charizard Base Set Holo", { attribution: "shared" }), "wrong-card");
+    assert.equal(check("Charizard Base Set Holo #4", { attribution: "unknown" }), "wrong-card");
     assert.equal(check("Charizard 4/102 Base Set Holo", { grader: "PSA", grade: "8" }), "other-grade");
     assert.equal(check("Charizard ex TAG TEAM Holo 4/102"), null);
     assert.equal(check("Charizard 4/102 Base Set Holo Unlimited LP"), null);

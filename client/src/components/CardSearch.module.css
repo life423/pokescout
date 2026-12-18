@@ -6,6 +6,9 @@
 /* The headline is plain off-white; only the word "deal" carries the foil. */
 .heroFoil { composes: text from "./Foil.module.css"; }
 .description { margin-top: var(--space-4); max-width: 56ch; color: var(--quiet-action); font-size: var(--text-lg); line-height: 1.5; }
+.valueLink { margin-top: var(--space-2); color: var(--text-muted); font-size: var(--text-md); }
+.valueLink button { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.valueLink button:hover { color: var(--text); }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .searchForm { display: block; }
 .searchRow { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; border-radius: 18px; background: var(--surface-panel); border: 1px solid var(--border-soft); }
