@@ -78,7 +78,7 @@ test("printing search: a typed name and set finds the card, with Shadowless 1st 
     const asked: unknown[] = [];
     const resolve = async (query: { name: string; set?: string }) => { asked.push(query); return query.set === "base set" ? { candidates: [choice(12933, "Blastoise", "Base Set"), choice(19079, "Blastoise", "Base Set (Shadowless)")] } : { candidates: [] }; };
     const get = async (path: string) => path.startsWith("/cards/19079") ? shadowless : baseSet;
-    const options = await printingOptions({ name: "blastoise base set" }, undefined, undefined, resolve as never, (async () => null) as never, get);
+    const options = await printingOptions({ name: "blastoise base set" }, undefined, resolve as never, (async () => null) as never, get);
     assert.deepEqual(options.map(option => [option.set, option.finish, option.firstEdition]),
         [["Base Set", "holo", false], ["Base Set (Shadowless)", "holo", false], ["Base Set (Shadowless)", "holo", true]]);
     assert.equal(asked.length, 2);
@@ -86,8 +86,9 @@ test("printing search: a typed name and set finds the card, with Shadowless 1st 
 
 test("printing search: a year with no set goes through the dated catalog first", async () => {
     const year = async (query: { name: string; year: number }) => { assert.equal(query.year, 1999); assert.equal(query.name, "charizard"); return { candidates: [choice(1, "Charizard", "Base", "4/102")].map(item => ({ ...item, catalogId: "base1-4" })) }; };
-    const resolve = async (query: { name: string; number?: string }) => ({ candidates: query.number === "4/102" ? [choice(12927, "Charizard", "Base Set", "4/102")] : [] });
-    const options = await printingOptions({ name: "1999 charizard holo" }, undefined, undefined, resolve as never, year as never, async () => baseSet);
+    // The price catalog pads numbers ("004/102"); TCGdex doesn't. They still match.
+    const resolve = async (query: { name: string; number?: string }) => ({ candidates: query.number === "4/102" ? [choice(12927, "Charizard", "Base Set", "004/102"), choice(99, "Charizard", "Base Set", "40/102")] : [] });
+    const options = await printingOptions({ name: "1999 charizard holo" }, undefined, resolve as never, year as never, async () => baseSet);
     assert.deepEqual(options.map(option => option.catalogId), ["pkmnprices-12927"]);
 });
 

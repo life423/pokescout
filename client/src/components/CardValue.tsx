@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchCardValue, fetchSaleVolume, type CardValue, type DailyVolume, type ValueTarget } from "../api";
 import { DROP_LABELS, targetLabel, type CheckedSale, type DropReason } from "../../../shared/market-value.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
@@ -30,8 +30,8 @@ function nearbyGrades(target: Extract<ValueTarget, { kind: "graded" }>): ValueTa
     return [grades[at + 1], grades[at - 1]].filter((grade): grade is string => !!grade).map(grade => ({ kind: "graded", grader: target.grader, grade, qualifier: null }));
 }
 
-export function CardValuePanel({ catalogId, finish, firstEdition = false, initialTarget, scanId, suggestions = [], onFindCheaper }: {
-    catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; scanId?: string; suggestions?: ValueSuggestion[]; onFindCheaper?: FindCheaper;
+export function CardValuePanel({ catalogId, finish, firstEdition = false, initialTarget, suggestions = [], onFindCheaper }: {
+    catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[]; onFindCheaper?: FindCheaper;
 }) {
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? { kind: "raw", condition: "NM" });
     // Every selection's answer is kept, so going back to one is instant.
@@ -46,12 +46,12 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         setError(null);
         if (known) { setShown(known); return; }
         const controller = new AbortController();
-        fetchCardValue({ catalogId, finish, firstEdition, target, scanId }, controller.signal).then(result => {
+        fetchCardValue({ catalogId, finish, firstEdition, target }, controller.signal).then(result => {
             answers.current.set(key, result);
             setShown(result);
         }, reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "The value couldn't be loaded."); });
         return () => controller.abort();
-    }, [catalogId, finish, firstEdition, targetKey(target), scanId, attempt]);
+    }, [catalogId, finish, firstEdition, targetKey(target), attempt]);
 
     const current = shown && sameTarget(shown.target, target) ? shown : null;
     const loading = !current && !error;
@@ -85,14 +85,14 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         <TargetPicker target={target} onChange={setTarget} suggestions={suggestions} />
         {/* While a new selection loads, the last one's graph and sources stay, faded and labeled, never passed off as current. */}
         {shown && <div className={styles.detail} data-stale={!current || undefined} aria-hidden={!current || undefined}>
-            {!current && <p className={styles.staleNote}>Still showing {targetLabel(shown.target)} while {label} loads</p>}
+            {!current && <p className={styles.staleNote}>{error ? `Showing ${targetLabel(shown.target)}; ${label} couldn't load` : `Still showing ${targetLabel(shown.target)} while ${label} loads`}</p>}
             <TrendGraph key={targetKey(shown.target)} value={shown} firstEdition={firstEdition} />
             <Sources value={shown} />
         </div>}
     </section>;
 }
 
-const FINISH_NAMES = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
+export const FINISH_NAMES = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
 type Finish = keyof typeof FINISH_NAMES;
 /** The value for any catalog card: asks for the finish first when the card has more than one. */
 export function AnyCardValue({ catalogId, finishes, finish, target, onFindCheaper }: { catalogId: string; finishes: Finish[]; finish?: Finish; target?: ValueTarget; onFindCheaper?: FindCheaper }) {
@@ -148,13 +148,13 @@ const RANGES = [30, 90, 180, 365] as const;
 function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
-    const [volume, setVolume] = useState<DailyVolume[] | null>(null);
+    const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
     const graded = value.target.kind === "graded";
     useEffect(() => {
         // Raw cards use PKMNPrices' own daily counts. Their graded counts mix every grade, so a slab's graph counts its own sales.
         if (graded) { setVolume(null); return; }
         const controller = new AbortController();
-        fetchSaleVolume(value.printing.catalogId, value.printing.finish, false, range, controller.signal, firstEdition).then(body => setVolume(body.days), () => setVolume(null));
+        fetchSaleVolume(value.printing.catalogId, value.printing.finish, false, range, controller.signal, firstEdition).then(body => setVolume(body.days), () => { if (!controller.signal.aborted) setVolume("failed"); });
         return () => controller.abort();
     }, [value.printing.catalogId, value.printing.finish, firstEdition, graded, range]);
 
@@ -165,11 +165,11 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
     const wanted = value.target.kind === "raw" ? value.target.condition : null;
     const ownSales = value.sales.filter(sale => sale.graph && sale.soldOn >= rangeStart && (!wanted || sale.statedCondition === wanted));
     const dataDays = useMemo(() => {
-        if (!graded) return (volume ?? []).filter(day => day.date >= rangeStart && day.sales > 0);
+        if (!graded) return Array.isArray(volume) ? volume.filter(day => day.date >= rangeStart && day.sales > 0) : [];
         const counts = new Map<string, number[]>();
         for (const sale of ownSales) counts.set(sale.soldOn, [...counts.get(sale.soldOn) ?? [], sale.price]);
         return [...counts.entries()].map(([date, prices]) => ({ date, sales: prices.length, median: medianOf(prices) })).sort((a, b) => a.date.localeCompare(b.date));
-    }, [volume, graded, rangeStart, ownSales.length]);
+    }, [volume, graded, rangeStart, value]);
     // The axis starts where the data does, so a card with six weeks of history doesn't open on a blank stretch.
     const firstDay = [dataDays[0]?.date, ...ownSales.map(sale => sale.soldOn)].filter((day): day is string => !!day).sort()[0];
     const start = firstDay && firstDay > rangeStart ? firstDay : rangeStart;
@@ -188,9 +188,10 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
         <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => setRange(days)}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>
     </div>;
     if (!prices.length) return <figure className={styles.graph}>{head}
-        <p className={styles.graphNote}>{graded || volume ? `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.` : "Loading the sales history…"}</p></figure>;
+        <p className={styles.graphNote}>{!graded && volume === null ? "Loading the sales history…" : !graded && volume === "failed" && !ownSales.length ? "The sales history couldn't load. Try another range."
+            : `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.`}</p></figure>;
 
-    const W = Math.max(280, width), H = 240, pad = { left: 48, right: 10, top: 14, bottom: 82 }, barsH = 34;
+    const W = Math.max(280, width || 600), H = 240, pad = { left: 48, right: 10, top: 14, bottom: 82 }, barsH = 34;
     const barsTop = H - pad.bottom + 28, plotH = H - pad.top - pad.bottom;
     const x = (date: string) => pad.left + (Date.parse(date) - Date.parse(start)) / (spanDays * DAY_MS) * (W - pad.left - pad.right);
     const sorted = [...prices].sort((a, b) => a - b);
@@ -242,15 +243,19 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
     </figure>;
 }
 
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
-    const ref = useRef<HTMLDivElement>(null);
-    const [width, setWidth] = useState(600);
-    useEffect(() => {
-        if (!ref.current) return;
-        const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry!.contentRect.width)));
-        observer.observe(ref.current);
-        return () => observer.disconnect();
+/** The box's width, measured whenever the box appears (the graph mounts it only once there is data). */
+function useWidth(): [(element: HTMLDivElement | null) => void, number] {
+    const [width, setWidth] = useState(0);
+    const observer = useRef<ResizeObserver | null>(null);
+    const ref = useCallback((element: HTMLDivElement | null) => {
+        observer.current?.disconnect();
+        observer.current = null;
+        if (!element) return;
+        setWidth(Math.round(element.getBoundingClientRect().width));
+        observer.current = new ResizeObserver(([entry]) => setWidth(Math.round(entry!.contentRect.width)));
+        observer.current.observe(element);
     }, []);
+    useEffect(() => () => observer.current?.disconnect(), []);
     return [ref, width];
 }
 function medianOf(values: number[]) {

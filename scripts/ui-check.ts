@@ -23,6 +23,8 @@ const WIDTHS = [360, 390, 820, 1440];
 const account = { signInRequired: true, available: true, isAdmin: true, account: { email: "tester@example.com", name: "Tester" },
     searches: { freeToday: true, paid: 0, nextFreeAt: new Date(Date.now() + 864e5).toISOString(), unlimited: true } };
 
+// The error step makes the next value lookup fail once, as an outage or the credit guard would.
+let failNext = false;
 async function json(route: Route, body: unknown, status = 200) { await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }); }
 async function serve(route: Route) {
     const request = route.request(), url = new URL(request.url());
@@ -31,6 +33,7 @@ async function serve(route: Route) {
         if (url.pathname === "/api/value/printings") return await json(route, { options: await printingOptions(request.postDataJSON()) });
         if (url.pathname === "/api/value/volume")
             return await json(route, { days: await cardVolume(url.searchParams.get("catalogId")!, url.searchParams.get("finish") as "holo", url.searchParams.get("graded") === "true", Number(url.searchParams.get("days")), undefined, undefined, url.searchParams.get("firstEdition") === "true") });
+        if (url.pathname === "/api/value" && failNext) { failNext = false; return await json(route, { error: "Price lookups are paused for today to save credits. They come back at 6 PM Central." }, 429); }
         if (url.pathname === "/api/value") {
             const body = request.postDataJSON(), target = parseTarget(body.target);
             if (!target) return await json(route, { error: "Choose a condition or grade." }, 400);
@@ -58,7 +61,7 @@ async function settled(page: Page) {
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ["camera"] });
 page.on("pageerror", error => errors.push(`page error: ${error.message}`));
-page.on("console", message => { if (message.type() === "error" && !/401|favicon|WebSocket/.test(message.text())) errors.push(`console: ${message.text()}`); });
+page.on("console", message => { if (message.type() === "error" && !/401|429|favicon|WebSocket/.test(message.text())) errors.push(`console: ${message.text()}`); });
 await page.route("**/api/**", serve);
 // UI_CARD_CAMERA=1 with UI_SCAN_PHOTO: the phone camera sees that card on a dark table, held a little off-centre.
 // A plain-text script: tsx would wrap a function's inner names in a helper the page doesn't have.
@@ -77,7 +80,7 @@ if (process.env.UI_CARD_CAMERA && scanPhoto) await page.addInitScript({ content:
         return canvas.captureStream(30);
     };` });
 
-const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,printing,ranges,sources,menu").split(",");
+const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,thin,error,printing,ranges,sources,menu,signedout").split(",");
 await page.goto(base);
 await page.waitForSelector("nav");
 if (steps.includes("home")) await shoot(page, "01-home");
@@ -116,12 +119,27 @@ if (steps.includes("conditions")) for (const code of ["LP", "MP", "NM"]) {
 }
 if (steps.includes("graded")) {
     await page.getByRole("group", { name: "Grading company" }).getByRole("button", { name: "PSA" }).click(); await settled(page); await shoot(page, "04-graded-psa");
-    await page.getByLabel("Grade").selectOption("7"); await settled(page); await shoot(page, "05-graded-psa7");
+    await page.getByLabel("Grade", { exact: true }).selectOption("7"); await settled(page); await shoot(page, "05-graded-psa7");
 }
 if (steps.includes("graded")) {
     // Back to a selection already seen: must be instant, from the panel's own cache.
     await page.getByRole("button", { name: "LP", exact: true }).click();
     if (await page.getByText(/^Reading /).count()) errors.push("Going back to LP refetched instead of using the cached answer");
+}
+if (steps.includes("thin")) {
+    // A grade with almost no sales: the panel says so and offers the grades either side.
+    await page.getByRole("group", { name: "Grading company" }).getByRole("button", { name: "BGS" }).click(); await settled(page);
+    await page.getByLabel("Grade", { exact: true }).selectOption("1"); await settled(page); await shoot(page, "05c-thin-grade");
+    const nearby = page.getByRole("group", { name: "Nearby grades" }).getByRole("button");
+    if (await page.getByText(/^Not enough /).count() && !(await nearby.count())) errors.push("Thin grade shows no nearby grades");
+}
+if (steps.includes("error")) {
+    failNext = true;
+    await page.getByRole("button", { name: "HP", exact: true }).click(); await settled(page);
+    if (!(await page.getByRole("button", { name: "Try again" }).count())) errors.push("A failed lookup shows no Try again");
+    await shoot(page, "05d-error");
+    await page.getByRole("button", { name: "Try again" }).click(); await settled(page);
+    if (await page.getByRole("button", { name: "Try again" }).count()) errors.push("Try again didn't recover");
 }
 if (steps.includes("printing")) {
     const others = page.getByRole("group", { name: "Printings" }).getByRole("button");
@@ -134,6 +152,16 @@ if (steps.includes("menu")) {
     await page.getByRole("button", { name: /account/i }).first().click(); await page.waitForTimeout(300); await shoot(page, "07-account-menu");
     await page.getByRole("button", { name: "Sniper" }).click(); await settled(page);
     if (!(await page.locator('[aria-current="page"]').count()) && !(await page.getByText(/sniper/i).count())) errors.push("Sniper didn't open from the account menu");
+}
+if (steps.includes("signedout")) {
+    // A signed-out visitor following a Check value link gets Find a card and Sign in, never a blank page.
+    const visitor = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await visitor.route("**/api/account", route => json(route, { ...account, isAdmin: false, account: null, searches: null }));
+    await visitor.goto(`${base}/?view=value`);
+    await visitor.getByRole("button", { name: "Sign in" }).first().waitFor();
+    if (await visitor.getByRole("button", { name: /check value|scan a card/i }).count()) errors.push("Signed-out visitors see value controls");
+    await shoot(visitor, "08-signed-out-value-link");
+    await visitor.close();
 }
 await browser.close();
 console.log(`Screenshots in ${out}`);

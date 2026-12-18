@@ -68,7 +68,8 @@ export function narrowByScan(options: PrintingOption[], reading: CardScanReading
     if (reading.shadowless !== null) left = keep(left, option => /shadowless/i.test(option.set) === reading.shadowless || !/base set/i.test(option.set));
     if (reading.set) {
         const set = reading.set.toLowerCase();
-        left = keep(left, option => option.set.toLowerCase().startsWith(set) || set.startsWith(option.set.toLowerCase()));
+        // Catalog set names carry codes and suffixes ("SWSH07: Evolving Skies", "Base Set (Shadowless)").
+        left = keep(left, option => option.set.toLowerCase().includes(set) || set.includes(option.set.toLowerCase()));
     }
     return left;
 }
@@ -92,13 +93,13 @@ export async function scanCard(photo: string, signal?: AbortSignal, run = runCar
         prompt: JSON.stringify({ task: "read-card-for-value" }), images: [photo] }, signal));
 }
 
-export interface CardScanResult { reading: CardScanReading; options: PrintingOption[]; target: ValueTarget | null; scanId: string }
+export interface CardScanResult { id: string; reading: CardScanReading; options: PrintingOption[]; target: ValueTarget | null }
 /** Photo to printing choices in one call: the reading, the printings that fit it, and the selection to open on. */
 export async function scanForValue(photo: string, signal?: AbortSignal, deps = { read: scanCard, printings: printingOptions }): Promise<CardScanResult> {
-    const scanId = randomUUID();
-    const reading = await withProviderContext({ searchId: scanId }, () => withAiUsageContext({ searchId: scanId }, () => deps.read(photo, signal)));
-    let options = await deps.printings({ name: reading.name, number: reading.number, set: reading.set }, scanId, signal);
+    const id = randomUUID();
+    const reading = await withProviderContext({ searchId: id }, () => withAiUsageContext({ searchId: id }, () => deps.read(photo, signal)));
+    let options = await deps.printings({ name: reading.name, number: reading.number, set: reading.set }, signal);
     // A misread set shouldn't sink a clear name and number.
-    if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, scanId, signal);
-    return { reading, options: narrowByScan(options, reading), target: scanTarget(reading), scanId };
+    if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, signal);
+    return { id, reading, options: narrowByScan(options, reading), target: scanTarget(reading) };
 }

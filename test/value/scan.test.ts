@@ -22,6 +22,9 @@ test("scan: the photo settles the printing when it can, and leaves the choice wh
     assert.deepEqual(narrowByScan(choices, reading({ firstEdition: true })).map(item => item.firstEdition), [true]);
     assert.deepEqual(narrowByScan(choices, reading({ shadowless: false })).map(item => item.set), ["Base Set"]);
     assert.equal(narrowByScan(choices, reading({ shadowless: null, set: null })).length, 2);
+    // Catalog set names carry codes: "Evolving Skies" still finds "SWSH07: Evolving Skies".
+    const skies = [option("SWSH07: Evolving Skies"), option("Celebrations")];
+    assert.deepEqual(narrowByScan(skies, reading({ set: "Evolving Skies", shadowless: null })).map(item => item.set), ["SWSH07: Evolving Skies"]);
     // A finish no printing has doesn't empty the list.
     assert.equal(narrowByScan(choices, reading({ finish: "reverse-holo", shadowless: null, set: null })).length, 2);
 });

@@ -60,8 +60,10 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
         finish, edition: firstEdition ? "first-edition" : catalogEdition(detail.set.name) ?? null, variant, image: pkmnCatalogImage(detail.image_url) ?? null };
 }
 
-function scoped<T>(scanId: string | undefined, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-    const searchId = scanId ?? randomUUID();
+// Each lookup is its own accounting scope: its PKMNPrices reads and AI checks are recorded,
+// and capped, under a fresh id, so a busy card or a long session never runs into a shared limit.
+function scoped<T>(signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+    const searchId = randomUUID();
     return withProviderContext({ searchId }, () => withAiUsageContext({ searchId }, () => withPriceResearchSignal(signal, work)));
 }
 const cardId = (catalogId: string) => {
@@ -70,11 +72,11 @@ const cardId = (catalogId: string) => {
     return Number(match[1]);
 };
 
-export interface ValueRequest { catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; scanId?: string; today?: string }
+export interface ValueRequest { catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps = { get: pkmnPricesGet, titles: checkTitles }): Promise<CardValue> {
     const id = cardId(request.catalogId);
-    return scoped(request.scanId, signal, async () => {
+    return scoped(signal, async () => {
         const detail = await deps.get(`/cards/${id}?currency=usd`, 24);
         const finishes = finishesOf(detail);
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
@@ -101,7 +103,7 @@ export async function cardVolume(catalogId: string, finish: Finish, graded: bool
     const id = cardId(catalogId);
     const period = VOLUME_PERIODS.find(days => days === periodDays);
     if (!period) throw new ValueInputError("Choose 30, 90, 180 or 365 days.");
-    return scoped(undefined, signal, async () => {
+    return scoped(signal, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
         const printing = printingFrom(detail, finish, firstEdition);
         return loadVolume(id, printing.variant, graded, period, get, !firstEdition && hasFirstEdition(detail, finish));
@@ -111,6 +113,8 @@ export async function cardVolume(catalogId: string, finish: Finish, graded: bool
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: Finish; firstEdition: boolean; edition: CardPrinting["edition"]; image: string | null }
 
 type CardQuery = { name: string; number?: string | null; set?: string | null };
+/** "004/102" and "4" are the same card; "TG13/TG30" is "tg13". */
+const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
 
 // Words people type that aren't part of a card's name or set: years, finishes, editions, filler.
 const NOISE = /\b(?:(?:19|20)\d{2}|pok[eé]mon|tcg|cards?|holo(?:foil|graphic)?|non[\s-]?holo|reverse(?:[\s-]holo)?|foil|1st(?:\s+ed(?:ition)?)?|first\s+edition|unlimited|shadowless|english|eng)\b/gi;
@@ -135,7 +139,7 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
 }
 
 /** The printings a scanned or typed card could be: one per catalog record and finish. */
-export async function printingOptions(card: CardQuery, scanId?: string, signal?: AbortSignal, resolve = resolvePkmnPricesCatalog, resolveYear = resolveCatalog, get = pkmnPricesGet): Promise<PrintingOption[]> {
+export async function printingOptions(card: CardQuery, signal?: AbortSignal, resolve = resolvePkmnPricesCatalog, resolveYear = resolveCatalog, get = pkmnPricesGet): Promise<PrintingOption[]> {
     if (!card.name?.trim()) throw new ValueInputError("The card's name is needed to find its printing.");
     // Finishes and editions come from the record's own price variants (one cached call each), never guessed:
     // a Shadowless record prices 1st Edition and Unlimited separately, so each is its own choice.
@@ -150,7 +154,7 @@ export async function printingOptions(card: CardQuery, scanId?: string, signal?:
         }));
         return lists.flat();
     };
-    return scoped(scanId, signal, async () => {
+    return scoped(signal, async () => {
         // "1999 Charizard holo": only TCGdex knows release years. Find the printing there, then its PKMNPrices record.
         const year = !card.number && !card.set ? Number(card.name.match(/\b(?:19[89]\d|20[0-4]\d)\b/)?.[0]) || null : null;
         if (year) {
@@ -160,7 +164,7 @@ export async function printingOptions(card: CardQuery, scanId?: string, signal?:
             const found: PrintingOption[] = [];
             for (const choice of dated?.candidates.slice(0, 4) ?? []) {
                 const record = choice.catalogId.startsWith("pkmnprices-") ? { candidates: [choice] } : await resolve({ name: choice.name, number: choice.number }, signal);
-                found.push(...await options((record?.candidates ?? []).filter(item => item.number && Number(item.number.split("/")[0]) === Number(choice.number.split("/")[0]))));
+                found.push(...await options((record?.candidates ?? []).filter(item => item.number && localNumber(item.number) === localNumber(choice.number))));
             }
             const unique = found.filter((item, index) => found.findIndex(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition) === index);
             if (unique.length) return unique;

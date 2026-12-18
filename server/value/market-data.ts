@@ -106,7 +106,8 @@ export function parseVolume(body: unknown, variant: string, graded: boolean, unl
 }
 
 export const VOLUME_PERIODS = [30, 90, 180, 365] as const;
+/** Each day is one row and one credit (400 at most a call). Unfiltered (`unlabeled`), a day can have a row per variant, so read up to twice as many. */
 export async function loadVolume(cardId: number, variant: string, graded: boolean, periodDays: typeof VOLUME_PERIODS[number], get: Get = pkmnPricesGet, unlabeled = false): Promise<DailyVolume[]> {
-    const params = new URLSearchParams({ currency: "usd", period: `${periodDays}d`, graded: String(graded), ...!unlabeled && { variant }, limit: String(Math.min(800, (periodDays + 5) * 2)) });
+    const params = new URLSearchParams({ currency: "usd", period: `${periodDays}d`, graded: String(graded), ...!unlabeled && { variant }, limit: String(Math.min(400, (periodDays + 5) * (unlabeled ? 2 : 1))) });
     return parseVolume(await get(`/cards/${cardId}/sales/volume?${params}`, SOLD_PAGE_HOURS), variant, graded, unlabeled);
 }

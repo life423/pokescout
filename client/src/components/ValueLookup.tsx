@@ -94,7 +94,7 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
             </div>
         </div>}
         {result && (result.options.length
-            ? <CardValueLookup key={result.scanId} card={reading!} scanId={result.scanId} preset={result.options} suggestions={suggestions} onFindCheaper={onFindCheaper} />
+            ? <CardValueLookup key={result.id} card={reading!} preset={result.options} suggestions={suggestions} onFindCheaper={onFindCheaper} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and number instead.</p>)}
         {card && <CardValueLookup key={JSON.stringify(card)} card={card} onFindCheaper={onFindCheaper} />}
         {!card && !scan && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}

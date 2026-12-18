@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
-import { CardValuePanel, type FindCheaper, type ValueSuggestion } from "./CardValue";
+import { CardValuePanel, FINISH_NAMES, type FindCheaper, type ValueSuggestion } from "./CardValue";
 import styles from "./ScanValue.module.css";
 
 // A card's value from what we know of it (name, number, set): find its exact printing in the
 // price catalog, asking when that can't be settled, then show the value. Used after a photo
 // grade and from the favorite cards.
 
-const FINISH = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
 const optionKey = (option: PrintingOption) => `${option.catalogId}:${option.finish}:${option.firstEdition ? "1st" : ""}`;
 
 export function ScanValue({ result, onFindCheaper }: { result: PhotoGradeResult; onFindCheaper?: FindCheaper }) {
@@ -17,23 +16,23 @@ export function ScanValue({ result, onFindCheaper }: { result: PhotoGradeResult;
         ...result.psa ? [{ label: `If PSA ${result.psa}`, target: { kind: "graded" as const, grader: "PSA" as const, grade: String(result.psa), qualifier: null } }] : [],
         ...result.cgc ? [{ label: `If CGC ${result.cgc}`, target: { kind: "graded" as const, grader: "CGC" as const, grade: String(result.cgc), qualifier: null } }] : [],
     ];
-    return <CardValueLookup card={{ ...result.card, name: result.card.name }} scanId={result.id} suggestions={suggestions} onFindCheaper={onFindCheaper} />;
+    return <CardValueLookup card={{ ...result.card, name: result.card.name }} suggestions={suggestions} onFindCheaper={onFindCheaper} />;
 }
 
 /** `preset`: printings already found (a photo scan), so no lookup is needed. */
-export function CardValueLookup({ card, finish, scanId, suggestions = [], preset, onFindCheaper }: {
-    card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; scanId?: string; suggestions?: ValueSuggestion[];
+export function CardValueLookup({ card, finish, suggestions = [], preset, onFindCheaper }: {
+    card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[];
     preset?: PrintingOption[]; onFindCheaper?: FindCheaper;
 }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
     const [chosen, setChosen] = useState<PrintingOption | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const lookupKey = JSON.stringify([card.name, card.number, card.set, finish, scanId]);
+    const lookupKey = JSON.stringify([card.name, card.number, card.set, finish]);
     useEffect(() => {
         setOptions(null); setChosen(null); setError(null);
         if (preset) { setOptions(preset); if (preset.length === 1) setChosen(preset[0]!); return; }
         const controller = new AbortController();
-        fetchPrintingOptions(card, scanId, controller.signal).then(body => {
+        fetchPrintingOptions(card, controller.signal).then(body => {
             // A known finish narrows the choices, unless no printing has it.
             const narrowed = finish && body.options.some(option => option.finish === finish) ? body.options.filter(option => option.finish === finish) : body.options;
             setOptions(narrowed);
@@ -51,10 +50,10 @@ export function CardValueLookup({ card, finish, scanId, suggestions = [], preset
             <div className={styles.options} role="group" aria-label="Printings">{options.map(option => <button key={optionKey(option)} type="button" className={styles.option}
                 aria-pressed={chosen ? optionKey(chosen) === optionKey(option) : false} onClick={() => setChosen(option)}>
                 {option.image && <img src={option.image} alt="" loading="lazy" />}
-                <span><strong>{option.set}</strong><small>{option.number} · {FINISH[option.finish]}{option.firstEdition ? " · 1st Edition" : ""}</small></span>
+                <span><strong>{option.set}</strong><small>{option.number} · {FINISH_NAMES[option.finish]}{option.firstEdition ? " · 1st Edition" : ""}</small></span>
             </button>)}</div>
         </div>}
-        {chosen && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition} scanId={scanId}
+        {chosen && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
             initialTarget={suggestions[0]?.target} suggestions={suggestions} onFindCheaper={onFindCheaper} />}
     </div>;
 }

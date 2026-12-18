@@ -63,18 +63,19 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
             streak = check.ready ? streak + 1 : 0;
             setSeen(check);
             // Three steady reads in a row (about half a second) before taking it.
-            if (streak >= 3) { taken.current = true; navigator.vibrate?.(30); capture(); }
+            if (streak >= 3) { navigator.vibrate?.(30); capture(); }
         }, 170);
         return () => clearInterval(timer);
     }, [auto, ready, error, closeUp, size.width, size.height]);
 
     function capture() {
         const element = video.current;
-        if (!element || !element.videoWidth || !size.width) return;
+        // One shot per opening: the auto-capture tick and the shutter can't both send a photo.
+        if (!element || !element.videoWidth || !size.width || taken.current) return;
         const crop = closeUp ? { sx: 0, sy: 0, sw: element.videoWidth, sh: element.videoHeight } : videoCrop(element.videoWidth, element.videoHeight, size.width, size.height);
         setFlash(true);
         setTimeout(() => setFlash(false), 220);
-        try { onCapture(toPhoto(element, crop.sx, crop.sy, crop.sw, crop.sh)); }
+        try { const photo = toPhoto(element, crop.sx, crop.sy, crop.sw, crop.sh); taken.current = true; onCapture(photo); }
         catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be taken."); }
     }
 

@@ -57,6 +57,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         return () => { abort.abort(); window.removeEventListener("focus", focus); };
     }, [refreshAccount]);
     const signedOut = account?.signInRequired === true && account.account === null;
+    // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
+    const page = signedOut || (view === "admin" && !account?.isAdmin) ? "search" : view;
     useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
 
     useEffect(() => { if (view === "admin" && !account?.isAdmin) setView("search"); }, [view, account?.isAdmin]);
@@ -85,25 +87,25 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         {account && (signedOut ? <button type="button" className={styles.signIn} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
             {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
             <nav className={styles.nav} aria-label="Workspace">
-                {PAGES.map(page => <button key={page.view} type="button" className={styles.navButton} aria-current={view === page.view ? "page" : undefined}
-                    onClick={() => { setView(page.view); window.scrollTo({ top: 0 }); }}>
-                    <svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{page.icon}</svg><span className={styles.navLong}>{page.label}</span><span className={styles.navShort}>{page.short}</span>
+                {PAGES.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
+                    onClick={() => { setView(item.view); window.scrollTo({ top: 0 }); }}>
+                    <svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
             {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
-                items={[{ label: "Sniper", current: view === "auctions", onSelect: () => setView("auctions") },
-                    ...account.isAdmin ? [{ label: "Admin", current: view === "admin", onSelect: () => setView("admin") }] : [],
+                items={[{ label: "Sniper", current: page === "auctions", onSelect: () => setView("auctions") },
+                    ...account.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => setView("admin") }] : [],
                     { label: "Settings", onSelect: () => setSettingsOpen(true) }]}
                 onSignOut={() => { void signOut().then(setAccount); }} />}
         </>)}</header>
         <main className={styles.main}>
             {account && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
-                {view === "value" && !signedOut && <ValueLookup onFindCheaper={findCheaper} />}
-                {view === "grade" && !signedOut && <PhotoGrader onFindCheaper={findCheaper} />}
-                {view === "admin" && account.isAdmin && <AdminPanel onChange={refreshAccount} />}
-                {view === "auctions" && !signedOut && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
+                <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
+                {page === "value" && <ValueLookup onFindCheaper={findCheaper} />}
+                {page === "grade" && <PhotoGrader onFindCheaper={findCheaper} />}
+                {page === "admin" && <AdminPanel onChange={refreshAccount} />}
+                {page === "auctions" && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}
         </main>
         <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">

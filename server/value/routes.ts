@@ -8,11 +8,11 @@ import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts
 import type { ValueTarget } from "../../shared/market-value.ts";
 import { cardVolume, printingOptions, valueCard, ValueInputError } from "./service.ts";
 
-// POST /api/value             { catalogId, finish?, target, scanId? }   one card's value and every sale behind it
-// POST /api/value/printings   { name, number?, set?, scanId? }          the printings a scanned card could be
+// POST /api/value             { catalogId, finish?, firstEdition?, target }   one card's value and every sale behind it
+// POST /api/value/printings   { name, number?, set? }                      the printings a card could be
+// POST /api/value/scan         { photo }                                    one front photo read for the card, its printings and condition
 // GET  /api/value/volume      ?catalogId&finish&graded&days              daily sale counts for the trend graph
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const FINISHES = ["holo", "reverse-holo", "non-holo"] as const;
 type Finish = typeof FINISHES[number];
 
@@ -60,13 +60,12 @@ export function valueRoutes(deps = { value: valueCard, printings: printingOption
         return abort.signal;
     };
     const finishOf = (value: unknown): Finish | undefined => FINISHES.includes(value as Finish) ? value as Finish : undefined;
-    const scanOf = (value: unknown) => typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined;
 
     router.post("/", async (req: Request, res: Response) => {
         const target = parseTarget(req.body?.target), catalogId = req.body?.catalogId;
         if (!target || typeof catalogId !== "string") { res.status(400).json({ error: "Choose a card and a grade or condition." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target, scanId: scanOf(req.body?.scanId) }, signal)); }
+        try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target }, signal)); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/printings", async (req: Request, res: Response) => {
@@ -74,7 +73,7 @@ export function valueRoutes(deps = { value: valueCard, printings: printingOption
         const name = text(req.body?.name, 120);
         if (!name) { res.status(400).json({ error: "The card's name is needed to find its printing." }); return; }
         const signal = abortOnClose(res);
-        try { res.json({ options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, scanOf(req.body?.scanId), signal) }); }
+        try { res.json({ options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/scan", async (req: Request, res: Response) => {
