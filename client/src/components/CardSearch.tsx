@@ -15,7 +15,7 @@ import { SearchRequestFailure } from "../../../shared/search-failure.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingGradedSearch, rememberGradedSearch, resumeGradedInventory, streamGradedSearch } from "../graded-stream.ts";
 import { searchBatches } from "../search-stream.ts";
-import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
+import { labelGrades, typedSlab, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
 import { validShippingZip } from "../../../shared/shipping-zip.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../../shared/listing-review.ts";
@@ -99,6 +99,8 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     const [autoReviewNote, setAutoReviewNote] = useState("");
     const statusPanel = useRef<HTMLDivElement>(null);
     const [plan, setPlan] = useState<SearchPlan | null>(null);
+    // The grade typed in the search text, shown only while the AI is still reading it.
+    const [typedGrade, setTypedGrade] = useState<ReturnType<typeof typedSlab>>(null);
     const [limitNote, setLimitNote] = useState("");
     const [result, setResult] = useState<SearchResult | null>(null);
     const [error, setError] = useState("");
@@ -257,6 +259,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             // continues the already-interpreted search that opened its picker.
             if (!selection) {
                 setPhase("understanding");
+                setTypedGrade(body.grader === "raw" && !manualFields.current.has("grader") && !changedAfterText.current.has("grader") ? typedSlab(body.name) : null);
                 const defaults: Partial<SearchInput> = {}, overrides: Partial<SearchInput> = {};
                 for (const key of Object.keys(initial) as (keyof SearchInput)[]) {
                     if (key === "name" || key === "grade" && body.grader === "raw") continue;
@@ -275,7 +278,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 preparationId = prepared.preparationId;
                 originalIntent.current = { input: prepared.input, name: prepared.criteria.name };
                 const next = fieldsFor(prepared.criteria);
-                setForm(next); setSubmitted(JSON.stringify(next));
+                setForm(next); setSubmitted(JSON.stringify(next)); setTypedGrade(null);
                 if (prepared.catalogStatus !== "skipped" || prepared.requiresReview) {
                     setPlan(prepared);
                     const exactChoice = prepared.catalogStatus === "matched" && prepared.choices.length === 1;
@@ -506,7 +509,10 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     // Every listing confirmed as the user's card, including copies later set aside for condition.
     const matchedCount = Object.values(reviewStates).filter(entry => entry.result && !excludedReview({ ...entry.result, conditionScreening: undefined })).length;
     const displayedCompletion = completion;
-    const graded = form.grader !== "raw";
+    // Until the AI has read the request, a grade typed in the search text already
+    // makes this a graded search on screen: stage labels, card type and headline.
+    const slab = form.grader !== "raw" ? { grader: form.grader, grade: form.grade } : busy ? typedGrade : null;
+    const graded = slab !== null;
     // Keep graded alternatives in delivered-price order after label and quote checks.
     const checkedCopy = (id: string) => { const review = reviewStates[id]?.result;
         return Boolean(review && !excludedReview(review) && review.reviewStage === "condition" && review.analysisOutcome === "assessed"); };
@@ -523,12 +529,12 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result).length;
     const assessedCount = Object.values(reviewStates).filter(entry => entry.result?.reviewStage === "condition" && entry.result.analysisOutcome === "assessed").length;
     const selectedCard = selectedReference(plan, selectedCatalogId, form);
-    const conditionLabel = form.grader === "raw" ? ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any condition" }[form.condition] ?? form.condition) : `${form.grader} ${form.grade}`;
+    const conditionLabel = !slab ? ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any condition" }[form.condition] ?? form.condition) : `${slab.grader} ${slab.grade}`;
     const editionLabel = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[form.edition] ?? form.edition;
     const priceValue = form.minPrice && form.maxPrice ? `$${form.minPrice}–$${form.maxPrice}` : form.minPrice ? `From $${form.minPrice}` : form.maxPrice ? `Up to $${form.maxPrice}` : "Any";
     const optionChips: { key: OptionKey; label: string; value: string }[] = [
-        { key: "card", label: "Card type", value: form.grader === "raw" ? "Ungraded" : `${form.grader} ${form.grade}` },
-        ...(form.grader === "raw" ? [{ key: "condition" as const, label: "Condition", value: ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any" } as Record<string, string>)[form.condition] ?? form.condition }] : []),
+        { key: "card", label: "Card type", value: !slab ? "Ungraded" : `${slab.grader} ${slab.grade}` },
+        ...(!slab ? [{ key: "condition" as const, label: "Condition", value: ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any" } as Record<string, string>)[form.condition] ?? form.condition }] : []),
         { key: "price", label: "Price", value: priceValue },
         { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any" },
         { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish },
@@ -537,7 +543,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     return <section className={styles.root} aria-label="Pokémon card search">
         <div className={styles.intro}>
             <h2>Find your card. Find the best deal.</h2>
-            <p className={styles.description}>{graded ? `Compare offers for the same printing in ${form.grader} ${form.grade}, including shipping.` : "Compare eBay listings by the condition visible in seller photos and the price with shipping."}</p>
+            <p className={styles.description}>{slab ? `Compare offers for the same printing in ${slab.grader} ${slab.grade}, including shipping.` : "Compare eBay listings by the condition visible in seller photos and the price with shipping."}</p>
         </div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
             <div ref={searchBar} className={styles.searchRow}><span className={styles.orbitGlow} aria-hidden="true" />
@@ -607,7 +613,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                     {selectedCard.year && <div><dt>Released</dt><dd className={styles.number}>{selectedCard.year}</dd></div>}
                     {selectedCard.finishes.length > 0 && <div><dt>{selectedCard.finishes.length > 1 ? "Finishes" : "Finish"}</dt><dd>{selectedCard.finishes.map(finish => finishLabels[finish]).join(" / ")}</dd></div>}
                 </dl>
-                <div className={styles.lookingFor}><span>Looking for</span>{form.grader === "raw" ? <><span className={styles.pill}>Ungraded</span><span className={styles.pill}>{conditionLabel}</span></> : <span className={styles.pill}>{conditionLabel}</span>}<span className={styles.pill}>{editionLabel}</span></div>
+                <div className={styles.lookingFor}><span>Looking for</span>{!slab ? <><span className={styles.pill}>Ungraded</span><span className={styles.pill}>{conditionLabel}</span></> : <span className={styles.pill}>{conditionLabel}</span>}<span className={styles.pill}>{editionLabel}</span></div>
                 <div className={styles.notThis}><span>Not this card?</span>
                     {plan.choices.filter(card => card.catalogId !== selectedCard.catalogId).slice(0, 3).map(card => <button key={card.catalogId} type="button" className={styles.altCard} {...orbitHandlers} onClick={() => { setPulledCard(card.catalogId); chooseCard(card); }}>
                         {catalogPhoto(card.image ?? card.fallbackImage) && <span className={styles.peek} aria-hidden="true"><img src={catalogPhoto(card.image ?? card.fallbackImage)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}

@@ -19,6 +19,15 @@ export interface CardSearchRequest {
 const halfPointGrades = Array.from({ length: 19 }, (_, i) => String(10 - i / 2));
 const psaGrades = halfPointGrades.filter(value => value !== "9.5");
 export const labelGrades = (grader: string): readonly string[] => grader === "PSA" ? psaGrades : halfPointGrades;
+/** A grader and grade typed in a free-text search ("Charizard PSA 9", "beckett 9.5"),
+ * so the page can show a graded search while the AI is still reading the request.
+ * The server's interpretation stays the authority on what is searched. */
+export function typedSlab(text: string): { grader: "PSA" | "CGC" | "BGS"; grade: string } | null {
+    const match = /\b(psa|cgc|bgs|beckett)\s*(?:gem\s*(?:mint|mt)|mint|nm[- ]?mt)?\s*(10|[1-9](?:\.5)?)(?![\d.])/i.exec(text);
+    if (!match) return null;
+    const grader = match[1]!.toLowerCase() === "beckett" ? "BGS" : match[1]!.toUpperCase() as "PSA" | "CGC" | "BGS";
+    return labelGrades(grader).includes(match[2]!) ? { grader, grade: match[2]! } : null;
+}
 
 export interface SearchListing {
     id: string;
