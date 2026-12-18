@@ -320,3 +320,16 @@ test("a streamed search with several batches finishes with a complete event", as
     const events = (await reply.text()).trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(events.map(event => event.type), ["batch", "batch", "complete"]);
 });
+
+test("the cost route reports what a search has spent so far, for that search's owner only", async t => {
+    const searchId = "4b3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+    const access = { allowed: async (_res: unknown, id: unknown) => id === searchId } as any;
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ access,
+        spending: async id => { assert.equal(id, searchId); return { settledUsd: 0.1234, heldUsd: 0.01 }; } }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const post = (body: unknown) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/cost`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    assert.deepEqual(await (await post({ searchId })).json(), { searchId, costUsd: 0.1234, pendingUsd: 0.01 });
+    assert.equal((await post({ searchId: "9b3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d" })).status, 404);
+});

@@ -6,7 +6,7 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
 import { SearchInterpretationError } from "./interpret.ts";
-import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
+import { aiSpending, aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { reviewListing, ListingReviewError, refreshListingOffer } from "./listing-review.ts";
 import { askListingQuestion } from "./listing-chat.ts";
@@ -35,8 +35,8 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
 }
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, review = reviewListing, details = getSearchListingDetails, refresh = refreshListingOffer, chat = askListingQuestion, deals = evaluateCurrentDeals,
-    admitReview = review === reviewListing ? admitSearchReview : undefined, graded = selectGradedOffers, access }: {
-    graded?: typeof selectGradedOffers;
+    admitReview = review === reviewListing ? admitSearchReview : undefined, graded = selectGradedOffers, spending = id => aiSpending.summary(id), access }: {
+    graded?: typeof selectGradedOffers; spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch; review?: typeof reviewListing;
     details?: typeof getSearchListingDetails; refresh?: typeof refreshListingOffer; chat?: typeof askListingQuestion; deals?: typeof evaluateCurrentDeals;
     admitReview?: typeof admitSearchReview; access?: SearchAccess } = {}) {
@@ -45,7 +45,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
     // select a quota policy; hard daily admission remains in the transport.
     router.use((_req, _res, next) => withProviderContext({ browseMode: "interactive-card-search" }, next));
     // Work on an existing search belongs to the account that started it.
-    router.use(["/chat", "/deals", "/details", "/refresh", "/review", "/graded"], async (req, res, next) => {
+    router.use(["/chat", "/deals", "/details", "/refresh", "/review", "/graded", "/cost"], async (req, res, next) => {
         try { if (!access || await access.allowed(res, req.body?.searchId)) { next(); return; } }
         catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); return; }
         res.status(404).json({ error: "This search isn't available. Start a new search." });
@@ -158,6 +158,18 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
                 : "This listing could not be reviewed. Other listings can continue.",
                 failureScope: guard ? guard.scope ?? "search" : ebayRateLimited(error) || budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing" });
         } finally { req.off("aborted", abort); res.off("close", abort); }
+    });
+    // What this search has cost so far: the user's meter after a search.
+    router.post("/cost", async (req, res) => {
+        res.set("Cache-Control", "no-store");
+        const searchId: unknown = req.body?.searchId;
+        if (typeof searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(searchId)) {
+            res.status(400).json({ error: "Choose a current search." }); return;
+        }
+        try {
+            const { settledUsd, heldUsd } = await spending(searchId);
+            res.json({ searchId, costUsd: settledUsd, pendingUsd: heldUsd });
+        } catch { res.status(503).json({ error: "The search cost could not be read right now." }); }
     });
     router.post("/interpret", async (req, res) => {
         res.set("Cache-Control", "no-store");

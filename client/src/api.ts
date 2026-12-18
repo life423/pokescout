@@ -52,6 +52,12 @@ export function armSnipe(quote: SniperQuote, mode: SniperMode, maxBid: number, s
 export function cancelSnipe(id: string): Promise<{ job: SniperJob }> {
     return request(`/api/sniper/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
+/** What a finished search's AI work cost, from the server's spending ledger. */
+export async function fetchSearchCost(searchId: string, signal?: AbortSignal): Promise<number> {
+    const body = await request<{ costUsd: number }>("/api/card-search/cost", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId }), signal, cache: "no-store" });
+    return body.costUsd;
+}
 export class ApiRequestError extends Error {
     constructor(message: string, readonly code?: string) { super(message); }
 }

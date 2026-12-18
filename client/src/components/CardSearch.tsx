@@ -1,6 +1,6 @@
 import { catalogPhotosForEdition, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { fetchShippingDestination } from "../api";
+import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import styles from "./CardSearch.module.css";
 import { FavoriteCards } from "./FavoriteCards";
@@ -36,6 +36,8 @@ function fieldsFor(criteria: CardSearchRequest): SearchInput {
     return { ...initial, ...criteria, number: criteria.number ?? "", set: criteria.set ?? "", grade: criteria.grade || initial.grade,
         minPrice: criteria.minPrice == null ? "" : String(criteria.minPrice), maxPrice: criteria.maxPrice == null ? "" : String(criteria.maxPrice) } as SearchInput;
 }
+/** The meter after a search: what its AI work cost, in cents below a dollar. */
+const searchCostText = (usd: number) => usd < 1 ? `${(usd * 100).toFixed(1)}¢` : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(usd);
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const finishLabels = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
 const time = (value: string) => new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -99,6 +101,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
     const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
+    const [searchCost, setSearchCost] = useState<number | null>(null);
     const [revealId, setRevealId] = useState<string | null>(null);
     const wasBusy = useRef(false);
     const [autoReviewNote, setAutoReviewNote] = useState("");
@@ -453,6 +456,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
         // Deals are complete for the listings that finished; unfinished checks are not shown.
         const found = !gradedSearch && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
+        void fetchSearchCost(data.searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
         setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !gradedSearch ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
@@ -482,7 +486,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         const saved = workflow.current;
         if (!saved || busy || destinationChanged) return;
         controller.current?.abort(); const request = new AbortController(); controller.current = request; const current = ++seq.current;
-        setBusy(true); setCompletion(null); setError(""); setAutoReviewNote(""); setSearchStopped(false); setPrintingGroups([]);
+        setBusy(true); setCompletion(null); setSearchCost(null); setError(""); setAutoReviewNote(""); setSearchStopped(false); setPrintingGroups([]);
         if (usesGradedQueue(saved.criteria)) setDealEvaluation(null);
         try { await executeWorkflow(saved.data, saved.criteria, request, current, selected); }
         catch (cause) { if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Analysis could not continue."); }
@@ -660,7 +664,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} hasPicks={showingProgressPicks} onStop={cancel} />
-                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked</p></div></> : null}
+                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{searchCost !== null && ` · Search cost ${searchCostText(searchCost)}`}</p></div></> : null}
         </div>
         {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}

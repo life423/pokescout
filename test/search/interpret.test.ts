@@ -195,6 +195,20 @@ test("search stages reserve room for ranking and share concurrent holds across r
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 
+test("ungraded searches have no per-search stage ceiling; the configured cap and daily budget still apply", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
+    try {
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+        await guard.configure({ paused: false, perSearchCapUsd: 1 });
+        const raw = { searchId: "5d9e2c41-0f3b-4a7e-8c6d-2b1a0e9f8d7c", uncapped: true };
+        const body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
+        for (let i = 0; i < 3; i++) await guard.reserve(body(500000), raw, "review");
+        assert.ok((await guard.summary(raw.searchId)).committedUsd > 0.25);
+        await assert.rejects(guard.reserve(body(500000), raw, "review"), /spending cap/);
+        await assert.rejects(guard.reserve(body(600000), { searchId: "6e0f3d52-1a4c-4b8f-9d7e-3c2b1f0a9e8d" }, "review"), SearchCostLimitError);
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
 test("a request that fits once other holds settle waits for them instead of ending the search", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
     try {

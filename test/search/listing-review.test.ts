@@ -150,7 +150,7 @@ test("review refreshes server-selected listing/photos and retains original usage
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
         details: async id => { assert.equal(id, details.id); assert.deepEqual(getProviderContext(), { searchId, listingId: id }); return details; },
         images: async urls => { assert.deepEqual(urls, details.images); return [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }]; },
-        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id });
+        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id, uncapped: true });
             assert.match(body.instructions, /untrusted data/); assert.doesNotMatch(body.prompt, /criteria|requested/);
             assert.equal(body.images.length, 1); return reading(); },
     });

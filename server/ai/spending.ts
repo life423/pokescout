@@ -165,7 +165,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
             const records = await book(), current = account(records, context.searchId);
             const projected = money(current.spentUsd + current.heldUsd + estimate);
-            if (stage && projected > STAGE_CEILINGS[stage]) {
+            if (stage && !context.uncapped && projected > STAGE_CEILINGS[stage]) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= STAGE_CEILINGS[stage]) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }

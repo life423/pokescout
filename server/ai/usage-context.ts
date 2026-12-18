@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export interface AiUsageContext { searchId?: string; listingId?: string; watchBudgetId?: string }
+/** uncapped: an ungraded card search. Its 25-cent cost is a target, not a stop
+ * (Andrew, Dec 17), so the per-search stage ceilings do not apply. The daily
+ * account budget and any configured per-search cap still do. */
+export interface AiUsageContext { searchId?: string; listingId?: string; watchBudgetId?: string; uncapped?: boolean }
 const context = new AsyncLocalStorage<AiUsageContext>();
 
 // Nested listing work inherits its search without changing concurrent requests.
@@ -16,8 +19,8 @@ export function getAiUsageContext(): AiUsageContext {
 // Watched searches keep separate discovery IDs but share the initiating
 // search's provider allowances, including nested per-listing work.
 export function getBudgetContext(): AiUsageContext {
-    const { searchId, listingId, watchBudgetId } = getAiUsageContext();
-    return { searchId: watchBudgetId ?? searchId, listingId };
+    const { searchId, listingId, watchBudgetId, uncapped } = getAiUsageContext();
+    return { searchId: watchBudgetId ?? searchId, listingId, ...(uncapped && { uncapped }) };
 }
 
 // Dispatch-only cancellation is separate from usage attribution: AbortSignals

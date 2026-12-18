@@ -631,7 +631,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     return async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId }, async () => {
+        return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, uncapped: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
             const details = await dependencies.details(listingId, signal); signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
