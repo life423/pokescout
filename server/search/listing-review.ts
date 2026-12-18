@@ -3,7 +3,7 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber } from "../../shared/card-number.ts";
-import { getCurrentOfferDetails, getListingDetails, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -609,12 +609,30 @@ export function createOfferRefresher({ details: readDetails = getCurrentOfferDet
 }
 export const refreshListingOffer = createOfferRefresher();
 
+/** Listing details for a review, spending as few eBay calls as the evidence allows.
+ * A first glance reads the search result. A closer check reuses saved details (up
+ * to the seven-day cache) when this search's result shows the same title, photos,
+ * price and shipping; a listing that changed, or has no saved copy, is read again. */
+async function searchDetails(id: string, signal?: AbortSignal, glance?: boolean): Promise<ListingDetails> {
+    const summary = searchSummaryDetails(id);
+    if (glance && summary) return summary;
+    return limitSearchDetails(async () => {
+        signal?.throwIfAborted();
+        if (summary) {
+            const saved = await getListingDetails(id, { maxAgeHours: DETAILS_MAX_AGE_HOURS, expectedTitle: summary.title, expectedPhotos: summary.images, signal });
+            const fresh = Date.now() - Date.parse(saved.retrievedAt ?? "") < 5 * 60_000;
+            if (fresh || saved.price === summary.price && saved.shipping === summary.shipping && saved.availability !== "UNAVAILABLE") return saved;
+        }
+        return getListingDetails(id, { maxAgeHours: Math.max(5 / 60, ebayReuseHours()), signal });
+    });
+}
+
 export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const dependencies: Dependencies = { ready: async () => {
         await assertSqlStorageReady();
         const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
-    }, details: async (id, signal, glance) => glance && searchSummaryDetails(id) || limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: Math.max(5 / 60, ebayReuseHours()), signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
+    }, details: (id, signal, glance) => searchDetails(id, signal, glance), images: loadListingImages, read: runPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,

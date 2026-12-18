@@ -229,6 +229,11 @@ export async function getCurrentOfferDetails(id: string, signal?: AbortSignal): 
     const details = await getListingDetails(id, { maxAgeHours: OFFER_QUOTE_MAX_AGE_MS / 3_600_000, signal });
     const age = Date.now() - Date.parse(details.retrievedAt ?? "");
     if (age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS) return details;
+    // A search result from the last five minutes showing the same price and
+    // shipping is itself a current eBay quote, so the saved details still hold.
+    const entry = searchSummaries.get(id), quoted = entry?.details;
+    if (entry && Date.now() - entry.at <= OFFER_QUOTE_MAX_AGE_MS && quoted!.title.trim() === details.title.trim() &&
+        quoted!.price === details.price && quoted!.shipping !== null && quoted!.shipping === details.shipping && details.availability === "ACTIVE") return details;
     return getListingDetails(id, { maxAgeHours: 0, signal });
 }
 
