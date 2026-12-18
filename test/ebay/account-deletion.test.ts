@@ -122,10 +122,15 @@ test("seven-day cleanup also covers legacy cache entries, expired copies and fai
     // it cannot stall cleanup of everything else.
     const blocked = path.join(directory, "b".repeat(40) + ".json");
     await fs.writeFile(blocked, JSON.stringify({ savedAt: new Date().toISOString(), data: { seller } }));
-    await fs.chmod(blocked, 0o000);
+    // Simulate a permission failure on every platform (Windows ignores chmod 0o000).
+    const readFile = fs.readFile;
+    const denied = t.mock.method(fs, "readFile", (async (file: Parameters<typeof readFile>[0], ...rest: unknown[]) => {
+        if (file === blocked) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        return (readFile as (...args: unknown[]) => unknown)(file, ...rest);
+    }) as typeof readFile);
     assert.equal(await post(payload), 202);
     await assert.rejects(privacy.sweep(), /incomplete/);
-    await fs.chmod(blocked, 0o600);
+    denied.mock.restore();
     await fs.writeFile(legacy, '{"seller":');
     await fs.writeFile(path.join(directory, "c".repeat(40) + ".json"), JSON.stringify({ savedAt: "never", data: { seller } }));
     const errors = t.mock.method(console, "error", () => {});

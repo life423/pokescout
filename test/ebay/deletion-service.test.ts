@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -32,7 +33,7 @@ test("standalone loopback receiver gets a trusted key and cleans its shared stor
         };
     `);
     const token = randomBytes(32).toString("hex");
-    const child = spawn(process.execPath, ["--import", "tsx", "--import", mock, "scripts/ebay-deletions.ts"], {
+    const child = spawn(process.execPath, ["--import", "tsx", "--import", pathToFileURL(mock).href, "scripts/ebay-deletions.ts"], {
         env: { ...process.env, DOTENV_CONFIG_PATH: path.join(dir, ".env"), POKEMON_FLIPPER_DATA_DIR: dir,
             POKEMON_FLIPPER_STORAGE: "file", EBAY_CLIENT_ID: "fixture", EBAY_CLIENT_SECRET: "fixture",
             EBAY_DELETION_PORT: String(address.port), EBAY_DELETION_ENDPOINT: "https://example.org/ebay/account-deletion",
