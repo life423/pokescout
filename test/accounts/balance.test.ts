@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -105,6 +106,41 @@ test("the same daily limit stops both interpretation and retrieval before any ch
     assert.equal(paused.status, 402, "the first account's free search already spent past the $10 test limit");
     assert.equal(planned.length, 0);
     assert.equal((await balance.status("b")).freeToday, true);
+});
+
+test("a search starts only while the shared budget has room for the whole search", async t => {
+    let spent = 9.8;
+    const { post, balance, planned, seen } = await serve(t, async () => found, async () => spent);
+    assert.equal((await post("/interpret", { input: "Lugia" })).status, 200, "preparing needs only its own small ceiling");
+    assert.equal(planned.length, 1);
+    spent = 9.76;
+    const refused = await post("", card("Blastoise"));
+    assert.equal(refused.status, 402);
+    assert.equal((await refused.json()).reason, "budget");
+    assert.equal(seen.length, 0);
+    assert.equal((await balance.status("a")).freeToday, true, "the free search is kept when the budget can't cover it");
+    spent = 9.75;
+    assert.equal((await post("", card("Blastoise"))).status, 200);
+});
+
+test("a second tab's different card starts on its own after the shared preparation is used", async t => {
+    const { post, seen, balance } = await serve(t, async () => found);
+    await balance.adjustPaid(randomUUID(), "admin", "a", 2);
+    const [first, second] = await Promise.all([post("/interpret", { input: "Lugia" }), post("/interpret", { input: "Ampharos" })]);
+    const id = (await first.json()).preparationId;
+    assert.equal((await second.json()).preparationId, id, "both tabs bill preparation to one ID");
+    assert.equal((await post("", { ...card("Lugia"), preparationId: id })).status, 200);
+    assert.equal((await post("", { ...card("Ampharos"), preparationId: id })).status, 200, "no confusing 409 for a different card");
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0], id);
+    assert.notEqual(seen[1], id);
+    const ledger = (await balance.snapshot()).searches;
+    assert.equal(ledger[seen[1]].accountId, "a");
+    assert.deepEqual([ledger[seen[0]].kind, ledger[seen[1]].kind], ["free", "paid"]);
+    assert.equal((await post("", { ...card("Lugia"), preparationId: id })).status, 409, "the started card again is a duplicate");
+    assert.equal((await post("", { ...card("Ampharos"), preparationId: id })).status, 200);
+    assert.equal((await balance.snapshot()).searches[seen[2]].kind, "repeat", "a repeat within 12 hours stays free");
+    assert.equal((await balance.status("a")).paid, 1);
 });
 
 test("preparation, edits and a catalog choice share a single server ID and one charge", async t => {

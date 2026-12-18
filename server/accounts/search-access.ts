@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
-import { aiSpending } from "../ai/spending.ts";
+import { randomUUID } from "node:crypto";
+import { aiSpending, STAGE_CEILINGS } from "../ai/spending.ts";
 import { createBalanceStore, InvalidPlanError, NoSearchesLeftError, PlanningBusyError, type BalanceStore, type SearchOrigin } from "./balance.ts";
 import { spendingExempt } from "./provider-budget.ts";
 import { createVpnCheck } from "./vpn-check.ts";
@@ -11,7 +12,8 @@ import { isUnlimited } from "./unlimited.ts";
 interface Refusal { status: number; body: Record<string, unknown> }
 export interface SearchAccess {
     prepare(req: Request, res: Response, input: string): Promise<string | Refusal>;
-    begin(req: Request, res: Response, searchId: string, body: unknown, prepared: boolean): Promise<Refusal | null>;
+    /** The ID the search runs under, or why it may not start. */
+    begin(req: Request, res: Response, searchId: string, body: unknown, prepared: boolean): Promise<Refusal | string>;
     allowed(res: Response, searchId: unknown): Promise<boolean>;
 }
 
@@ -40,7 +42,10 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
     vpn?: (ip: string | null | undefined) => Promise<boolean>;
 } = {}): SearchAccess {
     const accountOf = (res: Response) => res.locals.account as Account | undefined;
-    async function admit<T>(req: Request, res: Response,
+    // A request is admitted only while the shared budget still has room for
+    // everything it may spend, so no one is charged for a search the budget
+    // would then refuse to check.
+    async function admit<T>(req: Request, res: Response, headroomUsd: number,
         run: (id: string, options: SearchOrigin & { unlimited: boolean; freeAllowed: boolean }) => Promise<T>): Promise<T | Refusal> {
         const account = accountOf(res);
         if (required() && !account) return { status: 401, body: { error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" } };
@@ -54,7 +59,7 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
                 const { committedUsd, limitUsd } = await daily();
                 if (!Number.isFinite(committedUsd) || committedUsd < 0 || !Number.isFinite(limitUsd) || limitUsd < 0)
                     throw new Error("Invalid AI budget");
-                if (committedUsd >= limitUsd) return { status: 402, body: { reason: "budget",
+                if (committedUsd + headroomUsd > limitUsd) return { status: 402, body: { reason: "budget",
                     error: "Today's AI budget is used up. Searches resume at midnight Central." } };
             }
             const status = unlimited ? null : await balance.status(id, origin);
@@ -65,15 +70,24 @@ export function createSearchAccess({ required = () => process.env.POKESCOUT_REQU
     }
     return {
         prepare(req, res, input) {
-            return admit(req, res, (id, options) => balance.prepare(id, input, options, options.unlimited));
+            return admit(req, res, STAGE_CEILINGS.prepare, (id, options) => balance.prepare(id, input, options, options.unlimited));
         },
         async begin(req, res, searchId, body, prepared) {
             let criteria: string;
             try { criteria = JSON.stringify(parseCardSearch(body)); }
             catch (error) { return { status: 400, body: { error: error instanceof SearchInputError ? error.message : "Check your search details." } }; }
-            return admit(req, res, async (id, options) => {
-                await balance.charge(id, searchId, criteria, { ...options, prepared });
-                return null;
+            return admit(req, res, Math.max(...Object.values(STAGE_CEILINGS)), async (id, options) => {
+                try { await balance.charge(id, searchId, criteria, { ...options, prepared }); return searchId; }
+                catch (error) {
+                    // Tabs share one preparation. Once another tab has started its search,
+                    // a different card starts on its own; the same card again is a duplicate.
+                    if (!prepared || !(error instanceof InvalidPlanError)) throw error;
+                    const started = (await balance.snapshot()).searches[searchId];
+                    if (started?.accountId !== id || started.criteria === criteria) throw error;
+                    const own = randomUUID();
+                    await balance.charge(id, own, criteria, options);
+                    return own;
+                }
             });
         },
         async allowed(res, searchId) {

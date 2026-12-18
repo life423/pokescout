@@ -34,7 +34,7 @@ export class SearchCostLimitError extends AiSearchAllowanceError {
 // Preparation and the resulting listing search share one ledger entry.
 // All ceilings are cumulative, including outstanding reservations.
 export type SearchSpendStage = "prepare" | "review" | "verify" | "compare" | "chat";
-const STAGE_CEILINGS = {
+export const STAGE_CEILINGS = {
     prepare: 0.01,
     review: 0.20,
     verify: 0.23,

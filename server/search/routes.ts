@@ -200,14 +200,15 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const streaming = req.accepts(["application/x-ndjson", "application/json"]) === "application/x-ndjson" && req.get("Accept")?.includes("application/x-ndjson");
         const preparationId: unknown = access && req.body?.preparationId;
         const prepared = typeof preparationId === "string";
-        const searchId = prepared ? preparationId : randomUUID();
+        let searchId = prepared ? preparationId : randomUUID();
         try {
-            const refusal = await access?.begin(req, res, searchId, req.body, prepared);
-            if (refusal) {
+            const admitted = await access?.begin(req, res, searchId, req.body, prepared);
+            if (admitted !== undefined && typeof admitted !== "string") {
                 req.off("aborted", abort); res.off("close", abort);
-                res.status(refusal.status).json(refusal.body);
+                res.status(admitted.status).json(admitted.body);
                 return;
             }
+            if (admitted) searchId = admitted;
         } catch {
             req.off("aborted", abort); res.off("close", abort);
             res.status(503).json({ error: "Your searches could not be checked. Try again in a moment." });
