@@ -81,6 +81,16 @@ function longContext(model: string, inputTokens: number) {
     return model === "gpt-6-luna" && inputTokens > 272_000;
 }
 
+/** OpenAI processing tier for paid calls: fast (Fast mode, formerly Priority,
+ * billed at twice the standard rates), standard, or flex (half price, slower,
+ * standard retry when busy). Read per call so a restart is not needed in tests. */
+export type AiTier = "fast" | "standard" | "flex";
+export function aiTier(): AiTier {
+    const tier = process.env.POKESCOUT_AI_TIER?.trim().toLowerCase();
+    return tier === "standard" || tier === "flex" ? tier : "fast";
+}
+const TIER_PRICE: Record<string, number> = { flex: 0.5, priority: 2, fast: 2 };
+
 /** Worst-case cost of one request in USD, from its size. No network call. */
 export function estimateRequestUsd(body: any): number {
     const rates = typeof body?.model === "string" ? RATES[body.model] : undefined;
@@ -94,7 +104,9 @@ export function estimateRequestUsd(body: any): number {
     });
     const inputTokens = Buffer.byteLength(text, "utf8") + images * TOKENS_PER_IMAGE;
     const long = longContext(body.model, inputTokens);
-    return money((inputTokens * Math.max(rates.input, rates.write) * (long ? 2 : 1) + output * rates.output * (long ? 1.5 : 1)) / 1e6);
+    // A fast call is held at the fast price; flex may fall back to standard, so it is held at standard.
+    const tier = aiTier() === "fast" ? TIER_PRICE.fast! : 1;
+    return money(tier * (inputTokens * Math.max(rates.input, rates.write) * (long ? 2 : 1) + output * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
 /** Actual cost from OpenAI's reported usage, or null when the receipt is incomplete. */
 export function reportedUsd(model: string, result: any): number | null {
@@ -103,8 +115,9 @@ export function reportedUsd(model: string, result: any): number | null {
     const details = usage.input_tokens_details ?? {};
     const cached = Number.isSafeInteger(details.cached_tokens) ? details.cached_tokens : 0, writes = Number.isSafeInteger(details.cache_write_tokens) ? details.cache_write_tokens : 0;
     if (cached < 0 || writes < 0 || usage.output_tokens < 0 || cached + writes > usage.input_tokens) return null;
-    // Flex (lower-priority processing) is billed at half the standard rates.
-    const tier = result?.service_tier === "flex" ? 0.5 : 1;
+    // The tier OpenAI reports decides the price: flex is half, fast (reported as
+    // "priority" on older models) is double, and anything else is standard.
+    const tier = TIER_PRICE[result?.service_tier] ?? 1;
     const long = longContext(model, usage.input_tokens);
     const input = (usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write;
     return money(tier * (input * (long ? 2 : 1) + usage.output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6);

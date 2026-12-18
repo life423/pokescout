@@ -5,7 +5,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
-import { aiSpending, type SearchSpendStage } from "./spending.ts";
+import { aiSpending, aiTier, type SearchSpendStage } from "./spending.ts";
 import { sqlAiDispatch, createSqlAiDispatch } from "./sql-dispatch.ts";
 import { withStructuredAiSlot } from "./concurrency.ts";
 import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "./usage-context.ts";
@@ -241,7 +241,11 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.
-            if (body.service_tier === "default" && !STANDARD_TIER_STEPS.has(step) && process.env.POKESCOUT_AI_FLEX !== "off") {
+            const tier = aiTier();
+            // Fast mode goes out as is; when OpenAI is short of fast capacity it
+            // serves the call at standard and reports that tier, which is what is billed.
+            if (body.service_tier === "default" && tier === "fast") return send(JSON.stringify({ ...wire, service_tier: "priority" }), 70_000);
+            if (body.service_tier === "default" && tier === "flex" && !STANDARD_TIER_STEPS.has(step)) {
                 const started = performance.now();
                 let reuseHold = false;
                 try {

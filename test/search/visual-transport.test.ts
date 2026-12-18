@@ -12,7 +12,7 @@ process.env.POKEMON_FLIPPER_STORAGE = "file";
 process.env.OPENAI_TEXT_MODEL = "gpt-5.4-mini";
 process.env.OPENAI_API_KEY = "offline-photo-transport-fixture";
 const { runVisualStructured, runTextStructured } = await import("../../server/ai/text.ts");
-const { aiSpending, reportedUsd } = await import("../../server/ai/spending.ts");
+const { aiSpending, reportedUsd, estimateRequestUsd } = await import("../../server/ai/spending.ts");
 const { drainSharedWork } = await import("../../server/lib/shared-work.ts");
 const { getAiDispatchSignal } = await import("../../server/ai/usage-context.ts");
 after(async () => { await drainSharedWork(); await fs.rm(directory, { recursive: true, force: true }); });
@@ -105,6 +105,26 @@ test("a confirmed unbilled Flex capacity refusal uses one reservation for the st
     assert.deepEqual(calls, ["flex", "default"]);
     assert.equal(reservations.mock.callCount(), 1);
     assert.equal(settlements.mock.callCount(), 1);
+});
+
+test("fast mode sends every call once at the priority tier and holds and prices it at double", async t => {
+    const tiers: string[] = [];
+    process.env.POKESCOUT_AI_TIER = "fast";
+    t.after(() => { process.env.POKESCOUT_AI_TIER = "flex"; });
+    const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async (_url, options) => { tiers.push(JSON.parse(options.body).service_tier); return reply(); });
+    await runVisualStructured({ ...base, prompt: "fast tier fixture", images: [image] }, undefined, "Review listing condition");
+    assert.deepEqual(tiers, ["priority"]);
+    assert.equal(reservations.mock.callCount(), 1);
+    const body = { model: "gpt-6-luna", max_output_tokens: 100, input: "x" };
+    const fast = estimateRequestUsd(body);
+    process.env.POKESCOUT_AI_TIER = "flex";
+    assert.equal(fast, estimateRequestUsd(body) * 2);
+    const usage = { input_tokens: 100_000, output_tokens: 0 };
+    assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "priority" }), 0.02);
+    assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "fast" }), 0.02);
+    assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "default" }), 0.01);
 });
 
 test("flex answers are priced at half the standard rate", () => {

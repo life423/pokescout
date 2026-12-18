@@ -72,7 +72,7 @@ async function report() {
     const rate = { input: 0.1, cached: 0.01, output: 0.5 };
     const cost = (row: any) => {
         const usage = row.usage; if (!usage) return 0;
-        const cached = usage.input_tokens_details?.cached_tokens ?? 0, tier = row.tier === "flex" ? 0.5 : 1;
+        const cached = usage.input_tokens_details?.cached_tokens ?? 0, tier = row.tier === "flex" ? 0.5 : row.tier === "priority" || row.tier === "fast" ? 2 : 1;
         return tier * ((usage.input_tokens - cached) * rate.input + cached * rate.cached + usage.output_tokens * rate.output) / 1e6;
     };
     const steps = new Map<string, { calls: number; reused: number; input: number; output: number; cached: number; images: number; usd: number; fallbacks: number }>();

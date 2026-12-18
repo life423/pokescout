@@ -28,4 +28,6 @@ if (inTestRun) {
     }
     // 3. Local spending settings would change what the spending tests expect; use the defaults.
     if (saved.POKESCOUT_DAILY_AI_USD !== undefined && process.env.POKESCOUT_DAILY_AI_USD === "") process.env.POKESCOUT_DAILY_AI_USD = "3";
+    // The transport tests pin a tier themselves; by default they exercise the flex path and its fallback.
+    if (!process.env.POKESCOUT_AI_TIER) process.env.POKESCOUT_AI_TIER = "flex";
 }
