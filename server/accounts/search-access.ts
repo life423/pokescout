@@ -36,7 +36,8 @@ function refusal(error: unknown): Refusal {
     return { status: 503, body: { error: "Your search allowance could not be checked. Try again shortly.", reason: "unavailable" } };
 }
 
-export function createSearchAccess({ required = () => process.env.POKESCOUT_REQUIRE_SIGN_IN === "1", balance = createBalanceStore(),
+// Sign-in is always required in the app; tests may pass required: () => false to exercise the allowance alone.
+export function createSearchAccess({ required = () => true, balance = createBalanceStore(),
     daily = aiSpending.sharedDailyBudget, vpn = createVpnCheck() }: {
     required?: () => boolean; balance?: BalanceStore; daily?: () => Promise<{ committedUsd: number; limitUsd: number }>;
     vpn?: (ip: string | null | undefined) => Promise<boolean>;

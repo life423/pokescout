@@ -6,7 +6,9 @@ import { CLIENT_ROOT } from "./lib/paths.ts";
 import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
-import { isLocalRequest, localApi } from "./lib/local-api.ts";
+import { localApi } from "./lib/local-api.ts";
+import { listenHost, localHostOnly, rateLimit, securityHeaders } from "./lib/hardening.ts";
+import { ownerWarnings } from "./accounts/owner.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
@@ -38,7 +40,17 @@ const server = http.createServer(app);
 const secondaryServer = PORT === 3017 ? http.createServer(app) : null;
 const shutdown = new AbortController();
 const isProduction = process.env.NODE_ENV === "production";
+const LISTEN_HOST = listenHost();
+// Nothing answers a name other than localhost, pages included (DNS rebinding, stray proxies).
+app.use(localHostOnly);
+app.use(securityHeaders({ contentPolicy: isProduction }));
 app.use("/api", localApi);
+// A backstop behind sign-in and the daily spend caps.
+app.use("/api", rateLimit({ windowMs: 60_000, max: 600 }));
+app.use("/api/account/google/start", rateLimit({ windowMs: 60_000, max: 10 }));
+app.use("/account/google", rateLimit({ windowMs: 60_000, max: 20 }));
+app.use("/api/photo-grade", rateLimit({ windowMs: 60_000, max: 20 }));
+app.use("/api/value/scan", rateLimit({ windowMs: 60_000, max: 30 }));
 // Development runner (npm run search:dev): restart for server code changes
 // only once no API request has been active for a while, so a running search
 // is never cut off mid-review. Browser-only changes reload through Vite.
@@ -61,15 +73,17 @@ app.use("/api", (_req, res, next) => {
     if (shutdown.signal.aborted) { res.status(503).json({ error: "The app is shutting down." }); return; }
     next();
 });
-// Card photos for the in-person grader are larger than any other request body.
-app.use("/api/photo-grade", express.json({ limit: "34mb" }));
-app.use("/api/value/scan", express.json({ limit: "6mb" }));
-app.use(express.json());
-// Accounts first: with POKESCOUT_REQUIRE_SIGN_IN=1 every other API route needs a signed-in account.
+// The owner's session gates every API route, ahead of any body parsing, so nobody else can
+// even make the server read an upload. Only sign-in status, start sign-in and sign-out are open.
 const balance = createBalanceStore();
 const searchAccess = createSearchAccess({ balance });
 const dependencies = defaultAccountDependencies();
 const accounts = accountRoutes({ ...dependencies, balance });
+app.use("/api", accounts.gate);
+// Card photos for the in-person grader are larger than any other request body.
+app.use("/api/photo-grade", express.json({ limit: "34mb" }));
+app.use("/api/value/scan", express.json({ limit: "6mb" }));
+app.use(express.json());
 aiSpending.useOpeningSearches(async day => {
     const [ledger, users] = await Promise.all([balance.snapshot(), dependencies.accounts.snapshot()]);
     return Object.entries(ledger.searches).filter(([, charge]) =>
@@ -77,7 +91,7 @@ aiSpending.useOpeningSearches(async day => {
 });
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
-app.use("/api", accounts.requireSignIn, (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
+app.use("/api", (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
 // Development replay (never in production): no eBay API calls, and paid
 // providers answer only from saved evidence unless POKESCOUT_REPLAY_AI=live.
 const replaying = replayMode() !== "off";
@@ -172,10 +186,6 @@ if (isProduction) {
         appType: "spa",
     });
 
-    // The phone app reaches this server through an https tunnel. It gets the built
-    // client (npm run build); Vite's development server is never exposed beyond localhost.
-    app.use((req, res, next) => isLocalRequest(req.get("host")) ? next() : builtClient(req, res, next));
-    app.get(/.*/, (req, res, next) => isLocalRequest(req.get("host")) ? next() : builtPage(req, res, next));
     app.use(vite.middlewares);
 }
 
@@ -209,13 +219,14 @@ server.on("error", (error) => {
     process.exit(1);
 });
 
-// This is a local app with paid API access, so don't expose it on the LAN.
+// This is a local app with paid API access, so it never listens on the LAN (listenHost).
 try { await assertSqlStorageReady(); }
 catch (error) {
     console.error("Saved evidence storage could not be initialized.");
     process.exit(1);
 }
-server.listen(PORT, "127.0.0.1", () => {
+for (const warning of ownerWarnings()) console.warn(warning);
+server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {
         scheduleSellerCleanup(shutdown.signal);
         void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));

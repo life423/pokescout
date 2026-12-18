@@ -33,6 +33,20 @@ A new clone intentionally contains no account state, spending ledger, buyer cred
 
 For a new independent installation, run `npm run setup:local` to enable local AI spending at the built-in per-search limit. Spending history and cached results are specific to that installation. Repeating setup preserves existing controls and records.
 
+## Who can use it
+
+Pokescout has one owner. Set `POKESCOUT_OWNER_EMAIL` (your Google account's email) and `POKESCOUT_OWNER_GOOGLE_SUB` (its permanent Google ID) in `.env`. Only that Google account can sign in. Anyone else is turned away at Google's return, before an account record is made for them. Every `/api` route needs the owner's session, except sign-in status, start sign-in and sign-out. With no owner email set, nobody can sign in.
+
+The server listens on 127.0.0.1 only and answers only requests addressed to `localhost`. It also adds rate limits on top of the daily AI, PKMNPrices and eBay spend caps, and sends browser security headers. Sessions last 30 days from their last use. Keep the Google OAuth app in Testing mode, with only the owner as a test user, so Google refuses everyone else too.
+
+## Run in Docker
+
+```sh
+docker compose up -d --build
+```
+
+The image is distroless and runs as an unprivileged user with a read-only filesystem. It holds no secrets: compose reads `.env` when the container starts. Saved data lives in the `pokescout-data` volume, and the port is published on `127.0.0.1:3019` only. Stop `npm run search` first, because both use port 3019. Development still uses `npm run dev` or `npm run search:dev`.
+
 ## Android app
 
 The Android app is a thin shell (Capacitor, in `mobile/`) that opens Pokescout from your PC over the phone's USB or wireless debugging link. Nothing is exposed to the internet; the server stays bound to localhost.
@@ -76,7 +90,7 @@ npm test -- --test-concurrency=4
 npm run build
 ```
 
-Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials.
+Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials. On every push it also runs `npm audit` (high and critical fail), a gitleaks secret scan of the full history, a Semgrep code scan, and a Docker image build with a Trivy vulnerability scan and a start-up check. Nothing is published or deployed. Dependabot proposes weekly dependency and action updates.
 
 For the offline browser fixture, build the client and run `node --import tsx test/manual/card-search-preview.ts`, then open [localhost:3020](http://localhost:3020). Fixture prices and condition estimates are invented and prominently labeled; its example images use public seller-image URLs. It makes no AI or listing API calls. The Blastoise fixture with Any condition and no price ceiling exercises three automatic stages, recommendations, galleries and chat. Mewtwo exercises ambiguous catalog selection. Error, Empty, Slow, Search partial and review/gallery error scenarios are also available.
 

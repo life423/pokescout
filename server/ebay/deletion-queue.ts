@@ -46,6 +46,7 @@ export async function startDeletionPolling(signal: AbortSignal) {
     if (process.env.NODE_TEST_CONTEXT || process.env.CI) return;
     let url = process.env.EBAY_DELETION_QUEUE_URL;
     if (!url) {
+        // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- a git-ignored file path, not a secret
         try { url = JSON.parse(await fs.readFile(path.join(ROOT, "secrets", "ebay-queue.json"), "utf8")).url; }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return;

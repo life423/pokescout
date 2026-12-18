@@ -1,0 +1,33 @@
+# Runs the built app in a container on this computer only.
+#   docker compose up -d --build     start (stop `npm run search:dev` first: both use port 3019)
+#   docker compose logs -f           watch the log
+#   docker compose down              stop (saved data stays in the pokescout-data volume)
+# The port is published on 127.0.0.1 only, so nothing else on the network can reach it.
+# The phone still reaches it over USB with `adb reverse tcp:3019 tcp:3019`.
+services:
+  pokescout:
+    build: .
+    image: pokescout:local
+    env_file: .env            # read when the container starts; never copied into the image
+    environment:              # these win over the same names in .env
+      NODE_ENV: production
+      PORT: "3019"
+      POKESCOUT_LISTEN_HOST: 0.0.0.0
+      POKEMON_FLIPPER_STORAGE: file
+      POKEMON_FLIPPER_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:3019:3019"   # keep the 127.0.0.1 prefix; without it Docker publishes on every network
+    volumes:
+      # A separate volume, so the container never writes the dev server's data at the same time.
+      # To use your existing data instead, stop the dev server and replace this with a bind mount
+      # of POKEMON_FLIPPER_DATA_DIR, for example  - C:/path/to/data:/data
+      - pokescout-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+volumes:
+  pokescout-data:

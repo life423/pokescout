@@ -25,15 +25,7 @@ test("untrusted websites and simple GETs cannot reach provider work; local UI/CL
     assert.equal(providerCalls, 1);
 });
 
-test("a configured public host (the phone app's https tunnel) is trusted only over https and from its own origin", async t => {
-    const { isPublicHost } = await import("../../server/lib/local-api.ts");
-    const hosts = ["*.trycloudflare.com", "pc.tail1234.ts.net"];
-    assert.equal(isPublicHost("calm-river.trycloudflare.com", hosts), true);
-    assert.equal(isPublicHost("Calm-River.TryCloudflare.com", hosts), true);
-    for (const name of ["trycloudflare.com", "a.b.trycloudflare.com", "eviltrycloudflare.com", "trycloudflare.com.evil.example", "other.tail1234.ts.net"])
-        assert.equal(isPublicHost(name, hosts), false, name);
-    assert.equal(isPublicHost("pc.tail1234.ts.net", hosts), true);
-
+test("tunnel names are refused even when the old POKESCOUT_PUBLIC_HOSTS setting is still in .env", async t => {
     const previous = process.env.POKESCOUT_PUBLIC_HOSTS;
     process.env.POKESCOUT_PUBLIC_HOSTS = "*.trycloudflare.com";
     t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_PUBLIC_HOSTS; else process.env.POKESCOUT_PUBLIC_HOSTS = previous; });
@@ -51,9 +43,7 @@ test("a configured public host (the phone app's https tunnel) is trusted only ov
         request.on("error", reject);
     });
     const tunnel = "calm-river.trycloudflare.com";
-    assert.equal(await status({ Host: tunnel, "X-Forwarded-Proto": "https", Origin: `https://${tunnel}` }), 200);
-    assert.equal(await status({ Host: tunnel, "X-Forwarded-Proto": "https" }), 200);
-    assert.equal(await status({ Host: tunnel }), 403, "plain http to a public host is refused");
-    assert.equal(await status({ Host: tunnel, "X-Forwarded-Proto": "https", Origin: "https://other.trycloudflare.com" }), 403);
-    assert.equal(await status({ Host: "rebound.example", "X-Forwarded-Proto": "https" }), 403);
+    assert.equal(await status({ Host: tunnel, "X-Forwarded-Proto": "https", Origin: `https://${tunnel}` }), 403);
+    assert.equal(await status({ Host: tunnel, "X-Forwarded-Proto": "https" }), 403);
+    assert.equal(await status({ Host: `localhost:${port}` }), 200);
 });

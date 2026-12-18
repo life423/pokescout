@@ -8,27 +8,42 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch replaces a run still in progress.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Actions are pinned to exact commits; Dependabot proposes updates.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Known high or critical advisories in the app or the Android shell fail the build.
+      - run: npm audit --audit-level=high
+      - run: npm audit --audit-level=high --prefix mobile
       - run: npm run typecheck
       - run: npm test -- --test-concurrency=4
       # The runner image includes Google Chrome, which the gallery rotation test drives.
       - run: npm run test:gallery
       - run: npm run build
       - run: npm ci --omit=dev
-      - run: |
+      - name: Production start-up check
+        run: |
           export POKEMON_FLIPPER_STORAGE=file
           export POKEMON_FLIPPER_DATA_DIR="$(mktemp -d)"
           export PORT=3017
           node --import tsx scripts/start.mjs &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" || true; rm -rf "$POKEMON_FLIPPER_DATA_DIR"' EXIT
-          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:3017/ >/dev/null
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://localhost:3017/ >/dev/null
+          # Signed out, the API refuses work.
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'X-Pokemon-Flipper: 1' http://localhost:3017/api/value/scan)" = 401

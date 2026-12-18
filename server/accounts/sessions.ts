@@ -4,8 +4,10 @@ import { DATA_DIR } from "../lib/paths.ts";
 import { jsonStore } from "../lib/json-store.ts";
 
 // The browser holds a random token; only its hash is stored, so a copy of the
-// file cannot sign anyone in.
+// file cannot sign anyone in. A session lasts 30 days from its last use: using the
+// app renews it (at most once a day), so the owner stays signed in on each device.
 const LIFETIME_MS = 30 * 24 * 60 * 60_000;
+const RENEW_AFTER_MS = 24 * 60 * 60_000;
 interface Session { version?: number; accountId: string; expiresAt: number }
 interface Book { version: 1; sessions: Record<string, Session> }
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
@@ -25,6 +27,13 @@ export function createSessionStore(file = path.join(DATA_DIR, "accounts", "sessi
             const session = (await store.read()).sessions[hash(token)];
             return session && session.expiresAt > now() ? session : null;
         },
+        /** Pushes a live session's expiry out to a full lifetime once a day has passed; true when it did. */
+        renew: (token: string) => store.change(book => {
+            const session = book.sessions[hash(token)];
+            if (!session || session.expiresAt <= now() || session.expiresAt - now() > LIFETIME_MS - RENEW_AFTER_MS) return false;
+            session.expiresAt = now() + LIFETIME_MS;
+            return true;
+        }),
         endAllFor: (id: string) => store.change(book => {
             for (const [key, session] of Object.entries(book.sessions)) if (session.accountId === id) delete book.sessions[key];
         }),

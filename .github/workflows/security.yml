@@ -1,0 +1,68 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * 1" # Mondays, for advisories published since the last push
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          docker run --rm -v "$PWD:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --no-banner --exit-code 1
+
+  code:
+    name: Code scan (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pipx run semgrep==1.190.0 scan --metrics=off --error --severity ERROR --config p/javascript --config p/typescript --config p/nodejsscan server client/src shared scripts
+
+  image:
+    name: Container image (build and Trivy scan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Built only; nothing is published.
+      - run: docker build --tag pokescout:ci .
+      - name: No secrets or saved data in the image
+        run: |
+          id=$(docker create pokescout:ci)
+          trap 'docker rm "$id" >/dev/null' EXIT
+          if docker export "$id" | tar -t | grep -E '(^|/)(\.env|data/accounts|secrets)(/|$)'; then echo "Found files that must not be in the image"; exit 1; fi
+      - name: Vulnerabilities with a fix (high and critical)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress pokescout:ci
+      - name: Starts, answers health check, refuses signed-out API calls
+        run: |
+          docker run -d --name ps --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e POKESCOUT_OWNER_EMAIL=owner@example.com -p 127.0.0.1:3019:3019 pokescout:ci
+          trap 'docker logs ps; docker rm -f ps >/dev/null' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-all-errors http://localhost:3019/ >/dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'X-Pokemon-Flipper: 1' http://localhost:3019/api/value/scan)" = 401

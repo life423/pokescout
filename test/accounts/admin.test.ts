@@ -79,7 +79,7 @@ test("free and repeat searches use the same daily limit as reported in Admin", a
     assert.ok(results.some(r => r.status === "rejected" && r.reason.code === "AI_BUDGET"));
 });
 
-test("admin session required in either sign-in mode; grant retry repairs audit without double credit", async t => {
+test("admin session required; grant retry repairs audit without double credit", async t => {
     const dir = await fs.mkdtemp(path.join(isolatedDataDir, "admin-"));
     const accounts = createAccountStore(path.join(dir, "accounts.json"));
     const sessions = createSessionStore(path.join(dir, "sessions.json"));
@@ -89,8 +89,8 @@ test("admin session required in either sign-in mode; grant retry repairs audit w
     const prior = process.env.POKESCOUT_ADMIN_EMAILS;
     process.env.POKESCOUT_ADMIN_EMAILS = owner.email.toUpperCase();
     t.after(() => { if (prior === undefined) delete process.env.POKESCOUT_ADMIN_EMAILS; else process.env.POKESCOUT_ADMIN_EMAILS = prior; });
-    let required = false;
-    const auth = accountRoutes({ accounts, sessions, settings: () => null, required: () => required,
+    // Any signed-in account passes the owner check here, so the admin rule is tested on its own.
+    const auth = accountRoutes({ accounts, sessions, settings: () => null, owner: () => true,
         exchange: async () => "", now: Date.now });
     const audit = path.join(dir, "audit.json");
     const server = express().use("/api", localApi, express.json())
@@ -103,10 +103,8 @@ test("admin session required in either sign-in mode; grant retry repairs audit w
         headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1", Cookie: "ps_session=" + token,
             "Idempotency-Key": operation }, body: JSON.stringify({ searches: n }) });
     const memberToken = await sessions.start(member.id), ownerToken = await sessions.start(owner.id);
-    for (required of [true, false]) {
-        assert.equal((await grant("")).status, 401);
-        assert.equal((await grant(memberToken)).status, 403);
-    }
+    assert.equal((await grant("")).status, 401);
+    assert.equal((await grant(memberToken)).status, 403);
     await fs.mkdir(audit);
     assert.equal((await grant(ownerToken)).status, 503);
     await fs.rmdir(audit);

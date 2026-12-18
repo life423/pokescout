@@ -35,7 +35,6 @@ function balanceText(searches: AccountState["searches"]): string | null {
 
 export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: string; signInNotice?: string }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [signInOpen, setSignInOpen] = useState(Boolean(signInNotice));
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
@@ -47,7 +46,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : "search";
     });
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
-        () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: false, available: false, account: null, searches: null }); }), []);
+        () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: true, available: false, account: null, searches: null }); }), []);
     useEffect(() => {
         const abort = new AbortController();
         void refreshAccount(abort.signal);
@@ -65,7 +64,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     const gate: SearchGate | undefined = account?.signInRequired ? {
         signedOut,
-        onSignInNeeded: query => { try { if (query) sessionStorage.setItem(PENDING_SEARCH, query); } catch { /* the search just won't resume */ } setSignInOpen(true); },
+        onSignInNeeded: query => { try { if (query) sessionStorage.setItem(PENDING_SEARCH, query); } catch { /* the search just won't resume */ } void refreshAccount(); },
         onSearchSent: () => { void refreshAccount(); },
         resumeQuery,
         hint: signedOut ? "One free search every day" : balanceText(account.searches),
@@ -84,7 +83,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </svg>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
-        {account && (signedOut ? <button type="button" className={styles.signIn} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
+        {account && !signedOut && <>
             {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
             <nav className={styles.nav} aria-label="Workspace">
                 {PAGES.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
@@ -97,9 +96,14 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     ...account.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => setView("admin") }] : [],
                     { label: "Settings", onSelect: () => setSettingsOpen(true) }]}
                 onSignOut={() => { void signOut().then(setAccount); }} />}
-        </>)}</header>
+        </>}</header>
         <main className={styles.main}>
-            {account && <>
+            {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
+            {account && signedOut && <section className={styles.signedOut} aria-labelledby="signed-out-title">
+                <h2 id="signed-out-title">Sign in to Pokescout</h2>
+                <SignIn available={account.available} notice={signInNotice} />
+            </section>}
+            {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
                 {page === "value" && <ValueLookup onFindCheaper={findCheaper} />}
@@ -108,11 +112,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {page === "auctions" && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}
         </main>
-        <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
+        {account && !signedOut && <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
             <section className={styles.drawerSection}><h3>Delivery destination</h3><ShippingDestination busy={false} onSaved={() => {}} /></section>
-        </Drawer>
-        <Drawer open={signInOpen && signedOut} onClose={() => setSignInOpen(false)} title="Sign in to search">
-            <SignIn available={account?.available ?? false} notice={signInNotice} />
-        </Drawer>
+        </Drawer>}
     </div>;
 }

@@ -32,6 +32,7 @@ function page(value: unknown, limit = MAX_CARDS) {
     if (!object(value) || !Array.isArray(value.data) || value.data.length > limit || !object(value.pagination) ||
         !Number.isSafeInteger(value.pagination.total) || value.pagination.total < 0 || !Number.isSafeInteger(value.pagination.total_pages) || value.pagination.total_pages < 0)
         throw new ProviderError("The card catalog returned invalid pagination.");
+    // nosemgrep: ajinabraham.njsscan.generic.logic_bypass.node_logic_bypass -- provider pagination, not an access decision
     return { rows: value.data as unknown[], truncated: value.pagination.total > value.data.length || value.pagination.total_pages > 1 || Boolean(value.pagination.next_cursor) };
 }
 function card(value: unknown): value is RecordValue {

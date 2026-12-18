@@ -45,7 +45,8 @@ export function buyerVault(directory: string, keyFile: string) {
         let data: Buffer;
         try { data = await readDataFile(file(env)); }
         catch (error) { if (absent(error)) return null; throw error; }
-        const decipher = createDecipheriv("aes-256-gcm", await privateKey(keyFile, false), data.subarray(0, 12));
+        // A fixed 16-byte tag: a truncated file must fail, not verify against a shorter tag.
+        const decipher = createDecipheriv("aes-256-gcm", await privateKey(keyFile, false), data.subarray(0, 12), { authTagLength: 16 });
         decipher.setAAD(aad(env));
         decipher.setAuthTag(data.subarray(12, 28));
         return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8"));

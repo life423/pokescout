@@ -15,6 +15,7 @@ if (ebayResult !== null) {
 }
 const signInResult = url.searchParams.get("signin");
 const signInNotice = signInResult === "declined" ? "Sign-in was cancelled. You can try again whenever you're ready."
+    : signInResult === "private" ? "That Google account isn't the owner's, so it can't sign in."
     : signInResult === "failed" ? "Sign-in couldn't finish. Please try again." : undefined;
 if (signInResult !== null) { url.searchParams.delete("signin"); history.replaceState(history.state, "", url); }
 createRoot(document.getElementById("root")!).render(

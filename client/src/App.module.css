@@ -8,8 +8,6 @@
 .navButton { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 10px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet-action); font-size: .9375rem; cursor: pointer; }
 .navIcon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .navShort { display: none; }
-.signIn { min-height: var(--tap); padding: 10px 14px; border: 1px solid var(--border-control); border-radius: 8px; background: transparent; color: var(--text); font-size: .9375rem; font-weight: 600; cursor: pointer; }
-.signIn:hover { background: var(--surface); }
 .navButton:hover { color: var(--text); background: var(--surface); }
 .navButton[aria-current] { color: var(--link); background: var(--surface-selected); box-shadow: inset 0 -2px var(--focus); }
 .main { width: 100%; max-width: 75rem; margin-inline: auto; padding: var(--space-5) 32px calc(var(--space-7) + env(safe-area-inset-bottom)); }
@@ -29,3 +27,5 @@
     .navShort { display: inline; }
 }
 
+.signedOut { display: grid; gap: var(--space-4); width: 100%; max-width: 26rem; margin: var(--space-7) auto 0; padding: var(--space-5); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); }
+.signedOut h2 { font-size: var(--text-lg); font-weight: 650; }

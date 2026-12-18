@@ -18,7 +18,7 @@ test("two tabs share one free search across sign-outs and respect the shared dai
     const settings = { clientId: "offline-client", clientSecret: "offline-secret" };
     let nonce: string | null = null;
     const login = accountRoutes({
-        accounts, balance, sessions: createSessionStore(), required: () => true, settings: () => settings, now: Date.now,
+        accounts, balance, sessions: createSessionStore(), owner: () => true, settings: () => settings, now: Date.now,
         exchange: async () => {
             const claims = { iss: "https://accounts.google.com", aud: settings.clientId, sub: "offline-user",
                 email: "collector@example.com", email_verified: true, nonce, exp: Math.floor(Date.now() / 1000) + 600 };

@@ -2,6 +2,7 @@ package app.pokescout;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.webkit.CookieManager;
 import com.getcapacitor.BridgeActivity;
 
 /**
@@ -11,6 +12,16 @@ import com.getcapacitor.BridgeActivity;
  * code is bound to.
  */
 public class MainActivity extends BridgeActivity {
+
+    /**
+     * The WebView writes cookies to disk only every so often, so an app closed soon after
+     * signing in lost its session. Saving them whenever the app leaves the screen keeps it.
+     */
+    @Override
+    public void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
 
     /** BridgeActivity also calls this with the launch intent once the WebView is ready. */
     @Override

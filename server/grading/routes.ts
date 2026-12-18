@@ -39,7 +39,7 @@ const NEXT_FREE = "Your next free search, worth a new pack of photo grades, is r
 export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = {
         grade: createPhotoGrader(), balance: createBalanceStore(), training: createTrainingData(),
-        required: () => process.env.POKESCOUT_REQUIRE_SIGN_IN === "1", daily: aiSpending.sharedDailyBudget, vpn: createVpnCheck(),
+        required: () => true, daily: aiSpending.sharedDailyBudget, vpn: createVpnCheck(),
         cost: async gradeId => (await aiSpending.summary(gradeId)).committedUsd, ...overrides,
     };
     const router = Router();

@@ -2,17 +2,23 @@ import "./fixtures/isolated-data.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import http from "node:http";
 import path from "node:path";
 import { ROOT } from "../server/lib/paths.ts";
+import { createAccountStore } from "../server/accounts/users.ts";
+import { createSessionStore } from "../server/accounts/sessions.ts";
 
-test("local app exposes card search and sniper while rejecting retired workflows without provider work", { timeout: 15_000 }, async t => {
+const OWNER = { POKESCOUT_OWNER_EMAIL: "owner@example.com", POKESCOUT_OWNER_GOOGLE_SUB: "owner-sub" };
+
+async function boot(t: test.TestContext, env: Record<string, string> = {}) {
     const child = spawn(process.execPath, ["--import", "tsx", "scripts/start.mjs"], {
         cwd: ROOT,
-        env: { ...process.env, PORT: "0", POKEMON_FLIPPER_STORAGE: "file", DOTENV_CONFIG_PATH: path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, "no-env-file") },
+        env: { ...process.env, PORT: "0", POKEMON_FLIPPER_STORAGE: "file", DOTENV_CONFIG_PATH: path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, "no-env-file"), ...OWNER, ...env },
         stdio: ["ignore", "pipe", "pipe"],
     });
     t.after(() => { child.kill(); });
-    const base = await new Promise<string>((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
         let output = "";
         const timeout = setTimeout(() => reject(new Error("App startup timed out")), 10_000);
         child.stdout.on("data", chunk => {
@@ -23,7 +29,73 @@ test("local app exposes card search and sniper while rejecting retired workflows
         child.once("error", error => { clearTimeout(timeout); reject(error); });
         child.once("exit", code => { clearTimeout(timeout); reject(new Error(`App exited with ${code}`)); });
     });
+}
+
+/** Every literal route path written in the server's routers and app.ts, so a new route is swept automatically. */
+async function routePaths(): Promise<string[]> {
+    const found = new Set<string>();
+    async function walk(directory: string) {
+        for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory()) await walk(file);
+            else if (file.endsWith(".ts"))
+                for (const match of (await fs.readFile(file, "utf8")).matchAll(/\.(?:get|post|put|delete|patch|all|use)\(\s*"(\/[^"]*)"/g))
+                    found.add(match[1]!.replace(/:[A-Za-z]+/g, "x"));
+        }
+    }
+    await walk(path.join(ROOT, "server"));
+    return [...found].map(route => route.startsWith("/api") ? route : `/api${route}`);
+}
+
+test("the account gate is mounted before every router, handler and body parser in app.ts", async () => {
+    const source = await fs.readFile(path.join(ROOT, "server", "app.ts"), "utf8");
+    const gate = source.indexOf('app.use("/api", accounts.gate);');
+    assert.ok(gate > 0, "app.ts mounts accounts.gate on /api");
+    const before = source.slice(0, gate);
+    assert.doesNotMatch(before, /app\.(get|post|put|delete|patch|all)\(/, "no route handler sits ahead of the gate");
+    for (const line of before.split("\n").filter(line => /^\s*app\.use\(/.test(line)))
+        assert.doesNotMatch(line, /Routes\(|\.api\b|\.callback\b|express\.json\(|express\.static\(|builtClient|vite/, `ahead of the gate: ${line.trim()}`);
+});
+
+test("signed out, every API route answers 401 and only sign-in endpoints are open; other hosts are refused", { timeout: 30_000 }, async t => {
+    const base = await boot(t);
     const headers = { "X-Pokemon-Flipper": "1", "Content-Type": "application/json" };
+    const routes = await routePaths();
+    assert.ok(routes.length > 20, `found ${routes.length} routes`);
+    for (const route of [...routes, "/api/deals", "/api/anything-new", "/api/"]) {
+        if (/^\/api\/account(\/google\/start|\/sign-out)?$/.test(route)) continue;
+        for (const method of ["GET", "POST"]) {
+            const response = await fetch(base + route, { headers, method, ...(method === "POST" ? { body: "{}" } : {}) });
+            assert.equal(response.status, 401, `${method} ${route}`);
+        }
+    }
+    const status = await fetch(base + "/api/account", { headers });
+    assert.equal(status.status, 200);
+    assert.equal((await status.json()).signInRequired, true);
+    assert.equal((await fetch(base + "/api/account/google/start", { method: "POST", headers })).status, 409, "Google isn't configured in tests");
+    assert.equal((await fetch(base + "/api/card-search", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 403, "the local-app marker is still required");
+
+    const page = await fetch(base + "/");
+    assert.equal(page.headers.get("x-frame-options"), "DENY");
+    assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+    assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+    const port = new URL(base).port;
+    for (const host of ["pokescout.example.com", "calm-river.trycloudflare.com", `192.168.1.20:${port}`]) {
+        const code = await new Promise<number | undefined>((resolve, reject) => {
+            http.get(`http://127.0.0.1:${port}/`, { headers: { Host: host } }, response => { response.resume(); resolve(response.statusCode); }).on("error", reject);
+        });
+        assert.equal(code, 421, host);
+    }
+});
+
+test("the owner's session opens the API and retired workflows stay gone", { timeout: 20_000 }, async t => {
+    const dir = path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, `owner-${Date.now()}`);
+    const account = await createAccountStore(path.join(dir, "accounts", "accounts.json"))
+        .signIn({ subject: OWNER.POKESCOUT_OWNER_GOOGLE_SUB, email: OWNER.POKESCOUT_OWNER_EMAIL, name: "Owner" });
+    const token = await createSessionStore(path.join(dir, "accounts", "sessions.json")).start(account.id);
+    const base = await boot(t, { POKEMON_FLIPPER_DATA_DIR: dir });
+    const headers = { "X-Pokemon-Flipper": "1", "Content-Type": "application/json", Cookie: `ps_session=${token}` };
+    assert.equal((await (await fetch(base + "/api/account", { headers })).json()).account.email, OWNER.POKESCOUT_OWNER_EMAIL);
     for (const route of ["/api/deals", "/api/deals/new", "/api/search-plan", "/api/listings/123/evaluate", "/api/camera/grade", "/api/shortlist", "/api/flip"]) {
         for (const method of ["GET", "POST"]) {
             const response = await fetch(base + route, { headers, method, ...(method === "POST" ? { body: "{}" } : {}) });
@@ -33,18 +105,7 @@ test("local app exposes card search and sniper while rejecting retired workflows
     const queue = await fetch(base + "/api/sniper?mode=reminder", { headers });
     assert.equal(queue.status, 200);
     assert.deepEqual(await queue.json(), { jobs: [] });
-    const sandboxPreview = await fetch(base + "/api/sniper/preview", {
-        method: "POST", headers, body: JSON.stringify({ mode: "sandbox", url: "https://www.sandbox.ebay.com/itm/123456789012" }),
-    });
-    assert.equal(sandboxPreview.status, 401, "a signed-out browser cannot schedule against the shared Sandbox buyer");
-    assert.equal((await fetch(base + "/api/sniper", { headers })).status, 401);
-    const invalid = await fetch(base + "/api/sniper/preview", {
-        method: "POST", headers, body: JSON.stringify({ mode: "reminder", url: "https://example.com/123" }),
-    });
-    assert.equal(invalid.status, 400);
-    assert.equal((await fetch(base + "/api/sniper")).status, 403);
     const invalidSearch = await fetch(base + "/api/card-search", { method: "POST", headers, body: "{}" });
     assert.equal(invalidSearch.status, 400);
     assert.match((await invalidSearch.json()).error, /card name/i);
-    assert.equal((await fetch(base + "/api/card-search", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 403);
 });
