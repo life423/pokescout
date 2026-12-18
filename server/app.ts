@@ -27,6 +27,7 @@ import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
+import { photoGradeRoutes } from "./grading/routes.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -59,6 +60,8 @@ app.use("/api", (_req, res, next) => {
     if (shutdown.signal.aborted) { res.status(503).json({ error: "The app is shutting down." }); return; }
     next();
 });
+// Card photos for the in-person grader are larger than any other request body.
+app.use("/api/photo-grade", express.json({ limit: "12mb" }));
 app.use(express.json());
 // Accounts first: with POKESCOUT_REQUIRE_SIGN_IN=1 every other API route needs a signed-in account.
 const balance = createBalanceStore();
@@ -95,6 +98,7 @@ const auctionSniper = createSniperScheduler({
     readQuote: readSniperQuote,
     submitSandbox: submitSandboxBid,
 });
+app.use("/api/photo-grade", photoGradeRoutes({ balance }));
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {

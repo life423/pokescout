@@ -7,6 +7,7 @@ import { CardSearch, type SearchGate } from "./components/CardSearch";
 import { SignIn } from "./components/SignIn";
 import { AccountMenu } from "./components/AccountMenu";
 import { ReplayBanner } from "./components/ReplayBanner";
+import { PhotoGrader } from "./components/PhotoGrader";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 import { foilTilt } from "./foil.ts";
@@ -31,7 +32,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
-    const [view, setView] = useState<"search" | "auctions" | "admin">(ebayReturnNotice || new URLSearchParams(window.location.search).get("view") === "sniper" ? "auctions" : "search");
+    const [view, setView] = useState<"search" | "grade" | "auctions" | "admin">(() => {
+        const requested = new URLSearchParams(window.location.search).get("view");
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : "search";
+    });
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: false, available: false, account: null, searches: null }); }), []);
     useEffect(() => {
@@ -71,6 +75,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         {account && <nav className={styles.nav} aria-label="Workspace">
             {signedOut ? <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={signInOpen} onClick={() => setSignInOpen(true)}>Sign in</button> : <>
                 <button type="button" className={styles.navButton} aria-current={view === "search" ? "page" : undefined} onClick={() => setView("search")}>Find a card</button>
+                <button type="button" className={styles.navButton} aria-current={view === "grade" ? "page" : undefined} onClick={() => setView("grade")}>Grade a card</button>
                 <button type="button" className={styles.navButton} aria-current={view === "auctions" ? "page" : undefined} onClick={() => setView("auctions")}>Sniper</button>
                 {account.isAdmin && <button type="button" className={styles.navButton} aria-current={view === "admin" ? "page" : undefined} onClick={() => setView("admin")}>Admin</button>}
                 <button type="button" className={styles.navButton} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>Settings</button>
@@ -82,6 +87,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             {account && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
+                {view === "grade" && !signedOut && <PhotoGrader />}
                 {view === "admin" && account.isAdmin && <AdminPanel onChange={refreshAccount} />}
                 {view === "auctions" && !signedOut && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}

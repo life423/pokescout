@@ -41,6 +41,8 @@ export type FreeRefusal = "used" | "shared" | "paused";
 export interface SearchOrigin { ip?: string | null; device?: string | null }
 interface AccountBalance {
     freeDay: string | null; paid: number; recent: Record<string, number>;
+    /** Photo grades left from the last search spent on a pack of them (see chargePhotoGrade). */
+    photoGrades?: number;
     pending?: { id: string; day: string; input: string };
 }
 interface Charge { accountId: string; kind: SearchKind; day: string; criteria: string; at: number; network?: string; device?: string; input?: string }
@@ -56,6 +58,12 @@ export class PlanningBusyError extends Error {}
 export class InvalidPlanError extends Error {}
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
     !!(value as Book).accounts && !!(value as Book).searches;
+
+/** One search from the allowance buys this many in-person photo grades. */
+export const photoGradesPerSearch = (env: NodeJS.ProcessEnv = process.env) => {
+    const value = Number(env.POKESCOUT_GRADES_PER_SEARCH ?? 10);
+    return Number.isSafeInteger(value) && value >= 1 && value <= 100 ? value : 10;
+};
 
 export class NoSearchesLeftError extends Error {
     constructor(readonly nextFreeAt: number, readonly reason: FreeRefusal) { super("No searches left today."); }
@@ -152,6 +160,35 @@ export function createBalanceStore(file = path.join(DATA_DIR, "accounts", "balan
             if (kind === "paid" || kind === "free") balance.recent[criteria] = at;
             book.searches[searchId] = { accountId, kind, day: today, criteria, at, input, ...(kind === "free" && { network, device }) };
             return kind;
+        }),
+        /** Photo grades the account can still run without spending a search, and whether it could open another pack. */
+        async photoGradeStatus(accountId: string, origin: SearchOrigin = {}) {
+            const book = await store.read(), at = now(), balance = book.accounts[accountId];
+            return { gradesLeft: balance?.photoGrades ?? 0, freeToday: freeState(book, accountId, origin, at) === null, paid: balance?.paid ?? 0,
+                nextFreeAt: new Date(nextCentralMidnight(at)).toISOString() };
+        },
+        /** Charges one photo grade: from the open pack, or by spending a search (the free one first) on a new pack. */
+        chargePhotoGrade: (accountId: string, gradeId: string, { freeAllowed = true, ...origin }: SearchOrigin & { freeAllowed?: boolean } = {}) => change(book => {
+            const at = now(), today = centralDay(at), balance = account(book, accountId);
+            if (book.searches[gradeId]) throw new InvalidPlanError();
+            if ((balance.photoGrades ?? 0) > 0) { balance.photoGrades = balance.photoGrades! - 1; return { kind: "pack" as const, gradesLeft: balance.photoGrades }; }
+            book.salt ??= randomBytes(16).toString("hex");
+            const days = book.days ??= {};
+            for (const day of Object.keys(days)) if (day !== today) delete days[day];
+            const refusal = freeAllowed ? freeState(book, accountId, origin, at) : "paused";
+            const { network, device } = keys(book, origin);
+            let kind: SearchKind;
+            if (refusal === null) {
+                kind = "free"; balance.freeDay = today;
+                const day = days[today] ??= { networks: {}, devices: {} };
+                if (network) day.networks[network] = (day.networks[network] ?? 0) + 1;
+                if (device) day.devices[device] = (day.devices[device] ?? 0) + 1;
+            }
+            else if (balance.paid > 0) { balance.paid--; kind = "paid"; }
+            else throw new NoSearchesLeftError(nextCentralMidnight(at), refusal);
+            balance.photoGrades = photoGradesPerSearch() - 1;
+            book.searches[gradeId] = { accountId, kind, day: today, criteria: "photo-grade-pack", at, ...(kind === "free" && { network, device }) };
+            return { kind, gradesLeft: balance.photoGrades };
         }),
         owner: async (searchId: string) => (await store.read()).searches[searchId]?.accountId ?? null,
     };

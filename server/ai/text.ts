@@ -195,6 +195,24 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
     }, signal);
 }
 
+/** The in-person grader: a user's own photos of their own card (front, optionally back).
+ * Private to the account, never sent through publicListingDispatch. */
+export function userPhotoGradeBody(request: VisualRequest): Record<string, unknown> {
+    if (!Array.isArray(request.images) || request.images.length < 1 || request.images.length > 2 || request.images.some(image => {
+        const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
+        return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
+    })) throw new Error("A photo grade needs one or two bounded inline photos.");
+    return { model: TEXT_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 7000,
+        // Like the listing condition check, it thinks before answering so its grades follow its findings.
+        reasoning: { effort: "low" }, metadata: { app_step: "Grade card photo" }, instructions: request.instructions,
+        input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },
+            ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
+        text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
+}
+export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, onSettled?: (receipt: GradeReceipt) => void): Promise<unknown> {
+    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled);
+}
+
 function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
     return { model: TEXT_MODEL, service_tier: "default", ...promptCache(step), store: false, max_output_tokens: maximum,
         reasoning: { effort }, metadata: { app_step: step }, instructions: request.instructions,
@@ -213,7 +231,7 @@ const FLEX_TIMEOUT_MS = 45_000;
 // Calls that gate everything after them: Flex queues them for seconds to save
 // fractions of a cent. The finalist checks and comparison are a handful of
 // calls at the end of a search; on Flex they added about 90 seconds for under a cent.
-const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers"]);
+const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers", "Grade card photo"]);
 const CONDITION_FLEX_TIMEOUT_MS = 65_000;
 
 async function flexCapacityRejection(response: Response): Promise<boolean> {

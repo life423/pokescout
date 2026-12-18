@@ -1,0 +1,47 @@
+/* The live camera: the whole screen is the viewfinder, with a card-shaped guide and a shutter. */
+.overlay { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-rows: 1fr auto; background: var(--surface-image); color: var(--text);
+    animation: rise var(--dur-slow) var(--ease-out) both; }
+@keyframes rise { from { opacity: 0; transform: scale(1.02); } }
+.viewfinder { position: relative; overflow: hidden; min-height: 0; }
+.video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+/* Everything outside the guide is dimmed, so the card shape reads at a glance. */
+.guide { position: absolute; border-radius: 4.5% / 3.2%; box-shadow: 0 0 0 100vmax var(--scrim); transition: box-shadow var(--dur-slow) var(--ease-out); }
+.corner { position: absolute; width: 14%; aspect-ratio: 1; border: 3px solid var(--text); opacity: .55; transition: opacity var(--dur-slow) ease, border-color var(--dur-slow) ease; }
+.guide[data-ready] .corner { opacity: 1; border-color: var(--foil-cyan); }
+.corner[data-corner="tl"] { top: -2px; left: -2px; border-right: 0; border-bottom: 0; border-top-left-radius: 14px; }
+.corner[data-corner="tr"] { top: -2px; right: -2px; border-left: 0; border-bottom: 0; border-top-right-radius: 14px; }
+.corner[data-corner="bl"] { bottom: -2px; left: -2px; border-right: 0; border-top: 0; border-bottom-left-radius: 14px; }
+.corner[data-corner="br"] { bottom: -2px; right: -2px; border-left: 0; border-top: 0; border-bottom-right-radius: 14px; }
+.guide[data-ready] { animation: breathe 2.8s var(--ease-in-out) infinite; }
+@keyframes breathe { 50% { transform: scale(1.008); } }
+.flash { position: absolute; inset: 0; background: var(--sheen-strong); animation: flash 220ms ease-out both; pointer-events: none; }
+@keyframes flash { to { opacity: 0; } }
+
+.top { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: var(--space-3);
+    padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3); }
+.side { flex: 1; text-align: center; font-size: var(--text-sm); font-weight: 650; letter-spacing: .02em; }
+.spacer { width: var(--tap); flex: none; }
+.close { width: var(--tap); height: var(--tap); flex: none; display: grid; place-items: center; border: 0; border-radius: var(--radius-pill);
+    background: color-mix(in oklch, var(--bg) 70%, transparent); color: var(--text); cursor: pointer; }
+.close svg { stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; }
+.tip { position: absolute; left: 50%; bottom: var(--space-4); transform: translateX(-50%); max-width: calc(100% - 2 * var(--space-4));
+    padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill); background: color-mix(in oklch, var(--bg) 78%, transparent);
+    font-size: var(--text-sm); text-align: center; animation: tip 360ms var(--ease-out) both; }
+@keyframes tip { from { opacity: 0; transform: translate(-50%, 6px); } }
+
+.controls { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+    padding: var(--space-4) var(--space-5) calc(var(--space-4) + env(safe-area-inset-bottom)); background: var(--surface-image); }
+.upload { width: var(--tap); min-height: var(--tap); padding: 0; border: 0; background: transparent; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
+.upload:hover { color: var(--text); }
+.shutter { width: 76px; height: 76px; flex: none; display: grid; place-items: center; padding: 0; border: 4px solid var(--text); border-radius: 50%;
+    background: transparent; cursor: pointer; transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-base) ease; }
+.shutter span { width: 60px; height: 60px; border-radius: 50%; background: var(--text); transition: transform var(--dur-fast) var(--ease-out); }
+.shutter:active span { transform: scale(.88); }
+.shutter:disabled { opacity: .4; cursor: default; }
+
+@media (prefers-reduced-motion: reduce) {
+    .overlay, .tip, .flash { animation: none; }
+    .guide[data-ready] { animation: none; }
+}
+@media (forced-colors: active) { .corner { border-color: CanvasText; } .shutter span { background: ButtonText; } }

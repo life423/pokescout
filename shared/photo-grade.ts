@@ -1,0 +1,80 @@
+import type { ConditionAssessment } from "./listing-review.ts";
+
+// The in-person photo grader: a user photographs their own card (front, optionally
+// back) and gets estimated PSA and CGC grades, a condition class and per-area notes.
+// The server owns every rule here; the client only shows what it returns.
+
+export const PHOTO_PROBLEMS = ["blurry", "glare", "too-dark", "too-far", "cropped", "angled", "not-a-card", "multiple-cards", "in-thick-holder", "wrong-side"] as const;
+export type PhotoProblem = typeof PHOTO_PROBLEMS[number];
+
+export const CONDITION_CODES = ["NM", "LP", "MP", "HP", "DMG"] as const;
+export type ConditionCode = typeof CONDITION_CODES[number];
+export const CONDITION_NAMES: Record<ConditionCode, string> = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
+
+export const GRADE_AREAS = ["corners", "edges", "surface", "centering"] as const;
+export type GradeArea = typeof GRADE_AREAS[number];
+export type AreaSeverity = ConditionAssessment["findings"][number]["severity"];
+
+export interface AreaNote { area: GradeArea; severity: AreaSeverity | null; notes: string[] }
+export interface PhotoGradeAllowance { unlimited: boolean; gradesLeft: number; gradesPerSearch: number; canOpenPack: boolean; nextFreeAt: string | null }
+
+export interface PhotoGradeResult {
+    id: string;
+    status: "graded" | "retake" | "ungradable";
+    /** Present when the photo cannot be graded: what was wrong, and which photo to retake. */
+    retake: { problems: PhotoProblem[]; advice: string; side: "front" | "back" } | null;
+    card: { name: string | null; number: string | null; set: string | null } | null;
+    condition: ConditionCode | null;
+    psa: number | null;
+    cgc: number | null;
+    confidence: "high" | "medium" | "low";
+    summary: string;
+    areas: AreaNote[];
+    /** True when these exact photos were graded before, so nothing was charged. */
+    reused: boolean;
+    savedForTraining: boolean;
+    /** AI cost of this grade in USD, shown to administrators only. */
+    costUsd: number | null;
+    allowance: PhotoGradeAllowance | null;
+}
+
+export interface PhotoGradeCorrection { psa: number | null; cgc: number | null; condition: ConditionCode | null; note: string }
+
+/** The product's five condition classes from the grader's six labels (mint counts as Near Mint). */
+export function conditionCode(condition: ConditionAssessment["condition"]): ConditionCode | null {
+    switch (condition) {
+        case "mint": case "near-mint": return "NM";
+        case "lightly-played": return "LP";
+        case "moderately-played": return "MP";
+        case "heavily-played": return "HP";
+        case "damaged": return "DMG";
+        default: return null;
+    }
+}
+
+const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "minor", "moderate", "major"];
+/** Findings grouped into the four areas people check. Front and back findings describe the surface of that side. */
+export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[] {
+    return GRADE_AREAS.map(area => {
+        const items = findings.filter(item => (item.area === "front" || item.area === "back" ? "surface" : item.area) === area);
+        const assessed = items.filter(item => item.severity !== "unassessable");
+        const severity = items.length === 0 ? null : (assessed.length ? assessed : items)
+            .map(item => item.severity).reduce((worst, next) => SEVERITY_ORDER.indexOf(next) > SEVERITY_ORDER.indexOf(worst) ? next : worst);
+        const notes = items.map(item => (item.area === "front" || item.area === "back") && !/^(front|back)\b/i.test(item.detail)
+            ? `${item.area === "front" ? "Front" : "Back"}: ${item.detail}` : item.detail);
+        return { area, severity, notes: [...new Set(notes)] };
+    });
+}
+
+/** A user's own correction, checked: PSA whole grades, CGC half steps, a short note. */
+export function parseCorrection(input: unknown): PhotoGradeCorrection | null {
+    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+    const value = input as Record<string, unknown>;
+    const psa = value.psa ?? null, cgc = value.cgc ?? null, condition = value.condition ?? null, note = value.note ?? "";
+    if (psa !== null && (!Number.isInteger(psa) || (psa as number) < 1 || (psa as number) > 10)) return null;
+    if (cgc !== null && (typeof cgc !== "number" || !Number.isInteger(cgc * 2) || cgc < 1 || cgc > 10)) return null;
+    if (condition !== null && !CONDITION_CODES.includes(condition as ConditionCode)) return null;
+    if (typeof note !== "string" || note.length > 500) return null;
+    if (psa === null && cgc === null && condition === null && !note.trim()) return null;
+    return { psa: psa as number | null, cgc: cgc as number | null, condition: condition as ConditionCode | null, note: note.trim() };
+}

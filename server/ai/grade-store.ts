@@ -105,8 +105,11 @@ export function createGradeStore({ directory = path.join(DATA_DIR, "grade-store"
     const warned = new Set<string>();
     const fileFor = (listingId: string) => {
         const match = /^v1\|(\d{9,15})\|0$/.exec(listingId);
-        if (!match) throw new Error("Grades are saved only for eBay listing ids.");
-        return path.join(directory, `${match[1]}.json`);
+        if (match) return path.join(directory, `${match[1]}.json`);
+        // A user's own photos (the in-person grader), keyed by the hash of their bytes.
+        const photo = /^photo\|([a-f0-9]{64})$/.exec(listingId);
+        if (photo) return path.join(directory, `photo-${photo[1]}.json`);
+        throw new Error("Grades are saved only for eBay listing ids and user photo hashes.");
     };
     async function read(listingId: string): Promise<ListingGrades> {
         let text: string;

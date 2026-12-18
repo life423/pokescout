@@ -25,4 +25,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     listing_slab_label_v3: {
         1: ["e36ba52d0f4a9f70557a6158f4fe925983f046302dbe8bbdfd581e31a34f798f"],
     },
+    // The in-person grader: a user's own photos of their own card (server/grading/photo-grade.ts).
+    user_photo_grade_v1: {
+        1: ["0d99755926a76d9c5630593c79eb1bf843cae3c91d6741f08b5a2decd807500b"],
+    },
 };
