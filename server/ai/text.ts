@@ -190,9 +190,10 @@ export function runDealSelectionStructured(request: TextRequest, signal?: AbortS
 }
 
 const FLEX_TIMEOUT_MS = 45_000;
-// Tiny calls that gate everything after them. Flex queues them for seconds to
-// save fractions of a cent, so they go straight to the standard tier.
-const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo"]);
+// Calls that gate everything after them: Flex queues them for seconds to save
+// fractions of a cent. The finalist checks and comparison are a handful of
+// calls at the end of a search; on Flex they added about 90 seconds for under a cent.
+const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers"]);
 const CONDITION_FLEX_TIMEOUT_MS = 65_000;
 
 async function flexCapacityRejection(response: Response): Promise<boolean> {
