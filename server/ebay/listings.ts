@@ -288,16 +288,21 @@ async function fetchListingDetails(itemId: string, keepReserve: boolean, signal:
     return toListingDetails(await ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`, { keepReserve, signal }));
 }
 
-/** Browse getItems returns up to 20 items in one call against the 5,000-a-day
- * limit, where getItem spends one call per listing. Reads that arrive together
+/** Browse getItems returns up to 20 items in one call, from its own daily bucket
+ * (buy.browse.item.bulk), where getItem spends one buy.browse call per listing. Reads that arrive together
  * from the same search and destination share one call. An item the batch does
  * not return (ended, removed) is read alone, so its 404 handling is unchanged. */
 export const DETAILS_BATCH_SIZE = 20;
 const DETAILS_BATCH_WAIT_MS = 25;
 interface Waiter { id: string; signal: AbortSignal; resolve: (item: EbayItem) => void; reject: (error: unknown) => void }
 const pendingBatches = new Map<string, { waiters: Waiter[]; timer: ReturnType<typeof setTimeout>; scope: AsyncResource }>();
+// getItems is a Limited Release method: a keyset without access gets 403. That
+// denial is remembered for the process and every read goes out alone.
+let bulkDenied = false;
+const singleItem = (id: string, signal: AbortSignal) => ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(id)}`, { signal });
 function batchedItem(itemId: string, signal: AbortSignal): Promise<EbayItem> {
     signal.throwIfAborted();
+    if (bulkDenied) return singleItem(itemId, signal);
     const key = JSON.stringify([getProviderContext().searchId ?? null, configuredShippingZip()]);
     return new Promise<EbayItem>((resolve, reject) => {
         let batch = pendingBatches.get(key);
@@ -325,14 +330,17 @@ async function readBatch(waiters: Waiter[]) {
     const signal = AbortSignal.any([AbortSignal.timeout(30_000), anyLeft(live)]);
     let items: EbayItem[] = [];
     try {
-        items = ids.length === 1 ? [await ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(ids[0]!)}`, { signal })]
-            : (await ebayGet<{ items?: EbayItem[] }>(`/buy/browse/v1/item/?item_ids=${ids.map(encodeURIComponent).join(",")}`, { signal })).items ?? [];
-    } catch (error) { for (const waiter of live) waiter.reject(error); return; }
+        items = ids.length === 1 || bulkDenied ? [] : (await ebayGet<{ items?: EbayItem[] }>(`/buy/browse/v1/item/?item_ids=${ids.map(encodeURIComponent).join(",")}`, { signal })).items ?? [];
+    } catch (error) {
+        if (!(error instanceof EbayError && [401, 403].includes(error.status))) { for (const waiter of live) waiter.reject(error); return; }
+        if (!bulkDenied) console.error("eBay denied getItems for this keyset; listing details are read one at a time.");
+        bulkDenied = true;
+    }
     const found = new Map(items.filter(item => item?.itemId).map(item => [item.itemId, item]));
     for (const waiter of live) {
         const item = found.get(waiter.id);
         if (item) waiter.resolve(item);
-        else ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(waiter.id)}`, { signal: waiter.signal }).then(waiter.resolve, waiter.reject);
+        else singleItem(waiter.id, waiter.signal).then(waiter.resolve, waiter.reject);
     }
 }
 function anyLeft(waiters: Waiter[]): AbortSignal {

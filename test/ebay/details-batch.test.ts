@@ -39,3 +39,25 @@ test("listing details read together share one getItems call and a missing item i
     assert.equal(paths.filter(path => !path.includes("?")).length, 1);
     await withProviderContext({ searchId: "batch-fixture" }, async () => assert.equal((await browseSearchAllowance())?.used, 3));
 });
+
+test("a keyset without getItems access falls back to one read per listing and stops asking", async t => {
+    offlineEbayCredentials(t);
+    const reset = new Date(Date.now() + 3600_000).toISOString();
+    let bulk = 0, single = 0;
+    t.mock.method(globalThis, "fetch", async (url: unknown) => {
+        const address = String(url);
+        if (address.includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
+        if (address.includes("rate_limit")) return Response.json({ rateLimits: [{ apiName: "Browse", resources: [{ name: "buy.browse", rates: [
+            { count: 0, limit: 5000, remaining: 5000, reset }] }] }] });
+        const { pathname, searchParams } = new URL(address);
+        if (searchParams.get("item_ids")) { bulk++; return Response.json({ errors: [{ errorId: 1100, message: "Insufficient permissions" }] }, { status: 403 }); }
+        single++; return Response.json(item(decodeURIComponent(pathname.split("/").pop()!)));
+    });
+    await ebayUsage({ fresh: true });
+    const read = (from: number) => withProviderContext({ searchId: "denied-fixture", browseMode: "interactive-card-search" }, () =>
+        Promise.all(Array.from({ length: 5 }, (_, index) => getListingDetails(`v1|${from + index}|0`, { maxAgeHours: 0, signal: AbortSignal.timeout(5000) }))));
+    assert.equal((await read(500)).length, 5);
+    assert.deepEqual([bulk, single], [1, 5]);
+    assert.equal((await read(600)).length, 5);
+    assert.deepEqual([bulk, single], [1, 10], "the denial is remembered");
+});
