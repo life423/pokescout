@@ -28,6 +28,7 @@ import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
 import { photoGradeRoutes } from "./grading/routes.ts";
+import { valueRoutes } from "./value/routes.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -99,6 +100,7 @@ const auctionSniper = createSniperScheduler({
     submitSandbox: submitSandboxBid,
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
+app.use("/api/value", valueRoutes());
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {

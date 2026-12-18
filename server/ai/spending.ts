@@ -33,7 +33,7 @@ export class SearchCostLimitError extends AiSearchAllowanceError {
 
 // Preparation and the resulting listing search share one ledger entry.
 // All ceilings are cumulative, including outstanding reservations.
-export type SearchSpendStage = "prepare" | "review" | "verify" | "compare" | "chat" | "grade";
+export type SearchSpendStage = "prepare" | "review" | "verify" | "compare" | "chat" | "grade" | "value";
 export const STAGE_CEILINGS = {
     prepare: 0.01,
     review: 0.20,
@@ -42,6 +42,8 @@ export const STAGE_CEILINGS = {
     chat: 0.25,
     // One in-person photo grade (its own ledger entry): a few tenths of a cent in practice.
     grade: 0.05,
+    // The sale-title check for one card value: about a tenth of a cent in practice.
+    value: 0.02,
 };
 export function aiSpendingFailure(error: unknown): AiSpendingError | null {
     const seen = new Set<unknown>();

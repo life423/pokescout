@@ -14,6 +14,7 @@ export const daysBetween = (from: string, to: string) => Math.round((Date.parse(
 
 export const RELIST_DAYS = 21;
 export const RELIST_DROP = 0.7;
+export const RELIST_MIN_WORDS = 7;
 export const SPIKE_RATIO = 1.3;
 export const SPIKE_LOOKBACK_DAYS = 60;
 export const RUNAWAY_AUCTION_RATIO = 1.5;
@@ -80,10 +81,9 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
 function titleKey(title: string) {
     return new Set(title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(word => word.length > 1));
 }
-function similarTitles(a: string, b: string) {
+function sameTitle(a: string, b: string) {
     const left = titleKey(a), right = titleKey(b);
-    const shared = [...left].filter(word => right.has(word)).length;
-    return shared / Math.max(1, new Set([...left, ...right]).size) >= 0.85;
+    return left.size === right.size && [...left].every(word => right.has(word));
 }
 const median = (values: number[]) => {
     const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
@@ -102,7 +102,9 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);
         const verdict = verdicts.get(sale.id);
-        if (verdict?.condition && target.kind === "raw" && !base.statedCondition) base.statedCondition = verdict.condition;
+        // "120 HP" is hit points; never take it for Heavily Played.
+        if (verdict?.condition && target.kind === "raw" && !base.statedCondition && !(verdict.condition === "HP" && /\bhp\s?\d|\d\s?hp\b/i.test(sale.title)))
+            base.statedCondition = verdict.condition;
         if (verdict && !verdict.keep) return { ...base, reason: "ai-title" as const, note: verdict.reason, graph: true };
         if (!sale.saleType) return { ...base, reason: "no-sale-type" as const, graph: true };
         return { ...base, reason: null, counted: true, graph: true };
@@ -114,27 +116,36 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
     if (live().filter(sale => sale.sellerCountry === "US").length >= US_SALES_ENOUGH)
         for (const sale of live()) if (sale.sellerCountry !== "US") drop(sale, "foreign-seller");
 
-    // Relist: the same listing sells again soon after for much less, so the first buyer likely never paid.
+    // Relist: the same auction title sells again soon after for much less, so the winning bidder likely never paid.
+    // Short titles are shared by many sellers (eBay's catalog title), so only a distinctive title can be a relist.
     for (const sale of live()) {
-        const later = checked.find(other => other !== sale && other.graph && other.soldOn >= sale.soldOn && other.id !== sale.id &&
-            daysBetween(sale.soldOn, other.soldOn) <= RELIST_DAYS && other.price <= sale.price * RELIST_DROP && similarTitles(sale.title, other.title) &&
+        if (sale.saleType !== "auction" || titleKey(sale.title).size < RELIST_MIN_WORDS) continue;
+        const later = checked.find(other => other !== sale && other.graph && other.soldOn >= sale.soldOn &&
+            daysBetween(sale.soldOn, other.soldOn) <= RELIST_DAYS && other.price <= sale.price * RELIST_DROP && sameTitle(sale.title, other.title) &&
             !(other.soldOn === sale.soldOn && other.id < sale.id));
-        if (later) drop(sale, "unpaid-relist", `Sold again ${daysBetween(sale.soldOn, later.soldOn) || "the same"} day${daysBetween(sale.soldOn, later.soldOn) === 1 ? "" : "s"} later for $${later.price.toFixed(2)}`);
+        if (!later) continue;
+        const gap = daysBetween(sale.soldOn, later.soldOn);
+        drop(sale, "unpaid-relist", `Sold again ${gap === 0 ? "the same day" : `${gap} day${gap === 1 ? "" : "s"} later`} for $${later.price.toFixed(2)}`);
     }
+
+    // Raw cards compare like with like: a Near Mint copy above played ones is no spike.
+    // Raw sales with no stated condition mix every condition, so neither check can judge them.
+    const peers = (sale: CheckedSale) => target.kind === "raw" && !sale.statedCondition ? []
+        : live().filter(other => other !== sale && (target.kind === "graded" || other.statedCondition === sale.statedCondition));
 
     // A jump above every recent sale counts only once a later sale comes in near it. Drops count right away.
     for (const sale of live()) {
-        const prior = live().filter(other => other.soldOn < sale.soldOn && daysBetween(other.soldOn, sale.soldOn) <= SPIKE_LOOKBACK_DAYS);
+        const prior = peers(sale).filter(other => other.soldOn < sale.soldOn && daysBetween(other.soldOn, sale.soldOn) <= SPIKE_LOOKBACK_DAYS);
         if (prior.length < 2 || !prior.every(other => sale.price > other.price * SPIKE_RATIO)) continue;
-        const confirmed = live().some(other => other !== sale && other.soldOn >= sale.soldOn && Math.abs(other.price - sale.price) <= sale.price * 0.25);
+        const confirmed = peers(sale).some(other => other.soldOn >= sale.soldOn && Math.abs(other.price - sale.price) <= sale.price * 0.25);
         if (!confirmed) drop(sale, "unconfirmed-spike");
     }
 
     // An auction far above what Buy It Now and accepted offers sold for in the same months.
-    const fixed = live().filter(sale => sale.saleType !== "auction").map(sale => sale.price);
-    if (fixed.length >= 3) {
-        const level = median(fixed);
-        for (const sale of live()) if (sale.saleType === "auction" && sale.price > level * RUNAWAY_AUCTION_RATIO) drop(sale, "runaway-auction");
+    for (const sale of live()) {
+        if (sale.saleType !== "auction") continue;
+        const fixed = peers(sale).filter(other => other.saleType !== "auction").map(other => other.price);
+        if (fixed.length >= 3 && sale.price > median(fixed) * RUNAWAY_AUCTION_RATIO) drop(sale, "runaway-auction");
     }
     return checked;
 }
