@@ -68,14 +68,14 @@ function useSettled(photos: CheckedPhoto[]) {
     return (photo: CheckedPhoto) => settled.has(`${photo.id}:${photo.verdict}`);
 }
 
-/** hasPicks: provisional picks are already shown below, so the panel says the search is still looking past them. */
+/** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
 export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, hasPicks = false, onStop }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
     listings: RailListing[]; hasPicks?: boolean; onStop: () => void;
 }) {
     const current = STAGE_INDEX[stage];
     const timeLeft = useTimeLeft(stage, planned, identified, matched, assessed, graded);
-    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Lowest verified price so far is below · confirming prices and shipping" : "Lowest verified price so far is below · still checking for a lower one"
+    const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Copies that passed are below · confirming prices and shipping" : "Copies that passed are below · still checking the rest"
         : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
