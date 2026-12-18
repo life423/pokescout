@@ -195,6 +195,25 @@ test("search stages reserve room for ranking and share concurrent holds across r
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 
+test("POKESCOUT_AI_LIMITS=off lifts stage ceilings and the per-search cap but keeps the daily budget", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
+    const saved = { limits: process.env.POKESCOUT_AI_LIMITS, daily: process.env.POKESCOUT_DAILY_AI_USD };
+    process.env.POKESCOUT_AI_LIMITS = "off"; process.env.POKESCOUT_DAILY_AI_USD = "1";
+    try {
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+        await guard.configure({ paused: false, perSearchCapUsd: 0.05 });
+        const search = { searchId: "8f0e6a8e-3d8a-4b4e-9a7e-0c1d2e3f4a5b" };
+        const body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
+        for (let i = 0; i < 3; i++) await guard.reserve(body(500000), search, "review");
+        assert.ok((await guard.summary(search.searchId)).heldUsd > 0.25);
+        await assert.rejects(guard.reserve(body(2000000), search, "review"), /daily AI budget/);
+    } finally {
+        for (const [key, value] of [["POKESCOUT_AI_LIMITS", saved.limits], ["POKESCOUT_DAILY_AI_USD", saved.daily]] as const)
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("ungraded searches have no per-search stage ceiling; the configured cap and daily budget still apply", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
     try {

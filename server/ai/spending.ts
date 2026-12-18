@@ -1,5 +1,5 @@
 import { centralDay } from "../accounts/balance.ts";
-import { dailyAiLimit, spendingExempt } from "../accounts/provider-budget.ts";
+import { aiLimitsOff, dailyAiLimit, spendingExempt } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -165,11 +165,12 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
             const records = await book(), current = account(records, context.searchId);
             const projected = money(current.spentUsd + current.heldUsd + estimate);
-            if (stage && !context.uncapped && projected > STAGE_CEILINGS[stage]) {
+            const limited = !aiLimitsOff();
+            if (limited && stage && !context.uncapped && projected > STAGE_CEILINGS[stage]) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= STAGE_CEILINGS[stage]) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }
-            if (settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
+            if (limited && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
                 throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
             // Check the shared budget inside the same queue that persists the hold.
             const daily = await dailyBudget(records);

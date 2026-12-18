@@ -26,4 +26,6 @@ if (inTestRun) {
         if (key.startsWith("POKEMON_FLIPPER_")) continue; // App settings, not secrets; storage stays file-based.
         if (process.env[key] === undefined || process.env[key] === value) process.env[key] = "";
     }
+    // 3. Local spending settings would change what the spending tests expect; use the defaults.
+    if (saved.POKESCOUT_DAILY_AI_USD !== undefined && process.env.POKESCOUT_DAILY_AI_USD === "") process.env.POKESCOUT_DAILY_AI_USD = "3";
 }

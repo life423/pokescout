@@ -11,6 +11,10 @@ export function dailyAiLimit(env: NodeJS.ProcessEnv = process.env) {
     if (!Number.isFinite(value) || value < 0) return 0;
     return configured === undefined ? Math.min(3, value) : value;
 }
+/** POKESCOUT_AI_LIMITS=off lifts the per-search AI stops (stage ceilings and
+ * the configured per-search cap). The shared daily budget and the local pause
+ * switch still apply, and every cost is still recorded. */
+export const aiLimitsOff = (env: NodeJS.ProcessEnv = process.env) => env.POKESCOUT_AI_LIMITS?.trim().toLowerCase() === "off";
 const exemptRequest = new AsyncLocalStorage<boolean>();
 
 /** Administrators and POKESCOUT_SPENDING_EXEMPT_EMAILS skip the shared daily AI budget. */
