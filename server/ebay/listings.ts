@@ -70,6 +70,8 @@ interface EbayItem {
 
 // Full details for analysis.
 export interface ListingDetails {
+    /** Built from a search result page, not getItem: no item specifics or availability. */
+    fromSearchSummary?: boolean;
     shippingDestination?: string | null;
     listedAt?: string | null;
     createdAt?: string | null;
@@ -348,6 +350,29 @@ function anyLeft(waiters: Waiter[]): AbortSignal {
     let left = waiters.length;
     for (const waiter of waiters) waiter.signal.addEventListener("abort", () => { if (--left === 0) controller.abort(waiter.signal.reason); }, { once: true });
     return controller.signal;
+}
+
+/** Search result pages already carry each listing's lead photo, price, quoted
+ * shipping and seller. The first photo glance of an ungraded copy reads those
+ * instead of spending a getItem call; copies that pass get full details. */
+const SUMMARY_MAX_AGE_MS = 15 * 60_000;
+const searchSummaries = new Map<string, { details: ListingDetails; at: number }>();
+export function rememberSearchSummaries(items: readonly unknown[] | undefined) {
+    const at = Date.now();
+    for (const [id, entry] of searchSummaries) if (at - entry.at > SUMMARY_MAX_AGE_MS) searchSummaries.delete(id);
+    for (const item of items ?? []) {
+        const value = item as EbayItem;
+        if (typeof value?.itemId !== "string" || !value.title || !value.image?.imageUrl) continue;
+        // Browse search returns live listings only; getItem confirms availability before any pick.
+        try {
+            const details = toListingDetails(value);
+            searchSummaries.set(value.itemId, { details: { ...details, availability: details.availability === "UNAVAILABLE" ? "UNAVAILABLE" : "ACTIVE", fromSearchSummary: true }, at });
+        } catch { /* a malformed summary keeps the getItem path */ }
+    }
+}
+export function searchSummaryDetails(itemId: string): ListingDetails | null {
+    const entry = searchSummaries.get(itemId);
+    return entry && Date.now() - entry.at <= SUMMARY_MAX_AGE_MS ? entry.details : null;
 }
 
 function toListingDetails(item: EbayItem): ListingDetails {

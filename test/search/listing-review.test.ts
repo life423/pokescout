@@ -632,3 +632,25 @@ test("a photographed slab overrides Ungraded metadata and cannot qualify for raw
     assert.equal(result.eligibleForComparison, false);
     assert.equal(result.verdict, "conflicting-evidence");
 });
+
+test("an ungraded first glance may read the search result, while the full check always reads the listing", async () => {
+    const glances: (boolean | undefined)[] = [];
+    const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
+        details: async (_id, _signal, glance) => { glances.push(glance); return details; },
+        images: async urls => [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }], read: async () => reading() });
+    await review(input);
+    await review({ ...input, mode: "deep" }).catch(() => {});
+    assert.deepEqual(glances, [true, false]);
+});
+
+test("search result summaries stand in for listing details for fifteen minutes", async () => {
+    const { rememberSearchSummaries, searchSummaryDetails } = await import("../../server/ebay/listings.ts");
+    rememberSearchSummaries([{ itemId: "v1|123456789012|0", title: "Venusaur 15/102 Base Set", itemWebUrl: "https://www.ebay.com/itm/123456789012",
+        image: { imageUrl: "https://i.ebayimg.com/images/g/abc/s-l1600.jpg" }, price: { value: "50.00", currency: "USD" }, buyingOptions: ["FIXED_PRICE"],
+        seller: { username: "fixture", feedbackPercentage: "99.0", feedbackScore: 10 } }, { itemId: "v1|1|0" }]);
+    const summary = searchSummaryDetails("v1|123456789012|0");
+    assert.equal(summary?.fromSearchSummary, true);
+    assert.equal(summary?.availability, "ACTIVE");
+    assert.equal(summary?.images.length, 1);
+    assert.equal(searchSummaryDetails("v1|1|0"), null, "a summary without a photo keeps the getItem path");
+});

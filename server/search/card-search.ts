@@ -10,7 +10,7 @@ import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
-import { getCurrentOfferDetails, getListingDetails, quotedShipping, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, quotedShipping, rememberSearchSummaries, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
@@ -445,12 +445,13 @@ export function ebayReuseHours(): number {
 }
 async function browsePage(parameters: URLSearchParams, signal?: AbortSignal): Promise<BrowsePage> {
     const reuse = ebayReuseHours(), path = `/buy/browse/v1/item_summary/search?${parameters}`;
-    if (!reuse) return ebayGet<BrowsePage>(path, { signal });
+    if (!reuse) { const page = await ebayGet<BrowsePage>(path, { signal }); rememberSearchSummaries(page.itemSummaries); return page; }
     const key = `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}`;
     const saved = await readCache<BrowsePage>(key, reuse);
-    if (saved) return saved;
+    if (saved) { rememberSearchSummaries(saved.itemSummaries); return saved; }
     const page = await ebayGet<BrowsePage>(path, { signal });
     await writeCache(key, page).catch(() => {});
+    rememberSearchSummaries(page.itemSummaries);
     return page;
 }
 type BrowsePage = Awaited<ReturnType<SearchDependencies["search"]>>;

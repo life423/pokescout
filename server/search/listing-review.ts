@@ -3,7 +3,7 @@ import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber } from "../../shared/card-number.ts";
-import { getCurrentOfferDetails, getListingDetails, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -527,7 +527,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
 
 interface Dependencies {
     ready: () => Promise<void>;
-    details: (id: string, signal?: AbortSignal) => Promise<ListingDetails>;
+    /** glance: an ungraded first look, which may use the search result instead of getItem. */
+    details: (id: string, signal?: AbortSignal, glance?: boolean) => Promise<ListingDetails>;
     images: typeof loadListingImages;
     read: typeof runPublicListingAnalysis;
     certificate: typeof lookupPsa;
@@ -613,7 +614,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         await assertSqlStorageReady();
         const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
-    }, details: (id, signal) => limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: Math.max(5 / 60, ebayReuseHours()), signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
+    }, details: async (id, signal, glance) => glance && searchSummaryDetails(id) || limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: Math.max(5 / 60, ebayReuseHours()), signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
@@ -633,7 +634,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         signal?.throwIfAborted();
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, uncapped: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
-            const details = await dependencies.details(listingId, signal); signal?.throwIfAborted();
+            const details = await dependencies.details(listingId, signal, mode === "initial" && criteria.grader === "raw"); signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
             const at = dependencies.now().toISOString();
             const destination = configuredShippingZip();
