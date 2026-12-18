@@ -150,7 +150,9 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
         const label = reviews[item.id]?.result?.slabLabel;
         return !label || sameSlabPrinting(lead, label);
     }) : rows;
-    return { rows: visibleRows, provisional, recommendations, best, candidate: null };
+    // Every copy the finished comparison weighed, so a pick can be explained against the whole field.
+    const compared = recommendations.length && valid ? supported.filter(item => evaluation.evaluatedListingIds.includes(item.id) && visibleRows.some(row => row.id === item.id)) : [];
+    return { rows: visibleRows, provisional, recommendations, compared, best, candidate: null };
 }
 
 const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().toLowerCase();
