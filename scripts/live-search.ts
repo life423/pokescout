@@ -17,6 +17,7 @@ import { withProviderContext } from "../server/lib/provider-context.ts";
 import { withAiUsageContext } from "../server/ai/usage-context.ts";
 import { aiSpending } from "../server/ai/spending.ts";
 import { createSearchRuns } from "../server/search/search-run.ts";
+import { browseSearchAllowance } from "../server/ebay/search-budget.ts";
 import type { PrintingGroup } from "../shared/search-pipeline.ts";
 
 const flag = (name: string) => { const at = process.argv.indexOf(name); return at >= 0 ? process.argv[at + 1] : undefined; };
@@ -92,4 +93,6 @@ async function report() {
         + `${s.calls ? (s.images / s.calls).toFixed(1) : 0} photos per call, ${s.input ? Math.round(100 * s.cached / s.input) : 0}% cached${s.fallbacks ? `, ${s.fallbacks} Flex fallbacks` : ""}`);
     const ledger = await aiSpending.summary(searchId);
     console.log(`  Ledger: $${ledger.settledUsd.toFixed(4)} settled, $${ledger.heldUsd.toFixed(4)} still held, ${ledger.attempts} paid attempts`);
+    const ebay = await withProviderContext({ searchId }, () => browseSearchAllowance());
+    console.log(`  eBay: ${ebay?.used ?? "?"} Browse calls for this search`);
 }

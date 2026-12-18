@@ -10,6 +10,7 @@ import { aiSpending, aiSpendingFailure, SearchCostLimitError } from "../ai/spend
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { askListingQuestion } from "./listing-chat.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { browseSearchAllowance } from "../ebay/search-budget.ts";
 import { createSearchRuns, type SearchRunDependencies } from "./search-run.ts";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
@@ -32,8 +33,10 @@ async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Pro
 }
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion,
-    spending = id => aiSpending.summary(id), run, access }: {
+    spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
+    /** eBay Browse calls this search has used against the 5,000-a-day limit. */
+    ebayCalls?: (searchId: string) => Promise<number>;
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
     details?: typeof getSearchListingDetails; chat?: typeof askListingQuestion;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
@@ -95,8 +98,8 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             res.status(400).json({ error: "Choose a current search." }); return;
         }
         try {
-            const { settledUsd, heldUsd } = await spending(searchId);
-            res.json({ searchId, costUsd: settledUsd, pendingUsd: heldUsd });
+            const [{ settledUsd, heldUsd }, calls] = await Promise.all([spending(searchId), ebayCalls(searchId).catch(() => null)]);
+            res.json({ searchId, costUsd: settledUsd, pendingUsd: heldUsd, ebayCalls: calls });
         } catch { res.status(503).json({ error: "The search cost could not be read right now." }); }
     });
     router.post("/interpret", async (req, res) => {

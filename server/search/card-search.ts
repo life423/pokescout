@@ -1,5 +1,6 @@
 import { plainText } from "../../shared/text.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readCache, writeCache } from "../lib/cache.ts";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
@@ -435,9 +436,28 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     return snapshot();
 }
 
+/** Minutes for which development reuses eBay search pages and listing details
+ * instead of buying them again (POKESCOUT_EBAY_REUSE_MINUTES, off by default).
+ * Delivered totals are still refreshed before final picks. */
+export function ebayReuseHours(): number {
+    const minutes = Number(process.env.POKESCOUT_EBAY_REUSE_MINUTES);
+    return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 24 * 60) / 60 : 0;
+}
+async function browsePage(parameters: URLSearchParams, signal?: AbortSignal): Promise<BrowsePage> {
+    const reuse = ebayReuseHours(), path = `/buy/browse/v1/item_summary/search?${parameters}`;
+    if (!reuse) return ebayGet<BrowsePage>(path, { signal });
+    const key = `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}`;
+    const saved = await readCache<BrowsePage>(key, reuse);
+    if (saved) return saved;
+    const page = await ebayGet<BrowsePage>(path, { signal });
+    await writeCache(key, page).catch(() => {});
+    return page;
+}
+type BrowsePage = Awaited<ReturnType<SearchDependencies["search"]>>;
+
 function liveBrowse(searchId: string): SearchDependencies {
     return {
-        search: (parameters, signal) => ebayGet(`/buy/browse/v1/item_summary/search?${parameters}`, { signal }),
+        search: browsePage,
         destination: configuredShippingZip, now: () => new Date(), searchId: () => searchId, quoteShipping: quotedShipping,
     };
 }

@@ -11,7 +11,7 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
-import { blocksOfferComparison, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
+import { blocksOfferComparison, ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
 import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
@@ -613,7 +613,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         await assertSqlStorageReady();
         const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
-    }, details: (id, signal) => limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: 5 / 60, signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
+    }, details: (id, signal) => limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: Math.max(5 / 60, ebayReuseHours()), signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
