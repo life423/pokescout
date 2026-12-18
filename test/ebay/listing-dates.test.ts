@@ -2,7 +2,7 @@ import "../fixtures/isolated-data.ts";
 import { test } from "../fixtures/search-context.ts";
 import assert from "node:assert/strict";
 import { getListingDetails } from "../../server/ebay/listings.ts";
-import { offlineEbayCredentials } from "../fixtures/ebay-credentials.ts";
+import { offlineEbayCredentials, offlineBrowseLimits } from "../fixtures/ebay-credentials.ts";
 
 const origin = "2026-11-02T10:06:00-06:00";
 const created = "2026-11-01T08:00:00-06:00";
@@ -14,8 +14,8 @@ test("details preserve first-available and creation dates as distinct normalized
     let calls = 0;
     const listing = { ...item("v1|123456789012|0"), itemOriginDate: origin, itemCreationDate: created };
     t.mock.method(globalThis, "fetch", async (url: unknown) => {
+        if (String(url).includes("developer/analytics/")) return offlineBrowseLimits();
         if (String(url).includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
-        if (String(url).includes("developer/analytics/")) return Response.json({ rateLimits: [] });
         calls++;
         assert.match(String(url), /api\.ebay\.com\/buy\/browse\/v1\//);
         return String(url).includes("item_summary/search") ? Response.json({ itemSummaries: [listing], total: 1 }) : Response.json(listing);
@@ -34,6 +34,7 @@ test("missing dates keep existing caches valid and creation or retrieval time ne
     let calls = 0;
     let dates: Record<string, unknown> = {};
     t.mock.method(globalThis, "fetch", async (url: unknown) => {
+        if (String(url).includes("developer/analytics/")) return offlineBrowseLimits();
         if (String(url).includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
         calls++;
         assert.match(String(url), /api\.ebay\.com\/buy\/browse\/v1\/item\//);

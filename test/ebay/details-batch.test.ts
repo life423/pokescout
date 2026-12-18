@@ -1,7 +1,7 @@
 import "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { offlineEbayCredentials } from "../fixtures/ebay-credentials.ts";
+import { offlineEbayCredentials, offlineBrowseLimits } from "../fixtures/ebay-credentials.ts";
 import { ebayUsage } from "../../server/ebay/usage.ts";
 import { getListingDetails } from "../../server/ebay/listings.ts";
 import { browseSearchAllowance } from "../../server/ebay/search-budget.ts";
@@ -14,13 +14,11 @@ const item = (id: string) => ({ itemId: id, title: `Venusaur 15/102 ${id}`, item
 
 test("listing details read together share one getItems call and a missing item is read alone", async t => {
     offlineEbayCredentials(t);
-    const reset = new Date(Date.now() + 3600_000).toISOString();
     const paths: string[] = [];
     t.mock.method(globalThis, "fetch", async (url: unknown) => {
         const address = String(url);
         if (address.includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
-        if (address.includes("rate_limit")) return Response.json({ rateLimits: [{ apiName: "Browse", resources: [{ name: "buy.browse", rates: [
-            { count: 0, limit: 5000, remaining: 5000, reset }] }] }] });
+        if (address.includes("rate_limit")) return offlineBrowseLimits();
         const { pathname, searchParams } = new URL(address);
         paths.push(pathname + (searchParams.get("item_ids") ? `?${searchParams.get("item_ids")!.split(",").length}` : ""));
         if (searchParams.get("item_ids")) return Response.json({ items: searchParams.get("item_ids")!.split(",").filter(id => !id.endsWith("|9|0")).map(item) });
@@ -42,13 +40,11 @@ test("listing details read together share one getItems call and a missing item i
 
 test("a keyset without getItems access falls back to one read per listing and stops asking", async t => {
     offlineEbayCredentials(t);
-    const reset = new Date(Date.now() + 3600_000).toISOString();
     let bulk = 0, single = 0;
     t.mock.method(globalThis, "fetch", async (url: unknown) => {
         const address = String(url);
         if (address.includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
-        if (address.includes("rate_limit")) return Response.json({ rateLimits: [{ apiName: "Browse", resources: [{ name: "buy.browse", rates: [
-            { count: 0, limit: 5000, remaining: 5000, reset }] }] }] });
+        if (address.includes("rate_limit")) return offlineBrowseLimits();
         const { pathname, searchParams } = new URL(address);
         if (searchParams.get("item_ids")) { bulk++; return Response.json({ errors: [{ errorId: 1100, message: "Insufficient permissions" }] }, { status: 403 }); }
         single++; return Response.json(item(decodeURIComponent(pathname.split("/").pop()!)));

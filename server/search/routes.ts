@@ -172,6 +172,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         res.set("Cache-Control", "no-store");
         const { searchId, selected } = req.body ?? {};
         if (!validSearchId(searchId) || selected !== undefined && typeof selected !== "string") { res.status(400).json({ error: "Choose a current search." }); return; }
+        await runs.redactSellers(searchId);
         if (selected !== undefined || !runs.replayable(searchId)) await runs.start(searchId, { kind: "continue", ...(selected !== undefined && { selected }) });
         await streamRun(req, res, searchId);
     });

@@ -339,9 +339,15 @@ async function readBatch(waiters: Waiter[]) {
     try {
         items = ids.length === 1 || bulkDenied ? [] : (await ebayGet<{ items?: EbayItem[] }>(`/buy/browse/v1/item/?item_ids=${ids.map(encodeURIComponent).join(",")}`, { signal })).items ?? [];
     } catch (error) {
-        if (!(error instanceof EbayError && [401, 403].includes(error.status))) { for (const waiter of live) waiter.reject(error); return; }
-        if (!bulkDenied) console.error("eBay denied getItems for this keyset; listing details are read one at a time.");
-        bulkDenied = true;
+        if (error instanceof EbayError && [401, 403].includes(error.status)) {
+            if (!bulkDenied) console.error("eBay denied getItems for this keyset; listing details are read one at a time.");
+            bulkDenied = true;
+        } else if (!(error instanceof EbayBudgetError && error.reason === "QUOTA")) {
+            for (const waiter of live) waiter.reject(error);
+            return;
+        }
+        // A full bulk bucket can still fall back to independently metered
+        // getItem calls. Unlike a denial, a quota hold ends at the next reset.
     }
     const found = new Map(items.filter(item => item?.itemId).map(item => [item.itemId, item]));
     for (const waiter of live) {

@@ -5,10 +5,11 @@ import { fetchJson, ProviderError } from "../lib/http.ts";
 import { createSingleFlight } from "../lib/single-flight.ts";
 import { browsePressure } from "../lib/provider-usage.ts";
 import { paceCurrentBrowse } from "./daily-budget.ts";
-import { reserveBrowseRequest } from "./usage.ts";
+import { refreshBrowseUsage, reserveBrowseRequest } from "./usage.ts";
 import { requireBrowseSearchId, reserveSearchBrowseRequest } from "./search-budget.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
+import { activeSellerPrivacy } from "./seller-privacy.ts";
 import { configuredShippingZip } from "./shipping-destination.ts";
 export { configuredShippingZip } from "./shipping-destination.ts";
 
@@ -93,7 +94,8 @@ async function requestApplicationToken(environment: EbayEnvironment, credentials
 export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSignal; keepReserve?: boolean } = {}): Promise<T> {
     signal?.throwIfAborted();
     requireLiveProvider("EBAY");
-    if (path.startsWith("/buy/browse/")) requireBrowseSearchId();
+    const browse = path.startsWith("/buy/browse/");
+    if (browse) requireBrowseSearchId();
     const { assertSqlStorageReady } = await import("../storage/index.ts");
     await assertSqlStorageReady();
     signal?.throwIfAborted();
@@ -108,7 +110,11 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
     const zip = configuredShippingZip();
     if (zip) headers["X-EBAY-C-ENDUSERCTX"] = `contextualLocation=${encodeURIComponent(`country=US,zip=${zip}`)}`;
 
-    if (path.startsWith("/buy/browse/")) {
+    if (browse) {
+        const bucket = /^\/buy\/browse\/v1\/item\/?\?/.test(path) ? "buy.browse.item.bulk" : "buy.browse";
+        // Analytics must run before pacing, outside the search and quota leases.
+        await refreshBrowseUsage(bucket);
+        signal?.throwIfAborted();
         // Bounded user-initiated card searches should not spread one search
         // across the remaining day. Automation retains shared soft pacing.
         // Admission/accounting below is mandatory for both paths.
@@ -116,7 +122,7 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
             const pressure = await browsePressure();
             if (pressure) await paceCurrentBrowse(pressure, signal);
         }
-        await reserveSearchBrowseRequest(() => reserveBrowseRequest(signal), signal);
+        await reserveSearchBrowseRequest(() => reserveBrowseRequest(signal, bucket), signal);
     }
     signal?.throwIfAborted();
     const { response, body: data } = await fetchJson(`${EBAY_API}${path}`, { headers, signal }, { service: "eBay" });
@@ -128,5 +134,6 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
         );
     }
 
+    if (browse) await activeSellerPrivacy.redactLive(data);
     return data as T;
 }

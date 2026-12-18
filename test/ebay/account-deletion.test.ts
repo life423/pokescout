@@ -1,0 +1,129 @@
+import "../fixtures/isolated-data.ts";
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { once } from "node:events";
+import os from "node:os";
+import path from "node:path";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
+import { createCacheStore } from "../../server/lib/cache.ts";
+import { deletionPath, deletionReceiver } from "../../server/ebay/account-deletion.ts";
+
+const endpoint = "https://hooks.example.org" + deletionPath, verificationToken = "a".repeat(40);
+const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const message = { metadata: { topic: "MARKETPLACE_ACCOUNT_DELETION", schemaVersion: "1.0" },
+    notification: { notificationId: "unique-test-event", data: { username: "ExampleSeller", userId: "test-user-id", eiasToken: "test-token" } } };
+const payload = JSON.stringify(message, null, 2);
+function header(body: string, digest = "SHA1", kid = "fixture-id") {
+    return Buffer.from(JSON.stringify({ kid, alg: "ecdsa", digest, signature: sign(digest, Buffer.from(body), privateKey).toString("base64") })).toString("base64");
+}
+async function fixture(t: TestContext) {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "seller-privacy-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    let at = Date.now(), lookups = 0, wakes = 0;
+    const now = () => at, privacy = sellerPrivacy(directory, now);
+    const cache = createCacheStore({ directory, now, backend: () => "file" });
+    const app = deletionReceiver({ endpoint, verificationToken, accept: privacy.accept, wake: () => { wakes++; },
+        loadKey: async kid => {
+            lookups++;
+            if (kid === "outage") throw new Error("provider unavailable");
+            return { key: publicKey.export({ format: "pem", type: "spki" }).toString().replaceAll("\n", ""),
+                algorithm: "ECDSA", digest: kid === "modern" ? "SHA256" : "SHA1" };
+        } });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => { server.close(); server.closeAllConnections(); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = "http://127.0.0.1:" + address.port + deletionPath;
+    const post = async (body: string, signature = header(body)) => (await fetch(url, { method: "POST", body,
+        headers: { "Content-Type": "application/json", "X-EBAY-SIGNATURE": signature } })).status;
+    return { privacy, directory, cache, url, post, counts: () => [lookups, wakes], advance: (ms: number) => { at += ms; } };
+}
+
+test("GET validates the exact registered URL, never using proxy input, and serves no app routes", async t => {
+    const { url } = await fixture(t);
+    const response = await fetch(url + "?challenge_code=code%2B42", { headers: { "X-Forwarded-Host": "wrong.invalid" } });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("Content-Type")!, /^application\/json/);
+    assert.deepEqual(await response.json(), { challengeResponse: createHash("sha256").update("code+42" + verificationToken + endpoint).digest("hex") });
+    assert.equal((await fetch(url)).status, 400);
+    assert.equal((await fetch(url + "?challenge_code=x&challenge_code=y")).status, 400);
+    assert.equal((await fetch(new URL("/api/admin", url))).status, 404);
+    for (const invalid of ["http://example.org" + deletionPath, endpoint + "?token=y", endpoint + "/"]) {
+        assert.throws(() => deletionReceiver({ endpoint: invalid, verificationToken, accept: async () => true, wake() {} }));
+    }
+    assert.throws(() => deletionReceiver({ endpoint, verificationToken: "short", accept: async () => true, wake() {} }));
+});
+
+test("signature, raw bytes, trusted digest, size, schema, and storage gate the acknowledgment", async t => {
+    const f = await fixture(t);
+    assert.equal(await f.post(payload, ""), 412);
+    assert.equal(await f.post(payload, "junk"), 412);
+    assert.equal(await f.post(payload, header(payload, "SHA1", "../bad")), 412);
+    assert.equal(await f.post("x".repeat(34000)), 413);
+    assert.deepEqual(f.counts(), [0, 0]);
+    assert.equal(await f.post(payload + " ", header(payload)), 412);
+    assert.equal(await f.post(payload, header(payload, "SHA256")), 412);
+    assert.equal(await f.post("{"), 400);
+    assert.equal(await f.post(payload.replace("MARKETPLACE_ACCOUNT_DELETION", "OTHER")), 400);
+    assert.equal(await f.post(payload.replace("username", "other")), 400);
+    assert.equal(await f.post(payload, header(payload, "SHA1", "outage")), 503);
+    assert.deepEqual(f.counts(), [2, 0]);
+    await fs.writeFile(path.join(f.directory, ".ebay-deletions"), "{");
+    assert.equal(await f.post(payload, header(payload, "SHA256", "modern")), 503);
+    assert.equal(f.counts()[1], 0);
+});
+
+test("verified duplicates coalesce, restart drains pending work and stale reads or writes cannot restore a seller", async t => {
+    const { directory, cache, post, counts } = await fixture(t);
+    const other = { username: "unchanged" };
+    const listing = { id: "123", seller: { username: "exampleseller", feedbackScore: 99 } };
+    const data = { review: { listingSnapshot: listing, refreshedTerms: listing, grade: 9 },
+        candidates: [listing, { seller: other }], itemSummaries: [{ seller: { userId: "test-user-id" } }, { seller: { eiasToken: "test-token" } }] };
+    await cache.write("nested", data);
+    await cache.write("untouched", { ai: "saved" });
+    assert.deepEqual(await Promise.all([post(payload), post(payload)]), [202, 202]);
+    assert.deepEqual(counts(), [1, 1]);
+    assert.equal((await cache.read("nested", 12)).candidates[0].seller, null);
+    const memory = structuredClone(data);
+    await sellerPrivacy(directory).redactLive(memory);
+    assert.equal(memory.review.listingSnapshot.seller, null);
+    assert.deepEqual(memory.candidates[1].seller, other);
+    await cache.write("late", listing);
+    assert.equal(listing.seller.username, "exampleseller");
+    const restarted = sellerPrivacy(directory);
+    assert.deepEqual(await restarted.sweep(), { files: 3, removed: 5, processed: 1 });
+    const remaining = await cache.read("nested", 12);
+    assert.deepEqual(remaining.candidates, [{ id: "123", seller: null }, { seller: other }]);
+    assert.equal(remaining.review.grade, 9);
+    assert.deepEqual(await cache.read("untouched", 12), { ai: "saved" });
+    assert.equal(await post(payload), 202);
+    assert.equal((await restarted.sweep()).processed, 0);
+    const files = await fs.readdir(directory);
+    for (const file of files) assert.doesNotMatch(await fs.readFile(path.join(directory, file), "utf8"),
+        /exampleseller|test-token|test-user-id|unique-test-event/i);
+});
+
+test("seven-day cleanup also covers legacy cache entries, expired copies and failed work", async t => {
+    const { directory, cache, privacy, advance, post } = await fixture(t);
+    const seller = { username: "expires" };
+    const legacy = path.join(directory, "a".repeat(40) + ".json");
+    await fs.writeFile(legacy, JSON.stringify({ savedAt: new Date(Date.now() - 8 * 86400_000).toISOString(), data: { seller } }));
+    await cache.write("expiry", { seller, photo: "retain" });
+    advance(6 * 86400_000);
+    await cache.write("copy", await cache.read("expiry", 168));
+    advance(86400_000);
+    assert.deepEqual(await cache.read("expiry", 500), { seller: null, photo: "retain" });
+    assert.equal((await privacy.sweep()).removed, 3);
+    assert.equal(JSON.parse(await fs.readFile(legacy, "utf8")).data.seller, null);
+    await fs.writeFile(legacy, '{"seller":');
+    assert.equal(await post(payload), 202);
+    await assert.rejects(privacy.sweep(), /incomplete/);
+    await fs.unlink(legacy);
+    assert.equal((await privacy.sweep()).processed, 1);
+    advance(8 * 86400_000);
+    await privacy.sweep();
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ".ebay-deletions"), "utf8")), []);
+});

@@ -34,7 +34,7 @@ async function inventory(root, prefix = '') {
 async function state(d, q) {
     const files = await inventory(d);
     const quotas = [];
-    for (const ext of ['.json', '.pace']) {
+    for (const ext of ['.json', '.bulk.json', '.pace']) {
         const name = account + ext;
         if (await exists(path.join(q, name + '.lock'))) throw Error('eBay quota is busy.');
         if (await exists(path.join(q, name))) quotas.push([name, await digest(path.join(q, name))]);
@@ -113,7 +113,7 @@ async function main() {
         await fs.rename(stage,data);
     } catch (error) {
         if (changingQuota) {
-            for (const ext of ['.json','.pace']) await fs.rm(path.join(quota,account+ext),{force:true});
+            for (const ext of ['.json','.bulk.json','.pace']) await fs.rm(path.join(quota,account+ext),{force:true});
             await copyFiles(local.quotas,qb,quota);
         }
         await fs.rm(qb,{recursive:true,force:true});

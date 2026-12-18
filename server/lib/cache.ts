@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "./paths.ts";
-import { writeJsonAtomic } from "./atomic-json.ts";
+import { sellerPrivacy } from "../ebay/seller-privacy.ts";
 import { storageBackend, readCacheEntry, readCacheEntries, writeCacheEntry, StorageUnavailableError } from "../storage/index.ts";
 
 // Saved API responses and AI readings, so the same lookup isn't paid for
@@ -21,6 +21,7 @@ interface CacheOptions {
 // corrupt store must propagate instead of disguising itself as that cache miss.
 export function createCacheStore({ directory = CACHE_DIR, backend = storageBackend,
     sql = { readCacheEntry, readCacheEntries, writeCacheEntry }, now = () => Date.now() }: CacheOptions = {}) {
+    const privacy = sellerPrivacy(directory, now);
     function cacheFile(key: string): string {
         const name = createHash("sha1").update(key).digest("hex");
         return path.join(directory, `${name}.json`);
@@ -83,6 +84,7 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
                 }
             }
             if (saved === null && selected === "azure-sql") return null;
+            if (selected === "file") await privacy.read(saved as CacheEntry);
             return value<T>(selected === "azure-sql" ? structuredClone(saved) : saved, key, maxAgeHours);
         },
         async readMany<T = any>(keys: string[], maxAgeHours: number): Promise<(T | null)[]> {
@@ -94,7 +96,7 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
         async write(key: string, data: unknown): Promise<void> {
             const entry = { key, savedAt: new Date(now()).toISOString(), data };
             if (backend() === "azure-sql") await sql.writeCacheEntry(entry);
-            else await writeJsonAtomic(cacheFile(key), entry);
+            else await privacy.write(cacheFile(key), entry);
         },
     };
     return store;

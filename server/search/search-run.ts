@@ -1,3 +1,4 @@
+import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import { applyListingSnapshot, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
@@ -210,6 +211,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();
             });
+        },
+        async redactSellers(searchId: string) {
+            const run = runs.get(searchId);
+            if (run) await activeSellerPrivacy.redactLive([run.events, run.data, run.reviews, run.groups]);
         },
         /** Replay this run's events, then follow it until it ends. Returns null when no run is known. */
         watch(searchId: string, listener: (event: SearchRunEvent) => void): { done: Promise<void>; close: () => void } | null {

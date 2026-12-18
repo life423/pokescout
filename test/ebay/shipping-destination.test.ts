@@ -2,7 +2,7 @@ import "../fixtures/isolated-data.ts";
 import { test } from "../fixtures/search-context.ts";
 import assert from "node:assert/strict";
 import { getListingDetails } from "../../server/ebay/listings.ts";
-import { offlineEbayCredentials } from "../fixtures/ebay-credentials.ts";
+import { offlineEbayCredentials, offlineBrowseLimits } from "../fixtures/ebay-credentials.ts";
 
 test("Browse quotes shipping by destination and separates unknown shipping from free shipping across caches", async t => {
     offlineEbayCredentials(t);
@@ -21,7 +21,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     t.mock.method(globalThis, "fetch", async (input: unknown, request?: RequestInit) => {
         const address = String(input);
         if (address.includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
-        if (address.includes("rate_limit")) return Response.json({ rateLimits: [{ apiName: "Browse", resources: [{ name: "buy.browse", rates: [{ count: 0, limit: 5000, remaining: 5000 }] }] }] });
+        if (address.includes("rate_limit")) return offlineBrowseLimits();
         assert.match(new URL(address).pathname, /\/buy\/browse\/v1\/(?:item_summary\/search|item\/)/);
         const location = new Headers(request?.headers).get("X-EBAY-C-ENDUSERCTX");
         const route = address.includes("item_summary/search") ? "search" : "details";

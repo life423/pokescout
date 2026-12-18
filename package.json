@@ -4,6 +4,7 @@
   "description": "Local Pok\u00c3\u00a9mon auction workspace with eBay connection and auction sniper.",
   "main": "server/app.ts",
   "scripts": {
+    "ebay:deletions": "node --import tsx scripts/ebay-deletions.ts",
     "dev": "tsx watch --clear-screen=false server/app.ts",
     "start": "node --import tsx scripts/start.mjs",
     "search": "node --import tsx scripts/search.mjs",

@@ -4,7 +4,7 @@ import { readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid, 
 import { buyerConnection } from "../../server/ebay/buyer-connection.ts";
 import { browseSearchAllowance } from "../../server/ebay/search-budget.ts";
 import { withProviderContext } from "../../server/lib/provider-context.ts";
-import { offlineEbayCredentials } from "../fixtures/ebay-credentials.ts";
+import { offlineEbayCredentials, offlineBrowseLimits } from "../fixtures/ebay-credentials.ts";
 
 const itemId = "v1|123456789012|0";
 const usd = (value: string) => ({ currency: "USD", value });
@@ -32,7 +32,7 @@ test("reminder rereads live auction terms against the same Browse allowance and 
         assert.equal(new URL(url).hostname, "api.ebay.com");
         if (url.includes("/oauth2/token")) return Response.json({ access_token: "fixture", expires_in: 1000 });
         assert.equal(init.method ?? "GET", "GET");
-        if (url.includes("/analytics/")) return Response.json({ rateLimits: [] });
+        if (url.includes("/analytics/")) return offlineBrowseLimits();
         assert.match(url, /\/buy\/browse\/v1\/item\//);
         assert.match(new Headers(init.headers).get("X-EBAY-C-ENDUSERCTX")!, /76133/);
         return Response.json(++browse === 1 ? auction() : { ...auction(), bidCount: 1, currentBidPrice: usd("10.00"), minimumPriceToBid: usd("10.50") });

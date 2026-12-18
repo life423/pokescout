@@ -26,10 +26,10 @@ export function ebayBudgetFailure(error: unknown): EbayBudgetError | null {
     return null;
 }
 
-interface Ledger { used: number; limit: number; resetAt: number }
-const DAY = 24 * 60 * 60_000;
+interface Ledger { used: number; limit: number; resetAt: number; verified?: boolean }
+export type BrowseBucket = "buy.browse" | "buy.browse.item.bulk";
 export const dailyBrowseReserve = (limit: number) => Math.ceil(limit * .1);
-interface ReservationOptions { consume?: boolean; signal?: AbortSignal }
+interface ReservationOptions { consume?: boolean; signal?: AbortSignal; bucket?: BrowseBucket }
 
 // Local app instances using the same eBay account share the daily ledger.
 export function createDailyBrowseBudget({ file, now = Date.now }: { file: string; now?: () => number }) {
@@ -51,18 +51,22 @@ export function createDailyBrowseBudget({ file, now = Date.now }: { file: string
                     throw new EbayBudgetError("eBay quota accounting is invalid. No request was sent.");
                 }
                 const remoteReset = Date.parse(snapshot?.resetsAt ?? "");
-                const observed = Number.isFinite(remoteReset) && remoteReset <= at ? null : snapshot;
+                const observed = Number.isFinite(remoteReset) && remoteReset > at ? snapshot : null;
                 const current = previous && previous.resetAt > at ? previous : null;
-                const limit = observed?.limit ?? previous?.limit ?? 5000;
+                // A legacy ledger may have a rolling deadline. Reconcile its count,
+                // but never invent a new window or grant on an Analytics outage.
+                if (!observed && current?.verified !== true) throw new EbayBudgetError(
+                    "Could not verify eBay’s daily reset. Please try again shortly.");
+                const limit = observed?.limit ?? current!.limit;
                 const used = Math.max(current?.used ?? 0, observed ? Math.max(observed.used, observed.limit - observed.remaining) : 0);
-                const resetAt = observed && Number.isFinite(remoteReset) ? remoteReset : current?.resetAt ?? at + DAY;
+                const resetAt = observed ? remoteReset : current!.resetAt;
                 const reserve = dailyBrowseReserve(limit);
                 // The last 10% stays free for auction bids and price checks.
                 const resumes = new Date(resetAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
                 if (consume && limit - used <= reserve) throw new EbayBudgetError(
                     `Today's eBay search limit is used up. New searches can start again around ${resumes}.`, "QUOTA");
                 signal?.throwIfAborted();
-                const ledger = { limit, used: used + (consume ? 1 : 0), resetAt };
+                const ledger = { limit, used: used + (consume ? 1 : 0), resetAt, verified: true };
                 await writeJsonAtomic(file, ledger);
                 const remaining = Math.max(0, limit - ledger.used);
                 return { limit, used: ledger.used, remaining, resetsAt: new Date(resetAt).toISOString(), braking: remaining <= reserve };
@@ -100,7 +104,7 @@ export async function paceBrowse(file: string, usage: ProviderUsageSnapshot, sig
     }
 }
 
-function dailyAccountKey() {
+export function dailyAccountKey() {
     return createHash("sha256").update(process.env.EBAY_CLIENT_ID?.trim() ?? "missing").digest("hex");
 }
 
@@ -116,10 +120,11 @@ export function paceCurrentBrowse(usage: ProviderUsageSnapshot, signal?: AbortSi
 const accounts = new Map<string, ReturnType<typeof createDailyBrowseBudget>>();
 export function reserveDailyBrowseCall(snapshot: EbayUsage | null, options?: ReservationOptions) {
     const account = dailyAccountKey();
-    let reserve = accounts.get(account);
+    const extension = options?.bucket === "buy.browse.item.bulk" ? ".bulk.json" : ".json";
+    let reserve = accounts.get(account + extension);
     if (!reserve) {
-        reserve = createDailyBrowseBudget({ file: quotaFile(account, ".json") });
-        accounts.set(account, reserve);
+        reserve = createDailyBrowseBudget({ file: quotaFile(account, extension) });
+        accounts.set(account + extension, reserve);
     }
     return reserve(snapshot, options);
 }
