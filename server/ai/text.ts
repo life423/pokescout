@@ -14,9 +14,11 @@ import { appendEvidence } from "./durable.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
-/** The finalist re-grade uses a stronger model. In a 40-copy test luna matched the
- * strongest model's PSA estimate on 14 copies and terra on 25 (December 18). */
-export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL ?? "gpt-6.1-terra";
+/** The finalist check uses the same model unless POKESCOUT_VERIFY_MODEL names a stronger one
+ * (for example gpt-6.1-terra). The user went back to the cheaper model on December 18: a terra
+ * re-grade of the leading copies cost about $1.30 a search against the 25-cent goal. */
+export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL || TEXT_MODEL;
+export const STRONGER_VERIFY = VERIFY_MODEL !== TEXT_MODEL;
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();
 const publicListingDispatch = createSqlAiDispatch({ scope: () => "public-listing-analysis:v1" });

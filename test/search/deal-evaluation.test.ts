@@ -606,7 +606,7 @@ test("invalid first pick promotes next valid pick and duplicates are omitted", a
     }
 });
 
-test("the stronger model re-grades the leading copies before the picks are chosen", async () => {
+test("a stricter second-opinion grade on a top pick replaces the first grade and the picks are chosen again", async () => {
     const rows = [listing(1, 100), listing(2, 180)];
     let selects = 0, corrected: ListingReview | undefined;
     const f = fixture(rows, [6, 8], {
@@ -615,7 +615,7 @@ test("the stronger model re-grades the leading copies before the picks are chose
     const first = f.reviews.get(id(2))!;
     corrected = { ...first, conditionAssessment: { ...first.conditionAssessment!, condition: "lightly-played", grade: 5, cgcGrade: 5 } };
     const result = await f.evaluate(request(rows.map(row => row.id)));
-    assert.equal(selects, 1, "picks are chosen once, from the re-graded pool");
+    assert.equal(selects, 2, "picks are chosen again from the corrected pool");
     assert.equal(result.recommendations[0]!.listingId, id(1), "the cheaper copy with the better corrected grade now leads");
     assert.deepEqual(result.verifiedReviews?.map(review => [review.listingId, review.conditionAssessment?.grade]), [[id(2), 5]]);
     assert.equal(result.evidence.find(row => row.listingId === id(2))!.key, dealEvidenceKey(corrected));

@@ -8,7 +8,7 @@ import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWea
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL } from "../ai/text.ts";
+import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { blocksOfferComparison, ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
@@ -741,6 +741,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 catch (error) { if (error instanceof ListingReviewError) return graded; throw error; }
                 // An unusable re-grade keeps the first check's supported estimates.
                 if (fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") return graded;
+                // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
+                const before = graded.conditionAssessment!;
+                if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;
                 if (JSON.stringify(fresh) === JSON.stringify(graded.conditionAssessment)) return graded;
                 // The re-grade reads full-size renditions of the same photos; the saved evidence keeps the first check's copies.
                 return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, savedContext?.photoEvidence ?? photoEvidence);

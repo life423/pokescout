@@ -7,7 +7,7 @@ import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-numbe
 import { MIN_SELLER_FEEDBACK, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
-import { runDealSelectionStructured } from "../ai/text.ts";
+import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, type ListingDetails } from "../ebay/listings.ts";
@@ -392,13 +392,15 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const budget = signal ? AbortSignal.any([signal, AbortSignal.timeout(VERIFY_BUDGET_MS)]) : AbortSignal.timeout(VERIFY_BUDGET_MS);
             const checked = new Set<string>(), verifiedReviews: ListingReview[] = [];
             let pool = candidates;
-            const front = () => [...pool].map(candidate => ({ candidate, beaten: strongerLowerPricedCopies(candidate, pool, criteria, VERIFY_FRONT_COUNT).length }))
+            // Measurement overrides; the defaults are the December 18 decision.
+            const frontCount = !STRONGER_VERIFY ? 0 : Number(process.env.POKESCOUT_VERIFY_FRONT) || VERIFY_FRONT_COUNT, maxCopies = Number(process.env.POKESCOUT_VERIFY_MAX) || VERIFY_MAX_COPIES;
+            const front = () => [...pool].map(candidate => ({ candidate, beaten: strongerLowerPricedCopies(candidate, pool, criteria, frontCount).length }))
                 .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total!)
-                .slice(0, VERIFY_FRONT_COUNT).map(({ candidate }) => candidate.details.id);
+                .slice(0, frontCount).map(({ candidate }) => candidate.details.id);
             let selected: Awaited<ReturnType<typeof choose>> | null = null;
-            for (let round = 0; round < VERIFY_ROUNDS && !budget.aborted && checked.size < VERIFY_MAX_COPIES; round++) {
+            for (let round = 0; round < VERIFY_ROUNDS && !budget.aborted && checked.size < maxCopies; round++) {
                 const fresh = (selected ? selected.picks.map(pick => pick.listingId) : front()).filter(id => !checked.has(id))
-                    .slice(0, VERIFY_MAX_COPIES - checked.size);
+                    .slice(0, maxCopies - checked.size);
                 if (!fresh.length) {
                     if (selected) break;
                     selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
