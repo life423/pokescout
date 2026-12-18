@@ -2,8 +2,8 @@
 .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); max-width: 75rem; margin-inline: auto; padding: 22px 32px; border-bottom: 1px solid var(--border-soft); }
 .brand { min-height: 44px; text-decoration: none; display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .logo { flex: none; }
-.title { font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; background: var(--foil); -webkit-background-clip: text; background-clip: text; color: transparent; }
-@media (forced-colors: active) { .title { background: none; color: LinkText; } .logo { stroke: LinkText; } .logo * { stroke: inherit; } }
+.title { composes: text from "./components/Foil.module.css"; font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; }
+@media (forced-colors: active) { .title { color: LinkText; } .logo * { stroke: LinkText; } }
 .nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .navButton { min-height: var(--tap); padding: 10px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--quiet-action); font-size: .9375rem; cursor: pointer; }
 .navButton:hover { color: var(--text); background: var(--surface); }

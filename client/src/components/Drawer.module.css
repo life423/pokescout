@@ -35,12 +35,13 @@
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--surface);
     border-left: 1px solid var(--border);
-    box-shadow: var(--lift-side);
     transform: translateX(100%);
-    transition: transform var(--dur-base) var(--ease-out);
+    transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 
 .open .panel {
+    /* Only an open drawer casts a shadow; a closed one would darken the page edge. */
+    box-shadow: var(--lift-side);
     transform: none;
 }
 

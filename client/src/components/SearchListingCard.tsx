@@ -253,10 +253,12 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const recommendationLabel = recommendation && slab ? (alternative ? gradedLabels[alternative] : "Best deal")
         : recommendation === "best-overall" ? "Best overall deal" : recommendation === "good-deal" ? "Good deal" : null;
     // A failed follow-up does not invalidate an unchanged, still-current deal decision.
+    // Only the cheapest copy (or copies tied with it) wears the deal color; next and third stay calm.
+    const crowned = recommendation === "best-overall" && (!alternative || alternative === "tie");
     const showBest = Boolean(report && eligible && !conditionPending && recommendationLabel && !review?.loading);
     const outcome = review?.loading ? { label: review.loadingMode === "initial" ? "Identifying the card…" : "Assessing condition…", tone: "running" }
         : excluded ? { label: "Excluded from your deals", tone: "neutral" }
-                    : showBest ? provisional && slab ? { label: provisionalLabels[alternative ?? "lowest"], tone: "running" } : { label: recommendationLabel!, tone: recommendation === "best-overall" ? "positive" : "supported" }
+                    : showBest ? provisional && slab ? { label: provisionalLabels[alternative ?? "lowest"], tone: "running" } : { label: recommendationLabel!, tone: crowned ? "positive" : "supported" }
                         : !report && review?.state?.error ? { label: "Not checked yet", tone: "neutral" }
                             : !report && review?.state?.stopped ? { label: "Assessment stopped", tone: "neutral" }
                         : eligible ? null
@@ -331,7 +333,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     };
     const conditionLabel = assessment?.condition ? assessment.condition.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ") : "Assessment unavailable";
     // Mint, the star and "Best deal" wait for the finished comparison; until then picks are a live ranking.
-    const topPick = showBest && recommendation === "best-overall" && !provisional;
+    const topPick = showBest && crowned && !provisional;
     const dealBadge = showBest && slab ? outcome?.label : null;
     const badgeId = useId(), totalId = useId();
     // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.

@@ -7,6 +7,7 @@ import { FavoriteCards } from "./FavoriteCards";
 import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import orbitStyles from "./Orbit.module.css";
+import { foilTilt } from "../foil.ts";
 import { SearchProgress, type CheckedPhoto } from "./SearchProgress";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
@@ -556,7 +557,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     ];
     return <section className={styles.root} aria-label="Pokémon card search">
         <div className={styles.intro}>
-            <h2>Find your card. Find the best deal.</h2>
+            <h2>Find your card. Find the best <span className={styles.heroFoil} {...foilTilt}>deal.</span></h2>
             <p className={styles.description}>{slab ? `Compare offers for the same printing in ${slab.grader} ${slab.grade}, including shipping.` : "Compare eBay listings by the condition visible in seller photos and the price with shipping."}</p>
         </div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>

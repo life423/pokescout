@@ -42,7 +42,7 @@ a {
 }
 
 input::placeholder { color: var(--text-muted); opacity: 1; }
-::selection { background: var(--primary); color: var(--on-primary); }
+::selection { background: var(--focus); color: var(--on-primary); }
 
 h1,
 h2,
