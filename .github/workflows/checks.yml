@@ -20,6 +20,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test -- --test-concurrency=4
+      # The runner image includes Google Chrome, which the gallery rotation test drives.
+      - run: npm run test:gallery
       - run: npm run build
       - run: npm ci --omit=dev
       - run: |

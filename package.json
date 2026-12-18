@@ -11,6 +11,7 @@
     "ai-spend": "node scripts/ai-spend.mjs",
     "test": "node scripts/test.mjs",
     "build": "vite build --config client/vite.config.js",
+    "test:gallery": "node --test test/browser/gallery-rotation.mjs",
     "typecheck": "tsc -p . && tsc -p client",
     "setup:local": "node --import tsx scripts/init-local-spending.mjs",
     "handoff": "node scripts/handoff.mjs",
@@ -37,6 +38,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "playwright-core": "^1.64.1",
     "typescript": "^7.0.2",
     "vite": "^6.4.5"
   }
