@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -647,7 +649,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     };
     /** secondLook: the graded queue's one extra label read of a copy whose first
      * reading was unsure. It never reuses the saved reading. */
-    return async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
+    const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
         signal?.throwIfAborted();
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, uncapped: criteria.grader === "raw" }, async () => {
@@ -794,7 +796,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             // agreed with full size as closely as full size agreed with itself (December 18 decision). Slab
             // labels and the finalist re-grade keep full size. The first look at a raw copy reads a 500px rendition:
             // on 60 copies its outcome matched full size as often as full size matched itself, at 40% fewer tokens.
-            const rendition = graded || mode === "verify" ? undefined
+            const rendition = graded || mode === "verify" || fullSizePhotos.getStore() || (mode === "initial" && replaySavedAiOnly()) ? undefined
                 : mode === "deep" || verifySavedCondition ? REVIEW_PHOTO_RENDITION : TRIAGE_PHOTO_RENDITION;
             let images = selected.length ? await dependencies.images(selected, signal, { maxImages: graded || mode !== "initial" || selected.length > 6 ? FULL_LISTING_PHOTO_LIMIT : 6, tolerateFailures: true,
                 maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && { rendition }) }) : []; signal?.throwIfAborted();
@@ -1059,5 +1061,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             return finish(identity, unknownCondition(), valid || rejected ? "assessed" : "invalid-response");
         })));
     };
+    // Replay with saved AI answers only: recordings made before the smaller photo renditions
+    // hold answers for full-size photos, so a miss is retried once with full-size photos.
+    return async (...args: Parameters<typeof review>): Promise<ListingReview> => {
+        try { return await review(...args); }
+        catch (error) {
+            if (fullSizePhotos.getStore() || !replaySavedAiOnly() || !(error instanceof Error) ||
+                !/Saved evidence is missing for OPENAI/.test(error.message)) throw error;
+            return fullSizePhotos.run(true, () => review(...args));
+        }
+    };
 }
+const fullSizePhotos = new AsyncLocalStorage<boolean>();
 export const reviewListing = createListingReviewer();

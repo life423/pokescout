@@ -5,6 +5,7 @@ import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
+import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 
 /** A copy is skipped once this many cheaper copies hold at least this grade (luna's top PSA estimate). */
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
@@ -96,7 +97,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     // skipped. On five saved searches this skipped about 60% of full checks and moved one
     // fifth-place pick of 25. Cheaper copies are checked first so the ceiling forms early.
     const ceilingReached = (listing: SearchListing) => {
-        if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total)) return false;
+        // Saved-answer replay asks what the recording asked, before the ceiling existed.
+        if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total) || replaySavedAiOnly()) return false;
         let stronger = 0;
         for (const other of all) {
             if (other.id === listing.id || other.total == null || !(other.total < listing.total)) continue;

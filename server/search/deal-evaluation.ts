@@ -11,7 +11,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, type ListingDetails } from "../ebay/listings.ts";
-import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
+import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -253,9 +253,24 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
 }
 
 let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
+/** The comparison request carries today's date and every reviewed copy, so a replay rarely finds its
+ * saved answer. Saved-answer replay then names the strongest eligible copy itself, and the usual
+ * code fills the other picks by grade and delivered price, so replay still reaches its finished screen. */
+const replaySelect: Dependencies["select"] = async (request, signal) => {
+    try { return await runDealSelectionStructured(request, signal); }
+    catch (error) {
+        if (!replaySavedAiOnly() || !(error instanceof Error) || !/Saved evidence is missing for OPENAI/.test(error.message)) throw error;
+        const offers = (JSON.parse(request.prompt) as { candidates: { listingId: string; winnerEligible: boolean; contextOnly?: boolean; total: number;
+            condition?: { grade?: number } }[] }).candidates.filter(offer => offer.winnerEligible && !offer.contextOnly);
+        const best = offers.sort((a, b) => (b.condition?.grade ?? 0) - (a.condition?.grade ?? 0) || a.total - b.total)[0];
+        if (!best) throw error;
+        console.warn("Replay: the offer comparison had no saved answer; picks were ranked by grade and delivered price.");
+        return { picks: [{ listingId: best.listingId, reasonCode: offers.length === 1 ? "only-reviewed-match" : "quality-for-price", findingIndex: null, comparisonListingId: null }] };
+    }
+};
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: getCurrentOfferDetails, select: runDealSelectionStructured,
+        details: getCurrentOfferDetails, select: replaySelect,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
