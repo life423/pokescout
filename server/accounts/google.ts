@@ -9,7 +9,7 @@ const TOKEN = "https://oauth2.googleapis.com/token";
 const ISSUERS = new Set(["https://accounts.google.com", "accounts.google.com"]);
 
 export interface GoogleSettings { clientId: string; clientSecret: string }
-export interface GoogleIdentity { subject: string; email: string; name: string | null }
+export interface GoogleIdentity { subject: string; email: string; name: string | null; picture?: string | null }
 export class GoogleSignInError extends Error {}
 
 export function googleSettings(env: NodeJS.ProcessEnv = process.env): GoogleSettings | null {
@@ -45,7 +45,9 @@ export function identityFromIdToken(idToken: string, settings: GoogleSettings, n
         throw new GoogleSignInError("Google's sign-in could not be confirmed.");
     if (typeof claims.sub !== "string" || !claims.sub || typeof claims.email !== "string" || claims.email_verified !== true)
         throw new GoogleSignInError("Google did not confirm an email address for this account.");
-    return { subject: claims.sub, email: claims.email.toLowerCase(), name: typeof claims.name === "string" ? claims.name : null };
+    // The profile photo is only ever an https address on Google's servers; anything else is dropped.
+    const picture = typeof claims.picture === "string" && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(claims.picture) ? claims.picture : null;
+    return { subject: claims.sub, email: claims.email.toLowerCase(), name: typeof claims.name === "string" ? claims.name : null, ...(picture && { picture }) };
 }
 
 export async function exchangeCode(settings: GoogleSettings, code: string, verifier: string, redirectUri: string,

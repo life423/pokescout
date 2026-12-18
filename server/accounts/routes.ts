@@ -77,7 +77,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         }
         const account = await signedIn(req);
         res.json({ isAdmin: !!account && isAdmin(account.email), signInRequired: deps.required(), available: deps.settings() !== null,
-            account: account && { email: account.email, name: account.name },
+            account: account && { email: account.email, name: account.name, picture: account.picture ?? null },
             searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email, undefined, account.unlimited) } : null });
     });
     api.post("/google/start", (req, res) => {

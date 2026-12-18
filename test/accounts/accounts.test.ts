@@ -24,12 +24,21 @@ test("a Google ID token is accepted only for this app, unexpired, with the expec
     assert.throws(() => identityFromIdToken("not-a-token", settings, "n1"), GoogleSignInError);
 });
 
+test("the Google profile photo is kept only when it is an https googleusercontent address", () => {
+    const photo = "https://lh3.googleusercontent.com/a/abc=s96-c";
+    assert.equal(identityFromIdToken(idToken(good("n1", { picture: photo })), settings, "n1").picture, photo);
+    for (const picture of ["http://lh3.googleusercontent.com/a/abc", "https://evil.example/a.png", "javascript:alert(1)", 42])
+        assert.equal(identityFromIdToken(idToken(good("n1", { picture })), settings, "n1").picture, undefined);
+});
+
 test("signing in again with the same Google account reuses one account", async () => {
     const accounts = createAccountStore(path.join(isolatedDataDir, "accounts-reuse.json"));
     const first = await accounts.signIn({ subject: "g-7", email: "a@example.com", name: null });
     const again = await accounts.signIn({ subject: "g-7", email: "new@example.com", name: "A" });
     assert.equal(again.id, first.id);
     assert.equal((await accounts.find(first.id))?.email, "new@example.com");
+    await accounts.signIn({ subject: "g-7", email: "new@example.com", name: "A", picture: "https://lh3.googleusercontent.com/a/x" });
+    assert.equal((await accounts.find(first.id))?.picture, "https://lh3.googleusercontent.com/a/x");
 });
 
 async function serve(t: test.TestContext, overrides: Partial<AccountDependencies> = {}) {
@@ -93,7 +102,7 @@ test("sign-in round trip: only the starting browser finishes, the session gates 
     const sessionHeader = done.headers.getSetCookie().find(value => value.startsWith("ps_session="))!;
     assert.match(sessionHeader, /HttpOnly/); assert.match(sessionHeader, /SameSite=Lax/);
     const session = sessionHeader.split(";")[0];
-    assert.deepEqual((await (await call("/api/account", { cookie: session })).json()).account, { email: "andrew@example.com", name: "Andrew" });
+    assert.deepEqual((await (await call("/api/account", { cookie: session })).json()).account, { email: "andrew@example.com", name: "Andrew", picture: null });
     assert.deepEqual(await (await call("/api/ping", { cookie: session })).json(), { account: "andrew@example.com" });
 
     await call("/api/account/sign-out", { method: "POST", cookie: session });

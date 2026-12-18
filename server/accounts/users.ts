@@ -6,7 +6,7 @@ import type { GoogleIdentity } from "./google.ts";
 
 // Accounts live in one small file for the closed test. The store's shape keeps
 // a later move to a database a change inside this module only.
-export interface Account { id: string; googleSubject: string; email: string; name: string | null; createdAt: string; lastSignInAt: string; status: "active" | "blocked"; unlimited?: boolean; sessionVersion?: number }
+export interface Account { id: string; googleSubject: string; email: string; name: string | null; picture?: string | null; createdAt: string; lastSignInAt: string; status: "active" | "blocked"; unlimited?: boolean; sessionVersion?: number }
 export interface FlagEvent { at: number; adminAccountId: string; targetAccountId: string; action: "block" | "unblock" | "unlimited"; details: boolean }
 interface Book { events?: Record<string, FlagEvent>; version: 1; accounts: Record<string, Account> }
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
@@ -21,11 +21,11 @@ export function createAccountStore(file = path.join(DATA_DIR, "accounts", "accou
             const existing = Object.values(book.accounts).find(account => account.googleSubject === identity.subject);
             if (existing) {
                 if (existing.status === "blocked") return { ...existing };
-                Object.assign(existing, { email: identity.email, name: identity.name, lastSignInAt: at });
+                Object.assign(existing, { email: identity.email, name: identity.name, picture: identity.picture ?? null, lastSignInAt: at });
                 return { ...existing };
             }
             const account: Account = { id: randomUUID(), googleSubject: identity.subject, email: identity.email, name: identity.name,
-                createdAt: at, lastSignInAt: at, status: "active" };
+                picture: identity.picture ?? null, createdAt: at, lastSignInAt: at, status: "active" };
             book.accounts[account.id] = account;
             return { ...account };
         }),
