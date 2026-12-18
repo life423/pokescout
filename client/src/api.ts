@@ -52,11 +52,11 @@ export function armSnipe(quote: SniperQuote, mode: SniperMode, maxBid: number, s
 export function cancelSnipe(id: string): Promise<{ job: SniperJob }> {
     return request(`/api/sniper/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
-/** What a finished search's AI work cost, from the server's spending ledger. */
-export async function fetchSearchCost(searchId: string, signal?: AbortSignal): Promise<number> {
-    const body = await request<{ costUsd: number }>("/api/card-search/cost", {
+/** What a finished search's AI work cost, from the server's spending ledger, and how many eBay calls it used. */
+export async function fetchSearchCost(searchId: string, signal?: AbortSignal): Promise<{ costUsd: number; ebayCalls: number | null }> {
+    const body = await request<{ costUsd: number; ebayCalls?: number | null }>("/api/card-search/cost", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId }), signal, cache: "no-store" });
-    return body.costUsd;
+    return { costUsd: body.costUsd, ebayCalls: typeof body.ebayCalls === "number" && Number.isFinite(body.ebayCalls) ? body.ebayCalls : null };
 }
 export class ApiRequestError extends Error {
     constructor(message: string, readonly code?: string) { super(message); }
