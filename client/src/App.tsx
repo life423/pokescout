@@ -8,6 +8,7 @@ import { SignIn } from "./components/SignIn";
 import { AccountMenu } from "./components/AccountMenu";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
+import type { CheaperSearch } from "./components/CardValue";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 import { foilTilt } from "./foil.ts";
@@ -32,6 +33,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
+    // "Find it cheaper" on a scanned card opens a deal search for it.
+    const [cheaper, setCheaper] = useState<CheaperSearch | null>(null);
+    const findCheaper = useCallback((search: CheaperSearch) => { setCheaper(search); setView("search"); window.scrollTo({ top: 0 }); }, []);
     const [view, setView] = useState<"search" | "grade" | "auctions" | "admin">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : "search";
@@ -86,8 +90,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         <main className={styles.main}>
             {account && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
-                {view === "grade" && !signedOut && <PhotoGrader />}
+                <div hidden={view !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} /></div>
+                {view === "grade" && !signedOut && <PhotoGrader onFindCheaper={findCheaper} />}
                 {view === "admin" && account.isAdmin && <AdminPanel onChange={refreshAccount} />}
                 {view === "auctions" && !signedOut && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}

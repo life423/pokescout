@@ -16,7 +16,7 @@ import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
 import { SlabLabel } from "./SlabLabel";
 import { Drawer } from "./Drawer";
-import { AnyCardValue } from "./CardValue";
+import { AnyCardValue, type CheaperSearch } from "./CardValue";
 import { SearchListingCard as ListingCard, listingDomId, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
@@ -84,7 +84,7 @@ export interface SearchGate {
     hint: string | null;
 }
 
-export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: () => void; gate?: SearchGate }) {
+export function CardSearch({ onShippingSettings, gate, cheaper }: { onShippingSettings: () => void; gate?: SearchGate; cheaper?: CheaperSearch | null }) {
     const [form, setForm] = useState(initial);
     type OptionKey = "card" | "condition" | "price" | "printing" | "finish" | "edition";
     const [openOption, setOpenOption] = useState<OptionKey | null>(null);
@@ -217,6 +217,22 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             return next;
         });
     }
+    // "Find it cheaper" from a card's value: search that exact printing and condition or grade, capped at the value.
+    const autoRun = useRef(false);
+    function findCheaper({ printing, target, maxPrice }: CheaperSearch) {
+        if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
+        clearReviews(); setPlan(null); setSelectedCatalogId(null); setOpenOption(null); setError(""); setValueOpen(false);
+        originalIntent.current = null;
+        changedAfterText.current.clear();
+        const condition = target.kind !== "raw" ? "any" : target.condition === "NM" ? "near-mint" : target.condition === "LP" ? "lightly-played" : "any";
+        setForm({ ...initial, name: printing.name, number: printing.number, set: printing.set, finish: printing.finish, edition: printing.edition ?? "any", condition,
+            grader: target.kind === "graded" ? target.grader : "raw", grade: target.kind === "graded" ? target.grade : initial.grade, maxPrice: String(maxPrice) });
+        manualFields.current = new Set<keyof SearchInput>(["number", "set", "finish", "edition", "condition", "grader", "grade", "maxPrice"]);
+        autoRun.current = true;
+        requestAnimationFrame(() => searchForm.current?.scrollIntoView({ block: "start", behavior: "auto" }));
+    }
+    useEffect(() => { if (autoRun.current) { autoRun.current = false; void search(); } }, [form]);
+    useEffect(() => { if (cheaper) findCheaper(cheaper); }, [cheaper]);
     function chooseFavorite({ name, number, set, finish }: Favorite) {
         clearReviews();
         setPlan(null);
@@ -639,7 +655,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
             {valueOpen && <AnyCardValue catalogId={selectedCard.catalogId} finishes={selectedCard.finishes} finish={form.finish !== "any" ? form.finish as "holo" : undefined}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
-                    : { kind: "raw", condition: form.condition === "lightly-played" ? "LP" : "NM" }} />}
+                    : { kind: "raw", condition: form.condition === "lightly-played" ? "LP" : "NM" }} onFindCheaper={findCheaper} />}
         </Drawer>}
         {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>

@@ -16,9 +16,12 @@ const sameTarget = (a: ValueTarget, b: ValueTarget) => JSON.stringify(a) === JSO
 const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 export interface ValueSuggestion { label: string; target: ValueTarget }
+/** A deal search for this printing and condition or grade, capped at our value. */
+export interface CheaperSearch { printing: CardValue["printing"]; target: ValueTarget; maxPrice: number }
+export type FindCheaper = (search: CheaperSearch) => void;
 
-export function CardValuePanel({ catalogId, finish, initialTarget, scanId, suggestions = [] }: {
-    catalogId: string; finish?: string; initialTarget?: ValueTarget; scanId?: string; suggestions?: ValueSuggestion[];
+export function CardValuePanel({ catalogId, finish, initialTarget, scanId, suggestions = [], onFindCheaper }: {
+    catalogId: string; finish?: string; initialTarget?: ValueTarget; scanId?: string; suggestions?: ValueSuggestion[]; onFindCheaper?: FindCheaper;
 }) {
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? { kind: "raw", condition: "NM" });
     const [value, setValue] = useState<CardValue | null>(null);
@@ -49,6 +52,9 @@ export function CardValuePanel({ catalogId, finish, initialTarget, scanId, sugge
                         {estimate.check && <span className={styles.check}>TCGplayer {money(estimate.check.price)}
                             {estimate.check.differencePct !== 0 && ` · ours is ${Math.abs(estimate.check.differencePct)}% ${estimate.check.differencePct < 0 ? "lower" : "higher"}`}</span>}
                     </div>
+                    {onFindCheaper && estimate.price !== null && value && <button type="button" className={styles.cheaper}
+                        onClick={() => onFindCheaper({ printing: value.printing, target: value.target, maxPrice: Math.round(estimate.price!) })}>
+                        Find it cheaper <span>on eBay, under {money(estimate.price)}</span></button>}
                 </>}
         </div>
         <TargetPicker target={target} onChange={setTarget} suggestions={suggestions} />
@@ -60,13 +66,13 @@ export function CardValuePanel({ catalogId, finish, initialTarget, scanId, sugge
 const FINISH_NAMES = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
 type Finish = keyof typeof FINISH_NAMES;
 /** The value for any catalog card: asks for the finish first when the card has more than one. */
-export function AnyCardValue({ catalogId, finishes, finish, target }: { catalogId: string; finishes: Finish[]; finish?: Finish; target?: ValueTarget }) {
+export function AnyCardValue({ catalogId, finishes, finish, target, onFindCheaper }: { catalogId: string; finishes: Finish[]; finish?: Finish; target?: ValueTarget; onFindCheaper?: FindCheaper }) {
     const [chosen, setChosen] = useState<Finish | undefined>(finish ?? (finishes.length === 1 ? finishes[0] : undefined));
     return <div className={styles.any}>
         {finishes.length > 1 && <div className={styles.chips} role="group" aria-label="Finish">
             {finishes.map(item => <button key={item} type="button" className={styles.chip} aria-pressed={chosen === item} onClick={() => setChosen(item)}>{FINISH_NAMES[item]}</button>)}
         </div>}
-        {chosen || finishes.length === 0 ? <CardValuePanel key={chosen ?? "only"} catalogId={catalogId} finish={chosen} initialTarget={target} />
+        {chosen || finishes.length === 0 ? <CardValuePanel key={chosen ?? "only"} catalogId={catalogId} finish={chosen} initialTarget={target} onFindCheaper={onFindCheaper} />
             : <p className={styles.basis}>Choose the finish to see its value.</p>}
     </div>;
 }

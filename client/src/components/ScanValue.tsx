@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
-import { CardValuePanel, type ValueSuggestion } from "./CardValue";
+import { CardValuePanel, type FindCheaper, type ValueSuggestion } from "./CardValue";
 import styles from "./ScanValue.module.css";
 
 // After a photo grade: find the card's exact printing (asking when the photo can't settle it), then its value.
@@ -9,7 +9,7 @@ const FINISH = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-
 const EDITION = { "first-edition": "1st Edition", shadowless: "Shadowless", unlimited: "Unlimited" } as const;
 const optionKey = (option: PrintingOption) => `${option.catalogId}:${option.finish}`;
 
-export function ScanValue({ result }: { result: PhotoGradeResult }) {
+export function ScanValue({ result, onFindCheaper }: { result: PhotoGradeResult; onFindCheaper?: FindCheaper }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
     const [chosen, setChosen] = useState<PrintingOption | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -42,6 +42,6 @@ export function ScanValue({ result }: { result: PhotoGradeResult }) {
             </button>)}</div>
         </div>}
         {chosen && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} scanId={result.id}
-            initialTarget={suggestions[0]?.target} suggestions={suggestions} />}
+            initialTarget={suggestions[0]?.target} suggestions={suggestions} onFindCheaper={onFindCheaper} />}
     </div>;
 }
