@@ -110,7 +110,13 @@ export function reportedUsd(model: string, result: any): number | null {
     return money(tier * (input * (long ? 2 : 1) + usage.output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
 
-export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: { directory?: string; now?: () => number } = {}) {
+/** Other requests' holds only reserve room until they settle. A request that
+ * fits once they settle waits for them instead of ending the search early. */
+class WaitForHolds extends Error {}
+// Longer than one request can take: a 65-second Flex attempt plus a 70-second standard retry.
+const HOLD_WAIT_MS = 140_000;
+
+export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, holdWaitMs = HOLD_WAIT_MS }: { directory?: string; now?: () => number; holdWaitMs?: number } = {}) {
     const controlFile = path.join(directory, "ai-spending.json"), bookFile = path.join(directory, "ai-spending-v2.json");
     const serial = createLimiter(1);
     async function read<T>(file: string): Promise<T | null> {
@@ -150,6 +156,36 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
     function updateLedger<T>(run: () => Promise<T>) {
         return serial(() => withFileLease(bookFile, run, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }));
     }
+    function reserveOnce(body: unknown, context: AiUsageContext, estimate: number, stage: SearchSpendStage | undefined, wait: boolean): Promise<AiReservation> {
+        return updateLedger(async () => {
+            const settings = await control();
+            if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
+            if (settings.paused) throw new AiSpendingError("AI_PAUSED", settings.pauseReason ?? "Paid AI is paused locally.");
+            if (!context.searchId || !UUID.test(context.searchId))
+                throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
+            const records = await book(), current = account(records, context.searchId);
+            const projected = money(current.spentUsd + current.heldUsd + estimate);
+            if (stage && projected > STAGE_CEILINGS[stage]) {
+                if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= STAGE_CEILINGS[stage]) throw new WaitForHolds();
+                throw new SearchCostLimitError();
+            }
+            if (settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
+                throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
+            // Check the shared budget inside the same queue that persists the hold.
+            const daily = await dailyBudget(records);
+            const budgetDay = spendingExempt() ? undefined : daily.day;
+            if (budgetDay) {
+                const committed = money(daily.committedUsd + estimate);
+                if (!Number.isFinite(committed) || committed > dailyAiLimit())
+                    throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
+                daily.committedUsd = committed;
+            }
+            const attemptId = randomUUID();
+            current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
+            await writeJsonAtomic(bookFile, records);
+            return { searchId: context.searchId, attemptId, budgetDay, model: (body as { model: string }).model };
+        });
+    }
     return {
         useOpeningSearches(lookup: typeof openingSearches) { openingSearches = lookup; },
         async sharedDailyBudget() {
@@ -182,33 +218,18 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now }: 
                 await writeJsonAtomic(controlFile, { version: 1, ...update });
             });
         },
-        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage): Promise<AiReservation> {
+        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal): Promise<AiReservation> {
             const estimate = estimateRequestUsd(body);
-            return updateLedger(async () => {
-                const settings = await control();
-                if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
-                if (settings.paused) throw new AiSpendingError("AI_PAUSED", settings.pauseReason ?? "Paid AI is paused locally.");
-                if (!context.searchId || !UUID.test(context.searchId))
-                    throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
-                const records = await book(), current = account(records, context.searchId);
-                const projected = money(current.spentUsd + current.heldUsd + estimate);
-                if (stage && projected > STAGE_CEILINGS[stage]) throw new SearchCostLimitError();
-                if (settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
-                    throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
-                // Check the shared budget inside the same queue that persists the hold.
-                const daily = await dailyBudget(records);
-                const budgetDay = spendingExempt() ? undefined : daily.day;
-                if (budgetDay) {
-                    const committed = money(daily.committedUsd + estimate);
-                    if (!Number.isFinite(committed) || committed > dailyAiLimit())
-                        throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
-                    daily.committedUsd = committed;
+            const deadline = Date.now() + holdWaitMs;
+            for (;;) {
+                try { return await reserveOnce(body, context, estimate, stage, Date.now() < deadline); }
+                catch (error) {
+                    if (!(error instanceof WaitForHolds)) throw error;
+                    signal?.throwIfAborted();
+                    await new Promise(resolve => setTimeout(resolve, 250));
+                    signal?.throwIfAborted();
                 }
-                const attemptId = randomUUID();
-                current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
-                await writeJsonAtomic(bookFile, records);
-                return { searchId: context.searchId, attemptId, budgetDay, model: (body as { model: string }).model };
-            });
+            }
         },
         async settle(reservation: AiReservation | null, result: any) {
             if (!reservation) return;

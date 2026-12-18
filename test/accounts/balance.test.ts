@@ -183,7 +183,7 @@ test("two app instances share the same pending cent, rate history and search deb
     const prepare = (account: string) => open().prepare(account, "Dragonite", { ip: "203.0.113.1" }, false);
     const [id, other] = await Promise.all([prepare("a"), prepare("a")]);
     assert.equal(id, other);
-    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, "planning-guard") });
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, "planning-guard"), holdWaitMs: 0 });
     await guard.configure({ paused: false, perSearchCapUsd: null });
     const request = { model: "gpt-6-luna", max_output_tokens: 12000 };
     await guard.reserve(request, {searchId: id}, "prepare");

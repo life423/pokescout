@@ -60,7 +60,7 @@ test("identity, source and byte changes invalidate shared analysis while private
     const jpeg = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 0]).toString("base64")}`;
     const request = { prompt: JSON.stringify({ listingId: details.id, sourceFingerprint: fingerprint, listingTitle: details.title,
         itemSpecifics: details.aspects, sellerCondition: "Ungraded", conditionNotes: [], photoOrder: [1], analysisMode: "initial", analysisStage: "identity" }),
-        instructions: "public test prompt v1", schemaName: "listing_identity_reading_v1", schema: {}, images: [jpeg] };
+        instructions: "public test prompt v1", schemaName: "listing_identity_reading_v2", schema: {}, images: [jpeg] };
     const body = publicListingAnalysisBody(request);
     assert.equal((body.input as any[])[0].content[1].image_url, jpeg, "the exact seller bytes reach the high-detail model input unchanged");
     assert.equal((body.input as any[])[0].content[1].detail, "high");
@@ -73,7 +73,7 @@ test("identity, source and byte changes invalidate shared analysis while private
         publicListingAnalysisBody(request, false));
     for (const key of ["criteria", "shippingDestination", "searchId", "budget", "chat"])
         assert.throws(() => publicListingAnalysisBody({ ...request, prompt: JSON.stringify({ ...JSON.parse(request.prompt), [key]: "private" }) }));
-    const conditionRequest = { ...request, schemaName: "listing_condition_assessment_v1", prompt: JSON.stringify({ ...JSON.parse(request.prompt), analysisStage: "condition", analysisMode: "deep",
+    const conditionRequest = { ...request, schemaName: "listing_full_assessment_v2", prompt: JSON.stringify({ ...JSON.parse(request.prompt), analysisStage: "condition", analysisMode: "deep",
         identityEvidence: { name: "Mewtwo", number: "10/102", set: "Base Set", release: "original-base-set", edition: "unlimited" } }) };
     assert.notEqual(hash(publicListingAnalysisBody(conditionRequest)), hash(body), "identity and condition never share an analysis result");
     assert.throws(() => publicListingAnalysisBody({ ...conditionRequest, prompt: JSON.stringify({ ...JSON.parse(conditionRequest.prompt),

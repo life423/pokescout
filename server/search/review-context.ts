@@ -64,14 +64,6 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
         const sameEvidence = sameSource && !review.preflightExcluded && !previous?.review.preflightExcluded && (!photoEvidence || Boolean(previous?.photoEvidence) &&
             photoEvidence.photos.every(photo => !previousPhotos.has(normalizedPhoto(photo.url)) || previousPhotos.get(normalizedPhoto(photo.url)) === photo.hash));
         if (sameEvidence && previous.review.conditionConcerns?.length && review.reviewStage === "identity") return previous.review;
-        // A full-pass attempt first reuses identity. Preserve the accepted
-        // screen while that pass is pending, cancelled or technically fails.
-        if (sameEvidence && previous.review.conditionStatus === "screened" && review.reviewStage === "identity" &&
-            identityFacts(previous.review) === identityFacts(review) && review.verdict !== "conflicting-evidence" && review.printingStatus !== "conflicting") {
-            if (identityEvidenceStrength(review.identityAnalysis) > identityEvidenceStrength(previous.review.identityAnalysis))
-                review = { ...previous.review, identityAnalysis: review.identityAnalysis };
-            else return previous.review;
-        }
         const incomingStronger = sameEvidence && review.identityStatus === "confirmed" &&
             identityEvidenceStrength(review.identityAnalysis) > identityEvidenceStrength(previous.review.identityAnalysis);
         // Reasoning effort never waives concrete contradictory photos. A known

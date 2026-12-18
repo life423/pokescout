@@ -99,11 +99,10 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
     if (!prompt || typeof prompt !== "object" || Array.isArray(prompt) || Object.keys(prompt).some(key => !keys.includes(key)) ||
         !/^v1\|\d{9,15}\|0$/.test(prompt.listingId) || !/^[a-f0-9]{64}$/.test(prompt.sourceFingerprint) ||
         typeof prompt.listingTitle !== "string" || prompt.listingTitle.length > 500 ||
-        !(["initial", "deep"].includes(prompt.analysisMode) || prompt.analysisMode === "verify" && prompt.analysisStage === "condition") || !["identity", "condition", "front-identity", "identity-escalation"].includes(prompt.analysisStage) ||
-        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v1", "listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v3"] : [])] : prompt.analysisStage === "condition" ?
-            ["listing_condition_assessment_v1", ...(prompt.analysisMode === "initial" ? ["listing_condition_screen_v1"] : ["listing_full_assessment_v2"])] :
-            [prompt.analysisStage === "identity-escalation" ? "listing_identity_escalation_v1" : "listing_front_identity_v1"]).includes(request.schemaName) ||
-        prompt.analysisStage === "identity-escalation" && prompt.analysisMode !== "deep" ||
+        !(["initial", "deep"].includes(prompt.analysisMode) || prompt.analysisMode === "verify" && prompt.analysisStage === "condition") || !["identity", "condition"].includes(prompt.analysisStage) ||
+        // Stage 1 identity, the graded label read, and the stage 2 full assessment (also used for the finalist second look).
+        !(prompt.analysisStage === "identity" ? ["listing_identity_reading_v2", ...(prompt.analysisMode === "deep" ? ["listing_slab_label_v3"] : [])]
+            : prompt.analysisMode === "initial" ? [] : ["listing_full_assessment_v2"]).includes(request.schemaName) ||
         !prompt.itemSpecifics || typeof prompt.itemSpecifics !== "object" || Array.isArray(prompt.itemSpecifics) ||
         Object.entries(prompt.itemSpecifics).length > 60 || Object.entries(prompt.itemSpecifics).some(([key, value]) => key.length > 100 || typeof value !== "string" || value.length > 300) ||
         typeof prompt.sellerCondition !== "string" || prompt.sellerCondition.length > 300 ||
@@ -117,7 +116,7 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
             (typeof prompt.identityEvidence[key] !== "string" || prompt.identityEvidence[key].length > 100)))
         throw new Error("Invalid public identity evidence.");
     let imageBytes = 0;
-    if (!request.images.length || request.images.length > (prompt.analysisStage === "front-identity" ? 3 : prompt.analysisMode !== "initial" ? 100 : 6) || request.images.some(image => {
+    if (!request.images.length || request.images.length > (prompt.analysisMode !== "initial" ? 100 : 6) || request.images.some(image => {
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         if (!match || match[2].length % 4 !== 0) return true;
         const bytes = Buffer.byteLength(match[2], "base64"); imageBytes += bytes;
@@ -130,29 +129,25 @@ export function publicListingAnalysisBody(request: VisualRequest, includeSourceF
         analysisStage: prompt.analysisStage, ...(prompt.analysisStage === "condition" && { identityEvidence: Object.fromEntries(
             ["name", "number", "set", "release", "edition"].map(key => [key, prompt.identityEvidence[key]])) }) };
     return {
-        model: TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage, request.schemaName)),
-        // One distinct escalation uses the full gallery and extra reasoning;
-        // its different request hash preserves both accepted readings and usage.
-        store: false, max_output_tokens: prompt.analysisStage === "identity-escalation" ? 12288 : prompt.analysisStage === "identity" ? 3600 : prompt.analysisStage === "front-identity" ? 900 : request.schemaName === "listing_condition_screen_v1" ? 1400 : prompt.analysisStage === "condition" ? 9000 : 4200,
+        model: TEXT_MODEL, service_tier: "default", ...promptCache(publicListingStep(prompt.analysisStage)),
+        store: false, max_output_tokens: prompt.analysisStage === "identity" ? 3600 : 9000,
         // Phase 2 (full condition and grade) thinks before answering so its grades follow its findings.
-        reasoning: { effort: prompt.analysisStage === "identity-escalation" ? "medium" : prompt.analysisStage === "condition" ? "low" : "none" },
-        metadata: { app_step: publicListingStep(prompt.analysisStage, request.schemaName) }, instructions: request.instructions,
+        reasoning: { effort: prompt.analysisStage === "condition" ? "low" : "none" },
+        metadata: { app_step: publicListingStep(prompt.analysisStage) }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify(publicPrompt) },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } },
     };
 }
 
-function publicListingStep(stage: string, schemaName?: string) {
-    if (schemaName === "listing_condition_screen_v1") return "Screen visible card wear";
-    return stage === "identity" ? "Confirm listing identity" : stage === "front-identity" ? "Read card name and number"
-        : stage === "identity-escalation" ? "Resolve card identity from full photos" : "Review listing condition";
+function publicListingStep(stage: string) {
+    return stage === "identity" ? "Confirm listing identity" : "Review listing condition";
 }
 
 export async function runPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
     const body = publicListingAnalysisBody(request);
     const { analysisStage, analysisMode } = JSON.parse(request.prompt);
-    const step = analysisMode === "verify" ? "Verify finalist condition" : publicListingStep(analysisStage, request.schemaName);
+    const step = analysisMode === "verify" ? "Verify finalist condition" : publicListingStep(analysisStage);
     // Keep the original dispatch identity so accepted answers and unresolved claims remain authoritative.
     const content = publicListingAnalysisBody(request, false);
     const prefix = "public-listing-analysis:v1";
@@ -165,16 +160,6 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
         await writeCache(key, { version: 1, output });
         return output;
     }, signal);
-}
-
-/** Reuse accepted older identity output without buying its extraction again. */
-export async function readCachedPublicListingAnalysis(request: VisualRequest, signal?: AbortSignal): Promise<{ output: unknown } | null> {
-    signal?.throwIfAborted();
-    const body = publicListingAnalysisBody(request);
-    const prefix = "public-listing-analysis:v1";
-    const saved = await readAnswer(prefix, body, responseKey(prefix, body));
-    signal?.throwIfAborted();
-    return saved === null ? null : { output: saved.output };
 }
 
 function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
@@ -203,14 +188,25 @@ async function flexCapacityRejection(response: Response): Promise<boolean> {
     if (!reply?.error || reply.id != null || reply.status != null || reply.output != null || reply.usage != null) return false;
     return [reply.error.code, reply.error.type].some(code => code === "resource_unavailable" || code === "flex_unavailable");
 }
+/** Diagnostics are append-only; the spending ledger remains authoritative. */
+async function logUsage(entry: Record<string, unknown>) {
+    const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
+    try { await appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, ...entry }) + "\n"); }
+    catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
+}
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch): Promise<unknown> {
     const serialized = JSON.stringify(body);
     const hash = createHash("sha256").update(serialized).digest("hex");
     const key = `${prefix}:${hash}`;
     signal?.throwIfAborted();
+    const images = JSON.stringify(body.input ?? []).split('"type":"input_image"').length - 1;
     const answer = await shared(key, async active => {
         const saved = await readAnswer(prefix, body, key);
-        if (saved !== null) return saved.output;
+        if (saved !== null) {
+            // A saved answer costs nothing; log it so a warm repeat search does not look like missing work.
+            await logUsage({ step, images, inputHash: hash, reused: true });
+            return saved.output;
+        }
         active.throwIfAborted();
         requireLiveProvider("OPENAI");
         creditGate.check();
@@ -219,7 +215,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         let flexFallback: string | undefined, flexElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
-            reservation = await aiSpending.reserve(body, getBudgetContext(), stage);
+            reservation = await aiSpending.reserve(body, getBudgetContext(), stage, active);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
@@ -246,18 +242,18 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 } finally { flexElapsedMs = Math.round(performance.now() - started); }
                 active.throwIfAborted();
                 // A confirmed capacity rejection is unbilled. Its outstanding hold covers the same standard-tier payload.
-                if (!reuseHold) reservation = await aiSpending.reserve(body, getBudgetContext(), stage);
+                // Any other abandoned Flex request may still be billed, so its hold is booked as spent before the retry is held.
+                if (!reuseHold) {
+                    await aiSpending.settle(reservation, null);
+                    reservation = await aiSpending.reserve(body, getBudgetContext(), stage, active);
+                }
             }
             return send(serialized, 70_000);
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
-            // Diagnostics are append-only; the spending ledger remains authoritative.
-            const at = new Date().toISOString(), file = path.join(DATA_DIR, "ai-usage", `${at.slice(0, 10)}.ndjson`);
-            try {
-                await appendEvidence(file, JSON.stringify({ ...getBudgetContext(), at, step, model: TEXT_MODEL,
-                    inputHash: hash, flexElapsedMs, flexFallback, status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null }) + "\n");
-            } catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
+            await logUsage({ step, model: TEXT_MODEL, images, inputHash: hash, flexElapsedMs, flexFallback,
+                status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
         })), active);
         const result: any = await response.json();
         creditGate.reject(result);

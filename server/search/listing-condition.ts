@@ -1,5 +1,4 @@
-import type { ConditionAssessment, ConditionScreening } from "../../shared/listing-review.ts";
-import type { CardSearchRequest } from "../../shared/card-search.ts";
+import type { ConditionAssessment } from "../../shared/listing-review.ts";
 
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
 const AREAS = ["front", "back", "corners", "edges", "surface", "centering"] as const;
@@ -119,24 +118,4 @@ function withinFindings(reading: ConditionAssessment): ConditionAssessment {
     // Keep the assessment's own label when it is already stricter than the capped grade's label.
     const condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
     return { ...reading, grade, condition, ...(typeof reading.cgcGrade === "number" && { cgcGrade: Math.min(reading.cgcGrade, ceiling + 0.5) }) };
-}
-
-/** Screening only removes clearly photographed wear below the requested
- * condition. Missing views, tentative descriptions and estimates alone always
- * advance to full assessment. Price and seller adjectives are not inputs. */
-export function screenCondition(assessment: ConditionAssessment, requested: CardSearchRequest["condition"], inspectedPhotoIndices: number[]): ConditionScreening {
-    const advance: ConditionScreening = { decision: "continue", reason: "Continue with all seller photos before comparing condition and price.", inspectedPhotoIndices, photoIndices: [] };
-    if (!requested || requested === "any" || assessment.confidence !== "high" || !assessment.coverage.front || !assessment.coverage.back ||
-        !assessment.coverage.surface || !assessment.condition) return advance;
-    const belowRequested = requested === "near-mint"
-        ? ["lightly-played", "moderately-played", "heavily-played", "damaged"].includes(assessment.condition)
-        : ["moderately-played", "heavily-played", "damaged"].includes(assessment.condition);
-    if (!belowRequested) return advance;
-    const defects = assessment.findings.filter(item => ["moderate", "major"].includes(item.severity) &&
-        /\b(?:crease[ds]?|tear[sn]?|torn|dent(?:s|ed)?|peeling|paper loss|heavy (?:whitening|scratches|scratching)|deep scratches|severe (?:wear|edge wear))\b/i.test(item.detail) &&
-        !/\b(?:no|not|without|possible|possibly|may|might|could|unclear|uncertain|suspected|appears|sleeve|holder|glare|reflection|seller|listing|title|claimed|claims|metadata)\b/i.test(item.detail) &&
-        item.photoIndices.length > 0 && item.photoIndices.every(index => inspectedPhotoIndices.includes(index)));
-    if (!defects.length) return advance;
-    return { decision: "outside-requested-condition", reason: defects[0]!.detail, inspectedPhotoIndices,
-        photoIndices: [...new Set(defects.flatMap(item => item.photoIndices))] };
 }

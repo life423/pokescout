@@ -65,7 +65,7 @@ export function createSearchWorkPlans(store: Store = {
     async function admit(input: unknown, signal?: AbortSignal) {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Choose a listing from the current search.");
         const body = input as Record<string, unknown>;
-        if (!validSearchId(body.searchId) || !validListingId(body.listingId) || body.mode !== undefined && !["initial", "screen", "deep"].includes(String(body.mode)))
+        if (!validSearchId(body.searchId) || !validListingId(body.listingId) || body.mode !== undefined && !["initial", "deep"].includes(String(body.mode)))
             throw new SearchInputError("Choose a listing from the current search.");
         const searchId = body.searchId, listingId = body.listingId, criteria = parseCardSearch(body.criteria);
         await locked(key(searchId), async () => {
@@ -75,7 +75,7 @@ export function createSearchWorkPlans(store: Store = {
             if (usesGradedQueue(plan.criteria))
                 throw new SearchInputError("Continue the graded search to check labels in price order.");
             const originalCriteria = JSON.stringify(criteria) === JSON.stringify(plan.criteria);
-            const stage = body.mode === "screen" || body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
+            const stage = body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
             // The original identity request is authorized by the saved search
             // plan. A review is needed only to narrow that target or advance
             // to condition; avoid a redundant serialized SQL read otherwise.

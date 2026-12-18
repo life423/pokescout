@@ -17,7 +17,7 @@ process.env.POKEMON_FLIPPER_DATA_DIR = temporary;
 process.env.OPENAI_TEXT_MODEL = "gpt-6-luna";
 delete process.env.EBAY_SHIP_TO_ZIP;
 const { createListingReviewer, LISTING_IDENTITY_SCHEMA, validateListingReading } = await import("../../server/search/listing-review.ts");
-const { publicListingAnalysisBody, readCachedPublicListingAnalysis, runPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
+const { publicListingAnalysisBody, runPublicListingAnalysis, StructuredAiResponseError } = await import("../../server/ai/text.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 const { saveReviewContext, readReviewContext } = await import("../../server/search/review-context.ts");
 const { parseCardSearch } = await import("../../server/search/card-search.ts");
@@ -230,21 +230,18 @@ test("the new photo model reads matching mini receipts without rebuying them", a
     const hash = createHash("sha256").update(JSON.stringify(old)).digest("hex");
     await writeCache(`public-listing-analysis:v1:${hash}`, { version: 1, output: identity() });
     assert.deepEqual(await runPublicListingAnalysis(request), identity());
-    assert.equal(await readCachedPublicListingAnalysis({ ...request, images: ["data:image/jpeg;base64,/9j/AQ=="] }), null);
 });
 
-test("saved public analysis reads are read-only", async () => {
+test("a saved public answer is reused without a provider call, whatever the source fingerprint", async t => {
+    t.mock.method(globalThis, "fetch", () => assert.fail("an accepted photo answer must stay offline"));
     const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 0]).toString("base64")}`;
     const request = { prompt: JSON.stringify({ listingId: details.id, sourceFingerprint: "a".repeat(64), listingTitle: details.title, itemSpecifics: {},
         sellerCondition: "Ungraded", conditionNotes: [], photoOrder: [1], analysisStage: "identity", analysisMode: "initial" }),
-        images: [image], instructions: "legacy public identity fixture", schemaName: "listing_identity_reading_v1", schema: {} };
-    assert.equal(await readCachedPublicListingAnalysis(request), null);
-    const hash = createHash("sha256").update(JSON.stringify(publicListingAnalysisBody(request))).digest("hex");
+        images: [image], instructions: "public identity fixture", schemaName: "listing_identity_reading_v2", schema: {} };
+    const hash = createHash("sha256").update(JSON.stringify(publicListingAnalysisBody(request, false))).digest("hex");
     await writeCache(`public-listing-analysis:v1:${hash}`, { version: 1, output: identity() });
-    assert.deepEqual((await readCachedPublicListingAnalysis(request))?.output, identity());
     assert.deepEqual(await runPublicListingAnalysis(request), identity());
     const newMetadata = { ...request, prompt: JSON.stringify({ ...JSON.parse(request.prompt), sourceFingerprint: "b".repeat(64) }) };
-    assert.equal(await readCachedPublicListingAnalysis(newMetadata), null);
     assert.deepEqual(await runPublicListingAnalysis(newMetadata), identity(), "the legacy response now covers the same photos and sanitized inputs");
 });
 
@@ -320,7 +317,7 @@ test("no AI phase sees the seller's condition wording", async () => {
         images: Array.from({ length: 3 }, (_, i) => `https://i.ebayimg.com/images/g/worded${i}/s-l1600.jpg`) };
     const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput() : identity());
     const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => worded });
-    await reviewer(input); await reviewer({ ...input, mode: "screen" });
+    await reviewer(input); await reviewer({ ...input, mode: "deep" });
     assert.ok(cache.calls.length >= 2);
     for (const call of cache.calls) {
         const prompt = JSON.parse(call.prompt);
@@ -339,7 +336,7 @@ test("stage 1 leaves a back-only view plausible; stage 2 identifies and grades t
     const initial = await reviewer(input);
     assert.equal(initial.identityTriage, "plausible"); assert.equal(initial.identityStatus, "unresolved");
     assert.equal(initial.conditionAssessment?.grade, null); assert.equal(cache.calls.length, 1); assert.equal(cache.calls[0]!.images.length, 1);
-    const full = await reviewer({ ...input, mode: "screen" });
+    const full = await reviewer({ ...input, mode: "deep" });
     assert.equal(full.mode, "deep"); assert.equal(full.identityAnalysis, "full-photo-assessment");
     assert.equal(full.identityStatus, "confirmed"); assert.equal(full.conditionStatus, "complete"); assert.equal(full.eligibleForComparison, true);
     assert.equal(full.conditionAssessment?.grade, 8); assert.equal(full.conditionAssessment?.cgcGrade, 8.5);
@@ -420,7 +417,7 @@ test("both condition modes and repeat searches reuse one target-independent comb
     const cache = analysisCache(), receipts = receiptStore();
     const reviewer = createListingReviewer({ ...base, ...receipts, ...cache });
     await reviewer(input);
-    const full = await reviewer({ ...input, mode: "screen" });
+    const full = await reviewer({ ...input, mode: "deep" });
     const again = await reviewer({ ...input, mode: "deep", criteria: { ...criteria, minPrice: 1, maxPrice: 100 } });
     assert.equal(full.conditionAssessment?.cgcGrade, 8.5); assert.equal(again.conditionStatus, "complete");
     assert.deepEqual(cache.calls.map(call => call.schemaName), ["listing_identity_reading_v2", "listing_full_assessment_v2"]);
@@ -435,7 +432,7 @@ test("one-photo galleries skip the paid condition check; two or more use only th
             fullOutput(identity(), { ...condition(), findings: condition().findings.map(item => ({ ...item, photoIndices: [Math.min(item.photoIndices[0]!, count)] })) }));
         const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, details: async () => ({ ...details, images: details.images.slice(0, count) }) });
         await reviewer(input);
-        const full = await reviewer({ ...input, mode: "screen" });
+        const full = await reviewer({ ...input, mode: "deep" });
         assert.equal(full.mode, "deep"); assert.equal(full.conditionScreening, undefined);
         if (count === 1) {
             // One photo cannot show the back: no paid condition check, no grade, not comparable.
@@ -521,7 +518,7 @@ test("saved legacy single-grade results stay readable but do not skip the combin
     const legacy = { ...initial, mode: "deep" as const, reviewStage: "condition" as const, conditionStatus: "complete" as const,
         reviewStatus: "complete" as const, identityAnalysis: "full-photo-reasoning" as const, conditionAssessment: condition(), eligibleForComparison: true };
     await saveReviewContext(local.searchId, criteria, legacy);
-    const full = await reviewer({ ...local, mode: "screen" });
+    const full = await reviewer({ ...local, mode: "deep" });
     assert.equal(full.identityAnalysis, "full-photo-assessment"); assert.equal(full.conditionAssessment?.cgcGrade, 8.5);
     assert.equal(cache.calls.filter(call => call.schemaName === "listing_full_assessment_v2").length, 1);
 });

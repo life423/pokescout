@@ -600,8 +600,7 @@ test("a full assessment outside the requested condition is excluded while the ot
     f.services.review = async (...args) => {
         const value = await review(...args);
         if (args[2] !== "deep" || args[0].id !== f.rows[0]!.id) return value;
-        return { ...value, eligibleForComparison: false, conditionAssessment: { ...value.conditionAssessment!, condition: "moderately-played" as const, grade: 4, cgcGrade: 4 },
-            conditionScreening: { decision: "outside-requested-condition" as const, reason: "Visible crease", photoIndices: [1], inspectedPhotoIndices: [1, 2] } };
+        return { ...value, eligibleForComparison: false, conditionAssessment: { ...value.conditionAssessment!, condition: "moderately-played" as const, grade: 4, cgcGrade: 4 } };
     };
     const outcome = await runDealWorkflow(f.data, { ...exact(card()), condition: "near-mint" }, f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");

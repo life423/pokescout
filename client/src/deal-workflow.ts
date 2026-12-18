@@ -130,8 +130,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!quiet) events.phase("assessing", pending.length);
         await autoReviewListings(pending, async listing => {
             attemptedConditions.add(JSON.stringify([listing.id, criteria]));
-            // Phase 2 is one full-gallery assessment. The server still accepts the
-            // legacy "screen" mode, but answers it with this same request.
+            // Phase 2 is one full-gallery assessment.
             return trackAssessmentOutcome(await services.review(listing, criteria, "deep", signal));
         }, (listing, report, completed) => {
             reviews[listing.id] = { result: report };

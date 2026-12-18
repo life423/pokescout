@@ -91,7 +91,6 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
     const reprint = review.printingAssessment?.release === "celebrations" ||
         review.printingAssessment?.observations.some(item => item.feature === "anniversary-mark" && item.value === "present");
     const note = review.preflightExcluded ? "Doesn't fit your search"
-        : review.conditionScreening?.decision === "outside-requested-condition" ? "Outside your condition"
         : reprint ? "Anniversary reprint"
         : review.printingStatus === "conflicting" ? "Different printing" : "Different card";
     return { verdict: "fail", note };
@@ -99,8 +98,7 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
 export function excludedReview(review: ListingReview | undefined): boolean {
     if (review?.analysisOutcome === "invalid-response" || review?.analysisOutcome === "no-usable-photos") return false;
     return Boolean(review && (review.preflightExcluded || review.identityTriage === "rejected" ||
-        review.identityStatus === "conflicting" || review.verdict === "conflicting-evidence" ||
-        review.conditionScreening?.decision === "outside-requested-condition"));
+        review.identityStatus === "conflicting" || review.verdict === "conflicting-evidence"));
 }
 /** Details arrive progressively with reviews. A late response cannot replace a
  * newer seller gallery or silently restore an older version of the listing. */

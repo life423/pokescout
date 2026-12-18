@@ -174,7 +174,7 @@ test("one spending guard: pause, per-search cap, cautious estimate, then the rep
 test("search stages reserve room for ranking and share concurrent holds across restarts", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
     try {
-        const guard = createAiSpendingGuard({ directory });
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
         await guard.configure({ paused: false, perSearchCapUsd: null });
         const search = { searchId: "2279715a-0714-413d-b4f5-04cbd8775d59" };
         const plan = search;
@@ -183,7 +183,7 @@ test("search stages reserve room for ranking and share concurrent holds across r
         await assert.rejects(guard.reserve(body(5000), plan, "prepare"), SearchCostLimitError);
         const attempts = await Promise.allSettled(Array.from({ length: 4 }, () => guard.reserve(body(100000), search, "review")));
         assert.equal(attempts.filter(r => r.status === "fulfilled").length, 3);
-        const reopened = createAiSpendingGuard({ directory });
+        const reopened = createAiSpendingGuard({ directory, holdWaitMs: 0 });
         await assert.rejects(reopened.reserve(body(100000), search, "review"), SearchCostLimitError);
         await reopened.reserve(body(100000), search, "verify");
         await assert.rejects(reopened.reserve(body(50000), search, "verify"), SearchCostLimitError);
@@ -192,6 +192,26 @@ test("search stages reserve room for ranking and share concurrent holds across r
             await assert.rejects(reopened.reserve(body(30000), search, stage), SearchCostLimitError);
         assert.ok((await reopened.summary()).committedUsd <= 0.25);
         assert.equal((await reopened.summary(search.searchId)).attempts, 6);
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test("a request that fits once other holds settle waits for them instead of ending the search", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
+    try {
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 5000 });
+        await guard.configure({ paused: false, perSearchCapUsd: null });
+        const search = { searchId: "8c1f1d2e-7a55-4c3b-9d0e-1f2a3b4c5d6e" };
+        const body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
+        const first = await guard.reserve(body(300000), search, "review");
+        const waiting = guard.reserve(body(100000), search, "review");
+        await new Promise(resolve => setTimeout(resolve, 300));
+        await guard.settle(first, { usage: { input_tokens: 1000, output_tokens: 1000 }, service_tier: "flex" });
+        await waiting;
+        await assert.rejects(guard.reserve(body(400000), search, "review"), SearchCostLimitError, "spending alone above the ceiling never waits");
+        const stopped = new AbortController();
+        const blocked = guard.reserve(body(360000), search, "review", stopped.signal);
+        stopped.abort();
+        await assert.rejects(blocked);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 

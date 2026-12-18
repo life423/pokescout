@@ -8,7 +8,7 @@ import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWea
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { runPublicListingAnalysis, readCachedPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL } from "../ai/text.ts";
+import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { blocksOfferComparison, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
@@ -530,7 +530,6 @@ interface Dependencies {
     details: (id: string, signal?: AbortSignal) => Promise<ListingDetails>;
     images: typeof loadListingImages;
     read: typeof runPublicListingAnalysis;
-    cachedRead: typeof readCachedPublicListingAnalysis;
     certificate: typeof lookupPsa;
     receipt: typeof readIdentityReceipt;
     saveReceipt: typeof saveIdentityReceipt;
@@ -564,7 +563,7 @@ function reviewInput(input: unknown, allowMode = true) {
     if (!object(input) || Object.keys(input).some(key => !["listingId", "searchId", "criteria", ...(allowMode ? ["mode"] : [])].includes(key)) ||
         typeof input.listingId !== "string" || !/^v1\|\d{9,15}\|0$/.test(input.listingId) ||
         typeof input.searchId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.searchId) ||
-        input.mode !== undefined && !["initial", "screen", "deep", "verify"].includes(input.mode as string))
+        input.mode !== undefined && !["initial", "deep", "verify"].includes(input.mode as string))
         throw new SearchInputError("Choose a listing from a current card search to review.");
     return { criteria: parseCardSearch(input.criteria), listingId: input.listingId, searchId: input.searchId, mode: (input.mode ?? "initial") as ListingReviewMode };
 }
@@ -615,7 +614,6 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
     }, details: (id, signal) => limitSearchDetails(() => { signal?.throwIfAborted(); return getListingDetails(id, { maxAgeHours: 5 / 60, signal }); }), images: loadListingImages, read: runPublicListingAnalysis,
-        cachedRead: overrides.read && !overrides.cachedRead ? async () => null : readCachedPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
@@ -742,7 +740,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     photoCoverage, duplicatePhotos, remainingQuestions, warnings: remainingQuestions,
                     reviewStage, identityAnalysis, identityStatus: identityConfirmed || identifiedCopy ? "confirmed" : result.verdict === "conflicting-evidence" ? "conflicting" : "unresolved",
                     conditionStatus: reviewStage === "identity" ? "not-reviewed" : analysisOutcome !== "assessed" ? "failed" :
-                        criteria.grader !== "raw" ? "not-required" : resultMode === "screen" ? "screened" : qualitySupported ? "complete" : "insufficient-evidence",
+                        criteria.grader !== "raw" ? "not-required" : qualitySupported ? "complete" : "insufficient-evidence",
                     ...(identityTriage && { identityTriage }),
                     ...(!graded && { conditionAssessment: assessment }), analysisOutcome, reviewStatus: complete ? "complete" : "insufficient-evidence",
                     ...(identifiedCard && { identifiedCard }),
@@ -912,9 +910,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return finish(result, undefined, "assessed", "condition");
             }
 
-            // Stage 2 is one independent full-gallery identity and condition
-            // request. The legacy screen/deep route modes share this same body;
-            // neither starts a separate wear screen or identity escalation.
+            // Stage 2 is one independent full-gallery identity and condition request.
             if (mode === "verify") return verifyGrade();
             if (mode !== "initial") {
                 resultMode = "deep";

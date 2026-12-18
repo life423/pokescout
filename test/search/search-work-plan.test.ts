@@ -79,7 +79,7 @@ test("all retrieved identities can receive screen and condition analysis without
         await f.plans.admit({ searchId, listingId: id(n), criteria }); f.identity(n);
     }
     assert.equal(f.reviewReads(), 0, "Original-criteria identity admission uses the authoritative saved search plan");
-    await Promise.all(Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => f.plans.admit({ searchId, listingId: id(n), criteria, mode: "screen" })));
+    await Promise.all(Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => f.plans.admit({ searchId, listingId: id(n), criteria, mode: "deep" })));
     assert.equal(f.reviewReads(), SEARCH_POOL_SIZE, "Condition screening still verifies every saved identity");
     const writes = f.writes();
     await Promise.all(Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => f.plans.admit({ searchId, listingId: id(n), criteria, mode: "deep" })));
@@ -99,7 +99,7 @@ test("the technical retrieval boundary rejects forged pools larger than three Br
 test("condition requires saved identity and narrowing reuses the same listing allocation", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
-    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "screen" }), /Identify/);
+    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
     await f.plans.admit({ searchId, listingId: id(0), criteria }); f.identity(0);
     const writes = f.writes();
     const reads = f.reviewReads();
@@ -109,7 +109,7 @@ test("condition requires saved identity and narrowing reuses the same listing al
     await f.plans.admit({ searchId, listingId: id(0), criteria: narrowed, mode: "deep" });
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria: { ...narrowed, set: "Celebrations" } }), /differs/);
     f.reviews.get(id(0)).review.identityStatus = "unresolved";
-    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "screen" }), /Identify/);
+    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
 });
 
@@ -118,7 +118,7 @@ test("saved plausible triage advances to full assessment without pretending iden
     f.reviews.set(id(0), { criteria, review: { listingId: id(0), identityStatus: "unresolved", identityTriage: "plausible", verdict: "unclear" } });
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
     await f.plans.admit({ searchId, listingId: id(0), criteria });
-    await f.plans.admit({ searchId, listingId: id(0), criteria, mode: "screen" });
+    await f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" });
     const writes = f.writes();
     await f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" });
     assert.equal(f.writes(), writes, "Screen/full retries reuse the existing listing allocation");

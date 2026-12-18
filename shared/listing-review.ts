@@ -3,7 +3,7 @@ import type { CatalogChoice } from "./search-plan.ts";
 
 export type IdentityField = "name" | "number" | "set" | "language" | "finish" | "edition" | "year" | "grader" | "grade";
 /** verify: a second, more careful grade check of an already graded copy (used for the top picks). */
-export type ListingReviewMode = "initial" | "screen" | "deep" | "verify";
+export type ListingReviewMode = "initial" | "deep" | "verify";
 export interface PrintingAssessment {
     release: "original-base-set" | "celebrations" | "base-set-2" | "evolutions" | "other" | "unknown";
     edition: "first-edition" | "shadowless" | "unlimited" | null;
@@ -24,14 +24,6 @@ export interface ConditionAssessment {
     coverage: { front: boolean; back: boolean; surface: boolean };
     findings: { area: "front" | "back" | "corners" | "edges" | "surface" | "centering"; detail: string;
         photoIndices: number[]; severity: "none-visible" | "minor" | "moderate" | "major" | "unassessable" }[];
-}
-export interface ConditionScreening {
-    decision: "continue" | "outside-requested-condition";
-    reason: string;
-    /** Actual supplied screening views, in this review's photo index space. */
-    inspectedPhotoIndices: number[];
-    /** Concrete defect evidence for a conservative condition exclusion. */
-    photoIndices: number[];
 }
 export interface IdentityObservation {
     field: IdentityField;
@@ -114,9 +106,8 @@ export interface ListingReview {
         /** Advisory only. Cosmetic holder wear does not alter the printed grade or price. */
         holderWarning?: string;
     };
-    conditionStatus?: "not-reviewed" | "not-required" | "screened" | "complete" | "insufficient-evidence" | "failed";
+    conditionStatus?: "not-reviewed" | "not-required" | "complete" | "insufficient-evidence" | "failed";
     /** A partial photo screen can advance a copy, never recommend it. */
-    conditionScreening?: ConditionScreening;
     conditionConcerns?: { kind: "different-card" | "different-release" | "multiple-copies" | "stock-photo"; photoIndices: number[]; evidence: string }[];
     printingAssessment?: PrintingAssessment;
     printingStatus?: "supported" | "conflicting" | "unresolved" | "not-required";

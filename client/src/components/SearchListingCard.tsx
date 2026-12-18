@@ -207,9 +207,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const titleId = useId();
     const report = review?.state?.result;
     const excluded = excludedReview(report);
-    const screenedOut = report?.conditionScreening?.decision === "outside-requested-condition";
     const processingFailed = report?.analysisOutcome === "invalid-response" || report?.analysisOutcome === "no-usable-photos";
-    const conditionPending = !processingFailed && (report?.reviewStage === "identity" || report?.conditionStatus === "not-reviewed" || report?.mode === "screen");
+    const conditionPending = !processingFailed && (report?.reviewStage === "identity" || report?.conditionStatus === "not-reviewed");
     const assessment = excluded || conditionPending || report?.conditionStatus === "not-required" ? undefined : report?.conditionAssessment;
     const hasCompanyEstimates = Boolean(assessment && Object.hasOwn(assessment, "cgcGrade"));
     const conflict = report?.verdict === "conflicting-evidence";
@@ -248,7 +247,6 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const languageConflict = evidence.find(group => group.field === "language" && group.sources.some(source => source.relation === "conflicts"));
     const cautions = excluded ? [graderConflict ? `This is a ${/psa|professional sports/i.test(graderConflict.value) ? "PSA" : /cgc|certified guaranty/i.test(graderConflict.value) ? "CGC" : graderConflict.value}-graded card, outside your card-type filter.`
         : languageConflict ? `This card is in ${languageConflict.value}, outside your language selection.`
-        : screenedOut ? "The assessed condition is outside your selected condition."
         : detailedCautions.find(text => !text.startsWith("Still to confirm")) ?? "This listing does not meet your selected card requirements."] : detailedCautions;
     const recommendationLabel = recommendation && slab ? (alternative ? gradedLabels[alternative] : "Best deal")
         : recommendation === "best-overall" ? "Best overall deal" : recommendation === "good-deal" ? "Good deal" : null;
@@ -263,7 +261,6 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                             : !report && review?.state?.stopped ? { label: "Assessment stopped", tone: "neutral" }
                         : eligible ? null
                             : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "running" }
-                                : screenedOut ? { label: "Outside your condition filter", tone: "neutral" }
                                 : conditionPending && identityConfirmed ? null
                                 : report ? { label: report.verdict === "likely-match" ? "Listing details need checking" : "Card details need confirmation", tone: "neutral" }
                                     : null;
@@ -275,8 +272,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const aliases = report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint ? report.duplicatePhotos ?? [] : [];
     const photoIdentity = (url: string) => sellerPhotoIdentity(url, aliases);
     const photos = sellerPhotoUrls([...(listing.images ?? []), ...checkedPhotos.filter(photo => report?.sourceFingerprint === listing.sourceFingerprint).map(photo => photo.url), ...(thumbnail ? [thumbnail] : [])], aliases);
-    const checkedIdentities = new Set(checkedPhotos.filter(photo => !report?.conditionScreening ||
-        report.conditionScreening.inspectedPhotoIndices.includes(photo.index)).map(photo => photoIdentity(photo.url)));
+    const checkedIdentities = new Set(checkedPhotos.map(photo => photoIdentity(photo.url)));
     const inspectedCount = photos.filter(photo => checkedIdentities.has(photoIdentity(photo))).length;
     const openEvidencePhoto = (url: string, view = "all") => { setPhotoView(view); setPhotoRequest(previous => ({ url, requestId: (previous?.requestId ?? 0) + 1 })); };
     /** Seller photos behind a finding or an answer, in gallery order. */

@@ -521,8 +521,8 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         return () => window.clearTimeout(timer);
     }, [busy, topPickId]);
     useSearchOrbit(searchBar, busy ? "running" : error ? "error" : completion === "complete" && recommendations.length > 0 ? "done" : "idle", phase);
-    // Every listing confirmed as the user's card, including copies later set aside for condition.
-    const matchedCount = Object.values(reviewStates).filter(entry => entry.result && !excludedReview({ ...entry.result, conditionScreening: undefined })).length;
+    // Every listing confirmed as the user's card.
+    const matchedCount = Object.values(reviewStates).filter(entry => entry.result && !excludedReview(entry.result)).length;
     const displayedCompletion = completion;
     // Until the AI has read the request, a grade typed in the search text already
     // makes this a graded search on screen: stage labels, card type and headline.

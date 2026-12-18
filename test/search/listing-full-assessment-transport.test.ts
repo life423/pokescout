@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createHash } from "node:crypto";
 import { publicListingAnalysisBody } from "../../server/ai/text.ts";
 
 test("combined full assessment has its own bounded public evidence request", () => {
@@ -12,9 +11,8 @@ test("combined full assessment has its own bounded public evidence request", () 
     const body = publicListingAnalysisBody(request);
     assert.equal(body.max_output_tokens, 9000);
     assert.deepEqual(body.reasoning, { effort: "low" });
-    const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-    assert.notEqual(hash(body), hash(publicListingAnalysisBody({ ...request, schemaName: "listing_condition_assessment_v1" })),
-        "Legacy condition-only output cannot satisfy combined full identity and condition");
+    assert.throws(() => publicListingAnalysisBody({ ...request, schemaName: "listing_condition_assessment_v1" }), /Invalid public/,
+        "A condition-only schema cannot satisfy combined full identity and condition");
     for (const change of [{ analysisMode: "initial" }, { analysisStage: "identity" }, { criteria: { name: "private" } }, { shippingDestination: "12345" }])
         assert.throws(() => publicListingAnalysisBody({ ...request, prompt: JSON.stringify({ ...prompt, ...change }) }), /Invalid public/);
 });
