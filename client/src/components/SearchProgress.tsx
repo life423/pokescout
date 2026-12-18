@@ -22,11 +22,14 @@ const HEADLINE: Record<SearchStage, string> = {
     comparing: "Choosing your best deals",
 };
 
-/** How far through the photo checks the search is, as a plain count rather than a guessed clock. */
-function checkedCount(stage: SearchStage, planned: number, identified: number, graded: boolean) {
+/** How far through the photo checks the search is, as a plain count rather than a guessed clock. Once every listing has had
+ * its first look, the count moves on to the condition checks of the copies that match, so it never sits at "all checked". */
+function checkedCount(stage: SearchStage, planned: number, identified: number, matched: number, assessed: number, graded: boolean) {
     if (planned <= 0 || stage === "understanding" || stage === "searching") return null;
+    const count = (done: number, total: number) => `${Math.min(done, total).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`;
+    if (!graded && identified >= planned && matched > 0) return `${count(assessed, matched)} checked for condition`;
     const total = Math.max(planned, identified), noun = graded ? total === 1 ? "label" : "labels" : total === 1 ? "listing" : "listings";
-    return `${Math.min(identified, total).toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${noun} checked`;
+    return `${count(identified, total)} ${noun} checked`;
 }
 
 /** eBay serves the same photo at several sizes; ask for a larger one for the preview. */
@@ -36,7 +39,8 @@ const fallBack = (image: HTMLImageElement, original: string | undefined) => { if
 
 /** How long a ruled-out photo plays its exit before it settles into the tray. */
 const LEAVE_MS = 900, SHEET_SIZE = 14, TRAY_SIZE = 18;
-const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
+/** Whole dollars from $1,000 up, so a $15,000 copy fits under its thumbnail. */
+const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value >= 1000 ? 0 : 2 }).format(value);
 
 /** The verdict morph: ruled-out photos stay in the row just long enough to grey, show their reason and drop, then settle
  * into the tray. Unsure photos are not ruled out and stay in the row. Keys carry the verdict so a recheck brings a photo back. */
@@ -81,7 +85,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     listings: RailListing[]; hasPicks?: boolean; onStop: () => void;
 }) {
     const current = STAGE_INDEX[stage];
-    const progressCount = checkedCount(stage, planned, identified, graded);
+    const progressCount = checkedCount(stage, planned, identified, matched, assessed, graded);
     const headline = hasPicks ? stage === "refreshing" || stage === "comparing" ? "Copies that passed are below · confirming prices and shipping" : "Copies that passed are below · still checking the rest"
         : graded && stage === "reviewing" ? "Checking labels, lowest prices first"
         : graded && stage === "searching" && found > 0 ? "Checking prices and shipping" : HEADLINE[stage];
