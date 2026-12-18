@@ -99,7 +99,7 @@ test("a broad plausible listing without catalog metadata receives full assessmen
     assert.equal(f.fullReads.get(f.rows[0]!.id), 1);
 });
 
-test("printing selection retains a plausible misgrouped copy but excludes known wrong cards", async () => {
+test("printing selection skips copies triage placed in another printing and known wrong cards", async () => {
     const f = harness([neo, neo, celebrations], [neo, celebrations, celebrations]);
     const original = f.services.review;
     f.services.review = async (row, criteria, mode, signal) => {
@@ -114,8 +114,10 @@ test("printing selection retains a plausible misgrouped copy but excludes known 
     const second = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal,
         { selected, seed: first.reviews });
     assert.equal(second.status, "complete");
-    assert.deepEqual(second.evaluation?.evaluatedListingIds, f.rows.slice(0, 2).map(row => row.id));
-    assert.equal(f.fullReads.get(f.rows[1]!.id), 1);
+    // Andrew's December 18 decision: a copy the first glance placed in another
+    // printing does not get a full assessment once the user picks a printing.
+    assert.deepEqual(second.evaluation?.evaluatedListingIds, [f.rows[0]!.id]);
+    assert.equal(f.fullReads.has(f.rows[1]!.id), false);
     assert.equal(f.fullReads.has(f.rows[2]!.id), false);
 });
 

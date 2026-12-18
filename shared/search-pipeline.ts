@@ -182,5 +182,16 @@ export function groupIdentifiedPrintings(reviews: Record<string, ReviewEntry>, c
         else groups.set(key, { key, card, criteria: { ...criteria, name: card.name, set: resolved.set, number: resolved.number,
             finish: resolved.finish, ...(criteria.year ? { year: criteria.year } : {}) }, listingIds: [id] });
     }
+    // A raw copy can only be compared once its finish is known, so a group whose
+    // finish triage left open is a dead end when the same card has finish-specific
+    // groups. Its copies join each of those instead, and the full photo assessment
+    // settles which finish each one is.
+    const printing = (key: string) => JSON.stringify(JSON.parse(key).slice(0, 3));
+    for (const open of [...groups.values()].filter(group => group.criteria.finish === "any" || !group.criteria.finish)) {
+        const specific = [...groups.values()].filter(group => group !== open && group.criteria.finish && group.criteria.finish !== "any" && printing(group.key) === printing(open.key));
+        if (!specific.length) continue;
+        for (const group of specific) group.listingIds.push(...open.listingIds);
+        groups.delete(open.key);
+    }
     return [...groups.values()].sort((a, b) => b.listingIds.length - a.listingIds.length || a.key.localeCompare(b.key));
 }

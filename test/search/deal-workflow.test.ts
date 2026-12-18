@@ -370,7 +370,8 @@ test("multiple printings pause further condition work; selection preserves early
     const outcome = await runDealWorkflow(f.data, broad, f.services, f.events, new AbortController().signal, { selected, seed: first.reviews });
     assert.equal(outcome.status, "complete"); assert.equal(outcome.criteria.set, "Neo Revelation");
     assert.equal(f.actualIdentityReadings(), 2);
-    assert.deepEqual(f.calls.filter(call => call.stage === "deep").map(call => call.id), f.rows.map(row => row.id));
+    // The copy the first glance placed in Celebrations gets no full assessment.
+    assert.deepEqual(f.calls.filter(call => call.stage === "deep").map(call => call.id), selected.listingIds);
     assert.equal(f.calls.filter(call => call.stage === "screen").length, 0, "Phase 2 is one full assessment request");
     assert.deepEqual(outcome.evaluation?.evaluatedListingIds, selected.listingIds);
 });
@@ -563,6 +564,16 @@ test("canonical card-number grouping preserves meaningful prefixes, denominators
     assert.equal(groups.length, 4);
     assert.deepEqual(groups[0]!.listingIds, f.rows.slice(0, 2).map(row => row.id));
     assert.equal(groups[0]!.criteria.number, "H01/H32", "Canonical keys must not replace the printed display number");
+});
+
+test("copies whose finish is open join each finish-specific group of the same printing", () => {
+    const cards = [card({ finishes: ["any"] as any }), card({ finishes: ["any"] as any }), card({ finishes: ["reverse-holo"] as any }),
+        card({ finishes: ["non-holo"] as any }), card({ number: "H01/H32", finishes: ["any"] as any })];
+    const f = harness(cards);
+    const reviews = Object.fromEntries(f.rows.map((row, index) => [row.id, { result: identity(row, cards[index]!, broad) }]));
+    const groups = groupIdentifiedPrintings(reviews, broad);
+    assert.deepEqual(groups.map(group => [group.criteria.number, group.criteria.finish, group.listingIds.length]).sort(),
+        [[card().number, "non-holo", 3], [card().number, "reverse-holo", 3], ["H01/H32", "any", 1]]);
 });
 
 test("all 200 eligible identities reach condition and comparison without stage quotas", async () => {

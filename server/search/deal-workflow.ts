@@ -273,11 +273,13 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             const selected = options.selected ? groups.find(group => group.key === options.selected!.key) : groups.length === 1 ? groups[0] : undefined;
             if (!selected) return groups.length ? outcome("needs-selection", "Choose the printing you want. Condition analysis will continue for that version.", groups)
                 : outcome("no-eligible", "The inspected photos did not establish a matching printing. No deal was selected. Try adding the set or card number.");
-            // Groups describe provisional observations, not membership in the
-            // user's intended printing. Keep every plausible triage candidate
-            // until its independent full assessment can resolve that question.
+            // Groups are provisional, so copies triage could not place keep their
+            // full assessment. Copies triage placed in another printing's group
+            // are left out: in a Shining Magikarp test all 274 such copies were
+            // confirmed as the other printing, at a cent per full review.
+            const elsewhere = new Set(groups.filter(group => group.key !== selected.key).flatMap(group => group.listingIds));
             const plausible = rankOffers(data, reviews, criteria, false).provisional.filter(listing =>
-                reviews[listing.id]?.result?.identityAnalysis !== "full-photo-assessment");
+                reviews[listing.id]?.result?.identityAnalysis !== "full-photo-assessment" && !elsewhere.has(listing.id));
             criteria = selected.criteria;
             selectedCandidates = new Set([...selected.listingIds, ...plausible.map(listing => listing.id)]);
             events.resolved(selected);
