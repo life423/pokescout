@@ -375,6 +375,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const badgeId = useId(), totalId = useId();
     // A finished pick explains itself against the whole field; its headline replaces the outcome strip and badge.
     const explained = showBest && !provisional && explanation ? explanation : undefined;
+    const headlineCount = explained && /^(.*) of ([\d,]+ cop(?:y|ies) checked)$/.exec(explained.headline);
     const isLimit = (note: string) => /glare|reflection|obscur|hidden|unclear|partly|not visible|limit/i.test(note);
     // Corners, edges, surface and centering as scorecard rows; front and back become photo views instead.
     const scorecard = (["corners", "edges", "surface", "centering"] as const).flatMap(area => {
@@ -403,7 +404,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             <div className={styles.info}>
                 {explained ? <p id={headlineId} className={styles.headline}>
                     {topPick && <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M10 1.5 12.6 7l6 .8-4.4 4.2 1.1 6-5.3-2.9L4.7 18l1.1-6-4.4-4.2 6-.8Z" /></svg>}
-                    <span>{explained.headline}</span>
+                    {/* On the top pick the count shimmers in foil: the proof that every copy was compared. */}
+                    <span>{topPick && headlineCount ? <>{headlineCount[1]} of <span className={foil.text}>{headlineCount[2]}</span></> : explained.headline}</span>
                 </p> : <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>}
                 <h3 id={titleId}><button type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button></h3>
                 {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
@@ -459,7 +461,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>}
             </div>
         </div>
-        {explained && <section className={styles.why} aria-labelledby={`${headlineId}-why`}>
+        {explained && <section className={styles.why} data-crowned={topPick || undefined} aria-labelledby={`${headlineId}-why`}>
             <div className={styles.whyHeading}><h4 id={`${headlineId}-why`}>Why this pick</h4>
                 <p>Compared with {explained.compared.toLocaleString("en-US")} {explained.compared === 1 ? "copy" : "copies"} that passed every check</p></div>
             <p className={styles.visuallyHidden}>{explained.verdict}.</p>
