@@ -37,8 +37,16 @@ export function withoutCardMarks(value: PrintingAssessment): PrintingAssessment 
  * that names no later set's symbol is unsettled (unreadable), not proof of a reprint. */
 function withoutUnnamedSymbol(value: PrintingAssessment): PrintingAssessment {
     return { ...value, observations: value.observations.map(item => item.feature === "expansion-symbol" && item.value === "present" &&
-        !laterSetSymbol.test(item.evidence) ? { ...item, value: "unreadable" as const } : item) };
+        (!laterSetSymbol.test(item.evidence) || baseSet2BesideOriginalNumber(item.evidence)) ? { ...item, value: "unreadable" as const } : item) };
 }
+function baseSet2LabelContradicted(value: PrintingAssessment): boolean {
+    return value.release === "base-set-2" && value.observations.some(item => item.value === "present" &&
+        (/\b\d{1,3}\s*\/\s*102\b/.test(item.evidence) || item.feature === "copyright-line" && /\b1995\s*,\s*96\s*,\s*98\s+nintendo/i.test(item.evidence)));
+}
+/** Base Set 2 numbers its cards out of 130. A reading that places a "Base Set 2
+ * symbol" beside an x/102 number describes the original's rarity star, not a
+ * reprint mark (a Venusaur 15/102 test: eBay's item specifics said Base Set 2). */
+const baseSet2BesideOriginalNumber = (evidence: string) => /\b(?:base set (?:2|ii)|base 2)\b/i.test(evidence) && /\b\d{1,3}\s*\/\s*102\b/.test(evidence);
 /** Any clearly visible anniversary logo wins over absence claims from other
  * views (a back photo or a cropped angle cannot hide a logo another photo shows).
  * Absence needs at least one clear front view; otherwise the logo is unreadable. */
@@ -106,8 +114,11 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
     const value = reading ? withoutUnnamedSymbol(withoutCardMarks(reading)) : unknownPrinting();
     const state = (feature: PrintingAssessment["observations"][number]["feature"]) => featureState(value, feature);
     const reprint = ["celebrations", "base-set-2", "evolutions", "other"].includes(value.release);
-    // A positive incompatible mark overrides a contradictory "original" label.
-    const conflict = reprint && value.observations.some(item => item.value === "present") ||
+    // A positive incompatible mark overrides a contradictory "original" label. A
+    // Base Set 2 label is itself contradicted by an x/102 number or the original's
+    // copyright years (Base Set 2 is numbered out of 130 and adds 99 to the Nintendo
+    // years); such a copy stays unsettled for the full photo check instead.
+    const conflict = reprint && !baseSet2LabelContradicted(value) && value.observations.some(item => item.value === "present") ||
         value.observations.some(item => ["anniversary-mark", "expansion-symbol"].includes(item.feature) && item.value === "present");
     if (conflict) return { supported: false, conflict: true, reasons: ["The seller photos show a different release from the original Base Set card."] };
     const copyright = value.observations.filter(item => item.feature === "copyright-line" && item.value === "present");

@@ -57,6 +57,23 @@ test("reprint marks override seller identity and a contradictory original releas
     }
 });
 
+test("a Base Set 2 reading contradicted by an x/102 number or original copyright years is not a reprint rejection", () => {
+    // Two real Venusaur 15/102 readings whose eBay item specifics said Base Set 2.
+    const star = { release: "base-set-2" as const, edition: null, confidence: "high" as const, observations: [
+        { feature: "anniversary-mark" as const, value: "absent" as const, photoIndices: [1], evidence: "No Pikachu anniversary logo on visible card front." },
+        { feature: "expansion-symbol" as const, value: "present" as const, photoIndices: [1], evidence: "Black star expansion symbol beside 15/102." },
+        { feature: "copyright-line" as const, value: "present" as const, photoIndices: [1], evidence: "©1995, 96, 98 Nintendo, Creatures, GAMEFREAK ©1999 Wizards." },
+        { feature: "front-layout" as const, value: "present" as const, photoIndices: [1], evidence: "Base Set 2 Venusaur front layout with 15/102 number and star." }] };
+    const named = { ...star, observations: star.observations.map(item => item.feature === "expansion-symbol"
+        ? { ...item, evidence: "Base Set 2 symbol visible beside 15/102." } : item) };
+    for (const reading of [star, named]) assert.equal(baseSetPrintingGate(reading, "any").conflict, false);
+    // A genuine Base Set 2 copy still conflicts.
+    const genuine = { ...star, observations: [
+        { feature: "expansion-symbol" as const, value: "present" as const, photoIndices: [1], evidence: "Base Set 2 symbol beside 18/130." },
+        { feature: "copyright-line" as const, value: "present" as const, photoIndices: [1], evidence: "©1995, 96, 98, 99 Nintendo ©1999-2000 Wizards." }] };
+    assert.equal(baseSetPrintingGate(genuine, "any").conflict, true);
+});
+
 test("a clear absent anniversary region distinguishes other-set originals from Celebrations reprints", () => {
     const original = { ...originalPrinting(), release: "other" as const, edition: null };
     assert.equal(printingGateForSet(original, "Celebrations: Classic Collection", "any")?.conflict, true);
