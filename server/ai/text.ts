@@ -166,7 +166,7 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
     const prefix = "public-listing-analysis:v1";
     const key = responseKey(prefix, content);
     return shared(key, async active => {
-        const prior = await readAnswer(prefix, content, key);
+        const prior = process.env.POKESCOUT_AI_FRESH === "1" ? null : await readAnswer(prefix, content, key);
         if (prior !== null) return prior.output;
         const output = await runStructured(body, prefix, step, "Listing analysis",
             analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch);
@@ -215,7 +215,8 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
     signal?.throwIfAborted();
     const images = JSON.stringify(body.input ?? []).split('"type":"input_image"').length - 1;
     const answer = await shared(key, async active => {
-        const saved = await readAnswer(prefix, body, key);
+        // POKESCOUT_AI_FRESH=1 (model comparisons) asks again instead of reusing a saved answer.
+        const saved = process.env.POKESCOUT_AI_FRESH === "1" ? null : await readAnswer(prefix, body, key);
         if (saved !== null) {
             // A saved answer costs nothing; log it so a warm repeat search does not look like missing work.
             await logUsage({ step, images, inputHash: hash, reused: true });

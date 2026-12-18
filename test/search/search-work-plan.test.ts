@@ -44,7 +44,7 @@ test("known graded plans admit only server batches and remember the single listi
     await f.plans.save(f.result, graded);
     const manual = () => f.plans.admit({ searchId, listingId: id(0), criteria: graded, mode: "initial" });
     await assert.rejects(manual, /graded search/);
-    await assert.rejects(f.plans.schedule(searchId, [id(601)], []));
+    await assert.rejects(f.plans.schedule(searchId, [id(SEARCH_POOL_SIZE + 1)], []));
     await f.plans.schedule(searchId, [id(0), id(1)], []);
     await assert.rejects(manual, /graded search/);
     await f.plans.schedule(searchId, [id(0)], [id(0)]);

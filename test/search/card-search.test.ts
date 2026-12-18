@@ -36,21 +36,22 @@ function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) 
     return { dependencies, searches: () => searches };
 }
 
-test("discovery retrieves three relevance pages without detail work or choosing a winner", async () => {
+test("ungraded discovery reads every relevance page until results end, without detail work or choosing a winner", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
     const f = deps([], { search: async parameters => ({ total: 900, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(Number(parameters.get("offset")) + n, n + 1)) }) });
     Object.defineProperty(f.dependencies, "details", { get() { throw new Error("Discovery must not access the former eager-detail dependency"); } });
     const result = await runCardSearch(request, f.dependencies);
-    assert.equal(result.searchesCompleted, 3);
-    assert.equal(result.searched, 600);
-    assert.equal(result.totalFound, 900);
+    // 900 matches: five pages, the last one partly empty in the fixture.
+    assert.equal(result.searchesCompleted, 5);
+    assert.equal(result.searched, 1000);
+    assert.equal(result.totalFound, 1000);
     assert.equal(result.detailChecks, 0);
     assert.equal(result.detailAttempts, 0);
     assert.equal(result.timings?.detailsMs, 0);
     assert.equal(result.verified.length, 0);
     assert.equal(result.best, null);
-    assert.equal(result.candidates.length, 600);
-    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 600 }, (_, n) => id(n)));
+    assert.equal(result.candidates.length, 1000);
+    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 1000 }, (_, n) => id(n)));
     assert.ok(result.candidates.every(row => row.detailStatus === "summary" && row.detailsCheckedAt === null && !row.sourceFingerprint));
     assert.match(result.notice, /sample of eBay/);
 });
@@ -259,7 +260,8 @@ test("one relevance query preserves explicit keywords without pretending languag
         assert.equal(parameters.get("sort"), null);
         assert.equal(parameters.get("aspect_filter"), null);
         assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{4000}", "raw searches ask eBay for Ungraded listings only");
-        assert.match(parameters.get("q")!, /Eevee 51\/64 Jungle non holo$/, "year and unlimited are verified from photos, not required in titles");
+        // Every word is required, so the title needs the name and either the number or the set.
+        assert.equal(parameters.get("q"), "Eevee (51/64,Jungle)", "finish, year and edition are verified from photos, not required in titles");
         return { itemSummaries: [] };
     } }).dependencies);
     assert.equal(calls, 1);

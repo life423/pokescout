@@ -1,8 +1,9 @@
 import type { CardSearchRequest, SearchListing } from "./card-search.ts";
 import { usesGradedQueue } from "./graded-queue.ts";
 
-/** Three Browse pages, not an independent AI-stage quota. */
-export const SEARCH_POOL_SIZE = 600;
+/** Ten Browse pages: an ungraded search reads every match up to this many
+ * listings (December 18 decision). Not an independent AI-stage quota. */
+export const SEARCH_POOL_SIZE = 2000;
 export const MIN_SELLER_FEEDBACK = 95;
 
 /** Missing seller history remains unknown; known sub-floor sellers do not consume AI work. */

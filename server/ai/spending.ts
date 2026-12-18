@@ -63,6 +63,10 @@ const RATES: Record<string, { input: number; cached: number; write: number; outp
     "gpt-5.6-terra": { input: 2, cached: 0.2, write: 2.5, output: 12 },
     "gpt-5.6-luna": { input: 0.2, cached: 0.02, write: 0.25, output: 1.2 },
     "gpt-6-luna": { input: 0.1, cached: 0.01, write: 0.125, output: 0.5 },
+    // Stronger models priced for photo-grading comparisons (standard tier, short context).
+    "gpt-6.1-terra": { input: 1, cached: 0.05, write: 1.25, output: 5 },
+    "gpt-6.2-sol": { input: 2, cached: 0.1, write: 2.5, output: 10 },
+    "gpt-6.3-astra": { input: 8, cached: 0.4, write: 10, output: 40 },
 };
 // Reserve one text token per UTF-8 byte plus the image allowance.
 const TOKENS_PER_IMAGE = 3000;

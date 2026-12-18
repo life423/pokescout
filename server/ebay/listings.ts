@@ -1,4 +1,6 @@
+import { AsyncResource } from "node:async_hooks";
 import { configuredShippingZip, ebayGet, EbayError } from "./api.ts";
+import { getProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "./shipping-destination.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { ebayUsage, EbayBudgetError } from "./usage.ts";
@@ -281,7 +283,66 @@ async function getListingDetailsAtDestination(
 }
 
 async function fetchListingDetails(itemId: string, keepReserve: boolean, signal: AbortSignal): Promise<ListingDetails> {
-    const item = await ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`, { keepReserve, signal });
+    // Automation that keeps the reserve reads one item; searches share batched reads.
+    if (!keepReserve) return toListingDetails(await batchedItem(itemId, signal));
+    return toListingDetails(await ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`, { keepReserve, signal }));
+}
+
+/** Browse getItems returns up to 20 items in one call against the 5,000-a-day
+ * limit, where getItem spends one call per listing. Reads that arrive together
+ * from the same search and destination share one call. An item the batch does
+ * not return (ended, removed) is read alone, so its 404 handling is unchanged. */
+export const DETAILS_BATCH_SIZE = 20;
+const DETAILS_BATCH_WAIT_MS = 25;
+interface Waiter { id: string; signal: AbortSignal; resolve: (item: EbayItem) => void; reject: (error: unknown) => void }
+const pendingBatches = new Map<string, { waiters: Waiter[]; timer: ReturnType<typeof setTimeout>; scope: AsyncResource }>();
+function batchedItem(itemId: string, signal: AbortSignal): Promise<EbayItem> {
+    signal.throwIfAborted();
+    const key = JSON.stringify([getProviderContext().searchId ?? null, configuredShippingZip()]);
+    return new Promise<EbayItem>((resolve, reject) => {
+        let batch = pendingBatches.get(key);
+        if (!batch) {
+            // The first reader's search and destination context carries the shared call.
+            const scope = new AsyncResource("pokescout.listing-details-batch");
+            batch = { waiters: [], scope, timer: setTimeout(() => flush(key), DETAILS_BATCH_WAIT_MS) };
+            pendingBatches.set(key, batch);
+        }
+        batch.waiters.push({ id: itemId, signal, resolve, reject });
+        if (batch.waiters.length >= DETAILS_BATCH_SIZE) { clearTimeout(batch.timer); flush(key); }
+    });
+}
+function flush(key: string) {
+    const batch = pendingBatches.get(key);
+    if (!batch) return;
+    pendingBatches.delete(key);
+    batch.scope.runInAsyncScope(() => { void readBatch(batch.waiters).finally(() => batch.scope.emitDestroy()); });
+}
+async function readBatch(waiters: Waiter[]) {
+    const live = waiters.filter(waiter => { if (!waiter.signal.aborted) return true; waiter.reject(waiter.signal.reason); return false; });
+    if (!live.length) return;
+    const ids = [...new Set(live.map(waiter => waiter.id))];
+    // The call serves every waiter, so it stops only when all of them have.
+    const signal = AbortSignal.any([AbortSignal.timeout(30_000), anyLeft(live)]);
+    let items: EbayItem[] = [];
+    try {
+        items = ids.length === 1 ? [await ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(ids[0]!)}`, { signal })]
+            : (await ebayGet<{ items?: EbayItem[] }>(`/buy/browse/v1/item/?item_ids=${ids.map(encodeURIComponent).join(",")}`, { signal })).items ?? [];
+    } catch (error) { for (const waiter of live) waiter.reject(error); return; }
+    const found = new Map(items.filter(item => item?.itemId).map(item => [item.itemId, item]));
+    for (const waiter of live) {
+        const item = found.get(waiter.id);
+        if (item) waiter.resolve(item);
+        else ebayGet<EbayItem>(`/buy/browse/v1/item/${encodeURIComponent(waiter.id)}`, { signal: waiter.signal }).then(waiter.resolve, waiter.reject);
+    }
+}
+function anyLeft(waiters: Waiter[]): AbortSignal {
+    const controller = new AbortController();
+    let left = waiters.length;
+    for (const waiter of waiters) waiter.signal.addEventListener("abort", () => { if (--left === 0) controller.abort(waiter.signal.reason); }, { once: true });
+    return controller.signal;
+}
+
+function toListingDetails(item: EbayItem): ListingDetails {
     const { fields, cardCondition, conditionNotes } = structuredCondition(item);
 
     return {

@@ -24,7 +24,9 @@ import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 // Every fresh request still goes through the existing daily-reserve guard.
 export const SEARCH_PAGE_SIZE = 200;
 export const SEARCH_QUERY_LIMIT = SEARCH_POOL_SIZE / SEARCH_PAGE_SIZE;
-export const DETAIL_CONCURRENCY = 16;
+/** Graded searches are price-sorted, so three pages reach past the picks. */
+export const GRADED_QUERY_LIMIT = 3;
+export const DETAIL_CONCURRENCY = 60;
 export const limitSearchDetails = createLimiter(DETAIL_CONCURRENCY);
 
 interface Amount { value: string; currency: string }
@@ -351,9 +353,14 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Browse requires every word, so graded queries name only what nearly every
     // seller writes. The card number ("#2", "2/102"), the year and "pokemon" are left out:
     // the category already limits results to Pokemon cards and photos check the rest.
+    // Ungraded titles are just as varied ("Venusaur Base Set Holo", "Venusaur
+    // 15/102 1999"), and every word is required, so the query names the card and
+    // either its number or its set. Finish, edition and "pokemon" are left to the
+    // category and the photos. A missing number or set narrows nothing.
+    const ungradedPrinting = [number, request.set && sellerSetName(request.set)].filter(Boolean);
     const browseQuery = graded
         ? [request.name, byCardNumber ? number : printing, request.grader, request.grade].join(" ")
-        : `pokemon ${query}`;
+        : [request.name, ungradedPrinting.length > 1 ? `(${ungradedPrinting.join(",")})` : ungradedPrinting[0] ?? ""].filter(Boolean).join(" ");
     const holder = request.grader === "raw" ? "4000" : "2750";
     const parameters = new URLSearchParams({ q: browseQuery, category_ids: "183454", filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{${holder}}`, limit: String(SEARCH_PAGE_SIZE) });
     // Browse orders by item + shipping with the destination header. Finish
@@ -383,7 +390,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // obtains authoritative details, preflights them and only then calls AI.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${graded ? GRADED_QUERY_LIMIT * SEARCH_PAGE_SIZE : SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
         request.grader === "raw" ? "Automatic review checks each eligible listing's current details, seller photos and condition before comparing deals."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
@@ -401,7 +408,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     };
     // Graded searches are price-sorted: later pages only matter when the cheaper ones hold
     // too few genuine copies, and the queue never checks a listing priced above the picks.
-    for (let page = 0; page < (byCardNumber ? 1 : SEARCH_QUERY_LIMIT); page++) {
+    for (let page = 0; page < (byCardNumber ? 1 : graded ? GRADED_QUERY_LIMIT : SEARCH_QUERY_LIMIT); page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
         pageParameters.set("offset", String(page * SEARCH_PAGE_SIZE));
