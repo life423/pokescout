@@ -10,13 +10,15 @@ import { createVpnCheck } from "../accounts/vpn-check.ts";
 import { cookieValue, DEVICE_COOKIE } from "../accounts/cookies.ts";
 import type { Account } from "../accounts/users.ts";
 import { parseCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../../shared/photo-grade.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError } from "./photo-grade.ts";
+import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, type CardPhotos } from "./photo-grade.ts";
 import { createTrainingData, type TrainingData } from "./training-data.ts";
 
-// POST   /api/photo-grade                     grade one card from a front photo and an optional back photo
+// POST   /api/photo-grade                     grade one card from a front photo, an optional back and up to 10 close-ups
 // GET    /api/photo-grade/allowance           photo grades left for this account
-// POST   /api/photo-grade/:id/correction      the owner's correction of a grade saved for training
-// DELETE /api/photo-grade/:id/training        withdraw a grade saved for training
+// POST   /api/photo-grade/:id/correction      the owner's correction of a saved grade
+//
+// Every graded set of photos is kept as training data (training-data.ts); the terms
+// and privacy policy tell users so.
 //
 // Administrators and unlimited accounts grade without limits. Everyone else spends
 // one search from their allowance on a pack of photo grades (10 by default), and is
@@ -65,10 +67,9 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
     router.post("/", async (req, res) => {
         const user = who(req, res);
         if (user.signedOut) { res.status(401).json({ error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" }); return; }
-        let images: string[];
-        try { images = parsePhotos(req.body?.photos); }
+        let photos: CardPhotos;
+        try { photos = parsePhotos(req.body?.photos); }
         catch (error) { res.status(400).json({ error: error instanceof PhotoGradeInputError ? error.message : "Add a photo of the front of the card." }); return; }
-        const consent = req.body?.consent === true;
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableFinished) abort.abort(); });
         try {
@@ -94,16 +95,20 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                 }
             }
             const id = randomUUID();
-            const run = await withAiUsageContext({ searchId: id }, () => deps.grade(images, abort.signal));
-            const shown = photoGradeResult(id, run.output, images.length);
+            const run = await withAiUsageContext({ searchId: id }, () => deps.grade(photos, abort.signal));
+            const shown = photoGradeResult(id, run.output, photos.roles);
             if (shown.status === "graded" && !run.reused && !user.unlimited) {
                 try { await deps.balance.chargePhotoGrade(user.id, id, { ...user.origin, freeAllowed }); }
                 catch (error) { if (!(error instanceof NoSearchesLeftError)) throw error; /* Another tab spent the last one first; this grade stands. */ }
             }
+            // Every answered grade is kept, retakes included (they teach the photo check). A repeat of the same photos is already kept.
             let savedForTraining = false;
-            if (consent && shown.status === "graded") {
-                try { await deps.training.save({ id, accountId: user.id, model: TEXT_MODEL, images, output: run.output }); savedForTraining = true; }
-                catch { console.error("A consented photo grade could not be saved for training."); }
+            if (!run.reused && validPhotoGradeOutput(run.output, photos.images.length)) {
+                try {
+                    await deps.training.save({ id, accountId: user.id, model: TEXT_MODEL, images: photos.images, roles: photos.roles, output: run.output,
+                        summary: { status: shown.status, psa: shown.psa, cgc: shown.cgc, condition: shown.condition, card: shown.card } });
+                    savedForTraining = true;
+                } catch { console.error("A photo grade could not be saved for training."); }
             }
             const result: PhotoGradeResult = { ...shown, reused: run.reused, savedForTraining,
                 costUsd: user.admin ? (run.reused ? 0 : await deps.cost(id).catch(() => null)) : null,
@@ -129,11 +134,5 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         } catch { res.status(404).json({ error: "This grade wasn't saved for training." }); }
     });
 
-    router.delete("/:id/training", async (req, res) => {
-        const user = who(req, res);
-        if (user.signedOut) { res.status(401).json({ error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" }); return; }
-        try { res.json({ withdrawn: await deps.training.withdraw(req.params.id, user.id) }); }
-        catch { res.status(404).json({ error: "This grade wasn't saved for training." }); }
-    });
     return router;
 }

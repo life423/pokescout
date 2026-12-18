@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiRequestError, fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, withdrawPhotoGradeTraining,
+import { ApiRequestError, fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection,
     type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { BLOCKING, ISSUE_TEXT, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
-import { CONDITION_CODES, CONDITION_NAMES, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
+import { CONDITION_CODES, CONDITION_NAMES, MAX_CLOSE_UPS, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
 import { CameraCapture } from "./CameraCapture";
 import styles from "./PhotoGrader.module.css";
 
 type Side = "front" | "back";
-const CONSENT_KEY = "pokescout:grade-training-consent";
-const STEPS = ["Checking the photo", "Reading the card", "Looking at the corners", "Running along the edges", "Scanning the surface", "Measuring the centering"];
+/** Which photo the camera or file picker fills: the front, the back, or a close-up by index (one past the end adds a new one). */
+type Target = Side | number;
+const STEPS = ["Checking the photos", "Reading the card", "Looking at the corners", "Running along the edges", "Scanning the surface", "Measuring the centering"];
 const AREA_NAMES = { corners: "Corners", edges: "Edges", surface: "Surface", centering: "Centering" } as const;
 const SEVERITY: Record<AreaSeverity, { label: string; tone: string }> = {
     "none-visible": { label: "Clean", tone: "clean" }, minor: { label: "Minor wear", tone: "minor" }, moderate: { label: "Moderate wear", tone: "moderate" },
@@ -19,8 +20,9 @@ const PROBLEM_TEXT: Record<PhotoProblem, string> = {
     "not-a-card": "No card found", "multiple-cards": "More than one card", "in-thick-holder": "Thick holder hides edges", "wrong-side": "Front and back swapped",
 };
 
-const readConsent = () => { try { return localStorage.getItem(CONSENT_KEY) === "1"; } catch { return false; } };
 const formatCgc = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
+const targetName = (target: Target) => typeof target === "number" ? `close-up ${target + 1}` : target;
+const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
     if (!allowance) return null;
@@ -32,15 +34,15 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
 
 export function PhotoGrader() {
     const [photos, setPhotos] = useState<Partial<Record<Side, CardPhoto>>>({});
-    const [camera, setCamera] = useState<Side | null>(null);
+    const [closeUps, setCloseUps] = useState<CardPhoto[]>([]);
+    const [camera, setCamera] = useState<Target | null>(null);
     const [phase, setPhase] = useState<"capture" | "grading" | "result">("capture");
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [consent, setConsent] = useState(readConsent);
     const [allowance, setAllowance] = useState<PhotoGradeAllowance | null>(null);
     const [acceptIssues, setAcceptIssues] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null), cameraInput = useRef<HTMLInputElement>(null);
-    const pendingSide = useRef<Side>("front");
+    const pending = useRef<Target>("front");
     const abort = useRef<AbortController | null>(null);
 
     useEffect(() => {
@@ -48,36 +50,52 @@ export function PhotoGrader() {
         fetchPhotoGradeAllowance(controller.signal).then(setAllowance, () => {});
         return () => { controller.abort(); abort.current?.abort(); };
     }, []);
-    useEffect(() => { try { localStorage.setItem(CONSENT_KEY, consent ? "1" : "0"); } catch { /* remembered for this visit only */ } }, [consent]);
 
-    function takePhoto(side: Side) {
-        pendingSide.current = side; setError(null);
-        if (liveCameraAvailable()) setCamera(side);
+    function takePhoto(target: Target) {
+        pending.current = target; setError(null);
+        if (liveCameraAvailable()) setCamera(target);
         else cameraInput.current?.click();
     }
-    function upload(side: Side) { pendingSide.current = side; setError(null); fileInput.current?.click(); }
-    function keep(side: Side, photo: CardPhoto) {
-        setPhotos(current => ({ ...current, [side]: photo })); setAcceptIssues(false); setCamera(null);
+    function upload(target: Target) {
+        pending.current = target; setError(null);
+        if (fileInput.current) fileInput.current.multiple = typeof target === "number" && target >= closeUps.length;
+        fileInput.current?.click();
+    }
+    function keep(target: Target, added: CardPhoto[]) {
+        if (typeof target === "number") setCloseUps(current => {
+            const next = [...current];
+            next.splice(target, target < current.length ? 1 : 0, ...added);
+            return next.slice(0, MAX_CLOSE_UPS);
+        });
+        else setPhotos(current => ({ ...current, [target]: added[0] }));
+        setAcceptIssues(false); setCamera(null);
         if (phase === "result") { setPhase("capture"); setResult(null); }
     }
     async function picked(files: FileList | null) {
-        const file = files?.[0];
+        const chosen = [...files ?? []];
         if (fileInput.current) fileInput.current.value = "";
         if (cameraInput.current) cameraInput.current.value = "";
-        if (!file) return;
-        try { keep(pendingSide.current, await photoFromFile(file)); }
+        if (!chosen.length) return;
+        const target = pending.current;
+        const room = typeof target === "number" && target >= closeUps.length ? MAX_CLOSE_UPS - closeUps.length : 1;
+        try { keep(target, await Promise.all(chosen.slice(0, room).map(photoFromFile))); }
         catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be opened."); }
+        if (chosen.length > room) setError(`Up to ${MAX_CLOSE_UPS} close-ups; the extra photos were left out.`);
     }
 
-    const issues = (["front", "back"] as const).flatMap(side => (photos[side]?.issues ?? []).map(issue => ({ side, issue })));
-    const blocking = issues.filter(item => BLOCKING.includes(item.issue));
+    const issues = [...(["front", "back"] as const).flatMap(side => (photos[side]?.issues ?? []).map(issue => ({ target: side as Target, issue }))),
+        // Close-ups are meant to be tight and partial, so only darkness and blur count there.
+        ...closeUps.flatMap((photo, index) => photo.issues.filter(issue => issue === "too-dark" || issue === "blurry").map(issue => ({ target: index as Target, issue })))];
+    // A soft close-up is only a warning: the whole-card photos carry the grade.
+    const blocking = issues.filter(item => BLOCKING.includes(item.issue) && !(typeof item.target === "number" && item.issue === "blurry"));
     async function grade() {
         if (!photos.front) return;
         abort.current?.abort();
         const controller = abort.current = new AbortController();
         setPhase("grading"); setError(null);
         try {
-            const graded = await gradeCardPhotos({ front: photos.front.dataUrl, ...(photos.back && { back: photos.back.dataUrl }) }, consent, controller.signal);
+            const graded = await gradeCardPhotos({ front: photos.front.dataUrl, ...(photos.back && { back: photos.back.dataUrl }),
+                ...(closeUps.length && { closeUps: closeUps.map(photo => photo.dataUrl) }) }, controller.signal);
             setResult(graded); setPhase("result");
             if (graded.allowance) setAllowance(graded.allowance);
         } catch (reason) {
@@ -86,16 +104,23 @@ export function PhotoGrader() {
             setError(reason instanceof ApiRequestError || reason instanceof Error ? reason.message : "The grade couldn't finish. Try again.");
         }
     }
-    function startOver() { abort.current?.abort(); setPhotos({}); setResult(null); setPhase("capture"); setError(null); setAcceptIssues(false); }
+    function startOver() { abort.current?.abort(); setPhotos({}); setCloseUps([]); setResult(null); setPhase("capture"); setError(null); setAcceptIssues(false); }
+    /** The photo the grader asked to retake, by its number in the order sent: front, back if any, then close-ups. */
+    function retakeTarget(photo: number): Target {
+        if (photo <= 1) return "front";
+        if (photos.back && photo === 2) return "back";
+        return Math.min(closeUps.length - 1, photo - (photos.back ? 3 : 2));
+    }
 
     return <section className={styles.grader} aria-labelledby="grader-title">
         <input ref={fileInput} type="file" accept="image/*" hidden onChange={event => void picked(event.target.files)} />
         <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => void picked(event.target.files)} />
-        {camera && <CameraCapture side={camera} onCapture={photo => keep(camera, photo)} onCancel={() => setCamera(null)}
-            onUpload={() => { const side = camera; setCamera(null); upload(side); }} />}
+        {camera !== null && <CameraCapture side={typeof camera === "number" ? "close-up" : camera} onCapture={photo => keep(camera, [photo])} onCancel={() => setCamera(null)}
+            onUpload={() => { const target = camera; setCamera(null); upload(target); }} />}
 
-        {phase === "result" && result ? <Result result={result} front={photos.front} onRetake={side => takePhoto(side)} onAgain={startOver} />
-        : phase === "grading" ? <Grading photo={photos.front} onCancel={() => { abort.current?.abort(); setPhase("capture"); }} />
+        {phase === "result" && result ? <Result result={result} front={photos.front} retakeName={photo => targetName(retakeTarget(photo))}
+            onRetake={photo => takePhoto(retakeTarget(photo))} onAgain={startOver} />
+        : phase === "grading" ? <Grading photo={photos.front} count={1 + (photos.back ? 1 : 0) + closeUps.length} onCancel={() => { abort.current?.abort(); setPhase("capture"); }} />
         : <>
             <header className={styles.intro}>
                 <h2 id="grader-title" className={styles.title}>Grade a card</h2>
@@ -108,27 +133,42 @@ export function PhotoGrader() {
                 {(["front", "back"] as const).map(side => <Slot key={side} side={side} photo={photos[side]} onTake={() => takePhoto(side)} onUpload={() => upload(side)}
                     onRemove={side === "back" ? () => setPhotos(current => ({ front: current.front })) : undefined} />)}
             </div>
+            <div className={styles.closeUps}>
+                <div className={styles.closeUpsHead}>
+                    <h3>Close-ups <span>{closeUps.length ? `${closeUps.length} of ${MAX_CLOSE_UPS}` : "optional"}</span></h3>
+                    <p>Add shots of the corners, edges or anything you're unsure about. More angles, a surer grade.</p>
+                </div>
+                <ul className={styles.closeUpGrid}>
+                    {closeUps.map((photo, index) => <li key={photo.dataUrl.slice(-40) + index} className={styles.closeUp} data-issue={photo.issues.includes("too-dark") || undefined}>
+                        <button type="button" className={styles.closeUpPhoto} onClick={() => takePhoto(index)} aria-label={`Retake close-up ${index + 1}`}><img src={photo.dataUrl} alt="" /></button>
+                        <button type="button" className={styles.closeUpRemove} onClick={() => setCloseUps(current => current.filter((_, at) => at !== index))} aria-label={`Remove close-up ${index + 1}`}>
+                            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" /></svg>
+                        </button>
+                    </li>)}
+                    {closeUps.length < MAX_CLOSE_UPS && <li className={styles.closeUp}>
+                        <button type="button" className={styles.addCloseUp} onClick={() => takePhoto(closeUps.length)}>
+                            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>Add</span>
+                        </button>
+                    </li>}
+                </ul>
+                {closeUps.length < MAX_CLOSE_UPS && <button type="button" className={styles.link} onClick={() => upload(closeUps.length)}>Add close-ups from library</button>}
+            </div>
             {issues.length > 0 && <div className={styles.issues} role="status">
-                {issues.map(({ side, issue }) => <p key={side + issue} className={styles.issue} data-blocking={BLOCKING.includes(issue) || undefined}>
-                    <span className={styles.issueMark} aria-hidden="true">▲</span><span><strong>{side === "front" ? "Front" : "Back"}:</strong> {ISSUE_TEXT[issue]}</span>
+                {issues.map(({ target, issue }) => <p key={`${target}-${issue}`} className={styles.issue} data-blocking={blocking.some(item => item.target === target && item.issue === issue) || undefined}>
+                    <span className={styles.issueMark} aria-hidden="true">▲</span><span><strong>{capitalized(targetName(target))}:</strong> {ISSUE_TEXT[issue]}</span>
                 </p>)}
             </div>}
             {error && <p className={styles.error} role="alert"><span aria-hidden="true">✕</span> {error}</p>}
-            <label className={styles.consent}>
-                <input type="checkbox" role="switch" checked={consent} onChange={event => setConsent(event.target.checked)} />
-                <span className={styles.switch} aria-hidden="true" />
-                <span className={styles.consentText}><strong>Help train the grader</strong>
-                    <span>Save these photos, the result and any correction you make to improve Pokescout's grading. Off unless you turn it on; you can remove a saved grade later.</span></span>
-            </label>
             <div className={styles.actions}>
                 {blocking.length > 0 && !acceptIssues
                     ? <>
-                        <button type="button" className={styles.primary} onClick={() => takePhoto(blocking[0].side)}>Retake {blocking[0].side}</button>
+                        <button type="button" className={styles.primary} onClick={() => takePhoto(blocking[0].target)}>Retake {targetName(blocking[0].target)}</button>
                         <button type="button" className={styles.quiet} onClick={() => setAcceptIssues(true)}>Grade it anyway</button>
                     </>
                     : <button type="button" className={styles.primary} disabled={!photos.front || allowance?.canOpenPack === false && allowance.gradesLeft === 0 && !allowance.unlimited}
                         onClick={() => void grade()}>{photos.front ? "Grade card" : "Add a front photo to grade"}</button>}
                 {allowanceText(allowance) && <p className={styles.allowance}>{allowanceText(allowance)}</p>}
+                <p className={styles.disclosure}>Photos you grade are kept to improve Pokescout's grading.</p>
             </div>
         </>}
     </section>;
@@ -163,7 +203,7 @@ function Slot({ side, photo, onTake, onUpload, onRemove }: { side: Side; photo?:
     </div>;
 }
 
-function Grading({ photo, onCancel }: { photo?: CardPhoto; onCancel: () => void }) {
+function Grading({ photo, count, onCancel }: { photo?: CardPhoto; count: number; onCancel: () => void }) {
     const [step, setStep] = useState(0);
     useEffect(() => {
         const timer = setInterval(() => setStep(index => Math.min(STEPS.length - 1, index + 1)), 2600);
@@ -172,24 +212,28 @@ function Grading({ photo, onCancel }: { photo?: CardPhoto; onCancel: () => void 
     return <div className={styles.grading}>
         <div className={styles.scan}>{photo && <img src={photo.dataUrl} alt="" />}<span className={styles.beam} aria-hidden="true" /></div>
         <p className={styles.step} aria-live="polite" key={step}>{STEPS[step]}</p>
+        {count > 1 && <p className={styles.fine}>Reading all {count} photos</p>}
         <ol className={styles.progress} aria-hidden="true">{STEPS.map((_, index) => <li key={index} data-done={index <= step || undefined} />)}</ol>
         <button type="button" className={styles.quiet} onClick={onCancel}>Cancel</button>
     </div>;
 }
 
-function Result({ result, front, onRetake, onAgain }: { result: PhotoGradeResult; front?: CardPhoto; onRetake: (side: Side) => void; onAgain: () => void }) {
+function Result({ result, front, retakeName, onRetake, onAgain }: {
+    result: PhotoGradeResult; front?: CardPhoto; retakeName: (photo: number) => string; onRetake: (photo: number) => void; onAgain: () => void;
+}) {
+    const retakePhoto = result.retake?.photo ?? 1, retakeLabel = retakeName(retakePhoto);
     const heading = useRef<HTMLHeadingElement>(null);
     useEffect(() => { heading.current?.focus(); }, [result.id]);
     const cardLine = result.card && [result.card.name, result.card.number, result.card.set].filter(Boolean).join(" · ");
     if (result.status !== "graded") return <div className={styles.retakeView}>
         <span className={styles.retakeMark} aria-hidden="true">▲</span>
-        <h2 className={styles.title} tabIndex={-1} ref={heading}>{result.status === "retake" ? `Let's retake the ${result.retake?.side ?? "front"}` : "We couldn't grade this one"}</h2>
+        <h2 className={styles.title} tabIndex={-1} ref={heading}>{result.status === "retake" ? `Let's retake the ${retakeLabel}` : "We couldn't grade this one"}</h2>
         <p className={styles.lede}>{result.status === "retake" ? result.retake?.advice ?? result.summary : result.summary}</p>
         {result.status === "ungradable" && result.retake && <p className={styles.issue}><span className={styles.issueMark} aria-hidden="true">▲</span><span>{result.retake.advice}</span></p>}
         {result.retake && result.retake.problems.length > 0 && <ul className={styles.chips}>{result.retake.problems.map(problem => <li key={problem}>{PROBLEM_TEXT[problem]}</li>)}</ul>}
         <p className={styles.fine}>You weren't charged for this.</p>
         <div className={styles.actions}>
-            <button type="button" className={styles.primary} onClick={() => onRetake(result.retake?.side ?? "front")}>Retake {result.retake?.side ?? "front"}</button>
+            <button type="button" className={styles.primary} onClick={() => onRetake(retakePhoto)}>Retake {retakeLabel}</button>
             <button type="button" className={styles.quiet} onClick={onAgain}>Start over</button>
         </div>
     </div>;
@@ -237,12 +281,11 @@ function Confidence({ level }: { level: "high" | "medium" | "low" }) {
         {level[0].toUpperCase() + level.slice(1)} confidence</span>;
 }
 
-/** A grade saved for training: the owner can say what it really is, or remove it. */
+/** A saved grade: the owner can say what it really is, which becomes a training label. */
 function Training({ id }: { id: string }) {
-    const [state, setState] = useState<"idle" | "saving" | "saved" | "removed">("idle");
+    const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
     const [error, setError] = useState<string | null>(null);
     const [psa, setPsa] = useState(""), [cgc, setCgc] = useState(""), [condition, setCondition] = useState(""), [note, setNote] = useState("");
-    if (state === "removed") return <p className={styles.fine} role="status">Removed. Those photos are no longer kept.</p>;
     async function save() {
         setState("saving"); setError(null);
         try {
@@ -250,12 +293,8 @@ function Training({ id }: { id: string }) {
             setState("saved");
         } catch (reason) { setState("idle"); setError(reason instanceof Error ? reason.message : "The correction couldn't be saved."); }
     }
-    async function remove() {
-        try { await withdrawPhotoGradeTraining(id); setState("removed"); }
-        catch (reason) { setError(reason instanceof Error ? reason.message : "It couldn't be removed. Try again."); }
-    }
     return <details className={styles.training}>
-        <summary><span>Saved to help train the grader. <strong>Know the real grade?</strong></span></summary>
+        <summary><span><strong>Know the real grade?</strong> Tell us and the grader learns from it.</span></summary>
         {state === "saved" ? <p className={styles.fine} role="status">Thanks. Your correction was saved with these photos.</p> : <div className={styles.correction}>
             <label>PSA<select value={psa} onChange={event => setPsa(event.target.value)}><option value="">–</option>
                 {Array.from({ length: 10 }, (_, index) => 10 - index).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -266,7 +305,6 @@ function Training({ id }: { id: string }) {
             <label className={styles.noteField}>Note<input value={note} maxLength={500} placeholder="Graded PSA 8 in 2025, small edge nick…" onChange={event => setNote(event.target.value)} /></label>
             <div className={styles.trainingActions}>
                 <button type="button" className={styles.secondary} disabled={state === "saving" || !psa && !cgc && !condition && !note.trim()} onClick={() => void save()}>Save correction</button>
-                <button type="button" className={styles.link} onClick={() => void remove()}>Remove my photos</button>
             </div>
         </div>}
         {error && <p className={styles.error} role="alert"><span aria-hidden="true">✕</span> {error}</p>}

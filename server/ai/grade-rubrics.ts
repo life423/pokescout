@@ -29,4 +29,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     user_photo_grade_v1: {
         1: ["0d99755926a76d9c5630593c79eb1bf843cae3c91d6741f08b5a2decd807500b"],
     },
+    // Front, back and up to ten close-ups, with a numbered photo to retake.
+    user_photo_grade_v2: {
+        1: ["dc581168532d5e38d4366026172af2a3dd1385ba85cfa8a2119d830856035374"],
+    },
 };

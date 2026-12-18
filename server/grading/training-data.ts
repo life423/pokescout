@@ -1,28 +1,34 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "../lib/paths.ts";
-import type { PhotoGradeCorrection } from "../../shared/photo-grade.ts";
+import type { ConditionCode, PhotoGradeCorrection, PhotoRole } from "../../shared/photo-grade.ts";
 
-// Training data for Pokescout's own grader, kept as plain files under the data folder.
+// Training data for Pokescout's own grader: every set of photos a user grades,
+// kept as plain files under the data folder (outside the repository, never in git).
+// Users are told in the terms and privacy policy that graded photos are kept.
 //
-// Only photos users take of their own cards are kept, and only when they turn on the
-// consent toggle for that grade. eBay's API license forbids training on listing
-// photos, so nothing from eBay is ever written here.
+// Only photos users take of their own cards are kept. eBay's API license forbids
+// training on listing photos, so nothing from eBay is ever written here.
 //
-// One folder per grade:
-//   training-photos/<grade id>/front.jpg (and back.jpg)   the photos exactly as graded
-//   training-photos/<grade id>/record.json                AI result, consent time, any correction
-// A user can correct a saved grade or withdraw it, which deletes its folder.
+//   training-photos/index.ndjson                       one line per grade or correction: the small index
+//   training-photos/<grade id>/01-front.jpg, 02-back.jpg, 03-close-up.jpg, ...   the photos exactly as graded
+//   training-photos/<grade id>/record.json             the full AI answer and any correction
 
 export interface TrainingRecord {
     version: 1;
     id: string;
     accountId: string;
-    consentedAt: string;
+    savedAt: string;
     model: string;
-    photos: string[];
+    status: string;
+    photos: { file: string; role: PhotoRole }[];
     output: unknown;
     correction: (PhotoGradeCorrection & { at: string }) | null;
+}
+export interface TrainingEntry {
+    id: string; accountId: string; model: string; images: string[]; roles: PhotoRole[]; output: unknown;
+    /** The shown result, for the index: what a training job filters on. */
+    summary: { status: string; psa: number | null; cgc: number | null; condition: ConditionCode | null; card: { name: string | null; number: string | null; set: string | null } | null };
 }
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,34 +48,41 @@ export function createTrainingData({ directory = path.join(DATA_DIR, "training-p
         await fs.writeFile(temporary, JSON.stringify(saved, null, 2));
         await fs.rename(temporary, file);
     }
+    // Appends are serialized in this process so index lines never interleave.
+    let queue: Promise<unknown> = Promise.resolve();
+    const index = (line: Record<string, unknown>) => {
+        const next = queue.then(async () => {
+            await fs.mkdir(directory, { recursive: true });
+            await fs.appendFile(path.join(directory, "index.ndjson"), JSON.stringify(line) + "\n");
+        });
+        queue = next.catch(() => {});
+        return next;
+    };
     return {
-        /** Saves a consented grade: its photos as uploaded and the AI result. */
-        async save(entry: { id: string; accountId: string; model: string; images: string[]; output: unknown }): Promise<void> {
-            const target = folder(entry.id);
+        /** Saves one grade: its photos as uploaded, the AI answer, and an index line. */
+        async save(entry: TrainingEntry): Promise<void> {
+            const target = folder(entry.id), at = now().toISOString();
             await fs.mkdir(target, { recursive: true });
-            const photos: string[] = [];
-            for (const [index, image] of entry.images.entries()) {
+            const photos: TrainingRecord["photos"] = [];
+            for (const [position, image] of entry.images.entries()) {
                 const match = /^data:image\/(jpeg|png|webp);base64,/i.exec(image);
                 if (!match) throw new Error("Only inline photos are saved.");
-                const name = `${index ? "back" : "front"}.${EXTENSIONS[match[1].toLowerCase()]}`;
-                await fs.writeFile(path.join(target, name), Buffer.from(image.slice(match[0].length), "base64"));
-                photos.push(name);
+                const file = `${String(position + 1).padStart(2, "0")}-${entry.roles[position]}.${EXTENSIONS[match[1].toLowerCase()]}`;
+                await fs.writeFile(path.join(target, file), Buffer.from(image.slice(match[0].length), "base64"));
+                photos.push({ file, role: entry.roles[position] });
             }
-            await write({ version: 1, id: entry.id.toLowerCase(), accountId: entry.accountId, consentedAt: now().toISOString(),
-                model: entry.model, photos, output: entry.output, correction: null });
+            await write({ version: 1, id: entry.id.toLowerCase(), accountId: entry.accountId, savedAt: at, model: entry.model,
+                status: entry.summary.status, photos, output: entry.output, correction: null });
+            await index({ type: "grade", id: entry.id.toLowerCase(), at, accountId: entry.accountId, model: entry.model,
+                photos: photos.map(photo => photo.role), ...entry.summary });
         },
         /** Records the owner's correction. False when the grade was not saved or belongs to someone else. */
         async correct(id: string, accountId: string, correction: PhotoGradeCorrection): Promise<boolean> {
             const saved = await read(id);
             if (!saved || saved.accountId !== accountId) return false;
-            await write({ ...saved, correction: { ...correction, at: now().toISOString() } });
-            return true;
-        },
-        /** Deletes a saved grade and its photos. False when there was nothing of this account's to delete. */
-        async withdraw(id: string, accountId: string): Promise<boolean> {
-            const saved = await read(id);
-            if (!saved || saved.accountId !== accountId) return false;
-            await fs.rm(folder(id), { recursive: true, force: true });
+            const at = now().toISOString();
+            await write({ ...saved, correction: { ...correction, at } });
+            await index({ type: "correction", id: saved.id, at, ...correction });
             return true;
         },
         read,

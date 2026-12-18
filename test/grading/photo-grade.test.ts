@@ -8,7 +8,7 @@ import test from "node:test";
 import express from "express";
 import { createBalanceStore, NoSearchesLeftError } from "../../server/accounts/balance.ts";
 import { createGradeStore, rubricFor, sha256 } from "../../server/ai/grade-store.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
+import { createPhotoGrader, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
 import { createTrainingData } from "../../server/grading/training-data.ts";
 import { photoGradeRoutes } from "../../server/grading/routes.ts";
 import { DUAL_GRADE_CONDITION_INSTRUCTIONS } from "../../server/search/listing-condition.ts";
@@ -26,10 +26,10 @@ const assessment = (overrides: Record<string, unknown> = {}) => ({
     confidence: "medium", condition: "near-mint", grade: 7, cgcGrade: 7.5, ...overrides,
 });
 const answer = (overrides: Record<string, unknown> = {}) => ({
-    photoCheck: { usable: true, problems: [], retakeSide: null, advice: "" },
+    photoCheck: { usable: true, problems: [], retakePhoto: null, advice: "" },
     card: { name: "Charizard", number: "4/102", set: "Base Set" }, conditionAssessment: assessment(), ...overrides,
 });
-const retakeAnswer = () => answer({ photoCheck: { usable: false, problems: ["glare", "glare"], retakeSide: "front", advice: "Tilt the card away from the lamp." },
+const retakeAnswer = () => answer({ photoCheck: { usable: false, problems: ["glare", "glare"], retakePhoto: 1, advice: "Tilt the card away from the lamp." },
     conditionAssessment: assessment({ condition: null, grade: null, cgcGrade: null, confidence: "low", summary: "Glare hides the surface." }) });
 
 test("the in-person grader reuses the listing condition rubric, and its instructions are registered", () => {
@@ -38,16 +38,26 @@ test("the in-person grader reuses the listing condition rubric, and its instruct
         "add the new hash to grade-rubrics.ts: the current rubric if grades should not change, a new one if they should");
 });
 
-test("photos are one or two bounded inline images", () => {
-    assert.deepEqual(parsePhotos({ front: jpeg("a") }), [jpeg("a")]);
-    assert.equal(parsePhotos({ front: jpeg("a"), back: jpeg("b") }).length, 2);
-    for (const bad of [null, {}, { front: "https://example.com/card.jpg" }, { front: jpeg("a"), back: "data:image/gif;base64,AAAA" },
-        { front: `data:image/jpeg;base64,${Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64")}` }])
+test("photos are a front, an optional back and up to ten close-ups, each a bounded inline image", () => {
+    assert.deepEqual(parsePhotos({ front: jpeg("a") }), { images: [jpeg("a")], roles: ["front"] });
+    assert.deepEqual(parsePhotos({ front: jpeg("a"), back: jpeg("b") }).roles, ["front", "back"]);
+    const many = parsePhotos({ front: jpeg("a"), closeUps: Array.from({ length: 10 }, (_, index) => jpeg(`c${index}`)) });
+    assert.equal(many.images.length, 11);
+    assert.deepEqual(many.roles.slice(0, 2), ["front", "close-up"]);
+    for (const bad of [null, {}, [], { front: "https://example.com/card.jpg" }, { front: jpeg("a"), back: "data:image/gif;base64,AAAA" },
+        { front: `data:image/jpeg;base64,${Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64")}` },
+        { front: jpeg("a"), closeUps: jpeg("b") }, { front: jpeg("a"), closeUps: ["nope"] },
+        { front: jpeg("a"), closeUps: Array.from({ length: 11 }, () => jpeg("c")) }])
         assert.throws(() => parsePhotos(bad), PhotoGradeInputError);
 });
 
+test("the grader is told what each photo shows", () => {
+    assert.deepEqual(JSON.parse(photoPrompt(["front", "back", "close-up"])).photos,
+        [{ photo: 1, is: "front" }, { photo: 2, is: "back" }, { photo: 3, is: "close-up" }]);
+});
+
 test("a usable photo becomes grades, a condition class and notes for each area", () => {
-    const result = photoGradeResult("id", answer(), 1);
+    const result = photoGradeResult("id", answer(), ["front"]);
     assert.equal(result.status, "graded");
     assert.equal(result.condition, "NM");
     assert.equal(result.psa, 7);
@@ -58,20 +68,22 @@ test("a usable photo becomes grades, a condition class and notes for each area",
 });
 
 test("grades never exceed what the reported wear allows", () => {
-    const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 10, cgcGrade: 10, condition: "mint" }) }), 1);
+    const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 10, cgcGrade: 10, condition: "mint" }) }), ["front"]);
     assert.equal(result.psa, 8, "slight corner wear caps PSA at 8");
     assert.equal(result.cgc, 8.5);
     assert.equal(result.condition, "NM");
 });
 
 test("an unusable photo asks for a retake and shows no grade", () => {
-    const result = photoGradeResult("id", retakeAnswer(), 1);
+    const result = photoGradeResult("id", retakeAnswer(), ["front"]);
     assert.equal(result.status, "retake");
-    assert.deepEqual(result.retake, { problems: ["glare"], advice: "Tilt the card away from the lamp.", side: "front" });
+    assert.deepEqual(result.retake, { problems: ["glare"], advice: "Tilt the card away from the lamp.", photo: 1, role: "front" });
     assert.equal(result.psa, null);
-    assert.equal(photoGradeResult("id", { nonsense: true }, 1).status, "ungradable");
-    assert.equal(photoGradeResult("id", answer({ photoCheck: { usable: false, problems: [], retakeSide: "back", advice: "x" } }), 1).status, "ungradable",
-        "a back retake is invalid without a back photo");
+    const closeUp = photoGradeResult("id", answer({ photoCheck: { usable: false, problems: ["blurry"], retakePhoto: 3, advice: "Hold steady." } }), ["front", "back", "close-up"]);
+    assert.deepEqual([closeUp.retake?.photo, closeUp.retake?.role], [3, "close-up"]);
+    assert.equal(photoGradeResult("id", { nonsense: true }, ["front"]).status, "ungradable");
+    assert.equal(photoGradeResult("id", answer({ photoCheck: { usable: false, problems: [], retakePhoto: 2, advice: "x" } }), ["front"]).status, "ungradable",
+        "a retake of a photo that was not sent is invalid");
 });
 
 test("condition codes and area grouping", () => {
@@ -91,12 +103,13 @@ test("the same photos are graded once; the grade store answers repeats", async (
     let calls = 0;
     const grade = createPhotoGrader({ store: createGradeStore({ directory: path.join(isolatedDataDir, "grades-reuse") }),
         run: async () => { calls++; return answer(); } });
-    const first = await grade([jpeg("same")]);
-    const again = await grade([jpeg("same")]);
+    const photos = (...images: string[]) => ({ images, roles: images.map((_, index) => index ? "close-up" as const : "front" as const) });
+    const first = await grade(photos(jpeg("same")));
+    const again = await grade(photos(jpeg("same")));
     assert.equal(calls, 1);
     assert.deepEqual([first.reused, again.reused], [false, true]);
-    await grade([jpeg("same"), jpeg("back")]);
-    assert.equal(calls, 2, "adding a back photo is a new grade");
+    await grade(photos(jpeg("same"), jpeg("corner")));
+    assert.equal(calls, 2, "adding a close-up is a new grade");
 });
 
 test("a search buys a pack of photo grades; the free search first, then paid ones", async () => {
@@ -146,7 +159,8 @@ test("a delivered grade spends from the pack; a retake or repeat costs nothing",
         const repeat = await app.post({ photos: { front: jpeg("good") } });
         assert.equal(repeat.body.reused, true);
         assert.equal(repeat.body.allowance.gradesLeft, 9);
-        assert.equal(fs.existsSync(path.join(app.directory, "training")), false, "nothing is kept without consent");
+        const index = fs.readFileSync(path.join(app.directory, "training", "index.ndjson"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+        assert.deepEqual(index.map(line => [line.type, line.status]), [["grade", "retake"], ["grade", "graded"]], "every answered grade is kept once, retakes too");
         assert.equal((await app.post({ photos: { front: "nope" } })).status, 400);
     } finally { app.close(); }
 });
@@ -171,26 +185,27 @@ test("unlimited accounts grade without spending searches", async () => {
     } finally { app.close(); }
 });
 
-test("consented photos are saved with the result; the owner can correct or remove them", async () => {
+test("every grade's photos are saved with the result and an index line; the owner can correct it", async () => {
     const app = await server({ answers: [answer()] });
     try {
-        const graded = await app.post({ photos: { front: jpeg("keep"), back: jpeg("keep-back") }, consent: true });
+        const graded = await app.post({ photos: { front: jpeg("keep"), back: jpeg("keep-back"), closeUps: [jpeg("corner"), jpeg("edge")] } });
         assert.equal(graded.body.savedForTraining, true);
         const folder = path.join(app.directory, "training", graded.body.id);
-        assert.deepEqual(fs.readdirSync(folder).sort(), ["back.jpg", "front.jpg", "record.json"]);
-        assert.equal(fs.readFileSync(path.join(folder, "front.jpg"), "utf8"), "photo-keep".padEnd(30, "."));
+        assert.deepEqual(fs.readdirSync(folder).sort(), ["01-front.jpg", "02-back.jpg", "03-close-up.jpg", "04-close-up.jpg", "record.json"]);
+        assert.equal(fs.readFileSync(path.join(folder, "01-front.jpg"), "utf8"), "photo-keep".padEnd(30, "."));
         const saved = JSON.parse(fs.readFileSync(path.join(folder, "record.json"), "utf8"));
         assert.equal(saved.accountId, "user-1");
         assert.equal(saved.output.conditionAssessment.grade, 7);
+        const line = JSON.parse(fs.readFileSync(path.join(app.directory, "training", "index.ndjson"), "utf8").trim());
+        assert.deepEqual([line.id, line.psa, line.condition, line.photos], [graded.body.id, 7, "NM", ["front", "back", "close-up", "close-up"]]);
 
-        const correction = { psa: 8, cgc: 8.5, condition: "NM", note: "Came back a PSA 8" };
+        const correction = { psa: 9, cgc: 9, condition: "NM", note: "Came back a PSA 9" };
+        const send = () => app.call(`/${graded.body.id}/correction`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(correction) });
         app.as("someone-else");
-        assert.equal((await app.call(`/${graded.body.id}/correction`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(correction) })).status, 404);
-        assert.equal((await app.call(`/${graded.body.id}/training`, { method: "DELETE" })).body.withdrawn, false);
+        assert.equal((await send()).status, 404);
         app.as("user-1");
-        assert.equal((await app.call(`/${graded.body.id}/correction`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(correction) })).status, 200);
-        assert.equal(JSON.parse(fs.readFileSync(path.join(folder, "record.json"), "utf8")).correction.psa, 8);
-        assert.equal((await app.call(`/${graded.body.id}/training`, { method: "DELETE" })).body.withdrawn, true);
-        assert.equal(fs.existsSync(folder), false);
+        assert.equal((await send()).status, 200);
+        assert.equal(JSON.parse(fs.readFileSync(path.join(folder, "record.json"), "utf8")).correction.psa, 9);
+        assert.equal(fs.readFileSync(path.join(app.directory, "training", "index.ndjson"), "utf8").trim().split("\n").length, 2);
     } finally { app.close(); }
 });

@@ -89,16 +89,13 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     return body as T;
 }
 
-/** Grade one card from the user's own photos. Consent saves the photos and result for training. */
-export function gradeCardPhotos(photos: { front: string; back?: string }, consent: boolean, signal?: AbortSignal): Promise<PhotoGradeResult> {
-    return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos, consent }), signal, cache: "no-store" });
+/** Grade one card from the user's own photos: a front, an optional back and close-ups. The photos are kept as training data. */
+export function gradeCardPhotos(photos: { front: string; back?: string; closeUps?: string[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
+    return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos }), signal, cache: "no-store" });
 }
 export function fetchPhotoGradeAllowance(signal?: AbortSignal): Promise<PhotoGradeAllowance> {
     return request("/api/photo-grade/allowance", { signal, cache: "no-store" });
 }
 export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorrection): Promise<{ saved: true }> {
     return request(`/api/photo-grade/${encodeURIComponent(id)}/correction`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(correction) });
-}
-export function withdrawPhotoGradeTraining(id: string): Promise<{ withdrawn: boolean }> {
-    return request(`/api/photo-grade/${encodeURIComponent(id)}/training`, { method: "DELETE" });
 }

@@ -7,6 +7,10 @@ import type { ConditionAssessment } from "./listing-review.ts";
 export const PHOTO_PROBLEMS = ["blurry", "glare", "too-dark", "too-far", "cropped", "angled", "not-a-card", "multiple-cards", "in-thick-holder", "wrong-side"] as const;
 export type PhotoProblem = typeof PHOTO_PROBLEMS[number];
 
+/** What each photo shows: the front (always first), an optional back, then close-ups of corners, edges or the surface. */
+export type PhotoRole = "front" | "back" | "close-up";
+export const MAX_CLOSE_UPS = 10;
+
 export const CONDITION_CODES = ["NM", "LP", "MP", "HP", "DMG"] as const;
 export type ConditionCode = typeof CONDITION_CODES[number];
 export const CONDITION_NAMES: Record<ConditionCode, string> = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
@@ -21,8 +25,8 @@ export interface PhotoGradeAllowance { unlimited: boolean; gradesLeft: number; g
 export interface PhotoGradeResult {
     id: string;
     status: "graded" | "retake" | "ungradable";
-    /** Present when the photo cannot be graded: what was wrong, and which photo to retake. */
-    retake: { problems: PhotoProblem[]; advice: string; side: "front" | "back" } | null;
+    /** Present when the photos cannot be graded: what was wrong, and which photo (numbered from 1 in the order sent) to retake. */
+    retake: { problems: PhotoProblem[]; advice: string; photo: number; role: PhotoRole } | null;
     card: { name: string | null; number: string | null; set: string | null } | null;
     condition: ConditionCode | null;
     psa: number | null;
@@ -32,6 +36,7 @@ export interface PhotoGradeResult {
     areas: AreaNote[];
     /** True when these exact photos were graded before, so nothing was charged. */
     reused: boolean;
+    /** The photos and result were saved as training data for Pokescout's own grader. */
     savedForTraining: boolean;
     /** AI cost of this grade in USD, shown to administrators only. */
     costUsd: number | null;
