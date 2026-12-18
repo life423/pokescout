@@ -237,10 +237,6 @@ function privateTextBody(request: TextRequest, step: string, maximum: number, ef
 export function runListingChatStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
     return runStructured(privateTextBody(request, "Ask about a card", 1200), "private-listing-chat:v1", "Ask about a card", "Card answer", "chat", signal);
 }
-/** Recorded eBay sale titles for one card value: public titles only, no account data. */
-export function runSaleTitleCheck(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
-    return runStructured(privateTextBody(request, "Check sale titles", 3000), "sale-title-check:v2", "Check sale titles", "Sale title check", "value", signal);
-}
 export function runDealSelectionStructured(request: TextRequest, signal?: AbortSignal): Promise<unknown> {
     return runStructured(privateTextBody(request, "Compare card offers", 4000, "low"), "private-card-deal-selection:v1", "Compare card offers", "Deal comparison", "compare", signal);
 }
@@ -249,7 +245,7 @@ const FLEX_TIMEOUT_MS = 45_000;
 // Calls that gate everything after them: Flex queues them for seconds to save
 // fractions of a cent. The finalist checks and comparison are a handful of
 // calls at the end of a search; on Flex they added about 90 seconds for under a cent.
-const STANDARD_TIER_STEPS = new Set(["Check sale titles", "Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers", "Grade card photo", "Scan card for value"]);
+const STANDARD_TIER_STEPS = new Set(["Interpret card search", "Check listing photo", "Verify finalist condition", "Compare card offers", "Grade card photo", "Scan card for value"]);
 const CONDITION_FLEX_TIMEOUT_MS = 65_000;
 
 async function flexCapacityRejection(response: Response): Promise<boolean> {

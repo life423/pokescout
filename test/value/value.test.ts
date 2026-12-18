@@ -159,3 +159,28 @@ test("Shadowless Unlimited: an unattributed sale counts only when its title says
     assert.equal(identityProblem(unattributed("Blastoise 2/102 Holo Base Set"), shadowless, raw("NM")), "wrong-card");
     assert.equal(identityProblem(unattributed("1st Edition Shadowless Blastoise 2/102"), shadowless, raw("NM")), "wrong-card");
 });
+
+test("rules without AI: autographs, sketches and sealed packs aren't the card", () => {
+    const psa10: ValueTarget = { kind: "graded", grader: "PSA", grade: "10", qualifier: null };
+    const slab = (title: string) => sale(5000, "2026-12-01", { title, grader: "PSA", grade: "10" });
+    assert.equal(identityProblem(slab("1999 Charizard 4/102 BASE PSA 10 Auto MITSUHIRO ARITA Big Head Sketch"), printing, psa10), "altered");
+    assert.equal(identityProblem(slab("1999 POKEMON BASE SET LONG PACK CHARIZARD PSA 10"), printing, psa10), "lot");
+    assert.equal(identityProblem(slab("Charizard Base Set Booster Pack Art PSA 10"), printing, psa10), "lot");
+    // "Pack fresh" describes a card straight from a pack: still the card.
+    assert.equal(identityProblem(sale(400, "2026-12-01", { title: "Charizard 4/102 Base Set Holo pack fresh NM" }), printing, raw("NM")), null);
+});
+
+test("a card whose price climbed isn't a runaway auction: auctions compare with nearby sales only", () => {
+    const psa10: ValueTarget = { kind: "graded", grader: "PSA", grade: "10", qualifier: null };
+    const slab = (price: number, soldOn: string, saleType: SoldSale["saleType"]) => sale(price, soldOn, { title: `Charizard 4/102 Base Set PSA 10 ${nextId}`, grader: "PSA", grade: "10", saleType });
+    const sales = [slab(34800, "2026-11-27", "fixed_price"), slab(32600, "2026-11-23", "auction"), slab(38600, "2026-11-04", "auction"),
+        slab(8000, "2026-08-16", "fixed_price"), slab(10300, "2026-08-14", "fixed_price"), slab(10000, "2026-07-23", "fixed_price")];
+    const checked = checkSales(sales, printing, psa10);
+    assert.ok(checked.filter(item => item.price > 30000).every(item => item.counted), "the November sales count");
+    const estimate = estimateValue(checked, psa10, [], TODAY);
+    assert.ok(estimate.price! > 30000, `value follows the recent sales, got ${estimate.price}`);
+    // An auction far above Buy It Now sales in the same weeks is still held out (as a spike or a runaway).
+    const spike = checkSales([slab(30000, "2026-12-10", "auction"), slab(10000, "2026-12-08", "fixed_price"), slab(10200, "2026-12-05", "fixed_price"), slab(9900, "2026-12-01", "fixed_price")], printing, psa10);
+    assert.equal(spike[0]!.counted, false);
+    assert.ok(["runaway-auction", "unconfirmed-spike"].includes(spike[0]!.reason!));
+});

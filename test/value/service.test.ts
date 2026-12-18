@@ -5,7 +5,6 @@ import express from "express";
 import { catalogQueries, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, variantFor } from "../../server/value/service.ts";
 import { loadSoldSales, parseSale, parseVolume } from "../../server/value/market-data.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
-import { parseTitleVerdicts, titleCheckRequest } from "../../server/value/title-check.ts";
 
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
 
@@ -19,32 +18,17 @@ test("the printing comes from the catalog's own variant label", () => {
     assert.throws(() => printingFrom(detail, "reverse-holo"), /no prices in this finish/);
 });
 
-test("a card value from recorded responses, with title verdicts applied", async () => {
+test("a card value from recorded responses, rules only: no AI is asked", async () => {
     const pages: Record<string, unknown> = { "/cards/12927?currency=usd": fixture("charizard-base-detail.json") };
     const psa = fixture("charizard-base-psa8.json");
     const get = async (path: string) => pages[path] ?? (path.includes("/listings/ebay?") ? { ...psa, pagination: { has_more: false } } : null);
-    let asked = 0;
-    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "graded", grader: "PSA", grade: "8", qualifier: null }, today: "2026-12-18" }, undefined, {
-        get, titles: async sales => {
-            asked = sales.length;
-            const lonely = sales.find(sale => /New Cert/.test(sale.title))!;
-            return { verdicts: new Map([[lonely.id, { keep: false, reason: "Title doesn't fit this card", condition: null }]]), complete: true };
-        } });
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "graded", grader: "PSA", grade: "8", qualifier: null }, today: "2026-12-18" }, undefined, get);
     assert.equal(value.printing.finish, "holo");
-    assert.ok(asked > 0 && asked < 20);
-    assert.equal(value.sales.find(sale => /New Cert/.test(sale.title))!.reason, "ai-title");
+    assert.ok(value.sales.every(sale => sale.reason !== null || sale.counted));
     assert.equal(value.estimate.method, "ebay");
     assert.ok(value.estimate.price! > 1000);
     assert.equal(value.tcgplayer.length, 5);
     assert.deepEqual(value.notes, []);
-});
-
-test("title verdicts: a drop needs a reason, and conditions are checked", () => {
-    const request = titleCheckRequest(["a", "b"], printingFrom(fixture("charizard-base-detail.json"), "holo"), { kind: "raw", condition: "NM" });
-    assert.match(request.instructions, /Charizard 4\/102, Base Set, Holofoil, English/);
-    assert.deepEqual(JSON.parse(request.prompt), { titles: [{ index: 0, title: "a" }, { index: 1, title: "b" }] });
-    const parsed = parseTitleVerdicts({ verdicts: [{ index: 0, keep: false, reason: "lot", condition: null }, { index: 1, keep: true, reason: null, condition: "XX" }, { index: 9, keep: false }] }, 2);
-    assert.deepEqual(parsed, [{ keep: false, reason: "Title describes more than one card", condition: null }, { keep: true, reason: null, condition: null }]);
 });
 
 test("targets: conditions, graders, half grades and qualifier tiers", () => {

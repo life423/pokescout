@@ -42,7 +42,7 @@ export const STAGE_CEILINGS = {
     chat: 0.25,
     // One in-person photo grade (its own ledger entry): a few tenths of a cent in practice.
     grade: 0.05,
-    // The sale-title check for one card value: about a tenth of a cent in practice.
+    // Check value's one photo read of a card: a few hundredths of a cent in practice.
     value: 0.02,
 };
 export function aiSpendingFailure(error: unknown): AiSpendingError | null {

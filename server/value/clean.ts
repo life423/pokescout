@@ -2,13 +2,14 @@ import { compareCardNumbers } from "../../shared/card-number.ts";
 import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 
-// The checks that decide which eBay sales may price a card. Pure: no fetching.
+// The checks that decide which eBay sales may price a card. Pure code rules: no fetching, no AI.
+// PKMNPrices matches each sale to a card and drops unpriced Best Offers, but it doesn't remove lots,
+// proxies, autographs, sealed packs or foreign copies, so those rules live here.
 //  1. Wrong card or grade: another printing, grade, lot, language, proxy. These never plot.
 //  2. A price we can't trust: no confirmed sale type, the same item twice, non-US sellers when US sales suffice.
 //  3. Probably never paid: relisted for much less soon after, an unconfirmed spike, a runaway auction.
 // Statistical outliers and the window are decided where the value is computed (estimate.ts).
 
-export interface TitleVerdict { keep: boolean; reason: string | null; condition: ConditionCode | null }
 const DAY = 86_400_000;
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 
@@ -18,13 +19,16 @@ export const RELIST_MIN_WORDS = 7;
 export const SPIKE_RATIO = 1.3;
 export const SPIKE_LOOKBACK_DAYS = 60;
 export const RUNAWAY_AUCTION_RATIO = 1.5;
+export const RUNAWAY_PEER_DAYS = 30;
 export const US_SALES_ENOUGH = 5;
 export const TYPED_SALES_ENOUGH = 5;
 
 // A grader's name with a grade: "ACE SPEC" and "TAG TEAM" cards are not slabs.
 const GRADERS = /\b(?:psa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade[d]?\s*)?\d{1,2}(?:\.5)?\b/i;
 const LOT = /\b(?:lot|bundle|playset|binder|set of|\d+\s?x|x\s?\d+|\d+\s?cards)\b/i;
-const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|signed|autograph(?:ed)?|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
+const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|signed|auto(?:graph(?:ed)?)?|sketch|remarque|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
+// A graded or sealed pack, box or wrapper that names the card on its art, not the card itself.
+const SEALED = /\b(?:booster|blister|long|foil|sealed|art)\s+pack\b|\bpack\s+(?:art|sealed)\b|\b(?:booster|display)\s+box\b|\bwrappers?\b|\bpsa\s+pack\b/i;
 const SPECIAL = /\b(?:error|misprint|miscut|mis[\s-]?cut|black dot|4th print|fourth print|1999[\s-]2000|uk print|stamped|stamp|prerelease|pre[\s-]release|staff|test print|no symbol|crystal)\b/i;
 const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|deutsch|french|fran[cç]ais|italian|italiano|spanish|espa[nñ]ol|portuguese|thai|indonesian)\b/i;
 
@@ -59,7 +63,7 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     // "Shared" comps belong to more than one catalog card (reprints listed twice). Keep one only
-    // when its title names this card's number; the AI title check still reads it.
+    // when its title names this card's number; the other title rules still apply.
     // PKMNPrices leaves its Shadowless Unlimited sales unattributed; one counts when its title says Shadowless.
     const edition = titleEdition(title);
     if (sale.attribution !== "exact" && !(sale.attribution === "shared" && namesNumber(title, printing.number)) &&
@@ -69,6 +73,7 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     if (LANGUAGE.test(title)) return "other-language";
     if (LOT.test(title)) return "lot";
     if (ALTERED.test(title)) return "altered";
+    if (SEALED.test(title)) return "lot";
     const special = title.match(SPECIAL)?.[0];
     if (special && !own.includes(special.toLowerCase())) return "special-printing";
     if (target.kind === "raw") {
@@ -96,8 +101,8 @@ const median = (values: number[]) => {
     return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 };
 
-/** Filters 1 to 3. Sales come back newest first, each with its verdict. */
-export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, verdicts: ReadonlyMap<number, TitleVerdict> = new Map()): CheckedSale[] {
+/** Filters 1 to 3. Sales come back newest first. */
+export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget): CheckedSale[] {
     const items = [...input].sort((a, b) => b.soldOn.localeCompare(a.soldOn) || b.id - a.id);
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
@@ -107,11 +112,6 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         const key = sale.itemId ?? `id:${sale.id}`;
         if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
         seenItems.add(key);
-        const verdict = verdicts.get(sale.id);
-        // "120 HP" is hit points; never take it for Heavily Played.
-        if (verdict?.condition && target.kind === "raw" && !base.statedCondition && !(verdict.condition === "HP" && /\bhp\s?\d|\d\s?hp\b/i.test(sale.title)))
-            base.statedCondition = verdict.condition;
-        if (verdict && !verdict.keep) return { ...base, reason: "ai-title" as const, note: verdict.reason, graph: true };
         return { ...base, reason: null, counted: true, graph: true };
     });
     const live = () => checked.filter(sale => sale.counted);
@@ -151,10 +151,11 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         if (!confirmed) drop(sale, "unconfirmed-spike");
     }
 
-    // An auction far above what Buy It Now and accepted offers sold for in the same months.
+    // An auction far above what Buy It Now and accepted offers sold for in the same weeks. Only nearby
+    // sales compare: a card whose price tripled since summer is not a runaway auction.
     for (const sale of live()) {
         if (sale.saleType !== "auction") continue;
-        const fixed = peers(sale).filter(other => other.saleType !== "auction").map(other => other.price);
+        const fixed = peers(sale).filter(other => other.saleType !== "auction" && Math.abs(daysBetween(other.soldOn, sale.soldOn)) <= RUNAWAY_PEER_DAYS).map(other => other.price);
         if (fixed.length >= 3 && sale.price > median(fixed) * RUNAWAY_AUCTION_RATIO) drop(sale, "runaway-auction");
     }
     return checked;

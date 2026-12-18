@@ -29,7 +29,6 @@ export interface SoldSale {
 export type DropReason =
     | "wrong-card" | "other-grade" | "lot" | "special-printing" | "other-language" | "altered" | "graded-as-raw"
     | "not-usd" | "duplicate" | "no-sale-type" | "foreign-seller"
-    | "ai-title"
     | "unpaid-relist" | "unconfirmed-spike" | "runaway-auction" | "outlier-high" | "outlier-low"
     | "outside-window" | "other-condition" | "condition-unstated";
 
@@ -37,7 +36,7 @@ export const DROP_LABELS: Record<DropReason, string> = {
     "wrong-card": "A different card or printing", "other-grade": "A different grade", lot: "A lot or several cards",
     "special-printing": "A special or error printing", "other-language": "Not an English card", altered: "Signed, altered or a proxy",
     "graded-as-raw": "Graded or slabbed", "not-usd": "Not a US dollar sale", duplicate: "The same sale listed twice",
-    "no-sale-type": "Sold price not confirmed", "foreign-seller": "Seller outside the US", "ai-title": "Title check",
+    "no-sale-type": "Sold price not confirmed", "foreign-seller": "Seller outside the US",
     "unpaid-relist": "Probably unpaid: relisted for less soon after", "unconfirmed-spike": "A price jump no later sale confirms",
     "runaway-auction": "An auction far above Buy It Now prices", "outlier-high": "Far above the other sales",
     "outlier-low": "Far below the other sales", "outside-window": "Older than the sales used",

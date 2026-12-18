@@ -7,10 +7,9 @@ import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../s
 import { resolveCatalog } from "../search/catalog.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrinting, CardValue, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
-import { checkSales, identityProblem } from "./clean.ts";
+import { checkSales } from "./clean.ts";
 import { estimateValue } from "./estimate.ts";
 import { loadSoldSales, loadVolume, parseConditionPrices, VOLUME_PERIODS } from "./market-data.ts";
-import { checkTitles } from "./title-check.ts";
 
 // One card's value from its exact printing and a grade or condition. Usable on any card in the
 // app (a catalog pick, a search result) and after a photo scan.
@@ -74,26 +73,23 @@ const cardId = (catalogId: string) => {
 
 export interface ValueRequest { catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
-export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps = { get: pkmnPricesGet, titles: checkTitles }): Promise<CardValue> {
+export async function valueCard(request: ValueRequest, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardValue> {
     const id = cardId(request.catalogId);
     return scoped(signal, async () => {
-        const detail = await deps.get(`/cards/${id}?currency=usd`, 24);
+        const detail = await get(`/cards/${id}?currency=usd`, 24);
         const finishes = finishesOf(detail);
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         const unlabeled = !request.firstEdition && hasFirstEdition(detail, finish);
-        const { sales, complete } = await loadSoldSales(id, printing.variant, request.target, deps.get, unlabeled);
+        const { sales, complete } = await loadSoldSales(id, printing.variant, request.target, get, unlabeled);
         signal?.throwIfAborted();
-        const candidates = sales.filter(sale => !identityProblem(sale, printing, request.target));
-        const titleCheck = await deps.titles(candidates, printing, request.target, signal);
-        const checked = checkSales(sales, printing, request.target, titleCheck.verdicts);
+        const checked = checkSales(sales, printing, request.target);
         const today = request.today ?? new Date().toISOString().slice(0, 10);
         const estimate = estimateValue(checked, request.target, tcgplayer, today);
         const notes: string[] = [];
         if (!complete && sales.length) notes.push(`Read the ${sales.length} newest sales.`);
-        if (!titleCheck.complete) notes.push("Some sale titles could not be checked by AI; the rules still applied.");
         return { printing, target: request.target, estimate, sales: checked, tcgplayer, checkedAt: new Date().toISOString(), notes };
     });
 }
