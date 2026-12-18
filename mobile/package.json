@@ -1,0 +1,16 @@
+{
+  "name": "pokescout-mobile",
+  "private": true,
+  "description": "The Android (and later iOS) shell for Pokescout. It opens the app served by your own server.",
+  "type": "module",
+  "scripts": {
+    "android": "node scripts/build-android.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1"
+  }
+}

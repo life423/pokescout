@@ -6,7 +6,7 @@ import { CLIENT_ROOT } from "./lib/paths.ts";
 import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
-import { localApi } from "./lib/local-api.ts";
+import { isLocalRequest, localApi } from "./lib/local-api.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
@@ -141,14 +141,17 @@ app.get("/favorites/:id.png", (req, res, next) => {
     res.set("Cache-Control", "public, max-age=86400").type("png").send(scan);
 });
 
-if (isProduction) {
-    // The built React client (npm run build).
-    const dist = path.join(CLIENT_ROOT, "dist");
-
-    app.use(express.static(dist, { setHeaders: (res, file) => { if (path.basename(file) === "index.html") res.setHeader("Cache-Control", "no-store"); } }));
-    app.get(/.*/, (req, res) => {
-        res.set("Cache-Control", "no-store").sendFile(path.join(dist, "index.html"));
+// The built React client (npm run build).
+const dist = path.join(CLIENT_ROOT, "dist");
+const builtClient = express.static(dist, { setHeaders: (res, file) => { if (path.basename(file) === "index.html") res.setHeader("Cache-Control", "no-store"); } });
+const builtPage: express.RequestHandler = (_req, res) => {
+    res.set("Cache-Control", "no-store").sendFile(path.join(dist, "index.html"), error => {
+        if (error && !res.headersSent) res.status(503).type("text").send("The app hasn't been built on this computer yet. Run npm run build.");
     });
+};
+if (isProduction) {
+    app.use(builtClient);
+    app.get(/.*/, builtPage);
 } else {
     // The React client, served by Vite inside this server, with hot
     // reload on the same port.
@@ -166,6 +169,10 @@ if (isProduction) {
         appType: "spa",
     });
 
+    // The phone app reaches this server through an https tunnel. It gets the built
+    // client (npm run build); Vite's development server is never exposed beyond localhost.
+    app.use((req, res, next) => isLocalRequest(req.get("host")) ? next() : builtClient(req, res, next));
+    app.get(/.*/, (req, res, next) => isLocalRequest(req.get("host")) ? next() : builtPage(req, res, next));
     app.use(vite.middlewares);
 }
 

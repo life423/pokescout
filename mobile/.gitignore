@@ -1,0 +1,4 @@
+node_modules/
+# Written by scripts/build-android.mjs from POKESCOUT_APP_URL
+capacitor.config.json
+www/config.js

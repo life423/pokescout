@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https:; style-src 'self'">
+    <title>Pokescout</title>
+    <link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+    <main>
+        <img src="pokeball.png" alt="" width="72" height="72">
+        <h1>Pokescout</h1>
+        <p id="status" role="status">Connecting…</p>
+        <form id="settings" hidden>
+            <label for="address">Your Pokescout server</label>
+            <input id="address" type="url" inputmode="url" autocomplete="url" placeholder="https://your-pc.example.ts.net" required>
+            <p class="hint">The https address your PC's tunnel shows.</p>
+            <button type="submit">Connect</button>
+        </form>
+        <div class="actions">
+            <button id="retry" type="button" hidden>Try again</button>
+            <button id="change" type="button" class="quiet" hidden>Change server</button>
+        </div>
+    </main>
+    <script src="config.js"></script>
+    <script src="launcher.js"></script>
+</body>
+</html>

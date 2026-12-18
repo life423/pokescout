@@ -7,9 +7,13 @@ import type { BalanceStore } from "./balance.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 import { isAdmin, isUnlimited } from "./unlimited.ts";
 
-const callbackPath = "/account/google/callback";
+const callbackPath = "/account/google/callback", appFinishPath = "/account/google/app-finish", appCookiePath = "/account/google";
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
-const ATTEMPT_MS = 10 * 60_000;
+const ATTEMPT_MS = 10 * 60_000, HANDOFF_MS = 2 * 60_000;
+/** The Android app's WebView adds this to its user agent (mobile/capacitor.config.ts). */
+const APP_USER_AGENT = /\bPokescoutApp\/\d/;
+export const APP_SCHEME = "pokescout";
+const fromApp = (req: Request) => APP_USER_AGENT.test(req.get("user-agent") ?? "");
 
 export interface AccountDependencies {
     settings: () => GoogleSettings | null;
@@ -31,7 +35,10 @@ const redirectUri = (req: Request) => process.env.GOOGLE_REDIRECT_URI?.trim() ||
 
 export function accountRoutes(deps: AccountDependencies = defaultAccountDependencies()) {
     const api = Router(), callback = Router();
-    const attempts = new Map<string, { browser: string; nonce: string; verifier: string; redirectUri: string; expires: number }>();
+    const attempts = new Map<string, { browser: string; nonce: string; verifier: string; redirectUri: string; expires: number; app: boolean }>();
+    // Google refuses sign-in inside an app's WebView, so the app opens it in the phone's browser. The
+    // browser comes back with a one-time code that only the WebView holding the attempt cookie can redeem.
+    const handoffs = new Map<string, { browser: string; accountId: string; expires: number }>();
 
     async function signedIn(req: Request) {
         const token = cookieValue(req, sessionCookie);
@@ -77,10 +84,11 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         const settings = deps.settings();
         if (!settings) { res.status(409).json({ error: "Sign-in is temporarily unavailable." }); return; }
         for (const [state, attempt] of attempts) if (attempt.expires <= deps.now()) attempts.delete(state);
-        const attempt = newAttempt(), browser = randomBytes(32).toString("hex"), uri = redirectUri(req);
-        attempts.set(attempt.state, { browser, nonce: attempt.nonce, verifier: attempt.verifier, redirectUri: uri, expires: deps.now() + ATTEMPT_MS });
+        for (const [code, handoff] of handoffs) if (handoff.expires <= deps.now()) handoffs.delete(code);
+        const attempt = newAttempt(), browser = randomBytes(32).toString("hex"), uri = redirectUri(req), app = fromApp(req);
+        attempts.set(attempt.state, { browser, nonce: attempt.nonce, verifier: attempt.verifier, redirectUri: uri, expires: deps.now() + ATTEMPT_MS, app });
         // The attempt belongs to the browser that started it from the protected API.
-        res.cookie(attemptCookie, browser, { path: callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: ATTEMPT_MS });
+        res.cookie(attemptCookie, browser, { path: app ? appCookiePath : callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: ATTEMPT_MS });
         res.json({ authorizationUrl: authorizationUrl(settings, attempt, uri) });
     });
     api.post("/sign-out", async (req, res) => {
@@ -98,14 +106,19 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         if (typeof state === "string") attempts.delete(state);
         res.clearCookie(attemptCookie, { path: callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure });
         const settings = deps.settings();
-        let outcome = "failed";
-        if (attempt && settings && attempt.expires > deps.now() && cookieValue(req, attemptCookie) === attempt.browser) {
+        let outcome = "failed", handoff: string | null = null;
+        // An app attempt finishes in the phone's browser, which never held the attempt cookie; the handoff checks it instead.
+        if (attempt && settings && attempt.expires > deps.now() && (attempt.app || cookieValue(req, attemptCookie) === attempt.browser)) {
             if (error === "access_denied") outcome = "declined";
             else if (typeof code === "string" && code.length > 0 && code.length <= 4096 && error === undefined) {
                 try {
                     const identity = identityFromIdToken(await deps.exchange(settings, code, attempt.verifier, attempt.redirectUri), settings, attempt.nonce, deps.now());
                     const account = await deps.accounts.signIn(identity);
-                    if (account.status === "active") {
+                    if (account.status === "active" && attempt.app) {
+                        handoff = randomBytes(32).toString("base64url");
+                        handoffs.set(handoff, { browser: attempt.browser, accountId: account.id, expires: deps.now() + HANDOFF_MS });
+                        outcome = "ok";
+                    } else if (account.status === "active") {
                         const token = await deps.sessions.start(account.id, account.sessionVersion);
                         res.cookie(sessionCookie, token, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: SESSION_LIFETIME_MS });
                         outcome = "ok";
@@ -113,7 +126,42 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
                 } catch { /* Only a generic outcome travels back to the page. */ }
             }
         }
+        if (attempt?.app) { returnToApp(req, res, outcome, handoff); return; }
         res.redirect(303, `/?signin=${outcome}`);
     });
+
+    // The app's WebView opens this from the browser's hand-back link, carrying its attempt cookie.
+    callback.get(appFinishPath, async (req, res) => {
+        privateResponse(res);
+        const { code, outcome } = req.query;
+        const handoff = typeof code === "string" ? handoffs.get(code) : undefined;
+        if (typeof code === "string") handoffs.delete(code);
+        const browser = cookieValue(req, attemptCookie);
+        res.clearCookie(attemptCookie, { path: appCookiePath, sameSite: "lax", httpOnly: true, secure: req.secure });
+        let result = outcome === "declined" ? "declined" : "failed";
+        if (handoff && handoff.expires > deps.now() && browser === handoff.browser) {
+            try {
+                const account = await deps.accounts.find(handoff.accountId);
+                if (account?.status === "active") {
+                    const token = await deps.sessions.start(account.id, account.sessionVersion);
+                    res.cookie(sessionCookie, token, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: SESSION_LIFETIME_MS });
+                    result = "ok";
+                }
+            } catch { /* Only a generic outcome travels back to the page. */ }
+        }
+        res.redirect(303, `/?signin=${result}`);
+    });
     return { api, callback, requireSignIn, requireAdmin };
+}
+
+/** Hands the browser back to the app, which opens appFinishPath on this server in its WebView. */
+function returnToApp(req: Request, res: Response, outcome: string, code: string | null) {
+    const link = `${APP_SCHEME}://signin?${new URLSearchParams({ origin: `${req.protocol}://${req.get("host")}`, outcome, ...(code && { code }) })}`;
+    const href = link.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const message = outcome === "ok" ? "You're signed in." : outcome === "declined" ? "Sign-in was cancelled." : "Sign-in didn't finish.";
+    res.status(200).type("html").send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=${href}">
+<title>Back to Pokescout</title><style>body{font:16px system-ui,sans-serif;background:#0d0b14;color:#f2eefa;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center}
+a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#f2eefa;color:#0d0b14;text-decoration:none;font-weight:600}</style></head>
+<body><main><p>${message}</p><a href="${href}">Return to Pokescout</a></main></body></html>`);
 }

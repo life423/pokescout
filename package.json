@@ -19,7 +19,8 @@
     "typecheck": "tsc -p . && tsc -p client",
     "setup:local": "node --import tsx scripts/init-local-spending.mjs",
     "handoff": "node scripts/handoff.mjs",
-    "data:migrate": "node --import tsx scripts/migrate-local-data.mjs"
+    "data:migrate": "node --import tsx scripts/migrate-local-data.mjs",
+    "android": "npm --prefix mobile run android"
   },
   "keywords": [],
   "author": "",
