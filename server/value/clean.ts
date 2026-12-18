@@ -1,0 +1,140 @@
+import { compareCardNumbers } from "../../shared/card-number.ts";
+import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import type { ConditionCode } from "../../shared/photo-grade.ts";
+
+// The checks that decide which eBay sales may price a card. Pure: no fetching.
+//  1. Wrong card or grade: another printing, grade, lot, language, proxy. These never plot.
+//  2. A price we can't trust: no confirmed sale type, the same item twice, non-US sellers when US sales suffice.
+//  3. Probably never paid: relisted for much less soon after, an unconfirmed spike, a runaway auction.
+// Statistical outliers and the window are decided where the value is computed (estimate.ts).
+
+export interface TitleVerdict { keep: boolean; reason: string | null; condition: ConditionCode | null }
+const DAY = 86_400_000;
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
+
+export const RELIST_DAYS = 21;
+export const RELIST_DROP = 0.7;
+export const SPIKE_RATIO = 1.3;
+export const SPIKE_LOOKBACK_DAYS = 60;
+export const RUNAWAY_AUCTION_RATIO = 1.5;
+export const US_SALES_ENOUGH = 5;
+
+// A grader's name with a grade: "ACE SPEC" and "TAG TEAM" cards are not slabs.
+const GRADERS = /\b(?:psa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade[d]?\s*)?\d{1,2}(?:\.5)?\b/i;
+const LOT = /\b(?:lot|bundle|playset|binder|set of|\d+\s?x|x\s?\d+|\d+\s?cards)\b/i;
+const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|signed|autograph(?:ed)?|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
+const SPECIAL = /\b(?:error|misprint|miscut|mis[\s-]?cut|black dot|4th print|fourth print|1999[\s-]2000|uk print|stamped|stamp|prerelease|pre[\s-]release|staff|test print|no symbol|crystal)\b/i;
+const LANGUAGE = /\b(?:japanese|japan|jpn|jp|korean|kor|chinese|german|deutsch|french|fran[cç]ais|italian|italiano|spanish|espa[nñ]ol|portuguese|thai|indonesian)\b/i;
+
+function titleEdition(title: string): "first-edition" | "shadowless" | "unlimited" | null {
+    if (/\b(?:1st|first)[\s-]*ed(?:ition|\.)?\b/i.test(title)) return "first-edition";
+    if (/\bshadowless\b/i.test(title)) return "shadowless";
+    if (/\bunlimited\b/i.test(title)) return "unlimited";
+    return null;
+}
+
+/** The condition a raw sale's title states, when it states one plainly. */
+export function statedCondition(title: string): ConditionCode | null {
+    const t = title.replace(/[_/|]/g, " ");
+    const found = new Set<ConditionCode>();
+    if (/\b(?:dmg|damaged|creased?|crease[sd]?|water damage|torn|bent)\b/i.test(t)) found.add("DMG");
+    if (/\b(?:hp|heavily[\s-]played|heavy play|poor)\b/i.test(t) && !/\b\d{2,3}\s?hp\b/i.test(t)) found.add("HP");
+    if (/\b(?:mp|moderately[\s-]played|moderate play)\b/i.test(t)) found.add("MP");
+    if (/\b(?:lp|lightly[\s-]played|light play|excellent)\b/i.test(t)) found.add("LP");
+    if (/\b(?:nm|near[\s-]?mint|mint)\b/i.test(t) && !/\bnm[\s-]?mt\b/i.test(t)) found.add("NM");
+    // "LP/NM" and similar hedges count as the lower condition.
+    for (const condition of ["DMG", "HP", "MP", "LP", "NM"] as ConditionCode[]) if (found.has(condition)) return condition;
+    return null;
+}
+
+function nameWords(printing: CardPrinting) { return `${printing.name} ${printing.set}`.toLowerCase(); }
+
+/** Filter 1, the card itself: null when the sale is this printing at this grade. */
+export function identityProblem(sale: SoldSale, printing: CardPrinting, target: ValueTarget): DropReason | null {
+    if (sale.attribution !== "exact" || sale.variant.trim().toLowerCase() !== printing.variant.trim().toLowerCase()) return "wrong-card";
+    if (sale.currency !== "USD") return "not-usd";
+    const title = sale.title, own = nameWords(printing);
+    const numbers = title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? [];
+    if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
+    const edition = titleEdition(title);
+    if (edition && edition !== (printing.edition ?? "unlimited") && !(printing.edition === "shadowless" && edition === "unlimited")) return "wrong-card";
+    if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
+    if (LANGUAGE.test(title)) return "other-language";
+    if (LOT.test(title)) return "lot";
+    if (ALTERED.test(title)) return "altered";
+    const special = title.match(SPECIAL)?.[0];
+    if (special && !own.includes(special.toLowerCase())) return "special-printing";
+    if (target.kind === "raw") {
+        if (sale.grader || sale.grade) return "other-grade";
+        if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title)) && !/\bungraded\b/i.test(title)) return "graded-as-raw";
+        return null;
+    }
+    if (sale.grader !== target.grader || sale.grade === null || Number(sale.grade) !== Number(target.grade)) return "other-grade";
+    if ((sale.qualifier ?? null)?.toLowerCase() !== (target.qualifier ?? null)?.toLowerCase()) return "other-grade";
+    const named = [...title.matchAll(/\b(PSA|CGC|BGS|SGC|TAG|ACE)\s*(?:gem\s*mint\s*|mint\s*|nm[\s-]?mt\s*|grade\s*)?(\d{1,2}(?:\.5)?)\b/ig)];
+    if (named.some(match => match[1]!.toUpperCase() !== target.grader || Number(match[2]) !== Number(target.grade))) return "other-grade";
+    if (target.grade === "10" && !target.qualifier && /\b(?:pristine|black label)\b/i.test(title)) return "other-grade";
+    return null;
+}
+
+function titleKey(title: string) {
+    return new Set(title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(word => word.length > 1));
+}
+function similarTitles(a: string, b: string) {
+    const left = titleKey(a), right = titleKey(b);
+    const shared = [...left].filter(word => right.has(word)).length;
+    return shared / Math.max(1, new Set([...left, ...right]).size) >= 0.85;
+}
+const median = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+/** Filters 1 to 3. Sales come back newest first, each with its verdict. */
+export function checkSales(input: readonly SoldSale[], printing: CardPrinting, target: ValueTarget, verdicts: ReadonlyMap<number, TitleVerdict> = new Map()): CheckedSale[] {
+    const items = [...input].sort((a, b) => b.soldOn.localeCompare(a.soldOn) || b.id - a.id);
+    const seenItems = new Set<string>();
+    const checked: CheckedSale[] = items.map(sale => {
+        const base = { ...sale, counted: false, note: null, weight: 0, statedCondition: target.kind === "raw" ? statedCondition(sale.title) : null };
+        const problem = identityProblem(sale, printing, target);
+        if (problem) return { ...base, reason: problem, graph: false };
+        const key = sale.itemId ?? `id:${sale.id}`;
+        if (seenItems.has(key)) return { ...base, reason: "duplicate" as const, graph: false };
+        seenItems.add(key);
+        const verdict = verdicts.get(sale.id);
+        if (verdict?.condition && target.kind === "raw" && !base.statedCondition) base.statedCondition = verdict.condition;
+        if (verdict && !verdict.keep) return { ...base, reason: "ai-title" as const, note: verdict.reason, graph: true };
+        if (!sale.saleType) return { ...base, reason: "no-sale-type" as const, graph: true };
+        return { ...base, reason: null, counted: true, graph: true };
+    });
+    const live = () => checked.filter(sale => sale.counted);
+    const drop = (sale: CheckedSale, reason: DropReason, note: string | null = null) => { sale.counted = false; sale.reason = reason; sale.note = note; };
+
+    // US sellers alone when there are enough of them: overseas prices carry other shipping and fees.
+    if (live().filter(sale => sale.sellerCountry === "US").length >= US_SALES_ENOUGH)
+        for (const sale of live()) if (sale.sellerCountry !== "US") drop(sale, "foreign-seller");
+
+    // Relist: the same listing sells again soon after for much less, so the first buyer likely never paid.
+    for (const sale of live()) {
+        const later = checked.find(other => other !== sale && other.graph && other.soldOn >= sale.soldOn && other.id !== sale.id &&
+            daysBetween(sale.soldOn, other.soldOn) <= RELIST_DAYS && other.price <= sale.price * RELIST_DROP && similarTitles(sale.title, other.title) &&
+            !(other.soldOn === sale.soldOn && other.id < sale.id));
+        if (later) drop(sale, "unpaid-relist", `Sold again ${daysBetween(sale.soldOn, later.soldOn) || "the same"} day${daysBetween(sale.soldOn, later.soldOn) === 1 ? "" : "s"} later for $${later.price.toFixed(2)}`);
+    }
+
+    // A jump above every recent sale counts only once a later sale comes in near it. Drops count right away.
+    for (const sale of live()) {
+        const prior = live().filter(other => other.soldOn < sale.soldOn && daysBetween(other.soldOn, sale.soldOn) <= SPIKE_LOOKBACK_DAYS);
+        if (prior.length < 2 || !prior.every(other => sale.price > other.price * SPIKE_RATIO)) continue;
+        const confirmed = live().some(other => other !== sale && other.soldOn >= sale.soldOn && Math.abs(other.price - sale.price) <= sale.price * 0.25);
+        if (!confirmed) drop(sale, "unconfirmed-spike");
+    }
+
+    // An auction far above what Buy It Now and accepted offers sold for in the same months.
+    const fixed = live().filter(sale => sale.saleType !== "auction").map(sale => sale.price);
+    if (fixed.length >= 3) {
+        const level = median(fixed);
+        for (const sale of live()) if (sale.saleType === "auction" && sale.price > level * RUNAWAY_AUCTION_RATIO) drop(sale, "runaway-auction");
+    }
+    return checked;
+}

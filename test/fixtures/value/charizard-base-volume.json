@@ -1,0 +1,190 @@
+{
+ "data": [
+  {
+   "date": "2026-12-17",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 11,
+   "priced_sales": 8,
+   "median": 257.745
+  },
+  {
+   "date": "2026-12-17",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 13,
+   "priced_sales": 6,
+   "median": 832
+  },
+  {
+   "date": "2026-12-16",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 20,
+   "priced_sales": 18,
+   "median": 303
+  },
+  {
+   "date": "2026-12-16",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 15,
+   "priced_sales": 15,
+   "median": 429
+  },
+  {
+   "date": "2026-12-15",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 28,
+   "priced_sales": 21,
+   "median": 269.99
+  },
+  {
+   "date": "2026-12-15",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 14,
+   "priced_sales": 11,
+   "median": 510
+  },
+  {
+   "date": "2026-12-14",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 19,
+   "priced_sales": 10,
+   "median": 269.995
+  },
+  {
+   "date": "2026-12-14",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 22,
+   "priced_sales": 14,
+   "median": 470.5
+  },
+  {
+   "date": "2026-12-13",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 26,
+   "priced_sales": 21,
+   "median": 275
+  },
+  {
+   "date": "2026-12-13",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 35,
+   "priced_sales": 33,
+   "median": 460
+  },
+  {
+   "date": "2026-12-12",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 19,
+   "priced_sales": 14,
+   "median": 274.5
+  },
+  {
+   "date": "2026-12-12",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 13,
+   "priced_sales": 10,
+   "median": 559.995
+  },
+  {
+   "date": "2026-12-11",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 20,
+   "priced_sales": 14,
+   "median": 311.5
+  },
+  {
+   "date": "2026-12-11",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 15,
+   "priced_sales": 13,
+   "median": 499.99
+  },
+  {
+   "date": "2026-12-10",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 25,
+   "priced_sales": 21,
+   "median": 300
+  },
+  {
+   "date": "2026-12-10",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 27,
+   "priced_sales": 18,
+   "median": 721.975
+  },
+  {
+   "date": "2026-12-10",
+   "currency": "USD",
+   "variant": null,
+   "graded": false,
+   "sales": 1,
+   "priced_sales": 0,
+   "median": null
+  },
+  {
+   "date": "2026-12-09",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 31,
+   "priced_sales": 24,
+   "median": 288.16499999999996
+  },
+  {
+   "date": "2026-12-09",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": true,
+   "sales": 21,
+   "priced_sales": 15,
+   "median": 489.99
+  },
+  {
+   "date": "2026-12-08",
+   "currency": "USD",
+   "variant": "Holofoil",
+   "graded": false,
+   "sales": 15,
+   "priced_sales": 15,
+   "median": 242.81
+  }
+ ],
+ "pagination": {
+  "page": 1,
+  "per_page": 20,
+  "total": 145,
+  "total_pages": 8
+ }
+}
