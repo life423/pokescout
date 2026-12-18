@@ -126,7 +126,7 @@ export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } =
         : <>
             <header className={styles.intro}>
                 <h2 id="grader-title" className={styles.title}>Grade a card</h2>
-                <p className={styles.lede}>Photograph your card for estimated PSA and CGC grades, its condition, and what's holding it back.</p>
+                <p className={styles.lede}>Photograph your card for estimated PSA and CGC grades, its condition, what's holding it back, and what it's worth.</p>
             </header>
             <ul className={styles.tips} aria-label="For the best grade">
                 <Tip icon="frame">Fill the frame</Tip><Tip icon="flat">Lay it flat</Tip><Tip icon="glare">No glare</Tip><Tip icon="light">Bright, even light</Tip>

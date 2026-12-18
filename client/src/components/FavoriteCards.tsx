@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { drawFavorites, loadFavorites, type Favorite } from "../favorites.ts";
 import styles from "./FavoriteCards.module.css";
 
-export function FavoriteCards({ onChoose }: { onChoose: (card: Favorite) => void }) {
+export function FavoriteCards({ onChoose, onValue }: { onChoose: (card: Favorite) => void; onValue?: (card: Favorite) => void }) {
     const [cards, setCards] = useState<Favorite[]>([]);
     const [draw, setDraw] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -28,14 +28,17 @@ export function FavoriteCards({ onChoose }: { onChoose: (card: Favorite) => void
         </div>
         <div className={styles.grid} aria-live="polite" aria-atomic="true" aria-busy={loading}>
             {!cards.length && [1, 2, 3].map(i => <div key={i} className={styles.placeholder} aria-hidden="true" />)}
-            {cards.map(card => <button type="button" key={card.id} className={styles.card} onClick={() => onChoose(card)}>
-                <img src={`/favorites/${card.id}.png`} width="250" height="350" alt="" loading="lazy" decoding="async"
-                    onError={event => { event.currentTarget.hidden = true; }} />
-                <span>
-                    <strong>{card.name}</strong>
-                    <small>{card.set} <span>{card.number.includes("/") ? card.number : "#" + card.number}</span></small>
-                </span>
-            </button>)}
+            {cards.map(card => <div key={card.id} className={styles.tile}>
+                <button type="button" className={styles.card} onClick={() => onChoose(card)}>
+                    <img src={`/favorites/${card.id}.png`} width="250" height="350" alt="" loading="lazy" decoding="async"
+                        onError={event => { event.currentTarget.hidden = true; }} />
+                    <span>
+                        <strong>{card.name}</strong>
+                        <small>{card.set} <span>{card.number.includes("/") ? card.number : "#" + card.number}</span></small>
+                    </span>
+                </button>
+                {onValue && <button type="button" className={styles.value} onClick={() => onValue(card)} aria-label={`See the value of ${card.name}`}>Value</button>}
+            </div>)}
         </div>
     </section>;
 }

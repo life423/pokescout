@@ -17,6 +17,7 @@ import { LiveRanking } from "./LiveRanking";
 import { SlabLabel } from "./SlabLabel";
 import { Drawer } from "./Drawer";
 import { AnyCardValue, type CheaperSearch } from "./CardValue";
+import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, listingDomId, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
@@ -101,6 +102,7 @@ export function CardSearch({ onShippingSettings, gate, cheaper }: { onShippingSe
     const [pulledCard, setPulledCard] = useState<string | null>(null);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
     const [valueOpen, setValueOpen] = useState(false);
+    const [favoriteValue, setFavoriteValue] = useState<Favorite | null>(null);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
@@ -718,7 +720,10 @@ export function CardSearch({ onShippingSettings, gate, cheaper }: { onShippingSe
             {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
-        {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} />}
+        {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={setFavoriteValue} />}
+        <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
+            {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} onFindCheaper={search => { setFavoriteValue(null); findCheaper(search); }} />}
+        </Drawer>
         <details className={styles.searchCoverage}><summary>{graded ? "About graded cards" : "About condition estimates"}</summary>{graded ? <p>We read the grading company and grade from the same label, then check the card, set, number, edition and finish. We compare matching copies by price plus shipping. A certificate number is optional. Photos cannot prove authenticity.</p> : <p>Condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p>}</details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>
     </section>;

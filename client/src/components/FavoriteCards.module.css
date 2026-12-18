@@ -53,3 +53,22 @@
     .card small span { display: block; }
     .card small span::before { content: none; }
 }
+/* Each favorite also opens its value. The tag sits in the tile's corner, apart from the search tap. */
+.tile { position: relative; min-width: 0; display: grid; }
+.tile > .card { width: 100%; padding-right: 4.5rem; }
+.value {
+    position: absolute;
+    top: 50%;
+    right: var(--space-2);
+    transform: translateY(-50%);
+    min-height: var(--tap);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+.value:hover, .value:focus-visible { background: var(--surface-hover); border-color: var(--border-selected); }
