@@ -8,7 +8,7 @@ import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../sha
 
 /** Reviews a search keeps in flight at once. OpenAI allows this account 10,000
  * requests a minute; each Flex review takes about half a minute. */
-export const SEARCH_REVIEW_WORKERS = 48;
+export const SEARCH_REVIEW_WORKERS = 96;
 export interface WorkflowServices {
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
