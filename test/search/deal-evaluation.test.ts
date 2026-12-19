@@ -130,6 +130,14 @@ test("a seller-disclosed crease cannot pass a contradictory optimistic photo gra
     assert.equal(result.status, "insufficient-evidence");
 });
 
+test("a finalist with a seller-disclosed small peel is withheld pending visual resolution", async () => {
+    const row = listing();
+    const f = fixture([row], [7], { finalist: async () => ({ ...row, title: "Pokemon Ho-oh HP (Small Peel)", retrievedAt: at, conditionNotes: [] }),
+        select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+    const result = await f.evaluate(request([row.id]));
+    assert.equal(result.recommendations.length, 0);
+});
+
 test("a disclosed crease needs a positive photo finding, not a negated mention", async () => {
     const row = listing();
     for (const [detail, expected] of [["No crease is visible; there is heavy wear.", 0], ["A crease crosses the back.", 1]] as const) {

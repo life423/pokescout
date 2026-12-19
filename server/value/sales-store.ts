@@ -9,13 +9,13 @@ import path from "node:path";
 import type { SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { parseSale, sameVariant, SOLD_PAGE_HOURS } from "./market-data.ts";
 import { keepSales } from "./sales-db.ts";
+import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 
 // The eBay sales one lookup needs, kept so a card is paid for once. PKMNPrices bills one credit per sale returned,
-// so the first read takes only what the value needs: newest first, 20 a page, until the estimate's shortest window
-// is full (estimate.ts wants 40 usable sales; about 60 rows hold that) or MAX_ROWS is reached, or the card's 180 days
+// so the first read takes newest first, 20 a page, until MAX_ROWS is reached or the card's 180 days
 // run out (a quiet card). Later lookups ask only for sales PKMNPrices collected since the newest one held (`since`):
 // a sale is never bought twice.
-// Credits: a busy card about 60 once, a quiet one what it has, a repeat 0 to a few.
+// Credits: a busy card at most 100 sales once, a quiet one what it has, a repeat 0 to a few.
 // Every sale read is also kept in the database's sold_sales when one is set up (sales-db.ts); this store stays the working copy.
 
 type Get = (path: string, maxAgeHours?: number) => Promise<unknown>;
@@ -23,13 +23,10 @@ type Json = Record<string, any>;
 const object = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 const DAY = 86_400_000;
 
-/** Rows that hold the estimate's 40 usable sales (about a third are lots, other printings or junk). */
-export const ENOUGH_ROWS = 60;
-/** The estimate's shortest window: once ENOUGH_ROWS sold inside it, older sales don't change the value. */
-export const ENOUGH_DAYS = 30;
 /** The most rows a first read takes: a medium card's 90-day window. */
 export const MAX_ROWS = 100;
-/** Pages of new sales a top-up reads at most: past that the newest ENOUGH_ROWS are a full read on their own. */
+const PAGE_SIZE = 20;
+/** Pages of new sales a top-up reads at most. */
 export const REFRESH_PAGES = 3;
 export const REFRESH_HOURS = 12;
 /** Sales older than this are let go. */
@@ -46,6 +43,8 @@ interface Saved {
     sales: SoldSale[];
     /** Ids of sales the database hasn't taken yet (missing: all of them, from before there was a database). */
     unmirrored?: number[];
+    /** Oldest page boundary and number of provider rows already bought. */
+    backfill?: { cursor: string; rows: number } | null;
 }
 export interface StoredSales { sales: SoldSale[]; complete: boolean }
 interface Store { read(key: string): Promise<Saved | null>; write(key: string, value: Saved): Promise<void> }
@@ -78,17 +77,20 @@ export function storeKey(query: SalesQuery) {
 /** Pages of sales, newest first, following the cursor until `enough` says stop or the pages run out. */
 async function readPages(get: Get, path: (cursor: string | null) => string, enough: (rows: Json[]) => boolean, maxPages: number) {
     const rows: Json[] = [], seen = new Set<string>();
-    let cursor: string | null = null, end = false;
+    let cursor: string | null = null, end = false, nextCursor: string | null = null;
     for (let page = 0; page < maxPages; page++) {
-        const body = await get(path(cursor), SOLD_PAGE_HOURS);
+        let body: unknown;
+        try { body = await get(path(cursor), SOLD_PAGE_HOURS); }
+        catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
         if (!object(body) || !Array.isArray(body.data)) break;
         rows.push(...body.data.filter(object));
         const next: unknown = body.pagination?.next_cursor;
         if (!body.pagination?.has_more || typeof next !== "string" || !next || seen.has(next)) { end = true; break; }
+        nextCursor = next;
         if (enough(rows)) break;
         seen.add(next); cursor = next;
     }
-    return { rows, end };
+    return { rows, end, nextCursor: end ? null : nextCursor };
 }
 const pathFor = (query: SalesQuery, params: URLSearchParams, cursor: string | null) => {
     const page = new URLSearchParams(params);
@@ -107,14 +109,37 @@ type Keep = (cardId: number, sales: readonly SoldSale[]) => Promise<boolean>;
 /** Two lists of sales as one, newest first; the later list wins for a sale in both. */
 const merge = (held: readonly SoldSale[], fresh: readonly SoldSale[]) => sorted([...new Map([...held, ...fresh].map(sale => [sale.id, sale])).values()]);
 
-export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now(), keep = keepSales as Keep } = {}) {
+export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now(), keep = keepSales as Keep,
+    cachedPage = (path: string) => readCache<Json>(`pkmnprices:${path}`, Infinity) } = {}) {
     async function fill(query: SalesQuery): Promise<Saved> {
-        const today = Date.parse(new Date(now()).toISOString().slice(0, 10)), params = baseQuery(query);
-        const daysAgo = (row: Json) => typeof row.sold_at === "string" ? (today - Date.parse(row.sold_at.slice(0, 10))) / DAY : Infinity;
-        const { rows, end } = await readPages(get, cursor => pathFor(query, params, cursor),
-            rows => rows.length >= MAX_ROWS || rows.length >= ENOUGH_ROWS && daysAgo(rows.at(-1)!) <= ENOUGH_DAYS, MAX_ROWS / 20);
+        const params = baseQuery(query);
+        const { rows, end, nextCursor } = await readPages(get, cursor => pathFor(query, params, cursor),
+            rows => rows.length >= MAX_ROWS, MAX_ROWS / PAGE_SIZE);
         const stamp = new Date(now()).toISOString();
-        return { version: 1, checkpoint: newest(rows), filledAt: stamp, refreshedAt: stamp, complete: end, sales: sorted(parsed(rows, query.variant)) };
+        return { version: 1, checkpoint: newest(rows), filledAt: stamp, refreshedAt: stamp, complete: end, sales: sorted(parsed(rows, query.variant)),
+            backfill: nextCursor ? { cursor: nextCursor, rows: rows.length } : null };
+    }
+    // Older versions did not save a cursor. Recover only from the original
+    // cached pages, and only when every parsed row is still present in the
+    // saved sample. Never re-request an old page just to find its cursor.
+    async function recover(query: SalesQuery, saved: Saved): Promise<Saved["backfill"] | undefined> {
+        const held = new Set(saved.sales.map(sale => sale.id)), params = baseQuery(query), seen = new Set<string>();
+        let cursor: string | null = null, rows = 0;
+        for (let page = 0; page < MAX_ROWS / PAGE_SIZE; page++) {
+            const body = await cachedPage(pathFor(query, params, cursor));
+            if (!object(body) || !Array.isArray(body.data) || !body.data.length) return undefined;
+            const parsedRows = parsed(body.data.filter(object), query.variant);
+            if (!parsedRows.length || parsedRows.some(sale => !held.has(sale.id))) return undefined;
+            rows += body.data.length;
+            const next = body.pagination?.next_cursor;
+            if (!body.pagination?.has_more) return null;
+            if (typeof next !== "string" || !next || seen.has(next)) return undefined;
+            if (rows >= MAX_ROWS) return { cursor: next, rows };
+            seen.add(next); cursor = next;
+            const cachedNext = await cachedPage(pathFor(query, params, cursor));
+            if (!cachedNext) return { cursor, rows };
+        }
+        return undefined;
     }
     async function refresh(query: SalesQuery, saved: Saved): Promise<Saved> {
         const params = baseQuery(query);
@@ -122,9 +147,8 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
         const { rows, end } = await readPages(get, cursor => pathFor(query, params, cursor), () => false, REFRESH_PAGES);
         // A sale the database hasn't taken yet is never let go, whatever else is: it was paid for and it isn't saved anywhere else.
         const pending = new Set(saved.unmirrored ?? saved.sales.map(sale => sale.id));
-        const unsaved = saved.sales.filter(sale => pending.has(sale.id));
-        // More new sales than a top-up reads: they are the newest ENOUGH_ROWS, a full read on their own, and nothing is bought twice.
-        if (!end) return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), complete: false, sales: merge(unsaved, parsed(rows, query.variant)) };
+        // Preserve previously purchased rows even if the top-up has more pages.
+        if (!end) return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), complete: false, sales: merge(saved.sales, parsed(rows, query.variant)) };
         const cutoff = new Date(now() - KEEP_DAYS * DAY).toISOString().slice(0, 10);
         const sales = merge(saved.sales, parsed(rows, query.variant)).filter(sale => sale.soldOn >= cutoff || pending.has(sale.id));
         return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), sales };
@@ -140,6 +164,39 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             if (saved?.version === 1 && age(saved.refreshedAt) < REFRESH_HOURS * 3_600_000) next = saved;
             else if (saved?.version === 1 && saved.checkpoint) next = await refresh(query, saved);
             else next = await fill(query);
+            if (!next.complete && next.backfill === undefined) {
+                const backfill = await recover(query, next);
+                if (backfill !== undefined) next = { ...next, backfill };
+            }
+            if (next !== saved) {
+                const pending = new Set(saved ? saved.unmirrored ?? saved.sales.map(sale => sale.id) : []);
+                const held = new Set(saved?.sales.map(sale => sale.id));
+                for (const sale of next.sales) if (!held.has(sale.id)) pending.add(sale.id);
+                next = { ...next, unmirrored: [...pending] };
+                await store.write(key, next);
+            }
+            // At most 100 initial/older rows per card, leaving the rest of the
+            // 121-credit lookup budget for catalog and other value requests.
+            // Save each accepted page before asking for another.
+            while (!next.complete && next.backfill && next.backfill.rows < MAX_ROWS) {
+                const boundary = next.backfill;
+                let body: unknown;
+                // A cursor page already purchased is immutable for this
+                // backfill. Reuse it even after a crash or cache TTL expiry.
+                try { body = await get(pathFor(query, baseQuery(query), boundary.cursor), Infinity); }
+                catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
+                if (!object(body) || !Array.isArray(body.data)) break;
+                const following = body.pagination?.next_cursor;
+                const complete = !body.pagination?.has_more;
+                if (!complete && (typeof following !== "string" || !following || following === boundary.cursor)) break;
+                const added = parsed(body.data.filter(object), query.variant);
+                const pending = new Set(next.unmirrored ?? next.sales.map(sale => sale.id));
+                for (const sale of added) pending.add(sale.id);
+                next = { ...next, complete, sales: merge(next.sales, added), unmirrored: [...pending],
+                    backfill: complete ? null : { cursor: following, rows: boundary.rows + body.data.length } };
+                await store.write(key, next);
+                if (!body.data.length) break;
+            }
             if (next !== saved) {
                 const pending = new Set(saved ? saved.unmirrored ?? saved.sales.map(sale => sale.id) : []);
                 const held = new Set(saved?.sales.map(sale => sale.id));

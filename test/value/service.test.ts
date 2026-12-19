@@ -4,8 +4,9 @@ import fs from "node:fs";
 import express from "express";
 import { catalogQueries, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, variantFor } from "../../server/value/service.ts";
 import { parseSale, parseVolume } from "../../server/value/market-data.ts";
-import { createSalesStore, ENOUGH_ROWS, MAX_ROWS } from "../../server/value/sales-store.ts";
+import { createSalesStore, MAX_ROWS, storeKey } from "../../server/value/sales-store.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
+import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
 
@@ -141,15 +142,81 @@ function fakeListings(perDay: number, today: string, extra: () => Json[] = () =>
 }
 type Json = Record<string, any>;
 
+test("old saved samples resume from cached cursors without rebuying pages, even concurrently", async () => {
+    const now = Date.parse("2026-12-18T12:00:00Z"), source = fakeListings(10, "2026-12-18"), saved = memory();
+    const query = { cardId: 56789, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
+    const base = `/cards/${query.cardId}/listings/ebay?graded=false&period=180d&sort=date_desc&limit=20&variant=Holofoil`;
+    const pages = new Map<string, Json>();
+    for (const suffix of ["", "&cursor=20", "&cursor=40"]) pages.set(base + suffix, await source.get(base + suffix));
+    const sales = [...pages.values()].flatMap(page => page.data.map(parseSale).filter(Boolean));
+    await saved.write(storeKey(query), { version: 1, checkpoint: "2026-12-18T01:00:00Z", filledAt: new Date(now).toISOString(),
+        refreshedAt: new Date(now).toISOString(), complete: false, sales, unmirrored: [] });
+    source.paths.length = 0;
+    const store = createSalesStore({ get: source.get, store: saved, now: () => now, keep: async () => false, cachedPage: async path => pages.get(path) ?? null });
+    const [first, second] = await Promise.all([store.load(query), store.load(query)]);
+    assert.equal(first.sales.length, MAX_ROWS);
+    assert.equal(second.sales.length, MAX_ROWS);
+    assert.deepEqual(source.paths.map(path => new URL(path, "https://x").searchParams.get("cursor")), ["60", "80"]);
+    await store.load(query);
+    assert.equal(source.paths.length, 2, "later lookups buy no additional old pages");
+});
+
+test("old samples with missing cached pages never re-buy the first page", async () => {
+    const now = Date.parse("2026-12-18T12:00:00Z"), saved = memory();
+    const query = { cardId: 56790, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
+    await saved.write(storeKey(query), { version: 1, checkpoint: "2026-12-18T01:00:00Z", filledAt: new Date(now).toISOString(),
+        refreshedAt: new Date(now).toISOString(), complete: false, sales: [], unmirrored: [] });
+    let calls = 0;
+    const store = createSalesStore({ get: async () => { calls++; throw new Error("unexpected purchase"); }, store: saved,
+        now: () => now, keep: async () => false, cachedPage: async () => null });
+    assert.equal((await store.load(query)).complete, false);
+    assert.equal(calls, 0);
+});
+
+test("an exhausted lookup budget returns saved sales without dispatching more pages", async () => {
+    const now = Date.parse("2026-12-18T12:00:00Z"), saved = memory(), source = fakeListings(10, "2026-12-18");
+    const query = { cardId: 56791, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
+    const page = await source.get("/cards/56791/listings/ebay?graded=false&period=180d&sort=date_desc&limit=20&variant=Holofoil");
+    const sales = page.data.map(parseSale).filter(Boolean);
+    await saved.write(storeKey(query), { version: 1, checkpoint: "2026-12-18T01:00:00Z", filledAt: new Date(now).toISOString(),
+        refreshedAt: new Date(now).toISOString(), complete: false, sales, unmirrored: [], backfill: { cursor: "20", rows: 20 } });
+    let attempts = 0;
+    const store = createSalesStore({ get: async () => { attempts++; throw new PriceResearchBudgetError("limit", "LIMIT"); },
+        store: saved, now: () => now, keep: async () => false });
+    const value = await store.load(query);
+    assert.equal(value.sales.length, sales.length);
+    assert.equal(value.complete, false);
+    assert.equal(attempts, 1);
+});
+
+test("a first lookup that reaches its budget retains the pages it bought", async () => {
+    const now = Date.parse("2026-12-18T12:00:00Z"), saved = memory(), source = fakeListings(10, "2026-12-18");
+    const query = { cardId: 56792, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
+    let allowed = 2;
+    const store = createSalesStore({ get: async path => {
+        if (allowed-- <= 0) throw new PriceResearchBudgetError("limit", "LIMIT");
+        return source.get(path);
+    }, store: saved, now: () => now, keep: async () => false });
+    const partial = await store.load(query);
+    assert.equal(partial.sales.length, 40);
+    assert.equal(partial.complete, false);
+    assert.equal((await saved.read(storeKey(query))).sales.length, 40);
+    assert.equal((await saved.read(storeKey(query))).backfill.cursor, "40");
+    allowed = 3;
+    const resumed = await store.load(query);
+    assert.equal(resumed.sales.length, MAX_ROWS);
+    assert.deepEqual(source.paths.map(path => new URL(path, "https://x").searchParams.get("cursor")), [null, "20", "40", "60", "80"]);
+});
+
 test("the sales store: a first read takes only what the value needs, and later lookups, a week on too, ask only for new sales", async () => {
     let now = Date.parse("2026-12-18T12:00:00Z");
     const busy = fakeListings(10, "2026-12-18", () => [{ id: 99999, title: "Charizard 4/102", price: 310, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil", ingested_at: "2026-12-18T11:00:00Z", listing_url: "https://www.ebay.com/itm/199999999999" }]);
     const store = createSalesStore({ get: busy.get, store: memory(), now: () => now });
     const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
     const first = await store.load(query);
-    // 10 a day: the newest ENOUGH_ROWS sell inside the estimate's 30-day window, so three pages and no more.
-    assert.equal(first.sales.length, ENOUGH_ROWS);
-    assert.equal(busy.paths.length, ENOUGH_ROWS / 20);
+    // A busy card buys at most 100 sales; repeats do not buy them again.
+    assert.equal(first.sales.length, MAX_ROWS);
+    assert.equal(busy.paths.length, MAX_ROWS / 20);
     assert.equal(first.sales[0]!.soldOn, "2026-12-18");
     assert.equal(first.complete, false);
     const reads = busy.paths.length;

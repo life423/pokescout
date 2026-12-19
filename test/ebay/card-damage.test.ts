@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerDisclosesCardCrease } from "../../server/ebay/card-damage.ts";
+import { sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../../server/ebay/card-damage.ts";
 import { sellerDescriptionNotes } from "../../server/ebay/listings.ts";
 
 test("only an affirmative card crease disclosure triggers the safeguard", () => {
     assert.equal(sellerDisclosesCardCrease(["Seller description: Card Notes: There is a crease that you can feel and see from the back top, but less noticeable from the front"]), true);
     for (const note of ["No creases", "There is no crease on the card", "The card is crease-free", "The sleeve has a crease", "Some cards may have a crease", "If there is a crease, check the photos"]) {
         assert.equal(sellerDisclosesCardCrease([note]), false, note);
+    }
+});
+
+test("a title disclosing a peel is distinguished from negation and holder damage", () => {
+    assert.equal(sellerDisclosesCardPeel(["Pokemon TCG Neo Revelation #07/64 Ho-oh (7) HP (Small Peel)"]), true);
+    for (const text of ["No peeling on the card", "The sleeve has a small peel", "Sticker peeling on the holder", "There might be a peel"]) {
+        assert.equal(sellerDisclosesCardPeel([text]), false, text);
     }
 });
 

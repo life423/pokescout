@@ -166,3 +166,21 @@ test("the grade can never be higher than the assessment's own area findings allo
     const split = validateConditionAssessment({ ...reading, condition: "near-mint", grade: 7, cgcGrade: 6.5 } as ConditionAssessment, 4);
     assert.deepEqual([split.condition, split.grade, split.cgcGrade], ["lightly-played", 6, 6.5], "the label follows the photographed wear");
 });
+
+test("Ho-oh regression: photographed corner wear, edge whitening and off-centering cannot all support a seven", () => {
+    const report = assessment();
+    report.grade = 7;
+    report.cgcGrade = 7;
+    report.findings = [
+        { area: "front", detail: "The card front is shown.", severity: "none-visible", photoIndices: [1] },
+        { area: "back", detail: "The card back is shown.", severity: "none-visible", photoIndices: [2] },
+        { area: "corners", detail: "Slight wear is visible particularly near the lower corners.", severity: "minor", photoIndices: [1, 2] },
+        { area: "edges", detail: "Edge whitening is visible most noticeably along the bottom edge.", severity: "minor", photoIndices: [1, 2] },
+        { area: "surface", detail: "No clear scratches or dents are discernible.", severity: "none-visible", photoIndices: [1] },
+        { area: "centering", detail: "Front borders appear slightly uneven.", severity: "minor", photoIndices: [1] },
+    ];
+    const result = validateConditionAssessment(report, 2);
+    assert.equal(result.grade, 6);
+    assert.equal(result.cgcGrade, 6.5);
+    assert.equal(result.condition, "lightly-played");
+});

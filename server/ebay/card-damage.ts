@@ -9,3 +9,13 @@ export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
             /\b(?:card|copy)\s+(?:is\s+)?creased\b/.test(text);
     }));
 }
+
+/** A card peel needs a photographic resolution before it can be recommended.
+ * A title such as "HP (Small Peel)" is a disclosure, not a numeric grade. */
+export function sellerDisclosesCardPeel(notes: readonly string[]): boolean {
+    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause => {
+        const text = clause.toLowerCase();
+        if (/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|sleeve|holder|case|slab|toploader|sticker)\b/.test(text)) return false;
+        return /\b(?:small|minor|light|slight|visible|noticeable|surface|card|corner|edge)\s+peel(?:ing|ed)?\b|\bpeel(?:ing|ed)?\s+(?:on|at|of)\s+(?:the\s+)?(?:card|corner|edge|surface)\b/.test(text);
+    }));
+}

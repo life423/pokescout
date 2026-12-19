@@ -11,7 +11,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, getListingDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
+import { sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -469,6 +469,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const details = await deps.finalist(pick.listingId, signal);
                     signal?.throwIfAborted();
                     if (details.fromSearchSummary) return null;
+                    // A seller-reported peel is not a photo finding. Until it
+                    // can be resolved visually, withhold the copy rather than
+                    // turning the seller's words into a numerical estimate.
+                    if (sellerDisclosesCardPeel([details.title, ...details.conditionNotes])) return null;
                     // Browse summaries omit seller descriptions. A disclosed
                     // crease contradicts an optimistic photo grade; never turn
                     // seller prose into a grade, or recommend the unresolved copy.

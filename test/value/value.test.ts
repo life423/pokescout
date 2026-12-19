@@ -76,6 +76,14 @@ test("not the card: another number, slabs (words between grader and grade too), 
         { kind: "graded", grader: "CGC", grade: "10", qualifier: null }), "other-grade");
 });
 
+test("Shining Charizard: a numbered NM/MT 6 label is not used as an ungraded Near Mint sale", () => {
+    const card: CardPrinting = { ...printing, name: "Shining Charizard", number: "107/105", set: "Neo Destiny" };
+    const listed = sale(2400, "2026-09-04", { title: "Shining Charizard 107/105 Neo Destiny 2002 Pokemon NM/MT 6 107/105 [eBay]" });
+    assert.equal(identityProblem(listed, card, raw("NM")), "graded-as-raw");
+    const clean = sale(1701, "2026-11-22", { title: "Shining Charizard 107/105 Neo Destiny Secret Rare Holo Pokemon Card NM" });
+    assert.equal(identityProblem(clean, card, raw("NM")), null);
+});
+
 const darkCharizard: CardPrinting = { catalogId: "pkmnprices-26320", cardId: 26320, name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo",
     edition: null, variant: "Unlimited Holofoil", image: null };
 const dark = (price: number, title: string, extra: Partial<SoldSale> = {}) => sale(price, "2026-12-10", { title: `Dark Charizard 4/82 ${title}`, variant: null, attribution: "unknown", ...extra });

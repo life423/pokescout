@@ -45,6 +45,9 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     if (special && !own.includes(special.toLowerCase())) return "special-printing";
     if (target.kind === "raw") {
         if (sale.grader || sale.grade) return "other-grade";
+        // A numbered grading label such as "NM/MT 6" is not evidence that a
+        // raw card is Near Mint, even when the company name is absent.
+        if (/\b(?:nm\s*[/\-]\s*mt|ex\s*[/\-]\s*mt|vg\s*[/\-]\s*ex)\s*(?:10|[1-9](?:\.5)?)\b/i.test(title)) return "graded-as-raw";
         if ((GRADERS.test(title) || /\b(?:graded|slab(?:bed)?|gem mint 10)\b/i.test(title)) && !/\bungraded\b/i.test(title)) return "graded-as-raw";
         if (read?.graded) return "graded-as-raw";
         return null;
