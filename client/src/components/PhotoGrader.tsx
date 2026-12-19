@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ApiRequestError, fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection,
     type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
-import { BLOCKING, ISSUE_TEXT, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
+import { BLOCKING, ISSUE_TEXT, UPLOAD_ISSUE_TEXT, canScanCards, imageFiles, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
 import { CONDITION_CODES, CONDITION_NAMES, MAX_CLOSE_UPS, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
 import { CameraCapture } from "./CameraCapture";
 import { ScanValue } from "./ScanValue";
-import type { FindCheaper } from "./CardValue";
 import styles from "./PhotoGrader.module.css";
 
 type Side = "front" | "back";
@@ -25,6 +24,24 @@ const PROBLEM_TEXT: Record<PhotoProblem, string> = {
 const formatCgc = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
 const targetName = (target: Target) => typeof target === "number" ? `close-up ${target + 1}` : target;
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
+const PASTE_KEYS = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent) ? "⌘V" : "Ctrl+V";
+
+/** A drop target: highlights while files are dragged over it and hands over the image files dropped on it. */
+function useDrop(onFiles: (files: File[]) => void, enabled = true) {
+    const [over, setOver] = useState(false);
+    if (!enabled) return { over: false, handlers: {} };
+    const carriesFiles = (event: DragEvent) => [...event.dataTransfer.types].includes("Files");
+    return { over, handlers: {
+        onDragEnter: (event: DragEvent) => { if (carriesFiles(event)) { event.preventDefault(); setOver(true); } },
+        onDragOver: (event: DragEvent) => { if (carriesFiles(event)) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } },
+        onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); },
+        onDrop: (event: DragEvent) => {
+            if (!carriesFiles(event)) return;
+            event.preventDefault(); event.stopPropagation(); setOver(false);
+            onFiles(imageFiles(event.dataTransfer.files));
+        },
+    } };
+}
 
 function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
     if (!allowance) return null;
@@ -34,7 +51,7 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
     return "No photo grades left today. More at midnight Central.";
 }
 
-export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } = {}) {
+export function PhotoGrader() {
     const [photos, setPhotos] = useState<Partial<Record<Side, CardPhoto>>>({});
     const [closeUps, setCloseUps] = useState<CardPhoto[]>([]);
     const [camera, setCamera] = useState<Target | null>(null);
@@ -46,6 +63,8 @@ export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } =
     const fileInput = useRef<HTMLInputElement>(null), cameraInput = useRef<HTMLInputElement>(null);
     const pending = useRef<Target>("front");
     const abort = useRef<AbortController | null>(null);
+    // Phones and tablets shoot with the camera; a computer drops, pastes or picks files.
+    const [desktop] = useState(() => !canScanCards());
 
     useEffect(() => {
         const controller = new AbortController();
@@ -54,6 +73,7 @@ export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } =
     }, []);
 
     function takePhoto(target: Target) {
+        if (desktop) { upload(target); return; }
         pending.current = target; setError(null);
         if (liveCameraAvailable()) setCamera(target);
         else cameraInput.current?.click();
@@ -77,13 +97,55 @@ export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } =
         const chosen = [...files ?? []];
         if (fileInput.current) fileInput.current.value = "";
         if (cameraInput.current) cameraInput.current.value = "";
-        if (!chosen.length) return;
-        const target = pending.current;
-        const room = typeof target === "number" && target >= closeUps.length ? MAX_CLOSE_UPS - closeUps.length : 1;
-        try { keep(target, await Promise.all(chosen.slice(0, room).map(photoFromFile))); }
-        catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be opened."); }
-        if (chosen.length > room) setError(`Up to ${MAX_CLOSE_UPS} close-ups; the extra photos were left out.`);
+        await place(chosen, pending.current);
     }
+    /** Puts files into one photo, or (with no target) fills the empty places in order: front, back, then close-ups. */
+    async function place(files: File[], target?: Target) {
+        if (!files.length) { setError("Drop a photo: a JPEG, PNG or HEIC image."); return; }
+        setError(null);
+        let photosIn: CardPhoto[];
+        try { photosIn = await Promise.all(files.slice(0, 2 + MAX_CLOSE_UPS).map(photoFromFile)); }
+        catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be opened."); return; }
+        if (target !== undefined) {
+            const room = typeof target === "number" && target >= closeUps.length ? MAX_CLOSE_UPS - closeUps.length : 1;
+            keep(target, photosIn.slice(0, room));
+            if (photosIn.length > room) setError(room === 1 ? "Only the first photo was used here." : `Up to ${MAX_CLOSE_UPS} close-ups; the extra photos were left out.`);
+            return;
+        }
+        const queue = [...photosIn];
+        if (!photos.front && queue.length) keep("front", [queue.shift()!]);
+        if (!photos.back && queue.length) keep("back", [queue.shift()!]);
+        if (queue.length) {
+            const room = MAX_CLOSE_UPS - closeUps.length;
+            if (room > 0) keep(closeUps.length, queue.slice(0, room));
+            if (queue.length > room) setError(`Up to ${MAX_CLOSE_UPS} close-ups; the extra photos were left out.`);
+        }
+    }
+    // On a computer: paste a photo with Ctrl+V, and a photo dropped anywhere on the page goes to the next empty place.
+    const placeRef = useRef(place);
+    placeRef.current = place;
+    useEffect(() => {
+        if (!desktop || phase !== "capture") return;
+        const paste = (event: ClipboardEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (target?.closest("input, textarea, [contenteditable]")) return;
+            const files = imageFiles(event.clipboardData?.items);
+            if (!files.length) return;
+            event.preventDefault();
+            void placeRef.current(files);
+        };
+        const hasFiles = (event: globalThis.DragEvent) => [...event.dataTransfer?.types ?? []].includes("Files");
+        const over = (event: globalThis.DragEvent) => { if (hasFiles(event)) event.preventDefault(); };
+        const drop = (event: globalThis.DragEvent) => {
+            if (!hasFiles(event)) return;
+            event.preventDefault();
+            void placeRef.current(imageFiles(event.dataTransfer?.files));
+        };
+        window.addEventListener("paste", paste);
+        window.addEventListener("dragover", over);
+        window.addEventListener("drop", drop);
+        return () => { window.removeEventListener("paste", paste); window.removeEventListener("dragover", over); window.removeEventListener("drop", drop); };
+    }, [desktop, phase]);
 
     const issues = [...(["front", "back"] as const).flatMap(side => (photos[side]?.issues ?? []).map(issue => ({ target: side as Target, issue }))),
         // Close-ups are meant to be tight and partial, so only darkness and blur count there.
@@ -120,7 +182,7 @@ export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } =
         {camera !== null && <CameraCapture side={typeof camera === "number" ? "close-up" : camera} onCapture={photo => keep(camera, [photo])} onCancel={() => setCamera(null)}
             onUpload={() => { const target = camera; setCamera(null); upload(target); }} />}
 
-        {phase === "result" && result ? <Result onFindCheaper={onFindCheaper} result={result} front={photos.front} retakeName={photo => targetName(retakeTarget(photo))}
+        {phase === "result" && result ? <Result result={result} front={photos.front} retakeName={photo => targetName(retakeTarget(photo))}
             onRetake={photo => takePhoto(retakeTarget(photo))} onAgain={startOver} />
         : phase === "grading" ? <Grading photo={photos.front} count={1 + (photos.back ? 1 : 0) + closeUps.length} onCancel={() => { abort.current?.abort(); setPhase("capture"); }} />
         : <>
@@ -132,32 +194,36 @@ export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } =
                 <Tip icon="frame">Fill the frame</Tip><Tip icon="flat">Lay it flat</Tip><Tip icon="glare">No glare</Tip><Tip icon="light">Bright, even light</Tip>
             </ul>
             <div className={styles.slots}>
-                {(["front", "back"] as const).map(side => <Slot key={side} side={side} photo={photos[side]} onTake={() => takePhoto(side)} onUpload={() => upload(side)}
-                    onRemove={side === "back" ? () => setPhotos(current => ({ front: current.front })) : undefined} />)}
+                {(["front", "back"] as const).map(side => <Slot key={side} side={side} photo={photos[side]} desktop={desktop} onTake={() => takePhoto(side)} onUpload={() => upload(side)}
+                    onFiles={files => void place(files, side)} onRemove={side === "back" ? () => setPhotos(current => ({ front: current.front })) : undefined} />)}
             </div>
+            {desktop && <p className={styles.dropHint}>Drop several photos at once and they fill in order: front, back, then close-ups. Or paste one with {PASTE_KEYS}.</p>}
             <div className={styles.closeUps}>
                 <div className={styles.closeUpsHead}>
                     <h3>Close-ups <span>{closeUps.length ? `${closeUps.length} of ${MAX_CLOSE_UPS}` : "optional"}</span></h3>
                     <p>Add shots of the corners, edges or anything you're unsure about. More angles, a surer grade.</p>
                 </div>
                 <ul className={styles.closeUpGrid}>
-                    {closeUps.map((photo, index) => <li key={photo.dataUrl.slice(-40) + index} className={styles.closeUp} data-issue={photo.issues.includes("too-dark") || undefined}>
-                        <button type="button" className={styles.closeUpPhoto} onClick={() => takePhoto(index)} aria-label={`Retake close-up ${index + 1}`}><img src={photo.dataUrl} alt="" /></button>
+                    {closeUps.map((photo, index) => <CloseUpTile key={photo.dataUrl.slice(-40) + index} desktop={desktop} onFiles={files => void place(files, index)}
+                        issue={photo.issues.includes("too-dark")}>
+                        <button type="button" className={styles.closeUpPhoto} onClick={() => takePhoto(index)} aria-label={`${desktop ? "Replace" : "Retake"} close-up ${index + 1}`}><img src={photo.dataUrl} alt="" /></button>
                         <button type="button" className={styles.closeUpRemove} onClick={() => setCloseUps(current => current.filter((_, at) => at !== index))} aria-label={`Remove close-up ${index + 1}`}>
                             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3L3 9" /></svg>
                         </button>
-                    </li>)}
-                    {closeUps.length < MAX_CLOSE_UPS && <li className={styles.closeUp}>
-                        <button type="button" className={styles.addCloseUp} onClick={() => takePhoto(closeUps.length)}>
-                            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span>Add</span>
+                    </CloseUpTile>)}
+                    {closeUps.length < MAX_CLOSE_UPS && <CloseUpTile desktop={desktop} onFiles={files => void place(files, closeUps.length)} adding>
+                        <button type="button" className={styles.addCloseUp} onClick={() => desktop ? upload(closeUps.length) : takePhoto(closeUps.length)}
+                            aria-label={desktop ? "Add close-ups: drop photos here or click to choose" : "Add a close-up"}>
+                            {desktop ? <UploadIcon size={20} /> : <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>}
+                            <span>{desktop ? "Drop or add" : "Add"}</span>
                         </button>
-                    </li>}
+                    </CloseUpTile>}
                 </ul>
-                {closeUps.length < MAX_CLOSE_UPS && <button type="button" className={styles.link} onClick={() => upload(closeUps.length)}>Add close-ups from library</button>}
+                {!desktop && closeUps.length < MAX_CLOSE_UPS && <button type="button" className={styles.link} onClick={() => upload(closeUps.length)}>Add close-ups from library</button>}
             </div>
             {issues.length > 0 && <div className={styles.issues} role="status">
                 {issues.map(({ target, issue }) => <p key={`${target}-${issue}`} className={styles.issue} data-blocking={blocking.some(item => item.target === target && item.issue === issue) || undefined}>
-                    <span className={styles.issueMark} aria-hidden="true">▲</span><span><strong>{capitalized(targetName(target))}:</strong> {ISSUE_TEXT[issue]}</span>
+                    <span className={styles.issueMark} aria-hidden="true">▲</span><span><strong>{capitalized(targetName(target))}:</strong> {(desktop ? UPLOAD_ISSUE_TEXT : ISSUE_TEXT)[issue]}</span>
                 </p>)}
             </div>}
             {error && <p className={styles.error} role="alert"><span aria-hidden="true">✕</span> {error}</p>}
@@ -186,22 +252,39 @@ function Tip({ icon, children }: { icon: "frame" | "flat" | "glare" | "light"; c
     return <li className={styles.tip}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">{paths[icon]}</svg><span>{children}</span></li>;
 }
 
-function Slot({ side, photo, onTake, onUpload, onRemove }: { side: Side; photo?: CardPhoto; onTake: () => void; onUpload: () => void; onRemove?: () => void }) {
+function UploadIcon({ size = 30 }: { size?: number }) {
+    return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" /><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14" /></svg>;
+}
+
+function CloseUpTile({ desktop, onFiles, issue, adding, children }: { desktop: boolean; onFiles: (files: File[]) => void; issue?: boolean; adding?: boolean; children: ReactNode }) {
+    const drop = useDrop(onFiles, desktop);
+    return <li className={styles.closeUp} data-issue={issue || undefined} data-adding={adding || undefined} data-over={drop.over || undefined} {...drop.handlers}>{children}</li>;
+}
+
+function Slot({ side, photo, desktop, onTake, onUpload, onFiles, onRemove }: {
+    side: Side; photo?: CardPhoto; desktop: boolean; onTake: () => void; onUpload: () => void; onFiles: (files: File[]) => void; onRemove?: () => void;
+}) {
     const name = side === "front" ? "Front" : "Back";
+    const drop = useDrop(onFiles, desktop);
+    const need = side === "front" ? "Required" : "Optional, for a fuller grade";
     return <div className={styles.slot}>
         {photo
-            ? <div className={styles.thumb} data-issue={photo.issues.some(issue => BLOCKING.includes(issue)) || undefined}>
+            ? <div className={styles.thumb} data-issue={photo.issues.some(issue => BLOCKING.includes(issue)) || undefined} data-over={drop.over || undefined} {...drop.handlers}>
                 <img src={photo.dataUrl} alt={`${name} of your card`} />
-                <button type="button" className={styles.retake} onClick={onTake}>Retake</button>
+                <button type="button" className={styles.retake} onClick={onTake}>{desktop ? "Replace" : "Retake"}</button>
+                {drop.over && <span className={styles.dropOver} aria-hidden="true"><UploadIcon size={26} />Drop to replace</span>}
             </div>
-            : <button type="button" className={styles.empty} onClick={onTake} data-side={side}>
-                <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
-                <span className={styles.emptyName}>{name}</span><span className={styles.emptyHint}>{side === "front" ? "Required" : "Optional, for a fuller grade"}</span>
+            : <button type="button" className={styles.empty} onClick={onTake} data-side={side} data-over={drop.over || undefined} {...drop.handlers}
+                aria-label={desktop ? `${name} photo, ${need.toLowerCase()}: drop a photo here or click to choose one` : undefined}>
+                {desktop ? <UploadIcon /> : <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>}
+                <span className={styles.emptyName}>{name}</span>
+                {desktop && <span className={styles.emptyAction}>{drop.over ? "Drop it here" : <>Drag a photo here or <u>choose a file</u></>}</span>}
+                <span className={styles.emptyHint}>{need}</span>
             </button>}
-        <div className={styles.slotLinks}>
-            <button type="button" className={styles.link} onClick={onUpload}>{photo ? "Replace from library" : "Upload instead"}</button>
+        {(!desktop || photo && onRemove) && <div className={styles.slotLinks}>
+            {!desktop && <button type="button" className={styles.link} onClick={onUpload}>{photo ? "Replace from library" : "Upload instead"}</button>}
             {photo && onRemove && <button type="button" className={styles.link} onClick={onRemove}>Remove</button>}
-        </div>
+        </div>}
     </div>;
 }
 
@@ -220,8 +303,8 @@ function Grading({ photo, count, onCancel }: { photo?: CardPhoto; count: number;
     </div>;
 }
 
-function Result({ result, front, retakeName, onRetake, onAgain, onFindCheaper }: {
-    result: PhotoGradeResult; front?: CardPhoto; retakeName: (photo: number) => string; onRetake: (photo: number) => void; onAgain: () => void; onFindCheaper?: FindCheaper;
+function Result({ result, front, retakeName, onRetake, onAgain }: {
+    result: PhotoGradeResult; front?: CardPhoto; retakeName: (photo: number) => string; onRetake: (photo: number) => void; onAgain: () => void;
 }) {
     const retakePhoto = result.retake?.photo ?? 1, retakeLabel = retakeName(retakePhoto);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -255,7 +338,7 @@ function Result({ result, front, retakeName, onRetake, onAgain, onFindCheaper }:
                 </div>
             </div>
         </div>
-        {result.card?.name && <ScanValue result={result} onFindCheaper={onFindCheaper} />}
+        {result.card?.name && <ScanValue result={result} />}
         <p className={styles.summary}>{result.summary}</p>
         <ul className={styles.areas}>
             {result.areas.map(area => {

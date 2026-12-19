@@ -1,29 +1,24 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult } from "../api";
-import { liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
+import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
 import { targetLabel } from "../../../shared/market-value.ts";
 import { suggestCards, type CardSuggestion } from "../../../shared/card-text.ts";
 import popular from "../popular-cards.json" with { type: "json" };
 import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
-import type { FindCheaper, ValueSuggestion } from "./CardValue";
+import type { ValueSuggestion } from "./CardValue";
 import styles from "./ValueLookup.module.css";
 
 // "Check a card's value". Type the card the way you'd say it ("charizard base set holo", "moonbreon",
 // "1st edition blastoise psa 9"): Find a card's own reading turns it into the printings it could be.
 // On a phone or tablet the camera is the other way in: the shot takes itself and one read names the card.
 
-/** Phones and tablets: a touch screen as the main pointer, or the Android app. Never decided by width. */
-export function canScanCards(): boolean {
-    if (typeof window === "undefined") return false;
-    const native = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ?? false;
-    return native || window.matchMedia?.("(pointer: coarse)").matches === true;
-}
+export { canScanCards };
 
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string };
 
-export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) {
+export function ValueLookup() {
     const [text, setText] = useState("");
     const [typed, setTyped] = useState<Typed | null>(null);
     const [camera, setCamera] = useState(false);
@@ -82,8 +77,8 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
 
         <header className={styles.intro}>
             <h2 id="value-title">Check a card's value</h2>
-            <p className={styles.lede}>{scanner ? "Scan the card or type it. One value comes up from recent eBay sold prices, with TCGplayer's market price beside it."
-                : "Type any card the way you'd say it: a name and set, a card number, even a nickname. One value comes up from recent eBay sold prices, with TCGplayer's market price beside it."}</p>
+            <p className={styles.lede}>{scanner ? "Scan the card or type it. One value comes up from what copies recently sold for on eBay, with TCGplayer's price beside it. Both come from PKMNPrices, a card price service."
+                : "Type any card the way you'd say it: a name and set, a card number, even a nickname. One value comes up from what copies recently sold for on eBay, with TCGplayer's price beside it. Both come from PKMNPrices, a card price service."}</p>
         </header>
         <div className={styles.ways}>
             {scanner && <button type="button" className={styles.scan} onClick={startScan}>
@@ -99,7 +94,7 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
             {found.options.length
-                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} suggestions={typedSuggestions} onFindCheaper={onFindCheaper} more={found.truncated} />
+                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} suggestions={typedSuggestions} more={found.truncated} />
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 
@@ -114,7 +109,7 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
             </div>
         </div>}
         {scanned && (scanned.options.length
-            ? <CardValueLookup key={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} onFindCheaper={onFindCheaper} />
+            ? <CardValueLookup key={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
         {idle && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
     </section>;

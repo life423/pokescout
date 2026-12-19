@@ -11,6 +11,13 @@ export const ISSUE_TEXT: Record<PhotoIssue, string> = {
     glare: "There's glare on the card. Tilt it away from the light.",
     "too-small": "The card is too small in the photo. Move closer so it fills the frame.",
 };
+/** The same problems for a photo chosen from a computer, where nobody is holding a camera. */
+export const UPLOAD_ISSUE_TEXT: Record<PhotoIssue, string> = {
+    "too-dark": "It's too dark. Choose a brighter photo, or retake it in even light.",
+    blurry: "It looks blurry. Choose a sharper photo, or retake it with the card in focus.",
+    glare: "There's glare on the card. Choose a photo without it, or retake it tilted away from the light.",
+    "too-small": "The card is too small in the photo. Crop closer, or retake it so the card fills the frame.",
+};
 /** Issues worth a retake before spending a grade. Glare is a warning: a little often still grades. */
 export const BLOCKING: PhotoIssue[] = ["too-dark", "blurry", "too-small"];
 
@@ -155,4 +162,20 @@ export function sampleFrame(source: CanvasImageSource, crop: { sx: number; sy: n
     const grey = new Float32Array(SAMPLE.width * SAMPLE.height);
     for (let index = 0; index < grey.length; index++) grey[index] = 0.2126 * data[index * 4]! + 0.7152 * data[index * 4 + 1]! + 0.0722 * data[index * 4 + 2]!;
     return grey;
+}
+
+/** Phones and tablets: a touch screen as the main pointer, or the Android app. Never decided by width.
+ * They get the camera; everything else gets drag and drop, paste and a file picker. */
+export function canScanCards(): boolean {
+    if (typeof window === "undefined") return false;
+    const native = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ?? false;
+    return native || window.matchMedia?.("(pointer: coarse)").matches === true;
+}
+
+/** The image files among dropped or pasted items. */
+export function imageFiles(list: FileList | DataTransferItemList | null | undefined): File[] {
+    if (!list) return [];
+    const files = list instanceof FileList ? [...list]
+        : [...(list as DataTransferItemList)].filter(item => item.kind === "file").map(item => item.getAsFile()).filter((file): file is File => !!file);
+    return files.filter(file => file.type.startsWith("image/"));
 }
