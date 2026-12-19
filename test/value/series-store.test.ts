@@ -1,7 +1,15 @@
-import "../fixtures/isolated-data.ts";
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createSeriesStore } from "../../server/value/series-store.ts";
+import { createPriceResearchBudget } from "../../server/pricing/research-budget.ts";
+import { seriesCap } from "../../server/value/service.ts";
+import { ROOT } from "../../server/lib/paths.ts";
 
 type Json = Record<string, any>;
 const DAY = 86_400_000;
@@ -74,16 +82,74 @@ test("a sparse series (days with no sales have no row) lines up and tops up with
     assert.equal(api.twice().length, 1, "top-ups buy nothing twice");
 });
 
-test("when the provider's rows have shifted, a longer range is read whole rather than left with a gap", async () => {
-    let now = Date.parse("2026-12-19T12:00:00Z");
+test("when PKMNPrices' rows have shifted inside the held days, the longer range waits and is read whole on the next request instead of being left with a gap", async () => {
+    const now = Date.parse("2026-12-19T12:00:00Z");
     const removed = new Set<string>();
     const api = fakeSeries(() => now, day => !removed.has(day));
     const store = createSeriesStore({ get: api.get, store: memory(), now: () => now });
     await store.load("k", query(), 30);
     removed.add("2026-12-10"); // a row inside the held days disappears upstream: the offset no longer lines up
+    const shown = await store.load("k", query(), 365);
+    assert.equal(shown.length, 31, "the held days, as they are");
+    assert.equal(api.bought.length, 31 + 30, "only the page whose seam showed the shift");
     const year = await store.load("k", query(), 365);
     const expected = Array.from({ length: 366 }, (_, back) => iso(now - back * DAY)).filter(day => !removed.has(day));
     assert.deepEqual(dates(year).sort(), expected.sort(), "nothing older is skipped, and the removed day is gone");
+});
+
+// The fake provider behind the real credit budget: every page reserves against the scope's cap before it is
+// sent and completes with what it was charged, as pricing/pkmnprices.ts does.
+function budgeted(api: ReturnType<typeof fakeSeries>, directory: string, creditCap: number) {
+    const budget = createPriceResearchBudget({ directory }), context = { searchId: randomUUID(), creditCap };
+    return async (path: string) => {
+        const reservation = await budget.reserve(path, context);
+        const body = await api.get(path);
+        await reservation.complete(Response.json({}, { headers: { "x-credits-charged": String(body.data.length) } }), body);
+        return body;
+    };
+}
+test("a full year (366 rows) and a year grown from 180 days both fit the graph's real credit cap", async t => {
+    const directory = await fs.mkdtemp(path.join(isolatedDataDir, "budget-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const now = Date.parse("2026-12-19T12:00:00Z");
+    const fresh = fakeSeries(() => now);
+    const year = await createSeriesStore({ get: budgeted(fresh, directory, seriesCap(365, 1)), store: memory(), now: () => now }).load("k", query(), 365);
+    assert.equal(year.length, 366);
+    assert.ok(fresh.paths.every(item => /limit=183/.test(item)), "two even pages, not 365 then 1");
+    const grown = fakeSeries(() => now), saved = memory();
+    await createSeriesStore({ get: budgeted(grown, directory, seriesCap(180, 1)), store: saved, now: () => now }).load("k", query(), 180);
+    const longer = await createSeriesStore({ get: budgeted(grown, directory, seriesCap(365, 1)), store: saved, now: () => now }).load("k", query(), 365);
+    assert.equal(longer.length, 366);
+    // Unlabeled volume, two rows a day: 732 rows over pages of 366.
+    const doubled = fakeSeries(() => now, () => true);
+    const twoADay = { ...query(), rowsPerDay: 2, rowKey: (row: Json) => row.date };
+    await createSeriesStore({ get: budgeted(doubled, directory, seriesCap(365, 2)), store: memory(), now: () => now }).load("k", twoADay, 365);
+});
+
+test("separate processes loading the same series at once buy its rows once", async t => {
+    const directory = await fs.mkdtemp(path.join(isolatedDataDir, "processes-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const ledger = path.join(directory, "bought.log");
+    const source = `import fs from "node:fs";
+        const { createSeriesStore } = await import("./server/value/series-store.ts");
+        const DAY = 86400000, now = Date.parse("2026-12-19T12:00:00Z"), iso = t => new Date(t).toISOString().slice(0, 10);
+        const get = async path => {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            const q = new URL(path, "https://x").searchParams, days = Number(q.get("period").replace("d", "")), limit = Number(q.get("limit")), page = Number(q.get("page"));
+            const all = Array.from({ length: days + 1 }, (_, back) => ({ date: iso(now - back * DAY) }));
+            const data = all.slice((page - 1) * limit, page * limit);
+            fs.appendFileSync(process.env.SERIES_LEDGER, data.map(row => row.date + "\\n").join(""));
+            return { data, pagination: { total: all.length, total_pages: Math.ceil(all.length / limit) } };
+        };
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, Number(process.env.SERIES_START) - Date.now())));
+        const rows = await createSeriesStore({ get, now: () => now }).load("value-series:test", { path: "/x", params: {}, rowsPerDay: 1, rowKey: row => row.date }, 365);
+        console.log(rows.length);`;
+    // All three start loading at the same moment (process start-up takes a varying second or two).
+    const env = { ...process.env, POKEMON_FLIPPER_DATA_DIR: directory, POKEMON_FLIPPER_STORAGE: "file", SERIES_LEDGER: ledger, SERIES_START: String(Date.now() + 6_000) };
+    const children = await Promise.all([0, 1, 2].map(() => promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", source], { cwd: ROOT, env })));
+    assert.deepEqual(children.map(child => child.stdout.trim()), ["366", "366", "366"]);
+    const bought = (await fs.readFile(ledger, "utf8")).trim().split("\n");
+    assert.equal(bought.length, 366, "one process bought the year; the others read it");
 });
 
 test("requests for different ranges of one card at once read it one at a time and buy no row twice", async () => {
