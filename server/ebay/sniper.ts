@@ -106,13 +106,13 @@ async function sandboxQuote(itemId: string, url: string, signal?: AbortSignal, e
     };
 }
 
-async function readSniperQuoteAtDestination(itemId: string, mode: SniperMode, signal?: AbortSignal, _searchId?: string, buyerId?: string): Promise<SniperQuote> {
+async function readSniperQuoteAtDestination(itemId: string, mode: SniperMode, signal?: AbortSignal, buyerId?: string): Promise<SniperQuote> {
     const link = singleAuction(itemId);
     if (mode === "sandbox") return sandboxQuote(itemId, link.url.replace("www.ebay.com", "www.sandbox.ebay.com"), signal, buyerId);
     if (mode !== "reminder") throw new ProviderError("Unknown auction mode.");
-    // Auction checks keep their own eBay call count, so a search that reached its
-    // 30-call cap never blocks the bid-time check of an auction armed from it.
-    const details = await withProviderContext({ searchId: `sniper-${itemId.split("|")[1]}`, listingId: itemId },
+    // An auction check is counted under the auction, never a search, and the search cap
+    // does not apply to it: every recheck and the bid-time check can always run.
+    const details = await withProviderContext({ searchId: `sniper-${itemId.split("|")[1]}`, listingId: itemId, auctionCheck: true },
         () => getListingDetails(itemId, { maxAgeHours: 0, keepReserve: true, signal }));
     if (details.id !== itemId || details.buyingOption !== "AUCTION" || details.itemGroupType || details.availability === "UNAVAILABLE" ||
         !details.title?.trim() || !details.retrievedAt || !details.endTime || !(Date.parse(details.endTime) > Date.now())) throw new ProviderError("eBay could not confirm this listing as an active auction.");

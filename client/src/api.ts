@@ -41,15 +41,15 @@ export function disconnectBuyerAccount(environment: BuyerEnvironment = "producti
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ environment }),
     });
 }
-export function previewSnipe(url: string, mode: SniperMode, searchId?: string, signal?: AbortSignal): Promise<{ quote: SniperQuote }> {
+export function previewSnipe(url: string, mode: SniperMode, signal?: AbortSignal): Promise<{ quote: SniperQuote }> {
     return request("/api/sniper/preview", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, mode, searchId }), signal,
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, mode }), signal,
     });
 }
-export function armSnipe(quote: SniperQuote, mode: SniperMode, maxBid: number, searchId?: string, leadSeconds?: number): Promise<{ job: SniperJob }> {
+export function armSnipe(quote: SniperQuote, mode: SniperMode, maxBid: number, leadSeconds?: number): Promise<{ job: SniperJob }> {
     return request("/api/sniper", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: quote.url, mode, maxBid, leadSeconds, title: quote.title, endTime: quote.endTime, shipping: quote.shipping, buyerConnectionId: quote.buyerConnectionId, searchId }),
+        body: JSON.stringify({ url: quote.url, mode, maxBid, leadSeconds, title: quote.title, endTime: quote.endTime, shipping: quote.shipping, buyerConnectionId: quote.buyerConnectionId }),
     });
 }
 export function cancelSnipe(id: string): Promise<{ job: SniperJob }> {

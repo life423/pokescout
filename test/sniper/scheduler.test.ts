@@ -188,7 +188,7 @@ test("changing buyers during the final quote prevents the capped bid", async t =
     let buyer = "buyer-a";
     const scheduler = createSniperScheduler({
         ...services, sandboxBuyerId: async () => buyer,
-        readQuote: async (_id, _mode, _signal, _search, expectedBuyer) => {
+        readQuote: async (_id, _mode, _signal, expectedBuyer) => {
             assert.equal(expectedBuyer, "buyer-a");
             buyer = "buyer-b";
             return services.readQuote();

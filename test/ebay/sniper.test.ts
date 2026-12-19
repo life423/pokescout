@@ -24,7 +24,7 @@ function config(t: TestContext, values: Record<string, string>) {
     }
 }
 
-test("reminder rereads live auction terms on the auction's own call count, never a search's capped one, and uses the opening minimum", async t => {
+test("reminder rereads live auction terms on the auction's own uncapped call count and uses the opening minimum", async t => {
     offlineEbayCredentials(t);
     config(t, { EBAY_SHIP_TO_ZIP: "76133" });
     let browse = 0;
@@ -37,12 +37,20 @@ test("reminder rereads live auction terms on the auction's own call count, never
         assert.match(new Headers(init.headers).get("X-EBAY-C-ENDUSERCTX")!, /76133/);
         return Response.json(++browse === 1 ? auction() : { ...auction(), bidCount: 1, currentBidPrice: usd("10.00"), minimumPriceToBid: usd("10.50") });
     });
-    // The auction was armed from a search; its bid-time checks never count toward that search's 30.
-    const first = await readSniperQuote(itemId, "reminder", undefined, "search-that-armed-it");
-    const second = await readSniperQuote(itemId, "reminder", undefined, "search-that-armed-it");
+    const first = await readSniperQuote(itemId, "reminder");
+    const second = await readSniperQuote(itemId, "reminder");
     assert.deepEqual([first.currentBid, first.minimumBid, first.shipping, second.currentBid, second.minimumBid], [null, 10, 2, 10, 10.50]);
-    assert.equal(await withProviderContext({ searchId: `sniper-${itemId.split("|")[1]}` }, async () => (await browseSearchAllowance())?.used), 2);
-    assert.equal(await withProviderContext({ searchId: "search-that-armed-it" }, async () => (await browseSearchAllowance())?.used), 0);
+    // An auction is checked again and again up to its bid time: past 30 checks it still reads eBay.
+    for (let n = 0; n < 33; n++) await readSniperQuote(itemId, "reminder");
+    assert.equal(browse, 35, "every auction check reached eBay");
+    assert.equal(await withProviderContext({ searchId: `sniper-${itemId.split("|")[1]}` }, async () => (await browseSearchAllowance())?.used), 35);
+    // The same calls made by a search stop at 30.
+    const { ebayGet } = await import("../../server/ebay/api.ts");
+    await withProviderContext({ searchId: "capped-search" }, async () => {
+        for (let n = 0; n < 30; n++) await ebayGet(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`);
+        await assert.rejects(ebayGet(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`), /limit of 30 eBay calls/);
+    });
+    assert.equal(browse, 65);
 });
 
 test("sandbox checks first bid and existing bidder with distinct tokens, and preserves unknown terms", async t => {

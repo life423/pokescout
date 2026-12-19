@@ -64,7 +64,7 @@ function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
         if (signal?.aborted) return;
         setWorking("preview"); setQuote(null); setBid(""); setError("");
         try {
-            const { quote: fresh } = await previewSnipe(value, mode, undefined, signal);
+            const { quote: fresh } = await previewSnipe(value, mode, signal);
             if (signal?.aborted) return;
             setQuote(fresh);
         } catch (cause) { if (!signal?.aborted) setError(reminderError(cause, "We couldn’t confirm the auction details with eBay. Check the listing and try again.")); }
@@ -84,7 +84,7 @@ function PlanForm({ mode, url, setUrl, allowSandbox, switchMode, onSaved }: {
         if (!canArm || !quote) return;
         setWorking("arm"); setError("");
         try {
-            const { job } = await armSnipe(quote, mode, maxBid, undefined, leadSeconds);
+            const { job } = await armSnipe(quote, mode, maxBid, leadSeconds);
             onSaved(job); setQuote(null); setBid(""); setUrl("");
         } catch (cause) { setError(reminderError(cause, "We couldn’t confirm the schedule. Check Your auctions before trying again.")); }
         finally { setWorking(null); }

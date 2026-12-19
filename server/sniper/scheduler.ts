@@ -13,10 +13,10 @@ interface Services {
     file?: string;
     now?: () => number;
     sandboxBuyerId: () => Promise<string | null>;
-    readQuote: (itemId: string, mode: SniperMode, signal: AbortSignal, searchId?: string, buyerId?: string) => Promise<SniperQuote>;
+    readQuote: (itemId: string, mode: SniperMode, signal: AbortSignal, buyerId?: string) => Promise<SniperQuote>;
     submitSandbox: (itemId: string, maxBid: number, signal: AbortSignal, buyerId: string) => Promise<string>;
 }
-type StoredJob = SniperJob & { searchId?: string };
+type StoredJob = SniperJob;
 type Queue = { version: 1; jobs: StoredJob[] };
 
 export class SniperError extends Error {
@@ -45,7 +45,7 @@ function validQueue(value: unknown): value is Queue {
     const queue = value as Queue | null;
     return !!queue && queue.version === 1 && Array.isArray(queue.jobs) && queue.jobs.every(job => job && validArm(job) &&
         typeof job.id === "string" && typeof job.message === "string" && Number.isFinite(Date.parse(job.updatedAt)) &&
-        statuses.includes(job.status) && (job.searchId === undefined || typeof job.searchId === "string"));
+        statuses.includes(job.status));
 }
 
 function dueAt(plan: SniperArm) { return Date.parse(plan.quote.endTime) - plan.leadSeconds * 1000; }
@@ -116,7 +116,7 @@ export function createSniperScheduler(services: Services) {
         timer.unref();
     }
 
-    async function arm(input: SniperArm & { searchId?: string }): Promise<SniperJob> {
+    async function arm(input: SniperArm): Promise<SniperJob> {
         if (!validArm(input)) throw new SniperError("Choose an auction, a positive maximum in whole cents, and a lead of 3–600 seconds.");
         const link = parseListingLink(input.quote.itemId)!;
         const url = input.mode === "sandbox" ? link.url.replace("www.ebay.com", "www.sandbox.ebay.com") : link.url;
@@ -137,7 +137,6 @@ export function createSniperScheduler(services: Services) {
             if (reason) throw new SniperError(reason, 409);
             if (dueAt(plan) <= time) throw new SniperError("The selected lead time has already passed.", 409);
             const job: StoredJob = { ...plan, id: randomUUID(), status: "ARMED", message: "Scheduled.", updatedAt: new Date(time).toISOString() };
-            if (input.searchId) job.searchId = input.searchId;
             data.jobs.unshift(job);
             return job;
         }, plan.mode === "sandbox");
@@ -200,7 +199,7 @@ export function createSniperScheduler(services: Services) {
         const remaining = () => Math.max(1, Math.min(15_000, Date.parse(job.quote.endTime) - now()));
         let fresh: SniperQuote;
         const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(remaining())]);
-        try { fresh = await services.readQuote(job.quote.itemId, job.mode, signal, job.searchId, job.quote.buyerConnectionId); }
+        try { fresh = await services.readQuote(job.quote.itemId, job.mode, signal, job.quote.buyerConnectionId); }
         catch {
             if (!shutdown.signal.aborted) {
                 await skip("The final auction check could not confirm bidding terms.");

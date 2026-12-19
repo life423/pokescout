@@ -22,7 +22,7 @@ function auctionId(input: unknown, mode: SniperMode) {
 export function sniperRoutes(
     scheduler: Pick<ReturnType<typeof createSniperScheduler>, "list" | "arm" | "cancel" | "reconcileBuyerJobs">,
     capabilities: () => Promise<SniperCapabilities> | SniperCapabilities,
-    readQuote: (id: string, mode: SniperMode, signal?: AbortSignal, searchId?: string) => Promise<SniperQuote>,
+    readQuote: (id: string, mode: SniperMode, signal?: AbortSignal) => Promise<SniperQuote>,
     signal: () => AbortSignal,
 ) {
     const router = Router();
@@ -36,11 +36,10 @@ export function sniperRoutes(
         res.json({ jobs, capabilities: await capabilities() });
     });
     async function previewOrArm(req: Request, res: Response) {
-        const { url, maxBid, title, endTime, shipping, searchId, buyerConnectionId } = req.body ?? {};
+        const { url, maxBid, title, endTime, shipping, buyerConnectionId } = req.body ?? {};
         const mode: unknown = req.body?.mode;
         if (mode !== "reminder" && mode !== "sandbox") throw new SniperError("Choose an auction reminder or a sandbox test bid.", 400);
         if (mode === "sandbox" && !(await capabilities()).sandbox) throw new SniperError("eBay Sandbox bidding credentials are required.", 409);
-        if (searchId !== undefined && (typeof searchId !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(searchId))) throw new SniperError("Invalid search ID.", 400);
         const id = auctionId(url, mode);
         const arm = req.path === "/";
         const leadSeconds = req.body.leadSeconds ?? DEFAULT_SNIPER_LEAD_SECONDS[mode];
@@ -52,7 +51,7 @@ export function sniperRoutes(
         }
         const requestSignal = signal();
         let quote: SniperQuote;
-        try { quote = await readQuote(id, mode, requestSignal, searchId); }
+        try { quote = await readQuote(id, mode, requestSignal); }
         catch (error) {
             if (mode === "sandbox") await scheduler.reconcileBuyerJobs();
             throw error;
@@ -68,7 +67,7 @@ export function sniperRoutes(
         if (quote.title !== title || Date.parse(quote.endTime) !== Date.parse(endTime) || quote.shipping !== shipping) {
             throw new SniperError("The auction title, end time or shipping changed. Preview it again before scheduling.", 409);
         }
-        const job = await scheduler.arm({ mode, quote, maxBid, leadSeconds, searchId });
+        const job = await scheduler.arm({ mode, quote, maxBid, leadSeconds });
         res.status(201).json({ job });
     }
     router.post(["/", "/preview"], (req, res) => trackSharedWork(previewOrArm(req, res)));

@@ -5,6 +5,9 @@ export interface ProviderContext {
     /** Server-owned HTTP card-search scope; never populated from request data.
      * It changes soft pacing only. Every dispatch still reserves its daily quota. */
     browseMode?: "interactive-card-search";
+    /** Set only by an auction's price check (ebay/sniper.ts): its calls are counted under the
+     * auction but are not a search, so the 30-call search cap does not apply. The daily reserve does. */
+    auctionCheck?: boolean;
     /** Most PKMNPrices credits this scope may spend (see pricing/research-budget.ts). */
     creditCap?: number;
 }

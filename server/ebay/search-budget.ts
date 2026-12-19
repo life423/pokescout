@@ -6,7 +6,7 @@ import { createLimiter } from "../lib/concurrency.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
-import { getBudgetContext } from "../lib/provider-context.ts";
+import { getBudgetContext, getProviderContext } from "../lib/provider-context.ts";
 import { dailyAccountKey, EbayBudgetError, ebayBudgetFailure } from "./daily-budget.ts";
 
 const VALID_ID = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -57,7 +57,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             const id = requireBrowseSearchId(searchId), ledger = await read(id);
             return { searchId: id, limit: EBAY_SEARCH_CALL_CAP, remaining: Math.max(0, EBAY_SEARCH_CALL_CAP - ledger.used), used: ledger.used };
         },
-        reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+        reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true }: { capped?: boolean } = {}): Promise<void> {
             const id = requireBrowseSearchId(searchId);
             return serial(async () => {
                 signal?.throwIfAborted();
@@ -67,7 +67,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
                         signal?.throwIfAborted();
                         // The hard cap is checked under the search's lease, so parallel workers,
                         // retries and other processes can never push one search past it.
-                        if (ledger.used >= EBAY_SEARCH_CALL_CAP) throw new EbaySearchCapError();
+                        if (capped && ledger.used >= EBAY_SEARCH_CALL_CAP) throw new EbaySearchCapError();
                         await reserveDaily();
                         // Persist before dispatch. Failed/uncertain requests are
                         // never refunded: eBay may already have counted them.
@@ -95,6 +95,9 @@ function currentBudget() {
     return budget;
 }
 export function browseSearchAllowance() { return currentBudget().status(getBudgetContext().searchId); }
+/** Every eBay Browse call of a search counts toward its 30-call cap, admins included. An
+ * auction's price check is not a search: it is counted under the auction, uncapped, and
+ * still stops at the app's daily reserve. */
 export function reserveSearchBrowseRequest(reserveDaily: () => Promise<void>, signal?: AbortSignal) {
-    return currentBudget().reserve(getBudgetContext().searchId, reserveDaily, signal);
+    return currentBudget().reserve(getBudgetContext().searchId, reserveDaily, signal, { capped: getProviderContext().auctionCheck !== true });
 }
