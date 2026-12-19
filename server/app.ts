@@ -11,6 +11,7 @@ import { listenHost, localHostOnly, rateLimit, securityHeaders } from "./lib/har
 import { ownerWarnings } from "./accounts/owner.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
+import { startDatabase, stopDatabase } from "./db/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
 import { createSniperScheduler } from "./sniper/scheduler.ts";
@@ -209,7 +210,7 @@ async function stopServer() {
     if (complete) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            await Promise.race([closeDatabase(), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
+            await Promise.race([Promise.all([closeDatabase(), stopDatabase()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
         } catch { console.error("Saved evidence storage did not close cleanly."); }
         finally { clearTimeout(timer); }
     }
@@ -248,4 +249,6 @@ server.listen(PORT, LISTEN_HOST, () => {
         secondaryServer.listen(SECONDARY_PORT, "127.0.0.1", () => console.log(`Same app available on http://localhost:${SECONDARY_PORT}`));
     }
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
+    // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
+    void startDatabase(shutdown.signal);
 });
