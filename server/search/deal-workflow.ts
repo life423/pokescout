@@ -27,6 +27,12 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
 
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
+/** Limit one raw search's share of the global AI slots. The spending guard
+ * independently accounts for every concurrent request. */
+export const RAW_REVIEW_WORKERS = 16;
+/** Stop starting new raw photo reviews after this window; already-started
+ * checks finish and only their supported results can be compared. */
+export const RAW_REVIEW_WINDOW_MS = 75_000;
 export interface WorkflowServices {
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
@@ -46,9 +52,10 @@ export interface WorkflowEvents {
  */
 export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
     services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
-    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse>; workers?: number } = {}): Promise<WorkflowOutcome> {
+    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse>; workers?: number; reviewTimeMs?: number } = {}): Promise<WorkflowOutcome> {
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
-    const workers = Math.max(1, options.workers ?? 4);
+    const workers = Math.max(1, Math.min(options.workers ?? 4,
+        !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_REVIEW_WORKERS : SEARCH_REVIEW_WORKERS));
     let criteria = { ...initialCriteria }, reviews = { ...options.seed }, evaluation: DealEvaluation | null = null;
     let selectedCandidates: Set<string> | undefined;
     const graded = Boolean(criteria.grader && criteria.grader !== "raw");
@@ -56,7 +63,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const failedListings = new Set<string>();
     const attemptedConditions = new Set<string>();
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
-    let reviewLimited = false;
+    let reviewLimited = false, reviewTimedOut = false;
+    let wakeForTimeLimit = () => {};
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
         if (error instanceof SearchRequestFailure && error.scope === "limit") {
@@ -89,6 +97,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             status = "partial";
             note = "The search is incomplete. Completed evidence is retained for a later retry.";
         }
+        if (reviewTimedOut && status !== "needs-selection" && status !== "no-listings") {
+            status = "partial";
+            note = evaluation?.recommendations.length
+                ? "These picks compare the copies fully assessed within the search time limit."
+                : "The search reached its time limit without a qualifying deal. Try a narrower search.";
+        }
         return { status, note, groups, criteria, reviews, evaluation };
     };
     let all = [...data.verified, ...data.candidates];
@@ -104,7 +118,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             reviews[listing.id] = { result: report };
             if (report.listingSnapshot) data = applyListingSnapshot(data, report.listingSnapshot);
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed, () => reviewLimited, workers);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited || reviewTimedOut, workers);
     };
     // Five cheaper supported copies establish a ceiling, but the approved 20%
     // band keeps nearby, potentially cleaner copies in the full check.
@@ -132,7 +146,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }, (listing, report, completed) => {
             reviews[listing.id] = { result: report };
             events.reviewed(listing.id, reviews[listing.id]!, completed);
-        }, listing => events.started(listing.id), signal, failed, () => reviewLimited, workers);
+        }, listing => events.started(listing.id), signal, failed, () => reviewLimited || reviewTimedOut, workers);
     };
     // Shared worker slots process ready work. Discovery remains open until the
     // last page arrives; condition work can overlap triage for a known target.
@@ -141,6 +155,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
         const waiters = new Set<() => void>();
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
+        wakeForTimeLimit = wake;
         const append = (batch: CardSearchResponse) => {
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
@@ -156,7 +171,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             finally { producerDone = true; wake(); }
         })();
         const worker = async () => {
-            while (!signal.aborted && !fatal && !reviewLimited) {
+            while (!signal.aborted && !fatal && !reviewLimited && !reviewTimedOut) {
                 const condition = conditions.length > 0 && (nextCondition || !identities.length);
                 const listing = condition ? conditions.shift() : identities.shift();
                 if (!listing) {
@@ -190,7 +205,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             }
         };
         try { await Promise.all(Array.from({ length: workers }, worker)); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
-        finally { signal.removeEventListener("abort", wake); }
+        finally { signal.removeEventListener("abort", wake); wakeForTimeLimit = () => {}; }
     };
     const checkOffers = async (rows: SearchListing[], check: (row: SearchListing) => Promise<void>) => {
         let cursor = 0, failure: unknown;
@@ -276,6 +291,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
         return outcome(final.status, final.note);
     };
+    const timer = !graded ? setTimeout(() => { reviewTimedOut = true; wakeForTimeLimit(); }, options.reviewTimeMs ?? RAW_REVIEW_WINDOW_MS) : undefined;
+    timer?.unref?.();
     try {
         signal.throwIfAborted();
         if (graded) return await gradedFlow();
@@ -329,7 +346,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (!finalists.length) return outcome("no-eligible", "Photo identification finished, but no matching listing could advance to condition assessment.");
         await assess(finalists);
         signal.throwIfAborted();
-        const assessed = finalists.filter(listing => reviews[listing.id]?.result?.eligibleForComparison);
+        const assessed = finalists.filter(listing => {
+            const review = reviews[listing.id]?.result;
+            return review && supportedReview(review, criteria, true);
+        });
         if (!assessed.length) return outcome("no-eligible", "The reviewed listings did not meet your condition and photo-evidence requirements. No deal was selected.");
         events.phase("refreshing", assessed.length);
         await refresh(assessed);
@@ -364,5 +384,5 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         if (error instanceof SearchRequestFailure && error.scope === "limit")
             return { status: "limited", note: error.message, groups: [], criteria, reviews, evaluation: null };
         return outcome("partial", `${error instanceof Error ? error.message : "Analysis could not finish."} Completed reviews are retained. Retry to continue.`);
-    }
+    } finally { if (timer) clearTimeout(timer); }
 }

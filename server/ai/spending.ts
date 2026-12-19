@@ -127,7 +127,7 @@ export function estimateRequestUsd(body: any): number {
  * for images because their tokenization varies by model; text-only requests
  * use a byte-per-token bound plus framing. The configured tier and the
  * highest cache-write rate apply; Flex reserves at standard rates. */
-export function reserveRawRequestUsd(body: any): number {
+export function reserveRawRequestUsd(body: any, countedInputTokens?: number | null): number {
     const ordinary = estimateRequestUsd(body);
     let hasImage = false, unsupportedInput = false;
     const text = JSON.stringify(body, (_key, value) => {
@@ -139,7 +139,9 @@ export function reserveRawRequestUsd(body: any): number {
     if (unsupportedInput || body.tools?.length || body.prompt_cache_options?.ttl === "12h" || ![undefined, "default", "priority", "flex"].includes(body.service_tier))
         throw new AiSpendingError("AI_INPUT_PREFLIGHT", "This AI request has costs outside the raw search budget. No paid request was sent.", { scope: "search" });
     const rates = RATES[body.model]!;
-    const input = hasImage ? 1_050_000 : Math.min(1_050_000, Buffer.byteLength(text, "utf8") + 4096);
+    const counted = Number.isSafeInteger(countedInputTokens) && countedInputTokens! > 0 && countedInputTokens! <= 1_050_000
+        ? Math.min(1_050_000, countedInputTokens! + 4096) : null;
+    const input = counted ?? (hasImage ? 1_050_000 : Math.min(1_050_000, Buffer.byteLength(text, "utf8") + 4096));
     const long = longContext(body.model, input);
     const tier = body.service_tier === "priority" || aiTier() === "fast" ? 2 : 1;
     const bound = tier * (input * Math.max(rates.input, rates.write * 2) * (long ? 2 : 1) + body.max_output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6;
@@ -224,7 +226,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
     function updateLedger<T>(run: () => Promise<T>) {
         return serial(() => withFileLease(bookFile, run, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }));
     }
-    function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean): Promise<AiReservation> {
+    function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean, countedInputTokens?: number | null): Promise<AiReservation> {
         return updateLedger(async () => {
             const settings = await control();
             if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
@@ -249,7 +251,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             // Preparation shares the later search ID before its grader is
             // known, so even exempt administrators cannot overspend before
             // the raw classification is saved.
-            const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body) : baseEstimate;
+            const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
             const rawCap = stage === "review" || stage === "verify" ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
             if ((raw || stage === "prepare") && projected > rawCap) {
@@ -260,13 +262,17 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= STAGE_CEILINGS[stage]) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }
-            if ((limited || raw) && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
+            if ((limited || raw) && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd) {
+                if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= settings.perSearchCapUsd) throw new WaitForHolds();
                 throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
+            }
             // Check the shared budget inside the same queue that persists the hold.
             const daily = await dailyBudget(records);
             const budgetDay = spendingExempt() ? undefined : daily.day;
             if (budgetDay) {
                 const committed = money(daily.committedUsd + estimate);
+                if (Number.isFinite(committed) && committed > dailyAiLimit() && wait && current.heldUsd > 0 &&
+                    money(daily.committedUsd - current.heldUsd + estimate) <= dailyAiLimit()) throw new WaitForHolds();
                 if (!Number.isFinite(committed) || committed > dailyAiLimit())
                     throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
                 daily.committedUsd = committed;
@@ -310,11 +316,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 await writeJsonAtomic(controlFile, { version: 1, ...update });
             });
         },
-        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal): Promise<AiReservation> {
+        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null): Promise<AiReservation> {
             const estimate = estimateRequestUsd(body);
             const deadline = Date.now() + holdWaitMs;
             for (;;) {
-                try { return await reserveOnce(body, context, estimate, stage, Date.now() < deadline); }
+                try { return await reserveOnce(body, context, estimate, stage, Date.now() < deadline, countedInputTokens); }
                 catch (error) {
                     if (!(error instanceof WaitForHolds)) throw error;
                     signal?.throwIfAborted();

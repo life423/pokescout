@@ -12,6 +12,7 @@ import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "
 import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
 import { gradeStore, gradeRequestFor, type GradeReceipt, type GradeRequest } from "./grade-store.ts";
+import { countInputTokens } from "./token-count.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
@@ -305,7 +306,10 @@ async function logUsage(entry: Record<string, unknown>) {
 }
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch,
     onSettled?: (receipt: GradeReceipt) => void): Promise<unknown> {
-    const serialized = JSON.stringify(body), wire = wireBody(body);
+    const serialized = JSON.stringify(body);
+    // The exact immutable snapshot counted below is also the one sent to the
+    // provider, even if a caller mutates its original request while awaiting.
+    const wire = JSON.parse(JSON.stringify(wireBody(body))) as Record<string, unknown>;
     const hash = createHash("sha256").update(serialized).digest("hex");
     const key = `${prefix}:${hash}`;
     signal?.throwIfAborted();
@@ -324,9 +328,15 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);
         let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
+        let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
-            reservation = await aiSpending.reserve(body, getBudgetContext(), stage, active);
+            if (getBudgetContext().rawSearch && (stage === "review" || stage === "verify")) {
+                const countStarted = performance.now();
+                countedTokens = await countInputTokens(wire, apiKey, active);
+                countElapsedMs = Math.round(performance.now() - countStarted);
+            }
+            reservation = await aiSpending.reserve(wire, getBudgetContext(), stage, active, countedTokens);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
@@ -361,7 +371,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 // Any other abandoned Flex request may still be billed, so its hold is booked as spent before the retry is held.
                 if (!reuseHold) {
                     await aiSpending.settle(reservation, null);
-                    reservation = await aiSpending.reserve(body, getBudgetContext(), stage, active);
+                    reservation = await aiSpending.reserve(wire, getBudgetContext(), stage, active, countedTokens);
                 }
             }
             return send(JSON.stringify(wire), 70_000);
@@ -369,6 +379,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
             await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
+                ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),
                 status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
             onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(performance.now() - sentAt) });
         })), active);

@@ -791,7 +791,7 @@ test("one failed listing does not prevent other completed copies reaching compar
     }
 });
 
-test("condition assessment overlaps remaining identification and later page arrival within four workers", async () => {
+test("condition assessment overlaps identification while raw workers remain bounded", async () => {
     const f = harness(Array.from({ length: 8 }, () => card()));
     belowCeiling(f);
     const first = { ...f.data, candidates: f.rows.slice(0, 4), identityCandidateIds: f.rows.slice(0, 4).map(r => r.id) };
@@ -808,12 +808,42 @@ test("condition assessment overlaps remaining identification and later page arri
         } finally { active--; }
     };
     async function* incoming() { await waiting; assert.ok(conditionStarted); yield f.data; }
-    const result = await runDealWorkflow(first, exact(card()), f.services, f.events, AbortSignal.timeout(5000), { incoming: incoming() });
+    const result = await runDealWorkflow(first, exact(card()), f.services, f.events, AbortSignal.timeout(5000), { incoming: incoming(), workers: 96 });
     assert.equal(result.status, "complete");
-    assert.ok(peak <= 4); assert.ok(conditionStarted);
+    assert.ok(peak <= 16); assert.ok(conditionStarted);
     assert.equal(f.calls.filter(call => call.stage === "initial").length, 8);
     assert.equal(f.calls.filter(call => call.stage === "deep").length, 8);
     assert.equal(result.evaluation?.evaluatedListingIds.length, 8);
+});
+
+test("a raw review deadline compares completed assessments and starts no new reviews", async () => {
+    const f = harness(Array.from({ length: 8 }, () => card()));
+    belowCeiling(f);
+    const original = f.services.review;
+    let calls = 0;
+    f.services.review = async (...args) => {
+        if (++calls > 2) await new Promise(resolve => setTimeout(resolve, 60));
+        return original(...args);
+    };
+    const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, AbortSignal.timeout(5000),
+        { workers: 1, reviewTimeMs: 25 });
+    assert.equal(result.status, "partial");
+    assert.match(result.note, /time limit/);
+    assert.ok(result.evaluation?.recommendations.length, "a fully assessed listing remains eligible");
+    assert.ok(result.evaluation!.evaluatedListingIds.every(id => result.reviews[id]?.result?.reviewStage === "condition"));
+    assert.equal(calls, 3, "no new review starts once the window closes");
+});
+
+test("a raw deadline never turns an initial-only photo check into a pick", async () => {
+    const f = harness([card(), card()]);
+    const original = f.services.review;
+    f.services.review = async (...args) => { await new Promise(resolve => setTimeout(resolve, 50)); return original(...args); };
+    const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, AbortSignal.timeout(5000),
+        { workers: 1, reviewTimeMs: 10 });
+    assert.equal(result.status, "partial");
+    assert.match(result.note, /time limit/);
+    assert.equal(result.evaluation, null);
+    assert.equal(f.calls.filter(call => call.stage === "compare").length, 0);
 });
 
 

@@ -350,6 +350,59 @@ test("a request that fits once other holds settle waits for them instead of endi
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 
+test("raw image workers wait for their own in-flight daily reservations to settle", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "raw-daily-holds-"));
+    const previous = { daily: process.env.POKESCOUT_DAILY_AI_USD, tier: process.env.POKESCOUT_AI_TIER };
+    process.env.POKESCOUT_DAILY_AI_USD = "1.5";
+    process.env.POKESCOUT_AI_TIER = "fast";
+    try {
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 5000 });
+        await guard.configure({ paused: false, perSearchCapUsd: null });
+        const context = { searchId: "6b1f1d2e-7a55-4c3b-9d0e-1f2a3b4c5d6e", rawSearch: true };
+        const body = { model: "gpt-6-luna", max_output_tokens: 9000,
+            input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] };
+        const first = await guard.reserve(body, context, "review");
+        const second = guard.reserve(body, context, "review");
+        await new Promise(resolve => setTimeout(resolve, 300));
+        await guard.settle(first, { service_tier: "priority", usage: { input_tokens: 1000, output_tokens: 1000,
+            input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } } });
+        const held = await second;
+        assert.ok(held);
+        assert.ok((await guard.sharedDailyBudget()).committedUsd <= 1.5);
+        assert.ok((await guard.summary(context.searchId)).committedUsd <= 3);
+    } finally {
+        for (const [key, value] of [["POKESCOUT_DAILY_AI_USD", previous.daily], ["POKESCOUT_AI_TIER", previous.tier]] as const)
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("concurrent counted image requests cannot reserve or settle beyond the raw cap", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "raw-counted-cap-"));
+    const previous = { daily: process.env.POKESCOUT_DAILY_AI_USD, tier: process.env.POKESCOUT_AI_TIER };
+    process.env.POKESCOUT_DAILY_AI_USD = "100"; process.env.POKESCOUT_AI_TIER = "fast";
+    try {
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+        await guard.configure({ paused: false, perSearchCapUsd: null });
+        const context = { searchId: "7b1f1d2e-7a55-4c3b-9d0e-1f2a3b4c5d6e", rawSearch: true };
+        const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 9000,
+            input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] };
+        const results = await Promise.allSettled(Array.from({ length: 300 }, () => guard.reserve(body, context, "review", undefined, 5000)));
+        const accepted = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+        assert.ok(accepted.length > 2, "accurate holds permit useful concurrency");
+        assert.ok(results.some(result => result.status === "rejected"), "the review budget still stops excess work");
+        assert.ok((await guard.summary(context.searchId)).committedUsd <= 2.75);
+        await Promise.all(accepted.map(item => guard.settle(item, { service_tier: "priority", usage: {
+            input_tokens: 9096, output_tokens: 9000, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 9096,
+                cache_write_tokens_details: { ttl_30m_tokens: 0, ttl_12h_tokens: 9096 } } } })));
+        assert.ok((await guard.summary(context.searchId)).settledUsd <= 3);
+    } finally {
+        for (const [key, value] of [["POKESCOUT_DAILY_AI_USD", previous.daily], ["POKESCOUT_AI_TIER", previous.tier]] as const)
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("Luna preflight and settlement include long-context rates and actual Flex tier", () => {
     const usage = { input_tokens: 300000, output_tokens: 2000, input_tokens_details: { cached_tokens: 10000, cache_write_tokens: 20000 } };
     assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "flex" }), 0.03035);

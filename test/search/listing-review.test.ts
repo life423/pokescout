@@ -656,6 +656,17 @@ test("search result summaries stand in for listing details for an hour", async (
     assert.equal(await searchSummaryDetails("v1|1|0"), null, "a summary without a photo cannot authorize a raw review");
 });
 
+test("a search result with seller gallery photos but no main image remains reviewable", async () => {
+    const { rememberSearchSummaries, searchSummaryDetails } = await import("../../server/ebay/listings.ts");
+    const itemId = "v1|123456789013|0";
+    await rememberSearchSummaries([{ itemId, title: "Fixture card", itemWebUrl: "https://www.ebay.com/itm/123456789013",
+        additionalImages: [{ imageUrl: "https://i.ebayimg.com/images/g/gallery/s-l1600.jpg" }],
+        price: { value: "50.00", currency: "USD" }, buyingOptions: ["FIXED_PRICE"] }]);
+    const summary = await searchSummaryDetails(itemId);
+    assert.equal(summary?.fromSearchSummary, true);
+    assert.equal(summary?.images.length, 1);
+});
+
 test("a raw review without its held page does not dispatch an eBay read or AI check", async t => {
     let requests = 0, reads = 0;
     t.mock.method(globalThis, "fetch", async () => { requests++; throw new Error("unexpected provider request"); });

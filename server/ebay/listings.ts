@@ -388,7 +388,7 @@ export async function rememberSearchSummaries(items: readonly unknown[] | undefi
     for (const [id, entry] of searchSummaries) if (at - entry.at > SUMMARY_MAX_AGE_MS) searchSummaries.delete(id);
     for (const item of items ?? []) {
         const value = item as EbayItem;
-        if (typeof value?.itemId !== "string" || !/^v1\|\d{9,15}\|0$/.test(value.itemId) || !value.title || !value.image?.imageUrl) continue;
+        if (typeof value?.itemId !== "string" || !/^v1\|\d{9,15}\|0$/.test(value.itemId) || !value.title || !photosOf(value).length) continue;
         // Browse search returns live listings only; getItem confirms availability before any pick.
         try {
             const details = toListingDetails(value);
