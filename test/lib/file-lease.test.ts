@@ -32,8 +32,10 @@ test("a live owner keeps its lease, even when the lock is old", async t => {
     const old = new Date(Date.now() - 3600_000);
     await fs.utimes(lock, old, old);
     t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
-    const attempt = assert.rejects(withFileLease(file, async () => "ran", { timeoutError }), /lease busy/);
-    for (let i = 0; i < 1200; i++) { t.mock.timers.tick(10); await new Promise(setImmediate); }
+    let settled = false;
+    const attempt = assert.rejects(withFileLease(file, async () => "ran", { timeoutError }), /lease busy/).finally(() => { settled = true; });
+    // Tick until the lease gives up: on a slow runner its file checks can lag behind a fixed number of ticks.
+    for (let i = 0; i < 20_000 && !settled; i++) { t.mock.timers.tick(10); await new Promise(setImmediate); }
     await attempt;
     assert.ok(await fs.readFile(lock, "utf8"));
 });
@@ -45,8 +47,10 @@ test("an owner-less legacy lock is never stolen, however old", async t => {
     const old = new Date(Date.now() - 86400_000);
     await fs.utimes(lock, old, old);
     t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
-    const attempt = assert.rejects(withFileLease(file, async () => "ran", { timeoutError }), /lease busy/);
-    for (let i = 0; i < 1200; i++) { t.mock.timers.tick(10); await new Promise(setImmediate); }
+    let settled = false;
+    const attempt = assert.rejects(withFileLease(file, async () => "ran", { timeoutError }), /lease busy/).finally(() => { settled = true; });
+    // Tick until the lease gives up: on a slow runner its file checks can lag behind a fixed number of ticks.
+    for (let i = 0; i < 20_000 && !settled; i++) { t.mock.timers.tick(10); await new Promise(setImmediate); }
     await attempt;
     assert.equal(await fs.readFile(lock, "utf8"), "legacy-nonce");
 });
