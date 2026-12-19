@@ -99,7 +99,7 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
             {found.options.length
-                ? <CardValueLookup key={found.id} card={{ name: found.input }} preset={found.options} suggestions={typedSuggestions} onFindCheaper={onFindCheaper} more={found.truncated} />
+                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} suggestions={typedSuggestions} onFindCheaper={onFindCheaper} more={found.truncated} />
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 

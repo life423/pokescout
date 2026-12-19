@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchCardValue, fetchSaleVolume, type CardValue, type DailyVolume, type ValueTarget } from "../api";
+import { fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
 import { DROP_LABELS, targetLabel, type CheckedSale, type DropReason } from "../../../shared/market-value.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import styles from "./CardValue.module.css";
 
-// One card's value: one number first, then the sales and prices behind it, and a trend graph
-// drawn from the sales themselves (never from the value). Opens on any card and after a scan.
+// One card's value: the card beside its number, the condition or grade right by it, then a trend graph
+// drawn from the sales and prices themselves (never from the value) and the sources.
+// Opens on any card and after a scan or a typed search.
 
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
 const SALE_TYPES = { auction: "Auction", fixed_price: "Buy It Now", best_offer_accepted: "Best Offer" } as const;
@@ -30,8 +31,12 @@ function nearbyGrades(target: Extract<ValueTarget, { kind: "graded" }>): ValueTa
     return [grades[at + 1], grades[at - 1]].filter((grade): grade is string => !!grade).map(grade => ({ kind: "graded", grader: target.grader, grade, qualifier: null }));
 }
 
-export function CardValuePanel({ catalogId, finish, firstEdition = false, initialTarget, suggestions = [], onFindCheaper }: {
-    catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[]; onFindCheaper?: FindCheaper;
+/** What the panel shows of the card before its value arrives. */
+export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; image: string | null }
+
+export function CardValuePanel({ catalogId, finish, firstEdition = false, initialTarget, suggestions = [], card, onChangePrinting, onFindCheaper }: {
+    catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
+    card?: ValueCard; onChangePrinting?: () => void; onFindCheaper?: FindCheaper;
 }) {
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? { kind: "raw", condition: "NM" });
     // Every selection's answer is kept, so going back to one is instant.
@@ -57,7 +62,15 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
     const loading = !current && !error;
     const estimate = current?.estimate ?? null;
     const label = targetLabel(target);
+    const known = shown?.printing;
+    const identity: ValueCard | undefined = card ?? (known && { name: known.name, set: known.set, number: known.number, finish: known.finish, firstEdition: known.edition === "first-edition", image: known.image });
     return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
+        <div className={styles.hero}>
+        {identity && <div className={styles.identity}>
+            <h3>{identity.name}</h3>
+            <p>{identity.set} · {identity.number} · {FINISH_NAMES[identity.finish]}{identity.firstEdition ? " · 1st Edition" : ""}</p>
+            {onChangePrinting && <button type="button" className={styles.change} onClick={onChangePrinting}>Change printing</button>}
+        </div>}
         <TargetPicker target={target} onChange={setTarget} suggestions={suggestions} />
         <div className={styles.head} aria-live="polite">
             <p className={styles.eyebrow}>Market value · {label}</p>
@@ -70,8 +83,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
                     </div>}
                 </div>
                 : estimate && <>
-                    <p className={styles.priceLine}><span className={styles.price} key={targetKey(target) + current!.checkedAt} data-reveal>{money(estimate.price!)}</span>
-                        {estimate.method !== "ebay" && <span className={styles.estimateTag}>Estimate</span>}</p>
+                    <p className={styles.priceLine}><span className={styles.price} key={targetKey(target) + current!.checkedAt} data-reveal>{money(estimate.price!)}</span></p>
                     <p className={styles.basis}>{estimate.basis}</p>
                     <div className={styles.meta}>
                         {estimate.confidence !== "none" && <Confidence level={estimate.confidence} />}
@@ -82,6 +94,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
                         onClick={() => onFindCheaper({ printing: current!.printing, target: current!.target, maxPrice: Math.round(estimate.price!) })}>
                         Find it cheaper <span>under {money(estimate.price!)}</span></button>}
                 </>}
+        </div>
         </div>
         {current && <div className={styles.detail}>
             <TrendGraph key={targetKey(current.target)} value={current} firstEdition={firstEdition} />
@@ -141,13 +154,24 @@ function TargetPicker({ target, onChange, suggestions }: { target: ValueTarget; 
 }
 
 const RANGES = [30, 90, 180, 365] as const;
-/** The selection's sales over time: dots for its sales, a 7-day median line, daily counts and our value
- * as a dashed line. Drawn from the sales themselves, never from the value's weighting. */
+/** The selection over time: dots for its eBay sales, a line (a slab's 7-day median, or for a raw card TCGplayer's
+ * daily price for that same condition), daily counts and our value dashed. Never drawn from the value's weighting. */
 function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
     const graded = value.target.kind === "graded";
+    const wanted = value.target.kind === "raw" ? value.target.condition : null;
+    // PKMNPrices doesn't split eBay sales by condition, so a raw card's line is TCGplayer's price for this
+    // condition: the same condition as the value, never the whole raw market.
+    const [history, setHistory] = useState<DailyPrice[] | "failed" | null>(null);
+    useEffect(() => {
+        if (!wanted) { setHistory(null); return; }
+        const controller = new AbortController();
+        setHistory(null);
+        fetchConditionHistory(value.printing.catalogId, value.printing.finish, wanted, range, controller.signal, firstEdition).then(body => setHistory(body.days), () => { if (!controller.signal.aborted) setHistory("failed"); });
+        return () => controller.abort();
+    }, [value.printing.catalogId, value.printing.finish, firstEdition, wanted, range]);
     useEffect(() => {
         // Raw cards use PKMNPrices' own daily counts. Their graded counts mix every grade, so a slab's graph counts its own sales.
         if (graded) { setVolume(null); return; }
@@ -158,9 +182,7 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
 
     const today = value.checkedAt.slice(0, 10);
     const rangeStart = isoDay(Date.parse(today) - range * DAY_MS);
-    // Dots are sales of this exact condition or grade. A raw card's line and bars are the whole raw
-    // market (PKMNPrices doesn't split daily counts by condition), drawn quietly as context.
-    const wanted = value.target.kind === "raw" ? value.target.condition : null;
+    // Dots are sales of this exact condition or grade. A raw card's bars are every raw sale a day, drawn quietly as context.
     const ownSales = value.sales.filter(sale => sale.graph && sale.soldOn >= rangeStart && (!wanted || sale.statedCondition === wanted));
     const dataDays = useMemo(() => {
         if (!graded) return Array.isArray(volume) ? volume.filter(day => day.date >= rangeStart && day.sales > 0) : [];
@@ -176,7 +198,7 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
     const oldest = ownSales.reduce((first, sale) => sale.soldOn < first ? sale.soldOn : first, today);
     const dots = (Date.parse(today) - Date.parse(oldest)) / DAY_MS >= spanDays * 0.15 ? ownSales : [];
     const recentOnly = ownSales.length > 0 && !dots.length;
-    const points = medianPoints(dataDays, 7);
+    const points = graded ? medianPoints(dataDays, 7) : Array.isArray(history) ? history.filter(day => day.date >= rangeStart) : [];
     const ours = value.estimate.price;
     const prices = [...dots.map(sale => sale.price), ...points.map(point => point.price)];
     const [graphRef, width] = useWidth();
@@ -186,11 +208,12 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
         <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => setRange(days)}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>
     </div>;
     if (!prices.length) return <figure className={styles.graph}>{head}
-        <p className={styles.graphNote}>{!graded && volume === null ? "Loading the sales history…" : !graded && volume === "failed" && !ownSales.length ? "The sales history couldn't load. Try another range."
+        <p className={styles.graphNote}>{!graded && (volume === null || history === null) ? "Loading the price history…" : !graded && volume === "failed" && !ownSales.length ? "The sales history couldn't load. Try another range."
             : `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.`}</p></figure>;
 
-    const W = Math.max(280, width || 600), H = 240, pad = { left: 48, right: 10, top: 14, bottom: 82 }, barsH = 34;
-    const barsTop = H - pad.bottom + 28, plotH = H - pad.top - pad.bottom;
+    // Wide screens get a tall chart: about a third as tall as it is wide, between 260 and 420 pixels.
+    const W = Math.max(280, width || 600), H = Math.round(Math.min(420, Math.max(260, W * 0.34))), pad = { left: 56, right: 12, top: 16, bottom: 92 }, barsH = Math.round(Math.min(56, H * 0.12));
+    const barsTop = H - pad.bottom + 30, plotH = H - pad.top - pad.bottom;
     const x = (date: string) => pad.left + (Date.parse(date) - Date.parse(start)) / (spanDays * DAY_MS) * (W - pad.left - pad.right);
     const sorted = [...prices].sort((a, b) => a - b);
     const low = sorted[Math.floor(sorted.length * 0.02)]!, high = sorted[Math.ceil(sorted.length * 0.98) - 1]!;
@@ -198,11 +221,11 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
     const maxCount = Math.max(1, ...dataDays.map(day => day.sales));
     const barW = Math.max(1.5, (W - pad.left - pad.right) / spanDays - 1);
-    // Solid where sales are steady; a quiet stretch (no 7-day window with 5 sales) is bridged with dots, not left as a hole.
+    // Solid where the line has data; a quiet stretch (for a slab, no 7-day window with 5 sales) is bridged with dots, not left as a hole.
     const segments: { solid: boolean; points: typeof points }[] = [];
     for (const point of points) {
         const last = segments.at(-1), previous = last?.points.at(-1);
-        if (previous && (Date.parse(point.date) - Date.parse(previous.date)) / DAY_MS > 2) segments.push({ solid: false, points: [previous, point] }, { solid: true, points: [point] });
+        if (previous && (Date.parse(point.date) - Date.parse(previous.date)) / DAY_MS > (graded ? 2 : 4)) segments.push({ solid: false, points: [previous, point] }, { solid: true, points: [point] });
         else if (last?.solid) last.points.push(point);
         else segments.push({ solid: true, points: [point] });
     }
@@ -215,7 +238,7 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
                 <line className={styles.baseline} x1={pad.left} x2={W - pad.right} y1={barsTop + barsH} y2={barsTop + barsH} />
                 {dataDays.map(day => { const h = Math.max(1.5, day.sales / maxCount * barsH); return <rect key={day.date} className={styles.bar} x={x(day.date) - barW / 2} y={barsTop + barsH - h} width={barW} height={h}><title>{`${dayLabel(day.date)}: ${day.sales} sold`}</title></rect>; })}
-                {segments.map((segment, index) => segment.points.length > 1 && <polyline key={index} className={segment.solid ? graded ? styles.line : styles.marketLine : styles.bridge}
+                {segments.map((segment, index) => segment.points.length > 1 && <polyline key={index} className={segment.solid ? styles.line : styles.bridge}
                     points={segment.points.map(point => `${x(point.date)},${y(point.price)}`).join(" ")} />)}
                 {ours !== null && <g className={styles.ours}>
                     <line x1={pad.left} x2={W - pad.right} y1={y(ours)} y2={y(ours)} />
@@ -231,13 +254,14 @@ function TrendGraph({ value, firstEdition }: { value: CardValue; firstEdition: b
         <p className={styles.legend}>
             {ours !== null && <span><span className={styles.keyOurs} />Our value</span>}
             {dots.length > 0 && <><span><span className={styles.keyDot} />{what} sale</span><span><span className={styles.keyOut} />Left out</span></>}
-            {points.length > 0 && (graded ? <span><span className={styles.keyLine} />7-day median</span> : <span><span className={styles.keyMarket} />All raw sales, 7-day median</span>)}
-            {hasBridge && <span><span className={styles.keyBridge} />Too few sales to chart</span>}
-            <span><span className={styles.keyBar} />{graded ? `${what} sales per day` : "Raw sales per day, all conditions"}</span>
+            {points.length > 0 && (graded ? <span><span className={styles.keyLine} />7-day median of these sales</span> : <span><span className={styles.keyLine} />TCGplayer {what}, daily</span>)}
+            {hasBridge && <span><span className={styles.keyBridge} />{graded ? "Too few sales to chart" : "No TCGplayer price those days"}</span>}
+            <span><span className={styles.keyBar} />{graded ? `${what} sales per day` : "eBay raw sales per day, every condition"}</span>
         </p>
         {Date.parse(start) - Date.parse(rangeStart) > 7 * DAY_MS && <p className={styles.graphNote}>Sales history for this {graded ? "grade" : "card"} starts {dayLabel(start)}.</p>}
         {recentOnly && <p className={styles.graphNote}>All {ownSales.length} {what} {ownSales.length === 1 ? "sale" : "sales"} we read came in the last few days; they're listed under See the sources.</p>}
-        {!graded && !ownSales.length && <p className={styles.graphNote}>No recent sale we read says {what}, so the chart shows the whole raw market for context.</p>}
+        {!graded && !ownSales.length && <p className={styles.graphNote}>No recent eBay sale we read says {what} in its title, so the chart shows TCGplayer's {what} price.</p>}
+        {!graded && history === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
     </figure>;
 }
 

@@ -54,4 +54,5 @@
     .field input { min-height: 52px; font-size: var(--text-md); }
     .submit { min-height: 52px; padding: 0 var(--space-4); }
 }
-@media (max-width: 30rem) { .form { flex-direction: column; } }
+/* Phones keep the button beside the field, so the suggestions never cover it. */
+@media (max-width: 30rem) { .submit { padding: 0 var(--space-3); font-size: var(--text-sm); } .field input { padding-right: var(--space-2); } }

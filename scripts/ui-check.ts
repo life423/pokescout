@@ -9,7 +9,7 @@ import "dotenv/config";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Page, type Route } from "playwright-core";
-import { valueCard, printingOptions, cardVolume } from "../server/value/service.ts";
+import { valueCard, printingOptions, cardVolume, conditionHistory, findCardForValue } from "../server/value/service.ts";
 import { parseTarget } from "../server/value/routes.ts";
 import { scanForValue } from "../server/value/scan.ts";
 
@@ -19,7 +19,7 @@ const scanPhoto = process.env.UI_SCAN_PHOTO ? `data:image/jpeg;base64,${readFile
 const base = process.argv[2] ?? "http://localhost:3019";
 const out = path.resolve(process.argv[3] ?? "output/ui-check");
 mkdirSync(out, { recursive: true });
-const WIDTHS = [360, 390, 820, 1440];
+const WIDTHS = [360, 390, 820, 1440, 2560];
 const account = { signInRequired: true, available: true, isAdmin: true, account: { email: "tester@example.com", name: "Tester" },
     searches: { freeToday: true, paid: 0, nextFreeAt: new Date(Date.now() + 864e5).toISOString(), unlimited: true } };
 
@@ -30,6 +30,9 @@ async function serve(route: Route) {
     const request = route.request(), url = new URL(request.url());
     try {
         if (url.pathname === "/api/account") return await json(route, account);
+        if (url.pathname === "/api/value/find") return await json(route, await findCardForValue(request.postDataJSON().input));
+        if (url.pathname === "/api/value/history")
+            return await json(route, { days: await conditionHistory(url.searchParams.get("catalogId")!, url.searchParams.get("finish") as "holo", url.searchParams.get("condition") as "NM", Number(url.searchParams.get("days")), undefined, undefined, url.searchParams.get("firstEdition") === "true") });
         if (url.pathname === "/api/value/printings") return await json(route, { options: await printingOptions(request.postDataJSON()) });
         if (url.pathname === "/api/value/volume")
             return await json(route, { days: await cardVolume(url.searchParams.get("catalogId")!, url.searchParams.get("finish") as "holo", url.searchParams.get("graded") === "true", Number(url.searchParams.get("days")), undefined, undefined, url.searchParams.get("firstEdition") === "true") });
@@ -47,7 +50,7 @@ async function serve(route: Route) {
 const errors: string[] = [];
 async function shoot(page: Page, name: string) {
     for (const width of WIDTHS) {
-        await page.setViewportSize({ width, height: width < 800 ? 844 : 1000 });
+        await page.setViewportSize({ width, height: width < 800 ? 844 : width > 2000 ? 1440 : 1000 });
         await page.waitForTimeout(250);
         await page.screenshot({ path: path.join(out, `${name}-${width}.png`), fullPage: true });
     }
@@ -59,7 +62,9 @@ async function settled(page: Page) {
 }
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
-const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ["camera"] });
+// Scan a card shows only on touch screens (phones, tablets), so the scan step runs on a touch page; the rest on a desktop-style one.
+async function openPage(touch: boolean) {
+const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ["camera"], hasTouch: touch, isMobile: touch });
 page.on("pageerror", error => errors.push(`page error: ${error.message}`));
 page.on("console", message => { if (message.type() === "error" && !/401|429|favicon|WebSocket/.test(message.text())) errors.push(`console: ${message.text()}`); });
 await page.route("**/api/**", serve);
@@ -79,12 +84,21 @@ if (process.env.UI_CARD_CAMERA && scanPhoto) await page.addInitScript({ content:
         })();
         return canvas.captureStream(30);
     };` });
+return page;
+}
+const page = await openPage(false);
 
 const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,thin,error,printing,ranges,sources,menu,signedout").split(",");
 await page.goto(base);
 await page.waitForSelector("nav");
 if (steps.includes("home")) await shoot(page, "01-home");
 if (steps.includes("scan")) {
+    await page.goto(`${base}/?view=value`);
+    await page.waitForSelector("nav");
+    if (await page.getByRole("button", { name: /Scan a card/ }).count()) errors.push("Scan a card shows on a desktop (no touch screen)");
+}
+if (steps.includes("scan")) {
+    const page = await openPage(true);
     await page.goto(`${base}/?view=value`);
     await page.waitForSelector("nav");
     await shoot(page, "00-value-start");
@@ -100,12 +114,13 @@ if (steps.includes("scan")) {
     await settled(page);
     console.log(`Scan to value: ${((Date.now() - started) / 1000).toFixed(1)}s`);
     await shoot(page, "00-scan-result");
+    await page.close();
 }
 
 const lookups = (process.env.UI_QUERY ?? "charizard 4/102").split("|");
 for (const [index, query] of lookups.entries()) {
     await page.goto(`${base}/?view=value`);
-    await page.getByRole("searchbox").fill(query);
+    await page.getByRole("combobox", { name: "Card" }).fill(query);
     await page.getByRole("button", { name: /check value/i }).last().click();
     await page.locator('[aria-label="Card value"], [aria-label="Printings"]').or(page.getByText(/No card in the price catalog/)).first().waitFor({ timeout: 120_000 });
     const pick = page.getByRole("group", { name: "Printings" }).getByRole("button").nth(Number(process.env.UI_PICK ?? 0));
@@ -142,6 +157,7 @@ if (steps.includes("error")) {
     if (await page.getByRole("button", { name: "Try again" }).count()) errors.push("Try again didn't recover");
 }
 if (steps.includes("printing")) {
+    if (await page.getByRole("button", { name: "Change printing" }).count()) await page.getByRole("button", { name: "Change printing" }).click();
     const others = page.getByRole("group", { name: "Printings" }).getByRole("button");
     if (await others.count() > 1) { await others.last().click(); await settled(page); await shoot(page, "05b-other-printing"); }
 }
