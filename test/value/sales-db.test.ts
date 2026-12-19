@@ -81,3 +81,36 @@ test("a title read the database hasn't taken is sent again when next used, and m
     await reader([{ id: 9, title: "Charizard LP" }]); await settle();
     assert.deepEqual(sent, [9, 9], "once taken, not sent again");
 });
+
+test("a database outage followed by a top-up of more than a full read never drops a sale the database hasn't taken", async () => {
+    const kept: number[][] = [];
+    let up = false, ids = [1];
+    // Each page is 20 sales; more than a top-up reads (3 pages) means a next cursor is still there after the third.
+    const row = (id: number) => ({ id, title: `Charizard 4/102 ${id}`, price: 300, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil",
+        ingested_at: new Date(Date.parse("2026-12-18T00:00:00Z") + id * 1000).toISOString(), listing_url: `https://www.ebay.com/itm/${100000000000 + id}` });
+    const get = async (path: string) => {
+        const page = Number(new URL(path, "https://x").searchParams.get("cursor") ?? 0);
+        return { data: ids.slice(page * 20, page * 20 + 20).map(row), pagination: { has_more: ids.length > (page + 1) * 20, next_cursor: String(page + 1) } };
+    };
+    const saved = new Map<string, unknown>();
+    let now = Date.parse("2026-12-18T12:00:00Z");
+    const store = createSalesStore({ get: get as never, store: { read: async key => saved.get(key) as never ?? null, write: async (key, value) => { saved.set(key, value); } },
+        now: () => now, keep: async (_card: number, sales: readonly SoldSale[]) => { kept.push(sales.map(item => item.id).sort((a, b) => a - b)); return up; } });
+    const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "any" } } as const;
+    const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+    await store.load(query); await settle();
+    ids = Array.from({ length: 100 }, (_, index) => 1000 + index);
+    now += 13 * 3_600_000;
+    const topped = await store.load(query); await settle();
+    assert.ok(topped.sales.some(sale => sale.id === 1), "the sale the database missed stays held");
+    up = true;
+    now += 13 * 3_600_000;
+    ids = [];
+    await store.load(query); await settle();
+    assert.ok(kept.at(-1)!.includes(1), "and it reaches the database once it's back");
+    await store.load(query); await settle();
+    const last = kept.length;
+    now += 13 * 3_600_000;
+    await store.load(query); await settle();
+    assert.equal(kept.length, last, "nothing left pending");
+});

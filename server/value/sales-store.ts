@@ -95,6 +95,9 @@ const parsed = (rows: Json[], variant: string | null) => rows.flatMap(row => {
 });
 
 type Keep = (cardId: number, sales: readonly SoldSale[]) => Promise<boolean>;
+/** Two lists of sales as one, newest first; the later list wins for a sale in both. */
+const merge = (held: readonly SoldSale[], fresh: readonly SoldSale[]) => sorted([...new Map([...held, ...fresh].map(sale => [sale.id, sale])).values()]);
+
 export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now(), keep = keepSales as Keep } = {}) {
     async function fill(query: SalesQuery): Promise<Saved> {
         const today = Date.parse(new Date(now()).toISOString().slice(0, 10)), params = baseQuery(query);
@@ -108,12 +111,13 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
         const params = baseQuery(query);
         params.set("since", saved.checkpoint!);
         const { rows, end } = await readPages(get, cursor => pathFor(query, params, cursor), () => false, REFRESH_PAGES);
+        // A sale the database hasn't taken yet is never let go, whatever else is: it was paid for and it isn't saved anywhere else.
+        const pending = new Set(saved.unmirrored ?? saved.sales.map(sale => sale.id));
+        const unsaved = saved.sales.filter(sale => pending.has(sale.id));
         // More new sales than a top-up reads: they are the newest ENOUGH_ROWS, a full read on their own, and nothing is bought twice.
-        if (!end) return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), complete: false, sales: sorted(parsed(rows, query.variant)) };
-        const merged = new Map(saved.sales.map(sale => [sale.id, sale]));
-        for (const sale of parsed(rows, query.variant)) merged.set(sale.id, sale);
+        if (!end) return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), complete: false, sales: merge(unsaved, parsed(rows, query.variant)) };
         const cutoff = new Date(now() - KEEP_DAYS * DAY).toISOString().slice(0, 10);
-        const sales = sorted([...merged.values()].filter(sale => sale.soldOn >= cutoff));
+        const sales = merge(saved.sales, parsed(rows, query.variant)).filter(sale => sale.soldOn >= cutoff || pending.has(sale.id));
         return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), sales };
     }
     /** The card's sales, newest first: from the store when fresh, else topped up with only the new ones. A card is read

@@ -1,15 +1,15 @@
 // Click through the card value screens signed in and save screenshots at phone, tablet and desktop
 // widths. Sign-in is stubbed in the browser; the value routes run the real server code in this process.
 // PKMNPrices credits are Andrew's money, so every value answer is recorded under data/ui-replay and played
-// back on later runs: a run spends nothing unless UI_LIVE=1, and then only on answers not yet recorded.
+// back on later runs (scripts/ui-replay.ts), the card scan included: a run spends nothing unless UI_LIVE=1, and then only on answers not yet recorded.
 // Without UI_LIVE=1 an answer that isn't recorded fails the run instead of reaching PKMNPrices.
 //
 //   node --import tsx scripts/ui-check.ts [http://localhost:3019] [output folder]
 //
 // Needs the dev server running (npm run search:dev) and Chrome installed.
 import "dotenv/config";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { createReplay, spends } from "./ui-replay.ts";
 import path from "node:path";
 import { chromium, type Page, type Route } from "playwright-core";
 import { valueCard, printingOptions, cardVolume, conditionHistory, findCardForValue, cardPrices } from "../server/value/service.ts";
@@ -29,28 +29,15 @@ const account = { signInRequired: true, available: true, isAdmin: true, account:
 // The error step makes the next value lookup fail once, as an outage or the credit guard would.
 let failNext = false;
 async function json(route: Route, body: unknown, status = 200) { await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }); }
-const REPLAY = path.resolve("data/ui-replay");
-mkdirSync(REPLAY, { recursive: true });
-const live = process.env.UI_LIVE === "1";
-let liveAnswers = 0;
-/** One value answer: played back when recorded, else (UI_LIVE=1 only) worked out live, at most UI_LIVE_MAX (20) per run, and recorded. */
-async function recorded<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const file = path.join(REPLAY, `${createHash("sha256").update(key).digest("hex").slice(0, 24)}.json`);
-    if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as T;
-    if (!live) throw new Error(`Not recorded, and UI_LIVE isn't 1, so PKMNPrices wasn't asked: ${key}`);
-    if (++liveAnswers > Number(process.env.UI_LIVE_MAX ?? 20)) throw new Error(`More than ${process.env.UI_LIVE_MAX ?? 20} live answers in one run; stopped to save credits: ${key}`);
-    const answer = await work();
-    writeFileSync(file, JSON.stringify(answer));
-    return answer;
-}
+const recorded = createReplay({ dir: path.resolve("data/ui-replay"), live: process.env.UI_LIVE === "1", max: Number(process.env.UI_LIVE_MAX ?? 20) });
 async function serve(route: Route) {
     const request = route.request(), url = new URL(request.url());
-    const key = `${request.method()} ${url.pathname}${url.search} ${request.postData() ?? ""}`;
+    // The scan sends UI_SCAN_PHOTO whatever the fake camera shows, so that photo is what the answer depends on.
+    const key = `${request.method()} ${url.pathname}${url.search} ${url.pathname === "/api/value/scan" && scanPhoto ? scanPhoto : request.postData() ?? ""}`;
     try {
         if (url.pathname === "/api/account") return await json(route, account);
-        if (url.pathname.startsWith("/api/value") && url.pathname !== "/api/value/scan" && !(url.pathname === "/api/value" && failNext)) return await json(route, await recorded(key, () => answer(url, request.postDataJSON?.() ?? null)));
         if (url.pathname === "/api/value" && failNext) { failNext = false; return await json(route, { error: "Price lookups are paused for today to save credits. They come back at 6 PM Central." }, 429); }
-        if (url.pathname === "/api/value/scan") return await json(route, await scanForValue(scanPhoto ?? request.postDataJSON().photo));
+        if (spends(url.pathname)) return await json(route, await recorded(key, () => answer(url, request.postDataJSON?.() ?? null)));
         return await route.continue();
     } catch (error) { return await json(route, { error: error instanceof Error ? error.message : String(error) }, 400); }
 }
@@ -64,6 +51,7 @@ async function answer(url: URL, body: Record<string, unknown> | null): Promise<u
         case "/api/value/history": return { days: await conditionHistory(q("catalogId")!, finish, q("condition") as "NM", Number(q("days")), undefined, undefined, firstEdition) };
         case "/api/value/volume": return { days: await cardVolume(q("catalogId")!, finish, q("graded") === "true", Number(q("days")), undefined, undefined, firstEdition) };
         case "/api/value/printings": return { options: await printingOptions(body as never) };
+        case "/api/value/scan": return scanForValue(scanPhoto ?? body!.photo as string);
         case "/api/value/prices": return cardPrices({ catalogId: q("catalogId")!, finish: q("finish") ?? undefined, firstEdition } as never);
         case "/api/value": {
             const target = parseTarget(body!.target);
