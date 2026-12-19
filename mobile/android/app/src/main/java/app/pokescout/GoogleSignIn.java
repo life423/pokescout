@@ -65,11 +65,35 @@ public class GoogleSignIn extends Plugin {
         gate = new GateSession(getContext(), server);
         getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url == null || !(gate.isServer(Uri.parse(url)) || url.startsWith(getBridge().getErrorUrl()))) return;
+                view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                    @Override public void onComplete(long requestId) {
+                        if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).pageReady();
+                    }
+                });
+            }
+
+            @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                WebResourceResponse launcher = launcherAsset(request);
+                if (launcher != null) return launcher;
                 WebResourceResponse response = gate.fetch(request, () -> getActivity().runOnUiThread(GoogleSignIn.this::signIn));
                 return response != null ? response : super.shouldInterceptRequest(view, request);
             }
         });
+    }
+
+    private WebResourceResponse launcherAsset(WebResourceRequest request) {
+        if (!"GET".equals(request.getMethod())) return null;
+        Uri url = request.getUrl(), local = Uri.parse(getBridge().getErrorUrl());
+        String file = NavigationPolicy.launcherAsset(url.getScheme(), url.getEncodedAuthority(), url.getPath(), local.getScheme(), local.getEncodedAuthority());
+        if (file == null || url.getQuery() != null || url.getFragment() != null) return null;
+        try {
+            String type = file.endsWith(".css") ? "text/css" : file.endsWith(".js") ? "text/javascript" : "image/png";
+            return new WebResourceResponse(type, file.endsWith(".png") ? null : "utf-8", getContext().getAssets().open("public/" + file));
+        } catch (IOException ignored) { return null; }
     }
 
     @Override
