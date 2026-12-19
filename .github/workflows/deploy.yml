@@ -39,8 +39,11 @@ jobs:
           persist-credentials: false
       - name: Skip if main has moved on
         id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          head=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ -z "$head" ]; then echo "::error::Couldn't read the tip of main."; exit 1; fi
           if [ "$head" != "$GITHUB_SHA" ]; then echo "A newer commit ($head) will deploy instead."; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       # These IDs name the app registration that may push images and update the app; they are not secrets.
       - if: steps.newest.outputs.skip != 'true'
