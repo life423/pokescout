@@ -7,6 +7,7 @@ import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
 import { localApi } from "./lib/local-api.ts";
+import { legalRoutes } from "./legal/pages.ts";
 import { listenHost, localHostOnly, publicOrigin, rateLimit, securityHeaders } from "./lib/hardening.ts";
 import { ownerWarnings } from "./accounts/owner.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
@@ -151,6 +152,8 @@ app.get("/ebay/connection/callback", (req, res, next) => {
     next();
 });
 app.use(ebayConnection.callback);
+// The Terms of Service and Privacy Policy: whole pages with no app code, open to everyone.
+app.use(legalRoutes());
 app.use(accounts.callback);
 // Anything else under /api is a mistake, not a page.
 app.use("/api", (req, res) => {

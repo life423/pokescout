@@ -24,8 +24,9 @@
     "cards:intake": "node --import tsx scripts/card-intake.ts"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "Andrew Clark",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "dependencies": {
     "@azure/identity": "^4.14.1",

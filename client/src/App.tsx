@@ -10,7 +10,6 @@ import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import { ValueLookup } from "./components/ValueLookup";
 import { TrainingReview } from "./components/TrainingReview";
-import { LEGAL_PATHS, LegalLinks, LegalPage } from "./components/LegalPage";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 import { foilTilt } from "./foil.ts";
@@ -36,9 +35,6 @@ function balanceText(searches: AccountState["searches"]): string | null {
 
 export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: string; signInNotice?: string }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
-    // /terms and /privacy open for everyone, signed in or out, without waiting for the account.
-    const [legal] = useState(() => LEGAL_PATHS[window.location.pathname.replace(/\/+$/, "")] ?? null);
-    useEffect(() => { if (legal) document.title = `${legal === "terms" ? "Terms of Service" : "Privacy Policy"} · Pokescout`; }, [legal]);
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
@@ -84,7 +80,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </svg>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
-        {account && !signedOut && !legal && <>
+        {account && !signedOut && <>
             {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
             <nav className={styles.nav} aria-label="Workspace">
                 {PAGES.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
@@ -101,12 +97,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
-            {legal && <LegalPage doc={legal} />}
-            {account && signedOut && !legal && <section className={styles.signedOut} aria-labelledby="signed-out-title">
+            {account && signedOut && <section className={styles.signedOut} aria-labelledby="signed-out-title">
                 <h2 id="signed-out-title">Sign in to Pokescout</h2>
                 <SignIn available={account.available} notice={signInNotice} />
             </section>}
-            {account && !signedOut && !legal && <>
+            {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
                 {page === "value" && <ValueLookup />}
@@ -115,12 +110,13 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}
-            {(account || legal) && <footer className={styles.footer}>
-                <span className={styles.footerName}>© 2026 Pokescout</span>
-                <LegalLinks className={styles.footerLinks} />
+            {/* /terms and /privacy are whole pages the server renders (server/legal), open without sign-in. */}
+            {account && <footer className={styles.footer}>
+                <span>© 2026 Andrew Clark. All rights reserved.</span>
+                <nav className={styles.footerLinks} aria-label="Legal"><a href="/terms">Terms of Service</a><a href="/privacy">Privacy Policy</a></nav>
             </footer>}
         </main>
-        {account && !signedOut && !legal && <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
+        {account && !signedOut && <Drawer open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Settings">
             <section className={styles.drawerSection}><h3>Delivery destination</h3><ShippingDestination busy={false} onSaved={() => {}} /></section>
         </Drawer>}
     </div>;
