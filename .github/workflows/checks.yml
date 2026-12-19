@@ -31,7 +31,8 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm audit --audit-level=high --prefix mobile
       - run: npm run typecheck
-      - run: npm test -- --test-concurrency=4
+      # A hung test fails after two minutes instead of holding the deploy.
+      - run: npm test -- --test-concurrency=4 --test-timeout=120000
       # The runner image includes Google Chrome, which the gallery rotation test drives.
       - run: npm run test:gallery
       - run: npm run build
