@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { prioritizeRawListings } from "../../server/search/deal-workflow.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { parseCardSearch, searchListingFromDetails } from "../../server/search/card-search.ts";
-import { findingsCeiling } from "../../server/search/listing-condition.ts";
+import { findingsCeiling, validateConditionAssessment } from "../../server/search/listing-condition.ts";
 import { sellerDamageWarning } from "../../shared/condition-wording.ts";
 import { catalogPhotosForEdition } from "../../shared/catalog-photo.ts";
 import type { SearchListing } from "../../shared/card-search.ts";
@@ -76,6 +76,30 @@ test("Raichu: moderate perimeter whitening plus slight centering cannot force a 
         { area: "surface", severity: "minor", detail: "Light marks", photoIndices: [1] },
         { area: "centering", severity: "minor", detail: "Slight imbalance", photoIndices: [1] }
     ]), 5);
+});
+
+test("Pixel Raichu: slight centering cannot compound an existing five-point wear ceiling", () => {
+    // The $39.88 and $35.95 offers differed on corner wear. Both had
+    // moderate edges and surface. Preserve a stricter original estimate.
+    for (const corners of ["minor", "moderate"] as const) {
+        const reading = {
+            condition: "moderately-played", grade: 6, cgcGrade: 6.5, confidence: "medium",
+            summary: "Visible edge whitening and surface marks.",
+            coverage: { front: true, back: true, surface: true },
+            findings: [
+                { area: "front", severity: "minor", detail: "Front visible.", photoIndices: [1] },
+                { area: "back", severity: "minor", detail: "Back visible.", photoIndices: [2] },
+                { area: "corners", severity: corners, detail: "Lower corner wear.", photoIndices: [2] },
+                { area: "edges", severity: "moderate", detail: "Lower edge whitening.", photoIndices: [2] },
+                { area: "surface", severity: "moderate", detail: "Holo surface marks.", photoIndices: [1] },
+                { area: "centering", severity: "minor", detail: "Minor imbalance.", photoIndices: [1] }
+            ]
+        };
+        const limited = validateConditionAssessment(reading, 2);
+        assert.deepEqual([limited.grade, limited.cgcGrade, limited.condition], [5, 5.5, "moderately-played"]);
+        const stricter = validateConditionAssessment({ ...reading, grade: 4, cgcGrade: 4.5 }, 2);
+        assert.deepEqual([stricter.grade, stricter.cgcGrade], [4, 4.5]);
+    }
 });
 
 test("Clefable crease and Haunter paper loss remain hard limits despite clean borders elsewhere", () => {
