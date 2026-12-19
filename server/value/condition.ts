@@ -14,10 +14,11 @@ import type { ConditionCode } from "../../shared/photo-grade.ts";
 
 /** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. */
 export function titleCondition(title: string): ConditionCode | null {
-    const t = title.replace(/[_/|]/g, " ");
+    // A card's hit points ("120 HP", "HP 120") aren't its condition: removed first, so they can't hide a real "HP" or "heavily played".
+    const t = title.replace(/[_/|]/g, " ").replace(/\b\d{2,3}\s?hp\b|\bhp\s?\d{2,3}\b/gi, " ");
     const found = new Set<ConditionCode>();
     if (/\b(?:dmg|damaged|creased?|crease[sd]?|water damage|torn|bent|poor)\b/i.test(t)) found.add("DMG");
-    if (/\b(?:hp|heavily[\s-]played|heavy play)\b/i.test(t) && !/\b\d{2,3}\s?hp\b/i.test(t) && !/\bhp\s?\d{2,3}\b/i.test(t)) found.add("HP");
+    if (/\b(?:hp|heavily[\s-]played|heavy play)\b/i.test(t)) found.add("HP");
     if (/\b(?:mp|moderately[\s-]played|moderate play|very good|vg)\b/i.test(t)) found.add("MP");
     if (/\b(?:lp|lightly[\s-]played|light play|excellent)\b/i.test(t)) found.add("LP");
     if (/\b(?:nm|near[\s-]?mint|mint)\b/i.test(t) && !/\bnm[\s-]?mt\b/i.test(t)) found.add("NM");
@@ -36,10 +37,10 @@ export interface TitleRead {
     edition: "first-edition" | "shadowless" | "unlimited" | null;
 }
 
-export const READ_BATCH = 40;
+export const READ_BATCH = 20;
 const READ_VERSION = "v1";
 const readKey = (id: number) => `value-title-read:${READ_VERSION}:${id}`;
-const limit = createLimiter(8);
+const limit = createLimiter(16);
 
 const INSTRUCTIONS = `You read eBay sold-listing titles for single English Pokemon cards and say what each title tells about the card.
 For each title return:
@@ -71,7 +72,7 @@ type Ask = (titles: { id: string; title: string }[], signal?: AbortSignal) => Pr
 const askModel: Ask = (titles, signal) => runSaleTitleRead({ instructions: INSTRUCTIONS, schema: SCHEMA, schemaName: "sale_title_reads_v1",
     prompt: JSON.stringify({ titles }) }, signal);
 
-/** Reads of the given sales' titles: saved ones first, then the rest in batches. A read that fails leaves those sales unread (unknown). */
+/** Reads of the given sales' titles: saved ones first, then the rest in batches, each tried twice. A sale left unread isn't counted (service.ts). */
 export function createTitleReader({ ask = askModel, read = (keys: string[]) => readCacheMany<TitleRead>(keys, Infinity), write = (key: string, value: TitleRead) => writeCache(key, value) } = {}) {
     return async function readTitles(sales: readonly { id: number; title: string }[], signal?: AbortSignal): Promise<{ reads: Map<number, TitleRead>; failed: boolean }> {
         const reads = new Map<number, TitleRead>();
@@ -85,7 +86,8 @@ export function createTitleReader({ ask = askModel, read = (keys: string[]) => r
         await Promise.all(batches.map(batch => limit(async () => {
             if (failed) return;
             try {
-                const answer = await ask(batch.map(sale => ({ id: String(sale.id), title: sale.title })), signal) as { sales?: unknown[] };
+                const titles = batch.map(sale => ({ id: String(sale.id), title: sale.title }));
+                const answer = await ask(titles, signal).catch(error => { if (signal?.aborted) throw error; return ask(titles, signal); }) as { sales?: unknown[] };
                 for (const entry of Array.isArray(answer?.sales) ? answer.sales : []) {
                     const id = Number((entry as { id?: unknown })?.id), parsedRead = parseRead(entry);
                     if (!parsedRead || !batch.some(sale => sale.id === id)) continue;

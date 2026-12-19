@@ -1,4 +1,4 @@
-import type { CardValue, ValueTarget, DailyPrice, DailyVolume } from "../../shared/market-value.ts";
+import type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume } from "../../shared/market-value.ts";
 import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from "../../shared/photo-grade.ts";
 export type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection };
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
@@ -101,7 +101,7 @@ export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorre
     return request(`/api/photo-grade/${encodeURIComponent(id)}/correction`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(correction) });
 }
 
-export type { CardValue, ValueTarget, DailyPrice, DailyVolume };
+export type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume };
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
 export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal): Promise<CardValue> {
     return request("/api/value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal, cache: "no-store" });
@@ -113,6 +113,9 @@ export function fetchPrintingOptions(card: { name: string; number?: string | nul
 export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
 export function findCardForValue(input: string, signal?: AbortSignal): Promise<CardFind> {
     return request("/api/value/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input }), signal, cache: "no-store" });
+}
+export function fetchCardPrices(input: { catalogId: string; finish?: string; firstEdition?: boolean }, signal?: AbortSignal): Promise<CardPrices> {
+    return request(`/api/value/prices?${new URLSearchParams({ catalogId: input.catalogId, ...input.finish && { finish: input.finish }, firstEdition: String(input.firstEdition ?? false) })}`, { signal, cache: "no-store" });
 }
 export function fetchConditionHistory(catalogId: string, finish: string, condition: string, days: number, signal?: AbortSignal, firstEdition = false): Promise<{ days: DailyPrice[] }> {
     return request(`/api/value/history?${new URLSearchParams({ catalogId, finish, condition, days: String(days), firstEdition: String(firstEdition) })}`, { signal, cache: "no-store" });

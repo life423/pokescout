@@ -9,7 +9,8 @@ import { createSearchPlanner } from "../search/plan.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import type { CardPrinting, CardValue, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
+import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
+import { CONDITION_CODES } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
 import { readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
@@ -94,17 +95,47 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
         const unfiltered = hasFirstEdition(detail, finish);
-        const { sales, complete } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
+        const { sales } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
         signal?.throwIfAborted();
-        const { reads, failed } = await read(needsRead(sales, printing, request.target), signal);
+        const asked = needsRead(sales, printing, request.target);
+        const { reads } = await read(asked, signal);
         signal?.throwIfAborted();
-        const checked = checkSales(sales, printing, request.target, reads);
+        const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
+        const checked = checkSales(sales.filter(sale => !unread.has(sale.id)), printing, request.target, reads);
         const today = request.today ?? new Date().toISOString().slice(0, 10);
+        const raw = request.target.kind === "raw";
+        // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
+        let anySales: CheckedSale[] = [];
+        const conditions: ConditionEstimate[] = raw ? (["any", ...CONDITION_CODES] as const).map(condition => {
+            const copy = checked.map(sale => ({ ...sale }));
+            const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
+            if (condition === "any") anySales = copy;
+            return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed };
+        }) : [];
         const estimate = estimateValue(checked, request.target, today, reads);
-        const notes: string[] = [];
-        if (!complete && sales.length) notes.push(`Read the ${sales.length.toLocaleString("en-US")} newest sales.`);
-        if (failed) notes.push("Some titles couldn't be read for their condition just now; those sales count as condition unknown.");
-        return { printing, target: request.target, estimate, sales: checked, tcgplayer, checkedAt: new Date().toISOString(), notes };
+        return { printing, target: request.target, estimate, sales: checked, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+    });
+}
+
+/** Each stated condition's share of the "any condition" estimate's sales, by each sale's weight in it (unknown left out). */
+export function conditionMix(sales: readonly CheckedSale[]): Partial<Record<(typeof CONDITION_CODES)[number], number>> {
+    const used = sales.filter(sale => sale.counted && sale.weight > 0 && sale.condition && sale.condition !== "unknown");
+    const total = used.reduce((sum, sale) => sum + sale.weight, 0);
+    const mix: Partial<Record<(typeof CONDITION_CODES)[number], number>> = {};
+    for (const sale of used) { const code = sale.condition as (typeof CONDITION_CODES)[number]; mix[code] = (mix[code] ?? 0) + sale.weight / total; }
+    return mix;
+}
+
+/** TCGplayer's prices and the printing, without the eBay sales: one cached catalog read, so the page shows them at once. */
+export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardPrices> {
+    const id = cardId(request.catalogId);
+    return scoped(signal, async () => {
+        const detail = await get(`/cards/${id}?currency=usd`, 24);
+        const finishes = finishesOf(detail);
+        const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
+        if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
+        const printing = printingFrom(detail, finish, request.firstEdition);
+        return { printing, tcgplayer: parseConditionPrices(detail, printing.variant) };
     });
 }
 

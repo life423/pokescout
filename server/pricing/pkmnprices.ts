@@ -15,10 +15,13 @@ import { getPriceResearchSignal, reservePriceRequest } from "./research-budget.t
 const BASE = "https://api.pkmnprices.com/v1";
 const DAY = 24;
 
-// pkmnprices limits requests per minute: two at a time here, and a
-// rate-limit 429 waits and retries. A credit-limit 429 doesn't reset
+// pkmnprices allows 60 requests a minute (Pro), counted in a window it reports on every
+// response (x-rate-remaining, x-rate-reset). Requests go out as fast as that window allows,
+// six at a time, keeping RATE_SPARE of it unused; once it runs that low they wait for the
+// window to reset. A rate-limit 429 still waits and retries. A credit-limit 429 doesn't reset
 // until the next day, so it fails right away.
-const MAX_IN_FLIGHT = 2;
+const MAX_IN_FLIGHT = 6;
+const RATE_SPARE = 6;
 const RETRY_WAITS_MS = [5_000, 15_000, 30_000, 60_000];
 
 const limit = createLimiter(MAX_IN_FLIGHT);
@@ -26,7 +29,16 @@ const share = createSharedWork();
 const requestSponsors = new Map<string, Set<RequestSponsor>>();
 let coolingUntil = 0;
 let coolingKind: PricingIssue["kind"] = "RATE_LIMIT";
-let lastRequestAt = 0;
+/** The minute window as the last response reported it, less the requests sent since. */
+let rateRemaining = Infinity, rateResetAt = 0;
+function noteRate(headers: Headers | undefined) {
+    const remaining = Number(headers?.get("x-rate-remaining") ?? NaN), reset = Number(headers?.get("x-rate-reset") ?? NaN);
+    if (!Number.isFinite(remaining) || !Number.isFinite(reset)) return;
+    const at = Date.now() + reset * 1000;
+    // A later window: what it reports is the whole of what's left; within the same one, the lower count wins.
+    if (at > rateResetAt + 1500) { rateResetAt = at; rateRemaining = remaining; }
+    else rateRemaining = Math.min(rateRemaining, remaining);
+}
 export function pricingCooldown(): PricingIssue | null {
     return Date.now() < coolingUntil ? { kind: coolingKind, retryAt: new Date(coolingUntil).toISOString() } : null;
 }
@@ -196,15 +208,17 @@ async function loadAttempt(path: string, maxAgeHours: number, signal: AbortSigna
         if (Date.now() < coolingUntil) {
             throw new PricingProviderError(coolingKind === "CREDITS" ? "Price-service credits are unavailable. Check the provider account." : "Price service is cooling down. Retry missing prices after the cooldown.", coolingKind, coolingUntil);
         }
-        const slot = Math.max(Date.now(), lastRequestAt + 1000);
-        lastRequestAt = slot;
-        if (slot > Date.now()) await sleep(slot - Date.now(), signal);
+        // The window is nearly used up: wait for it to reset. Past its reset nothing is known until the next response.
+        while (rateRemaining <= RATE_SPARE && Date.now() < rateResetAt) await sleep(rateResetAt - Date.now() + 250, signal);
+        if (Date.now() >= rateResetAt) rateRemaining = Infinity;
+        rateRemaining--;
         signal.throwIfAborted();
         if (Date.now() < coolingUntil) throw new PricingProviderError("Price service is cooling down; cached prices still work.", coolingKind, coolingUntil);
         const { assertSqlStorageReady } = await import("../storage/index.ts");
         await assertSqlStorageReady();
         signal.throwIfAborted();
         const result = await request(path, apiKey, signal, requestSponsors, key);
+        noteRate(result.response?.headers);
         // Accepted responses and provider cooldowns persist even after Stop.
         // This stage records a throttle; only normal subscribers can retry it.
         if (result.response.status === 429) {

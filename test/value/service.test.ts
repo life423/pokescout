@@ -97,7 +97,7 @@ test("Shadowless: Unlimited and 1st Edition are priced apart; a card with a 1st 
     const paths: string[] = [];
     const store = createSalesStore({ get: async path => { paths.push(path); return page; }, store: memory() });
     const { sales } = await store.load({ cardId: 19079, variant: null, target: { kind: "raw", condition: "NM" } });
-    assert.deepEqual(sales.map(sale => sale.id), [1, 2]);
+    assert.deepEqual(sales.map(sale => sale.id).sort(), [1, 2]);
     assert.ok(!paths[0]!.includes("variant="));
     const volume = { data: [{ date: "2026-12-10", currency: "USD", variant: null, graded: false, sales: 3, median: 500 }, { date: "2026-12-10", currency: "USD", variant: "Unlimited Holofoil", graded: false, sales: 1, median: 700 },
         { date: "2026-12-11", currency: "USD", variant: "1st Edition Holofoil", graded: false, sales: 1, median: 4000 }] };
@@ -106,35 +106,68 @@ test("Shadowless: Unlimited and 1st Edition are priced apart; a card with a 1st 
     assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false).map(day => day.sales), [1]);
 });
 
-test("the sales store: a first read goes back until it holds enough, later lookups ask only for new sales, a week on it reads again", async () => {
-    let now = Date.parse("2026-12-18T12:00:00Z");
+// A pretend PKMNPrices listings endpoint: `perDay` sales a day for 180 days, honoring period, sort, since and the cursor.
+function fakeListings(perDay: number, today: string, extra: () => Json[] = () => [], every = 1) {
+    const end = Date.parse(today), rows: Json[] = [];
+    for (let back = 0; back < 180; back += every) for (let n = 0; n < perDay; n++) {
+        const day = new Date(end - back * 86_400_000).toISOString().slice(0, 10);
+        rows.push({ id: back * 1000 + n, title: "Charizard 4/102", price: 300, currency: "USD", sold_at: day, variant: "Holofoil", ingested_at: `${day}T01:00:00Z`, listing_url: `https://www.ebay.com/itm/${100000000000 + back * 1000 + n}` });
+    }
     const paths: string[] = [];
-    const page = (index: number, day: string) => ({ data: Array.from({ length: 20 }, (_, row) => ({ id: index * 100 + row, title: "Charizard 4/102", price: 300, currency: "USD", sold_at: day, variant: "Holofoil",
-        ingested_at: `${day}T0${row % 10}:00:00Z` })), pagination: { has_more: true, next_cursor: `c${index + 1}` } });
-    const get = async (path: string) => { paths.push(path); return path.includes("since=") ? { data: [{ id: 99999, title: "Charizard 4/102", price: 310, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil", ingested_at: "2026-12-18T11:00:00Z" }], pagination: { has_more: false } }
-        : page(paths.length, "2026-12-17"); };
-    const store = createSalesStore({ get, store: memory(), now: () => now });
+    let open = 0, most = 0;
+    const get = async (path: string) => {
+        paths.push(path); open++; most = Math.max(most, open);
+        await new Promise(resolve => setTimeout(resolve, 1));
+        open--;
+        const query = new URL(path, "https://x").searchParams;
+        if (query.get("since")) return { data: extra(), pagination: { has_more: false } };
+        const days = Number(query.get("period")!.replace("d", "")), from = new Date(end - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+        const all = rows.filter(row => row.sold_at >= from).sort((x, y) => query.get("sort") === "date_asc" ? x.sold_at.localeCompare(y.sold_at) || x.id - y.id : y.sold_at.localeCompare(x.sold_at) || y.id - x.id);
+        const start = Number(query.get("cursor") ?? 0);
+        return { data: all.slice(start, start + 20), pagination: { has_more: start + 20 < all.length, next_cursor: String(start + 20) } };
+    };
+    return { get, paths, concurrency: () => most };
+}
+type Json = Record<string, any>;
+
+test("the sales store: a first read covers enough days in parallel windows with no gaps, later lookups ask only for new sales, a week on it reads again", async () => {
+    let now = Date.parse("2026-12-18T12:00:00Z");
+    const busy = fakeListings(10, "2026-12-18", () => [{ id: 99999, title: "Charizard 4/102", price: 310, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil", ingested_at: "2026-12-18T11:00:00Z", listing_url: "https://www.ebay.com/itm/199999999999" }]);
+    const store = createSalesStore({ get: busy.get, store: memory(), now: () => now });
     const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
     const first = await store.load(query);
-    assert.equal(paths.length, FILL_ROWS / 20);
-    assert.equal(first.sales.length, FILL_ROWS);
+    // 10 a day: about FILL_ROWS sales, every day from today back complete, read by several windows at once.
+    assert.ok(first.sales.length >= FILL_ROWS && first.sales.length <= FILL_ROWS + 40, String(first.sales.length));
+    const days = new Map<string, number>();
+    for (const sale of first.sales) days.set(sale.soldOn, (days.get(sale.soldOn) ?? 0) + 1);
+    const ordered = [...days.keys()].sort().reverse();
+    assert.equal(ordered[0], "2026-12-18");
+    assert.ok(ordered.every((day, index) => day === new Date(Date.parse("2026-12-18") - index * 86_400_000).toISOString().slice(0, 10)), "no missing days");
+    assert.ok([...days.values()].every(count => count === 10), "no day half read");
+    assert.ok(busy.concurrency() >= 4, "windows read at the same time");
+    assert.ok(busy.paths.length <= 40, String(busy.paths.length));
     assert.equal(first.complete, false);
+    const reads = busy.paths.length;
     await store.load(query);
-    assert.equal(paths.length, FILL_ROWS / 20, "fresh: nothing read");
+    assert.equal(busy.paths.length, reads, "fresh: nothing read");
     now += 7 * 3_600_000;
     const topped = await store.load(query);
-    assert.match(paths.at(-1)!, /since=2026-12-17T09%3A00%3A00Z/);
-    assert.equal(topped.sales.length, FILL_ROWS + 1);
+    assert.match(busy.paths.at(-1)!, /since=2026-12-18T01%3A00%3A00Z/);
+    assert.equal(topped.sales.length, first.sales.length + 1);
     assert.equal(topped.sales[0]!.id, 99999);
     now += 7 * 86_400_000;
-    paths.length = 0;
+    const before = busy.paths.length;
     await store.load(query);
-    assert.equal(paths.length, FILL_ROWS / 20, "a week on, read from scratch");
-    // A quiet card's first read stops once it reaches 90 days back with enough sales.
-    paths.length = 0;
-    const quiet = createSalesStore({ get: async path => { paths.push(path); return page(paths.length, "2026-08-01"); }, store: memory(), now: () => now });
-    await quiet.load({ ...query, cardId: 1 });
-    assert.equal(paths.length, 3);
+    assert.ok(busy.paths.length - before > 5, "a week on, read from scratch");
+    // A quiet card (one sale a week) reads its whole 180 days.
+    const quiet = fakeListings(0, "2026-12-18");
+    const sparse = fakeListings(1, "2026-12-18", undefined, 7);
+    const weekly = createSalesStore({ get: sparse.get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z") });
+    const slow = await weekly.load({ ...query, cardId: 1 });
+    assert.ok(slow.sales.length >= 20, String(slow.sales.length));
+    assert.ok(slow.sales.at(-1)!.soldOn < "2026-07-01");
+    const empty = await createSalesStore({ get: quiet.get, store: memory() }).load({ ...query, cardId: 2 });
+    assert.deepEqual(empty, { sales: [], complete: true });
 });
 
 test("value lookups pause when today's PKMNPrices credits run low", async () => {

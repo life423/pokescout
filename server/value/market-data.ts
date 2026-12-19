@@ -27,8 +27,11 @@ export function parseConditionPrices(detail: unknown, variant: string): Conditio
     for (const row of detail.prices) {
         if (!object(row) || row.source !== "tcgplayer" || row.currency !== "USD" || typeof row.variant !== "string" || !sameVariant(row.variant, variant) || !positive(row.market_price)) continue;
         const condition = CONDITION_NAMES[String(row.condition ?? "").trim().toLowerCase()];
-        if (!condition || found.has(condition)) continue;
-        found.set(condition, { condition, price: row.market_price, asOf: typeof row.created_at === "string" ? row.created_at : "" });
+        if (!condition) continue;
+        const asOf = typeof row.created_at === "string" ? row.created_at : "";
+        const held = found.get(condition);
+        if (held && held.asOf >= asOf) continue;
+        found.set(condition, { condition, price: row.market_price, asOf });
     }
     return CONDITION_ORDER.flatMap(condition => found.get(condition) ?? []);
 }
@@ -51,6 +54,8 @@ export function parseSale(row: unknown): SoldSale | null {
             }
         } catch { /* no link */ }
     }
+    // Every sale shown must open its own sold listing; one PKMNPrices sent without a usable eBay link isn't used.
+    if (!url) return null;
     return { id: row.id, title: row.title.trim(), price: Math.round(row.price * 100) / 100, currency: row.currency, soldOn,
         saleType: SALE_TYPES.has(row.sale_type) ? row.sale_type as SaleType : null,
         grader: typeof row.grader === "string" ? row.grader.toUpperCase() : null, grade: row.grade == null ? null : String(row.grade),
