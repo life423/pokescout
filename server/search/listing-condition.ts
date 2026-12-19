@@ -121,7 +121,11 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     // Do not infer it from negated or speculative text.
     if (findings.some(observedCrease)) ceiling = 3;
     // A larger centering defect cannot undo the combined wear penalty.
-    if (centering >= 1 && wear.some(level => level >= 1)) ceiling = Math.max(1, ceiling - 1);
+    if (centering >= 1 && wear.some(level => level >= 1)) {
+        // Small border variation limits high grades without compounding moderate perimeter wear or a crease.
+        const perimeter = wear[0]! >= 2 && wear[1]! >= 2 && wear[2]! < 2;
+        if (!perimeter && ceiling > 4) ceiling--;
+    }
     if (centering === 2) ceiling = Math.min(ceiling, 7);
     if (centering === 3) ceiling = Math.min(ceiling, 5);
     return ceiling;

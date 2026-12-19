@@ -21,6 +21,8 @@ export function leadingGradedOffers(reviews: ListingReview[]): ListingReview[] {
 
 export interface DealEvaluationRequest { searchId: string; criteria: CardSearchRequest; listingIds: string[] }
 export interface DealRecommendation {
+    /** Fresh seller label for display only, kept out of grading and ranking. */
+    sellerCondition?: string;
     listingId: string;
     label: "best-overall" | "good-deal";
     alternative?: "next" | "third" | "tie" | "tie-second";

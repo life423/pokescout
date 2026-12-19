@@ -15,7 +15,7 @@
     "ai-spend": "node scripts/ai-spend.mjs",
     "test": "node scripts/test.mjs",
     "build": "vite build --config client/vite.config.js",
-    "test:gallery": "node --test test/browser/gallery-rotation.mjs",
+    "test:gallery": "node --test --test-concurrency=1 test/browser/gallery-rotation.mjs test/browser/raw-coverage.mjs",
     "typecheck": "tsc -p . && tsc -p client",
     "setup:local": "node --import tsx scripts/init-local-spending.mjs",
     "handoff": "node scripts/handoff.mjs",

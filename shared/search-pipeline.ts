@@ -138,7 +138,7 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
         const listing = supported.find(row => row.id === pick.listingId), review = reviews[pick.listingId]?.result;
         return listing && review && pick.total === listing.total && pick.sourceFingerprint === review.sourceFingerprint &&
             evaluation.evaluatedListingIds.includes(pick.listingId) && pick.label === (index === 0 ? "best-overall" : "good-deal")
-            ? [{ listing, label: pick.label, reason: pick.reason, ...(pick.alternative && { alternative: pick.alternative }) }] : [];
+            ? [{ listing: pick.sellerCondition ? { ...listing, condition: pick.sellerCondition } : listing, label: pick.label, reason: pick.reason, ...(pick.alternative && { alternative: pick.alternative }) }] : [];
     }) : [];
     // Never partially apply a stale decision or substitute a cheap card for a rejected winner.
     if (evaluation && recommendations.length !== evaluation.recommendations.length || new Set(recommendations.map(pick => pick.listing.id)).size !== recommendations.length) recommendations.length = 0;

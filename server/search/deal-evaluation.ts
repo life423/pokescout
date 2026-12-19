@@ -11,7 +11,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, getListingDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
+import { listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -105,7 +105,7 @@ function input(value: unknown) {
 /** A raw copy is recommended only when Phase 2 could see what it graded. Others stay among the checked copies. */
 export function recommendable(review: ListingReview): boolean {
     const assessment = review.conditionAssessment;
-    if (!assessment || assessment.confidence === "low" || !assessment.coverage.back) return false;
+    if (!assessment || assessment.confidence === "low" || !assessment.coverage.front || !assessment.coverage.back) return false;
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
@@ -118,7 +118,8 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
         if (!recommendable(review)) return false;
         // Check the held title before choosing, and repeat on the fresh
         // finalist details. Seller wording never becomes a photo grade.
-        if (listedAsDamaged(details.title, details.cardCondition) && review.conditionAssessment?.condition !== "damaged") return false;
+        if ((listedAsDamaged(details.title, details.cardCondition) || sellerDisclosesDamagedCondition(details.conditionNotes))
+            && review.conditionAssessment?.condition !== "damaged") return false;
         if (sellerDisclosesCardPeel([details.title, ...details.conditionNotes])) return false;
     }
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
@@ -168,6 +169,18 @@ function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[]
         }
     }
     return better;
+}
+
+// Limit the premium for a one-condition step to 10% of the delivered price.
+function isNearbyUpgrade(row: Candidate, current: Candidate): boolean {
+    const a = row.review.conditionAssessment!, b = current.review.conditionAssessment!;
+    const edition = photographedEdition(row.review);
+    const cgc = cgcGradeOf(row), baseline = cgcGradeOf(current);
+    return !!edition && edition === photographedEdition(current.review) && a.coverage.front && a.coverage.back &&
+        (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
+        a.confidence !== "low" && a.condition === "lightly-played" && b.condition === "moderately-played" &&
+        gradeOf(row) >= gradeOf(current) && cgc !== null && baseline !== null && cgc >= baseline &&
+        Math.round(row.review.refreshedTerms!.total! * 100) <= Math.round(current.review.refreshedTerms!.total! * 110);
 }
 
 function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingIndex: unknown): string {
@@ -268,7 +281,20 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(total)} delivered.`,
             sourceFingerprint: candidate.review.sourceFingerprint!, total });
     };
-    for (const pick of picks) place(candidates.find(row => row.details.id === pick.listingId)!);
+    // Check the costliest replaceable alternative first, even if the model
+    // put it in the middle. Preserve the winner and cheaper budget options.
+    const choices = picks.map(pick => candidates.find(row => row.details.id === pick.listingId)!);
+    if (choices.length === 5) {
+        const price = (row: Candidate) => row.review.refreshedTerms!.total!;
+        const omitted = candidates.filter(row => !selected.has(row.details.id)).sort((a, b) => price(a) - price(b));
+        for (const current of choices.slice(1).sort((a, b) => price(b) - price(a))) {
+            const upgrade = omitted.find(row => isNearbyUpgrade(row, current));
+            if (!upgrade) continue;
+            choices[choices.indexOf(current)] = upgrade;
+            break;
+        }
+    }
+    for (const choice of choices) place(choice);
     if (ordered.length < count) {
         const remaining = candidates.filter(row => !placed.has(row.details.id)).map(row => ({
             row, beatenBy: strongerLowerPricedCopies(row, candidates, criteria, count).length,
@@ -498,7 +524,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     // attached to new terms. Changed photos also need review.
                     if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) return null;
                     const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };
-                    return current(candidate, criteria, destination, finalAt.getTime()) ? pick : null;
+                    if (!current(candidate, criteria, destination, finalAt.getTime())) return null;
+                    if (details.cardCondition) pick.sellerCondition = details.cardCondition;
+                    return pick;
                 } catch (error) {
                     signal?.throwIfAborted();
                     if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
@@ -515,7 +543,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     // establishes a current tradeoff. Keep only this copy's
                     // supported condition and checked delivered total.
                     const candidate = pool.find(row => row.details.id === pick.listingId)!;
-                    return { listingId: pick.listingId, sourceFingerprint: pick.sourceFingerprint, total: pick.total,
+                    return { listingId: pick.listingId, sellerCondition: pick.sellerCondition, sourceFingerprint: pick.sourceFingerprint, total: pick.total,
                         label: index === 0 ? "best-overall" : "good-deal",
                         reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
                 });

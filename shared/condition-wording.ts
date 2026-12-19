@@ -26,7 +26,28 @@ export function withoutConditionSpecifics(aspects: Record<string, string>): Reco
 }
 
 type ConditionClass = "mint" | "near-mint" | "lightly-played" | "moderately-played" | "heavily-played" | "damaged";
-/** Display only: the class a seller's eBay label claims. It never feeds any decision. */
+/** A seller's explicit condition label is a conflict check, never a grade.
+ * Only inspect the listing title and condition field, not boilerplate guides. */
+export function listedAsDamaged(title: string, condition?: string | null): boolean {
+    return [title, condition ?? ""].some(text => text.split(/[.!?;|]|\b(?:but|however)\b/i).some(part => {
+        const clause = part.replace(/\b(?:damaged|dmg)\s+(?:sleeve|case|holder|slab|toploader|packaging|box)\b/gi, "")
+            .replace(/\b(?:sleeve|case|holder|slab|toploader|packaging|box)\s+(?:is\s+)?damaged\b/gi, "");
+        return /\b(?:damaged|dmg)\b/i.test(clause) &&
+            !/\b(?:never|not|no|possibly|might be|may be|could be)\s+(?:badly\s+)?(?:damaged|dmg)\b/i.test(clause);
+    }));
+}
+
+/** Buyer-facing warning. Do not convert the seller's words into a photo grade. */
+export function sellerDamageWarning(title: string, label: string | null | undefined): boolean {
+    if (listedAsDamaged(title, label)) return true;
+    return [title, label ?? ""].some(value => {
+        const text = value.replace(/(?<!\/)\b\d+\s*hp\b|\bhp\s*\d+\b/gi, "")
+            .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play|hp)\b/gi, "");
+        return /\b(?:heavily[ -]played|heavy play|hp)\b/i.test(text);
+    });
+}
+
+/** Display only: the class a seller's eBay label claims. */
 export function sellerConditionClass(label: string | null | undefined): ConditionClass | null {
     const value = (label ?? "").toLowerCase();
     if (/\bnear\s*mint\b|\bnm\b/.test(value)) return "near-mint";

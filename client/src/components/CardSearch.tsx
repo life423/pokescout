@@ -384,6 +384,7 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
                 if (!usesGradedQueue(criteria)) for (const entry of Object.values(retained))
                     if (entry.result?.listingSnapshot) merged = applyListingSnapshot(merged, entry.result.listingSnapshot);
                 setResult(merged);
+                if (!usesGradedQueue(criteria)) setPlannedChecks(n => Math.max(n, merged.identityCandidateIds?.length ?? 0));
                 workflow.current = { data: merged, criteria: same ? workflow.current!.criteria : criteria, reviews: retained };
                 if (first) { first = false; onFirstBatch?.(merged, criteria); }
             } },
@@ -420,11 +421,8 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
         const { outcome } = result, searchId = workflow.current.data.searchId;
         workflow.current = { ...workflow.current, criteria: outcome.criteria, reviews: outcome.reviews };
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
-        // Deals are complete for the listings that finished; unfinished checks are not shown.
-        const gradedSearch = outcome.criteria.grader !== "raw";
-        const found = !gradedSearch && outcome.status === "partial" && Boolean(outcome.evaluation?.recommendations.length);
         void fetchSearchCost(searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
-        setCompletion(found ? "complete" : outcome.status); setAutoReviewNote(found || outcome.status === "partial" && !gradedSearch ? "" : outcome.note); setDealEvaluation(outcome.evaluation);
+        setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
         if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));
@@ -512,7 +510,7 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
     const matchedCount = Object.values(reviewStates).filter(entry => entry.result && !excludedReview(entry.result)).length;
     const displayedCompletion = completion;
     // A pick is explained against the whole field only once every copy is checked.
-    const pickProvisional = busy || searchStopped || completion === "partial" || completion === "limited";
+    const pickProvisional = busy || searchStopped || (completion === "partial" && !dealEvaluation?.recommendations.length) || completion === "limited";
     // The price rail places each listing at its delivered total when shipping is quoted, else its listed price; a recommendation's checked total wins.
     const railListings: RailListing[] = (() => {
         if (!result) return [];
@@ -526,8 +524,8 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
     // makes this a graded search on screen: stage labels, card type and headline.
     const slab = form.grader !== "raw" ? { grader: form.grader, grade: form.grade } : busy ? typedGrade : null;
     const graded = slab !== null;
-    const comparedForDisplay = graded ? ranked?.compared ?? [] : (ranked?.compared ?? []).filter(item => recommendations.some(pick => pick.listing.id === item.id));
-    const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, matchedCount) : new Map<string, PickExplanation>();
+    const comparedForDisplay = ranked?.compared ?? [];
+    const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
     // Keep graded alternatives in delivered-price order after label and quote checks.
     const checkedCopy = (id: string) => { const review = reviewStates[id]?.result;
         return Boolean(review && !excludedReview(review) && review.reviewStage === "condition" && review.analysisOutcome === "assessed"); };
@@ -567,7 +565,7 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
             <div ref={searchBar} className={styles.searchRow}><span className={orbitStyles.glow} aria-hidden="true" />
                 <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
-                    picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
+                    partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </div>
             <div className={styles.chips}>
                 {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
@@ -669,7 +667,7 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />
-                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Some listings still need checking" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{searchCost !== null && ` · Search cost ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}</p></div></> : null}
+                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Partial results · some checks were incomplete" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{searchCost !== null && ` · Search cost ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}</p></div></> : null}
         </div>
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
@@ -684,7 +682,7 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
             <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "We couldn’t verify an offer for this printing and grade.") : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
-            {/* Retrieval interruptions are logged on the server; listings that loaded are compared normally. */}
+            {/* Keep partial coverage visible even when the completed checks produced picks. */}
             <details className={styles.searchCoverage}><summary>What was checked</summary>
                 <p>We scanned {result.searched} eBay listings. We use seller photos to check {graded ? "the printing, grading company and label grade" : "the printing and condition"}. We compare matching offers by price with shipping before tax.</p>
                 {!busy && deferredCount > 0 && <p>We saw the asking price only for {deferredCount} other {deferredCount === 1 ? "listing" : "listings"}. Shipping and photos were not verified.</p>}

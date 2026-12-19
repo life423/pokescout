@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { prioritizeRawListings } from "../../server/search/deal-workflow.ts";
+import type { ListingDetails } from "../../server/ebay/listings.ts";
+import { parseCardSearch, searchListingFromDetails } from "../../server/search/card-search.ts";
+import { findingsCeiling } from "../../server/search/listing-condition.ts";
+import { sellerDamageWarning } from "../../shared/condition-wording.ts";
+import { catalogPhotosForEdition } from "../../shared/catalog-photo.ts";
+import type { SearchListing } from "../../shared/card-search.ts";
+
+// Sanitized discovery cases. No seller data, network, credentials or paid models.
+// Item, shipping, delivered total from the three live quotes for each printing.
+const cards = [
+    ["Chansey 3/102 Base Set", [7.99, 0, 7.99], [10, 0, 10], [11.99, 0, 11.99]],
+    ["Clefairy 5/102 Base Set", [6.99, 0, 6.99], [10, 1, 11], [16.03, 0, 16.03]],
+    ["Hitmonchan 7/102 Base Set", [4.75, 0, 4.75], [5.99, 0, 5.99], [7.99, 0, 7.99]],
+    ["Moltres 12/62 Fossil", [14.49, 0, 14.49], [17.15, 0, 17.15], [19.97, 0, 19.97]],
+    ["Magneton 9/102 Base Set", [6.9, 0, 6.9], [6.37, 0.78, 7.15], [8, 1.25, 9.25]],
+    ["Nidoking 11/102 Base Set", [9.99, 0.78, 10.77], [9.99, 1.99, 11.98], [14.99, 0.99, 15.98]],
+    ["Zapdos 16/102 Base Set", [9, 0, 9], [11.95, 0, 11.95], [14.99, 0, 14.99]],
+    ["Clefable 1/64 Jungle", [8.99, 0, 8.99], [9.99, 0, 9.99], [14.99, 1.36, 16.35]],
+    ["Electrode 2/64 Jungle", [1, 1.5, 2.5], [6, 1.5, 7.5], [8.98, 1.25, 10.23]],
+    ["Flareon 3/64 Jungle", [33.99, 0, 33.99], [35.5, 4.99, 40.49], [34.99, 6.5, 41.49]],
+    ["Jolteon 4/64 Jungle", [19.99, 4.99, 24.98], [19.99, 7, 26.99], [39.99, 0, 39.99]],
+    ["Kangaskhan 5/64 Jungle", [4.61, 0, 4.61], [4.99, 0, 4.99], [6.49, 0, 6.49]],
+    ["Mr. Mime 6/64 Jungle", [9, 1.5, 10.5], [15, 0, 15], [12, 3, 15]],
+    ["Nidoqueen 7/64 Jungle", [10.68, 0, 10.68], [10, 1.32, 11.32], [16.49, 0, 16.49]],
+    ["Pidgeot 8/64 Jungle", [10, 0, 10], [10, 1.3, 11.3], [19.99, 0, 19.99]],
+    ["Pinsir 9/64 Jungle", [5.69, 1.5, 7.19], [13, 0, 13], [12.98, 1.62, 14.6]],
+    ["Scyther 10/64 Jungle", [6.95, 0, 6.95], [6.49, 1.35, 7.84], [18, 0, 18]],
+    ["Snorlax 11/64 Jungle", [25.42, 12.77, 38.19], [40, 1.5, 41.5], [44.99, 0, 44.99]],
+    ["Venomoth 13/64 Jungle", [9.62, 0, 9.62], [12, 0, 12], [14.25, 0, 14.25]],
+    ["Victreebel 14/64 Jungle", [12.84, 0, 12.84], [13.99, 0, 13.99], [18, 0, 18]],
+    ["Vileplume 15/64 Jungle", [8.99, 1, 9.99], [9.99, 0, 9.99], [15, 0, 15]],
+    ["Wigglytuff 16/64 Jungle", [10.49, 0, 10.49], [13.99, 0, 13.99], [15.99, 0, 15.99]],
+    ["Aerodactyl 1/62 Fossil", [9, 0, 9], [9.99, 0.78, 10.77], [15, 0, 15]],
+    ["Articuno 2/62 Fossil", [3, 1.5, 4.5], [14.96, 1.5, 16.46], [19.99, 0, 19.99]],
+    ["Ditto 3/62 Fossil", [1.2, 1.5, 2.7], [10, 0, 10], [10, 6, 16]],
+    ["Dragonite 4/62 Fossil", [10, 0, 10], [10, 1.36, 11.36], [60, 5, 65]],
+    ["Haunter 6/62 Fossil", [1.79, 0.99, 2.78], [12.99, 0, 12.99], [14, 1.36, 15.36]],
+    ["Hitmonlee 7/62 Fossil", [7.99, 2, 9.99], [11.32, 1.36, 12.68], [16.99, 0, 16.99]],
+    ["Hypno 8/62 Fossil", [9, 0, 9], [9.49, 0, 9.49], [10.99, 0, 10.99]],
+    ["Kabutops 9/62 Fossil", [10, 1.5, 11.5], [11.56, 0, 11.56], [13, 2, 15]],
+] as const;
+const details: ListingDetails = {
+    id: "v1|120000000001|0", title: "Example", url: "https://www.ebay.com/itm/120000000001",
+    images: ["https://i.ebayimg.com/images/g/fixture/s-l1600.jpg"], price: 0, shipping: 0, shippingDestination: null,
+    buyingOption: "FIXED_PRICE", bids: 0, endTime: null, availability: "ACTIVE",
+    seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
+    condition: "Ungraded", cardCondition: null, conditionNotes: [], aspects: {}
+};
+for (const [card, ...quotes] of cards) test("delivered quotes and missing shipping: " + card, () => {
+    const quote = (price: number, shipping: number | null) => searchListingFromDetails(
+        { ...details, title: card, price, shipping }, "2026-12-19T22:00:00Z", []);
+    for (const [price, shipping, total] of quotes) assert.equal(quote(price, shipping).total, total);
+    assert.equal(quote(quotes[0][0], null).total, null);
+});
+const row = (title: string, total: number) => ({ title, total } as SearchListing);
+for (const [card] of cards) test("raw scheduling keeps mislabeled copies: " + card, () => {
+    const [, name, number, set] = card.match(/^(.+?) (\d+\/\d+) (.+)$/)!;
+    const criteria = parseCardSearch({ name, number, set, edition: "unlimited", grader: "raw" });
+    const exact = [35.95, 19.99, 41, 49].map(price => row(name + " 0" + number + " Holo", price));
+    const rest = ["Promo", "German", "1st Edition", "Italian", "French", "REVESE HOLO"].map(tag => row(card + " " + tag, 5));
+    const ambiguous = row("Rare card", 1);
+    const input = [...rest, ...exact, ambiguous];
+    const order = prioritizeRawListings(input, criteria);
+    assert.deepEqual(order.slice(0, 4), [exact[1], exact[0], exact[2], ambiguous]);
+    assert.equal(order.length, input.length);
+    assert.deepEqual(new Set(order), new Set(input));
+});
+
+test("Raichu: moderate perimeter whitening plus slight centering cannot force a four", () => {
+    assert.equal(findingsCeiling([
+        { area: "edges", severity: "moderate", detail: "Bottom whitening", photoIndices: [2] },
+        { area: "corners", severity: "moderate", detail: "Bottom whitening", photoIndices: [2] },
+        { area: "surface", severity: "minor", detail: "Light marks", photoIndices: [1] },
+        { area: "centering", severity: "minor", detail: "Slight imbalance", photoIndices: [1] }
+    ]), 5);
+});
+
+test("Clefable crease and Haunter paper loss remain hard limits despite clean borders elsewhere", () => {
+    assert.equal(findingsCeiling([{ area: "front", severity: "major", detail: "Vertical crease through the artwork.", photoIndices: [1, 7, 14] }]), 3);
+    assert.equal(findingsCeiling([{ area: "corners", severity: "major", detail: "Visible paper loss at lower right.", photoIndices: [14] }]), 4);
+});
+
+test("seller damage warning is separate from HP stats and negative disclosures", () => {
+    for (const label of ["DMG", "Damaged", "HP", "14/102 HP", "Heavily played (Poor)", "Heavy Play"])
+        assert.ok(sellerDamageWarning("Raichu " + label, "Ungraded"));
+    for (const title of ["Raichu 80 HP", "Raichu HP 80", "No damage", "Not damaged", "Damaged sleeve", "Holder damaged", "Not heavily played"])
+        assert.equal(sellerDamageWarning(title, "Ungraded"), false);
+});
+
+test("verified Raichu scans are edition specific even with a padded catalog number", () => {
+    const card = { name: "Raichu", set: "Base Set", number: "014/102" };
+    assert.match(catalogPhotosForEdition(card, "unlimited")[0]!, /072b5132f453d89a/);
+    assert.match(catalogPhotosForEdition(card, "first-edition")[0]!, /base1\/14/);
+    assert.deepEqual(catalogPhotosForEdition(card, "shadowless"), []);
+});

@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+
+test("mobile and desktop show seller risk and an opaque status inset", async t => {
+    const server = await createServer({ configFile: false, optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] }, esbuild: { jsx: "automatic" }, logLevel: "error",
+        server: { host: "127.0.0.1", port: 0, hmr: false } });
+    await server.listen();
+    t.after(() => server.close());
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    for (const width of [360, 820, 1440]) {
+        const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 1000 });
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        await page.route("**/*", async route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+                body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>' });
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345", costUsd: 0 } });
+            return route.continue();
+        });
+        await page.goto(origin);
+        await page.addStyleTag({ content: ":root { --status-inset: 32px; }" });
+        await page.evaluate(async () => {
+            const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
+            const listing = { id: "v1|123456789012|0", title: "Raichu 14/102 Damaged", price: 19.99, total: 19.99,
+                shipping: 0, condition: "Ungraded", images: [], reasons: [], match: "candidate" };
+            const result = { listingId: listing.id, photos: [], warnings: [], observations: [], remainingQuestions: [],
+                conditionStatus: "complete", reviewStage: "condition", conditionAssessment: { condition: "moderately-played",
+                grade: 5, confidence: "medium", findings: [], coverage: { front: true, back: true } } };
+            createRoot(document.getElementById("root")).render(React.createElement(SearchListingCard, {
+                listing, review: { state: { result } }, onShowListing() {} }));
+            document.body.style.minHeight = "200vh";
+        });
+        await page.locator("#root").getByText(/Seller flags damage/).waitFor({ timeout: 5000 });
+        assert.deepEqual(errors, []);
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-warning-" + width + ".png" });
+        await page.evaluate(() => scrollTo(0, 100));
+        const layout = await page.evaluate(() => {
+            const strip = getComputedStyle(document.body, "::before");
+            return [strip.position, strip.height, strip.pointerEvents, strip.backgroundColor !== "rgba(0, 0, 0, 0)",
+                document.documentElement.scrollWidth <= innerWidth];
+        });
+        assert.deepEqual(layout, ["fixed", "32px", "none", true, true]);
+        // Reattach to a partial run with picks. A populated shortlist must
+        // never turn a timed-out review into a complete comparison.
+        await page.evaluate(async () => {
+            const { dealCriteriaKey, dealEvidenceKey } = await import("/shared/deals.ts");
+            const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
+                finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
+            const id = "v1|123456789012|0", checkedAt = new Date().toISOString(), searchId = "offline";
+            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", images: [], reasons: [],
+                match: "candidate", price: 19.99, shipping: 0, total: 19.99, checkedAt, detailStatus: "refreshed" };
+            const data = { searchId, shippingDestination: "12345", query: "Raichu", searched: 595,
+                detailChecks: 158, verified: [], candidates: [listing], checkedAt };
+            const review = { listingId: id, checkedAt, sourceFingerprint: "fixture", mode: "deep",
+                verdict: "likely-match", analysisOutcome: "assessed", reviewStatus: "complete", identityStatus: "confirmed",
+                eligibleForComparison: true, printingStatus: "supported", unresolvedFields: [], observations: [],
+                warnings: [], remainingQuestions: [], reviewStage: "condition", conditionStatus: "complete",
+                photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }],
+                reviewedPhotoCount: 1, availablePhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 },
+                conditionAssessment: { condition: "moderately-played", grade: 5, cgcGrade: 5.5, confidence: "medium",
+                    summary: "Edge wear.", findings: [{ area: "edges", severity: "moderate", detail: "Edge wear.", photoIndices: [1] }],
+                    coverage: { front: true, back: true, surface: true } },
+                refreshedTerms: { price: 19.99, shipping: 0, total: 19.99, shippingDestination: "12345", checkedAt, availability: "ACTIVE" } };
+            const evaluation = { status: "complete", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: "12345",
+                recommendations: [{ listingId: id, label: "best-overall", reason: "Edge wear", total: 19.99,
+                    sellerCondition: "Heavily played (Poor)", sourceFingerprint: "fixture" }], evaluatedListingIds: [id],
+                evidence: [{ listingId: id, key: dealEvidenceKey(review) }], marketComparisons: [], excludedListingIds: [] };
+            const outcome = { criteria, evaluation, reviews: { [id]: { result: review, offerChecked: true } },
+                groups: [], status: "partial", note: "Review window ended." };
+            const original = window.fetch;
+            window.fetch = (url, options) => url !== "/api/card-search/run/continue" ? original(url, options) :
+                Promise.resolve(new Response(new ReadableStream({ start(controller) {
+                    const send = event => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+                    const batch = count => send({ type: "batch", criteria, data: { ...data,
+                        identityCandidateIds: Array.from({ length: count }, (_, i) => i ? String(i) : id) } });
+                    batch(187);
+                    send({ type: "phase", phase: "reviewing", total: 187 });
+                    batch(549);
+                    window.finishFixture = () => { send({ type: "outcome", outcome }); controller.close(); };
+                } })));
+            sessionStorage.setItem("pokescout.pendingSearch", "offline");
+            const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
+            createRoot(document.body.appendChild(document.createElement("main"))).render(
+                React.createElement(CardSearch, { onShippingSettings() {} }));
+        });
+        await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
+        await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+        await page.evaluate(() => window.finishFixture());
+        await page.getByText(/Partial results/).waitFor({ timeout: 3000 });
+        await page.locator("main").getByText(/Seller flags damage/).first().waitFor({ timeout: 3000 });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const jump = page.getByRole("button", { name: "See 1 checked offer" });
+        await jump.click({ timeout: 3000 });
+        const heading = page.getByRole("heading", { name: "Copies that passed" });
+        assert.ok(await heading.evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 31));
+        await page.getByText(/Partial results/).evaluate(el => el.scrollIntoView({ block: "center" }));
+        assert.equal(await page.getByText("Deal comparison complete").count(), 0);
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-partial-" + width + ".png" });
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+});

@@ -8,6 +8,17 @@ test("damage labels concern the card itself", () => {
 });
 import { sellerDescriptionNotes } from "../../server/ebay/listings.ts";
 
+test("seller crease disclosures from Jolteon, Scyther, Kangaskhan and Articuno", () => {
+    for (const text of ["Significant edgewear, multiple creases and surface grime",
+        "Flaws including multiple small creases, surface scratches and wear",
+        "Scratches on the holo, a small crease near the top",
+        "Light chipping as well as a surface crease under the picture"])
+        assert.ok(sellerDisclosesCardCrease([text]), text);
+    for (const text of ["No surface crease", "Not multiple creases", "The sleeve has multiple small creases",
+        "The packaging has a surface crease", "Some cards may have multiple creases", "Possibly a surface crease"])
+        assert.equal(sellerDisclosesCardCrease([text]), false, text);
+});
+
 test("only an affirmative card crease disclosure triggers the safeguard", () => {
     assert.equal(sellerDisclosesCardCrease(["Seller description: Card Notes: There is a crease that you can feel and see from the back top, but less noticeable from the front"]), true);
     for (const note of ["No creases", "There is no crease on the card", "The card is crease-free", "The sleeve has a crease", "Some cards may have a crease", "If there is a crease, check the photos"]) {

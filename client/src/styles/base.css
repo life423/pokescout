@@ -4,8 +4,20 @@
     box-sizing: border-box;
 }
 
+/* Opaque inset for edge-to-edge Android WebViews. */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--status-inset, env(safe-area-inset-top, 0px));
+    background: var(--bg);
+    pointer-events: none;
+    z-index: 10000;
+}
+
 html {
     -webkit-text-size-adjust: 100%;
+    scroll-padding-top: var(--status-inset, env(safe-area-inset-top, 0px));
 }
 
 /* No visible scrollbars anywhere; scrolling still works by wheel, touch and keys. */

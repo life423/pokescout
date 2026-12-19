@@ -18,6 +18,8 @@ export const darkBlastoiseUnlimitedPhoto = "https://storage.googleapis.com/image
 // English 10/102, printed artwork shadow, no edition stamp.
 const mewtwoUnlimitedPhoto = "https://storage.googleapis.com/images.pricecharting.com/0374cd52bb22be6591b9807241107c22c6f72b2f071869c6e6342a156be99e10/1600.jpg";
 const verifiedPhotos: Record<string, { unlimited: string; first?: string }> = {
+    // No stamp and a visible artwork shadow on the English 14/102 scan.
+    "base set/raichu/14/102": { unlimited: "https://images.pkmnprices.com/cards/072b5132f453d89a.webp", first: "https://assets.tcgdex.net/en/base/base1/14/high.webp" },
     "base set/mewtwo/10/102": { unlimited: mewtwoUnlimitedPhoto },
     "fossil/lapras/10/62": { unlimited: fossilLaprasUnlimitedPhoto, first: "https://assets.tcgdex.net/en/base/base3/10/high.webp" },
     "team rocket/dark blastoise/3/82": { unlimited: darkBlastoiseUnlimitedPhoto, first: "https://assets.tcgdex.net/en/base/base5/3/high.webp" },

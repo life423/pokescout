@@ -61,6 +61,33 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
     return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
 }
 
+test("Raichu: consider an overlooked LP copy against the third pick even when the fifth is LP", async () => {
+    const rows = [33.49, 32.24, 34.10, 19.99, 44.99, 35.95].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [6, 5, 5, 4, 6, 5], {
+        select: async () => ({ picks: [1, 2, 3, 4, 5].map(i => pick(id(i))) }),
+    });
+    for (const i of [2, 3, 4]) f.reviews.get(id(i))!.conditionAssessment!.condition = "moderately-played";
+    [6.5, 5, 5, 4.5, 6.5, 5.5].forEach((grade, i) => {
+        f.reviews.get(id(i + 1))!.conditionAssessment!.cgcGrade = grade;
+    });
+    const compare = async () => (await f.evaluate(request(rows.map(row => row.id)))).recommendations.map(p => p.listingId);
+    assert.deepEqual(await compare(), [1, 2, 6, 4, 5].map(id));
+    f.reviews.get(id(6))!.conditionAssessment!.confidence = "low";
+    assert.deepEqual(await compare(), [1, 2, 3, 4, 5].map(id));
+});
+
+test("a fifth MP pick makes room for a close LP alternative only when both grades hold", async () => {
+    const rows = [19.99, 28, 30, 33.49, 34.10, 35.95].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [4, 4, 4, 6, 5, 5], {
+        select: async () => ({ picks: [1, 2, 3, 4, 5].map(i => pick(id(i))) }),
+    });
+    for (const i of [1, 2, 3, 5]) f.reviews.get(id(i))!.conditionAssessment!.condition = "moderately-played";
+    const compare = async () => (await f.evaluate(request(rows.map(row => row.id)))).recommendations.map(p => p.listingId);
+    assert.deepEqual(await compare(), [1, 2, 3, 4, 6].map(id));
+    f.reviews.get(id(6))!.conditionAssessment!.cgcGrade = 4;
+    assert.deepEqual(await compare(), [1, 2, 3, 4, 5].map(id));
+});
+
 test("a short answer fills the last spot by value rather than a costly duplicate grade", async () => {
     const rows = [2299, 1767, 1205, 2325, 12156, 1330].map((price, i) => listing(i + 1, price));
     const f = fixture(rows, [5, 4, 2, 4, 4, 2], {
@@ -148,6 +175,38 @@ test("a damaged title cannot win on optimistic photos or suppress the next best 
     assert.deepEqual((await f.evaluate(request())).recommendations.map(row => row.listingId), [other.id]);
     const fresh = fixture([other], [6], { finalist: async () => ({ ...other, cardCondition: "Damaged" }) });
     assert.equal((await fresh.evaluate(request([other.id]))).recommendations.length, 0);
+});
+
+test("one-sided galleries and repeated front shots cannot support a purchase recommendation", async () => {
+    for (const side of ["front", "back"] as const) {
+        const f = fixture([listing()], [6], { select: async () => assert.fail("unseen " + side) });
+        f.reviews.get(id(1))!.conditionAssessment!.coverage[side] = false;
+        const result = await f.evaluate(request([id(1)]));
+        assert.deepEqual(result.evaluatedListingIds, []);
+        assert.deepEqual(result.recommendations, []);
+    }
+});
+
+test("the fresh seller label reaches the buyer without changing the photo grade", async () => {
+    const copy = listing(1, 34.10);
+    const f = fixture([copy], [5], { finalist: async () => ({ ...copy, cardCondition: "Heavily played (Poor)" }) });
+    const result = await f.evaluate(request([id(1)]));
+    assert.equal(result.recommendations[0]?.sellerCondition, "Heavily played (Poor)");
+    assert.equal(f.reviews.get(id(1))!.conditionAssessment!.grade, 5);
+});
+
+test("a damaged condition in fresh seller notes cannot be hidden behind a generic label", async () => {
+    const row = listing();
+    for (const note of ["This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
+        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork"]) {
+        const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 0, note);
+    }
+    for (const note of ["The sleeve is in damaged condition", "This is not in damaged condition",
+        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage"]) {
+        const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 1, note);
+    }
 });
 
 test("a seller-disclosed crease cannot pass a contradictory optimistic photo grade", async () => {

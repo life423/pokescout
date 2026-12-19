@@ -5,7 +5,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMo
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
-import { sellerConditionClass } from "../../../shared/condition-wording.ts";
+import { sellerConditionClass, sellerDamageWarning } from "../../../shared/condition-wording.ts";
 import { sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
@@ -414,6 +414,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {assessment?.condition && sellerConditionClass(listing.condition) && sellerConditionClass(listing.condition) !== assessment.condition &&
                         <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}
                     {explained && assessment?.condition && <span> · Confidence {assessment.confidence}</span>}</p>}
+                {!slab && assessment?.condition && !["damaged", "heavily-played"].includes(assessment.condition) &&
+                    sellerDamageWarning(listing.title, listing.condition) && <p className={styles.holderWarning}>
+                        <StatusIcon tone="warning" /> Seller flags damage or heavy wear. The photos may miss defects.
+                    </p>}
                 {slab && <dl className={styles.aiCondition}>
                     <div><dt>Grade on label</dt><dd><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></dd></div>
                     <div><dt>Printing</dt><dd>{slabPrinting}</dd></div>

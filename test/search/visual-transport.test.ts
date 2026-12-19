@@ -24,6 +24,23 @@ const reply = (text = '{"seen":true}') => new Response(JSON.stringify({ status: 
     output: [{ type: "message", content: [{ type: "output_text", text }] }], usage: { input_tokens: 100, output_tokens: 20 } }), { headers: { "content-type": "application/json" } });
 const reserve = { ledgerId: "offline", searchId: "offline", attemptId: "offline" };
 
+test("catalog edition checks count their image before reserving the preparation budget", async t => {
+    const calls: string[] = [];
+    t.mock.method(aiSpending, "reserve", async (_body, _context, stage, _signal, tokens) => {
+        assert.equal(stage, "prepare");
+        assert.equal(tokens, 1200);
+        return reserve;
+    });
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async url => {
+        calls.push(String(url));
+        return String(url).endsWith("/input_tokens")
+            ? Response.json({ object: "response.input_tokens", input_tokens: 1200 }) : reply();
+    });
+    await runVisualStructured({ ...base, schemaName: "catalog_photo_edition_v3", images: [image] });
+    assert.deepEqual(calls, ["https://api.openai.com/v1/responses/input_tokens", "https://api.openai.com/v1/responses"]);
+});
+
 test("photo transport reserves exact inline payload, settles and reuses identical bytes", async t => {
     const sent: any[] = [], reserved: any[] = [];
     let settlements = 0;

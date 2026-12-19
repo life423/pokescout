@@ -25,6 +25,28 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
     return stronger >= PRICE_CEILING_COPIES && Math.round(listing.total * 100) > Math.round(cheapest * PRICE_CEILING_BUFFER * 100);
 }
 
+/** Title hints affect scheduling only. Keep one in four opportunities for mislabeled copies. */
+export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
+    const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
+    const sorted = [...rows].sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
+    if (!number) return sorted;
+    const relevant: SearchListing[] = [], other: SearchListing[] = [];
+    for (const row of sorted) {
+        const title = row.title.toLowerCase();
+        const exact = title.includes(criteria.name.trim().toLowerCase()) && [...title.matchAll(/\b0*(\d+)\s*\/\s*0*(\d+)\b/g)]
+            .some(match => match[1] === number[1] && match[2] === number[2]);
+        const conflict = /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
+            || criteria.edition === "unlimited" && /\b(?:1st edition|first edition|shadowless)\b/.test(title);
+        (exact && !conflict ? relevant : other).push(row);
+    }
+    const ordered: SearchListing[] = [];
+    for (let i = 0; i * 3 < relevant.length || i < other.length; i++) {
+        ordered.push(...relevant.slice(i * 3, i * 3 + 3));
+        if (other[i]) ordered.push(other[i]!);
+    }
+    return ordered;
+}
+
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
 /** Standard processing took about 32% more total worker time than Fast
@@ -160,8 +182,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const append = (batch: CardSearchResponse) => {
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
-            // With the printing known, cheaper copies are triaged first so the price ceiling can form early.
-            if (criteria.set && criteria.number) identities.sort(byTotal);
+            // Reorder only waiting work when another page arrives. Keep both title groups in price order.
+            if (criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
             events.received?.(batch); wake();
         };
         append(data); events.phase("reviewing", identities.length);

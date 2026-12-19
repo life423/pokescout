@@ -68,8 +68,17 @@ test("readable missing metadata supports identity without becoming a verified de
     assert.equal(Object.hasOwn(result, "best"), false);
 });
 
+test("Jungle Pidgeot 24/64 printed on the card contradicts a seller title claiming 8/64", () => {
+    const target = parseCardSearch({ name: "Pidgeot", number: "8/64", set: "Jungle", edition: "unlimited", finish: "holo" });
+    const listing = { ...details, title: "Pidgeot Jungle 8/64 Unlimited Holo", aspects: { "Card Name": "Pidgeot", Set: "Jungle" } };
+    const result = reconcileListingReading({ observations: [photo("name", "Pidgeot"), photo("language", "English"),
+        photo("number", "24/64"), title("number", "8/64")], issues: [] }, listing, target, photos, at);
+    assert.equal(result.eligibleForComparison, false);
+});
+
 test("wrong denominator or title/photo/aspect contradictions remain conflicts", () => {
-    for (const observation of [photo("number", "10/130"), photo("edition", "first-edition"), photo("name", "Dark Mewtwo"), photo("language", "Japanese")]) {
+    for (const observation of [photo("number", "10/130"), photo("edition", "first-edition"), photo("name", "Dark Mewtwo"), photo("language", "Japanese"),
+        photo("language", "French"), photo("language", "German"), photo("language", "Italian"), photo("number", "4/62")]) {
         const result = reconcileListingReading({ observations: [...reading().observations, observation], issues: [] }, details, criteria, photos, at);
         assert.equal(result.verdict, "conflicting-evidence");
         assert.ok(result.observations.some(row => row.relation === "conflicts"));

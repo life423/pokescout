@@ -334,7 +334,8 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             const context = getBudgetContext();
             const tier = requestTier(context, stage);
             const payload = tier === "fast" && wire.service_tier === "default" ? { ...wire, service_tier: "priority" } : wire;
-            if (context.rawSearch && (stage === "review" || stage === "verify")) {
+            if ((context.rawSearch && (stage === "review" || stage === "verify")) ||
+                (stage === "prepare" && (wire.text as { format?: { name?: string } } | undefined)?.format?.name === "catalog_photo_edition_v3")) {
                 const countStarted = performance.now();
                 countedTokens = await countInputTokens(wire, apiKey, active);
                 countElapsedMs = Math.round(performance.now() - countStarted);
