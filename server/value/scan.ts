@@ -27,15 +27,17 @@ export const CARD_SCAN_SCHEMA = {
         problem: { type: ["string", "null"], maxLength: 160 },
     },
 };
-export const CARD_SCAN_INSTRUCTIONS = `A collector photographed the front of one trading card with a phone to look up its market value. Read the card itself; never guess beyond what the photo shows.
-- isCard: false when there is no trading card in the photo, or it is too blurry, dark or cut off to read; then say why in "problem" in one short sentence the collector can act on, like "The card number is cut off; take the photo again with the whole card in frame."
-- name: the card's name exactly as printed, without the HP or stage (for example "Charizard", "Umbreon VMAX", "Dark Blastoise"). Include a trainer's possessive when printed ("Misty's Psyduck").
+/** How to read a card's identity and rough condition from one photo; the intake labeler for training photos reads cards the same way. */
+export const CARD_READING_RULES = `- name: the card's name exactly as printed, without the HP or stage (for example "Charizard", "Umbreon VMAX", "Dark Blastoise"). Include a trainer's possessive when printed ("Misty's Psyduck").
 - number: the collector number as printed in the bottom corner, keeping the slash and total ("4/102", "215/203", "TG13/TG30", "SWSH050"). null when it can't be read; never invent one.
 - set: the set's name only when it is printed or certain from the set symbol and number, like "Base Set" or "Evolving Skies"; otherwise null.
 - finish: "holo" when the artwork itself is foil, "reverse-holo" when the frame around the art is foil but the art isn't, "non-holo" otherwise; null when you can't tell.
 - firstEdition: true only when the "Edition 1" stamp is visible. shadowless: for 1999 Base Set cards only, true when the art box has no drop shadow on its right side, false when it does; null for any other card.
 - slab: when the card is sealed in a grading company's case, its grader and the grade on the label; otherwise null.
-- condition: for a raw card, the condition a careful seller would list from this one photo: NM, LP, MP, HP or DMG. One photo hides small flaws, so judge only what you see, and use LP or worse only for wear you can actually see. null for a slab.
+- condition: for a raw card, the condition a careful seller would list from this one photo: NM, LP, MP, HP or DMG. One photo hides small flaws, so judge only what you see, and use LP or worse only for wear you can actually see. null for a slab.`;
+export const CARD_SCAN_INSTRUCTIONS = `A collector photographed the front of one trading card with a phone to look up its market value. Read the card itself; never guess beyond what the photo shows.
+- isCard: false when there is no trading card in the photo, or it is too blurry, dark or cut off to read; then say why in "problem" in one short sentence the collector can act on, like "The card number is cut off; take the photo again with the whole card in frame."
+${CARD_READING_RULES}
 - problem: null when the card was read cleanly.`;
 
 export interface CardScanReading {

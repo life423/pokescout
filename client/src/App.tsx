@@ -10,6 +10,7 @@ import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import type { CheaperSearch } from "./components/CardValue";
 import { ValueLookup } from "./components/ValueLookup";
+import { TrainingReview } from "./components/TrainingReview";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 import { foilTilt } from "./foil.ts";
@@ -41,9 +42,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // "Find it cheaper" on a scanned card opens a deal search for it.
     const [cheaper, setCheaper] = useState<CheaperSearch | null>(null);
     const findCheaper = useCallback((search: CheaperSearch) => { setCheaper(search); setView("search"); window.scrollTo({ top: 0 }); }, []);
-    const [view, setView] = useState<"search" | "value" | "grade" | "auctions" | "admin">(() => {
+    const [view, setView] = useState<"search" | "value" | "grade" | "auctions" | "admin" | "training">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
-        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : "search";
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "training" ? "training" : "search";
     });
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: true, available: false, account: null, searches: null }); }), []);
@@ -57,10 +58,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     }, [refreshAccount]);
     const signedOut = account?.signInRequired === true && account.account === null;
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
-    const page = signedOut || (view === "admin" && !account?.isAdmin) ? "search" : view;
+    const page = signedOut || ((view === "admin" || view === "training") && !account?.isAdmin) ? "search" : view;
     useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
 
-    useEffect(() => { if (view === "admin" && !account?.isAdmin) setView("search"); }, [view, account?.isAdmin]);
+    useEffect(() => { if ((view === "admin" || view === "training") && account && !account.isAdmin) setView("search"); }, [view, account]);
 
     const gate: SearchGate | undefined = account?.signInRequired ? {
         signedOut,
@@ -93,7 +94,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </nav>
             {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
                 items={[{ label: "Sniper", current: page === "auctions", onSelect: () => setView("auctions") },
-                    ...account.isAdmin ? [{ label: "Admin", current: page === "admin", onSelect: () => setView("admin") }] : [],
+                    ...account.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => setView("training") },
+                        { label: "Admin", current: page === "admin", onSelect: () => setView("admin") }] : [],
                     { label: "Settings", onSelect: () => setSettingsOpen(true) }]}
                 onSignOut={() => { void signOut().then(setAccount); }} />}
         </>}</header>
@@ -109,6 +111,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {page === "value" && <ValueLookup onFindCheaper={findCheaper} />}
                 {page === "grade" && <PhotoGrader onFindCheaper={findCheaper} />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
+                {page === "training" && <TrainingReview />}
                 {page === "auctions" && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}
         </main>

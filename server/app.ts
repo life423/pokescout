@@ -31,6 +31,7 @@ import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
 import { photoGradeRoutes } from "./grading/routes.ts";
 import { valueRoutes } from "./value/routes.ts";
+import { trainingRoutes } from "./training/routes.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -94,6 +95,8 @@ aiSpending.useOpeningSearches(async day => {
 });
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
+// The owner's training-photo review: administrators only, and only where the training folder is (his computer).
+app.use("/api/training", accounts.requireAdmin, trainingRoutes());
 app.use("/api", (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
 // Development replay (never in production): no eBay API calls, and paid
 // providers answer only from saved evidence unless POKESCOUT_REPLAY_AI=live.

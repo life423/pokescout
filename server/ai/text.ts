@@ -213,18 +213,29 @@ export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, 
     return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled);
 }
 
-/** Check value's quick scan: one front photo of the user's own card, read for identity and a rough condition. Private. */
-export function cardScanBody(request: VisualRequest): Record<string, unknown> {
+/** One private photo of the user's own card, read by the cheap model without reasoning. */
+function privatePhotoBody(request: VisualRequest, step: string, maximum: number): Record<string, unknown> {
     const image = request.images[0];
     const match = request.images.length === 1 && typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
-    if (!match || match[2]!.length % 4 !== 0 || Buffer.byteLength(match[2]!, "base64") > 4 * 1024 * 1024) throw new Error("A card scan needs one bounded inline photo.");
-    return { model: TEXT_MODEL, service_tier: "default", ...promptCache("Scan card for value"), store: false, max_output_tokens: 700,
-        reasoning: { effort: "none" }, metadata: { app_step: "Scan card for value" }, instructions: request.instructions,
+    if (!match || match[2]!.length % 4 !== 0 || Buffer.byteLength(match[2]!, "base64") > 4 * 1024 * 1024) throw new Error(`${step} needs one bounded inline photo.`);
+    return { model: TEXT_MODEL, service_tier: "default", ...promptCache(step), store: false, max_output_tokens: maximum,
+        reasoning: { effort: "none" }, metadata: { app_step: step }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt }, { type: "input_image", image_url: image, detail: "high" }] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
 }
+/** Check value's quick scan: one front photo of the user's own card, read for identity and a rough condition. Private. */
+export function cardScanBody(request: VisualRequest): Record<string, unknown> {
+    if (request.images.length !== 1) throw new Error("A card scan needs one bounded inline photo.");
+    return privatePhotoBody(request, "Scan card for value", 700);
+}
 export function runCardScan(request: VisualRequest, signal?: AbortSignal): Promise<unknown> {
     return runStructured(cardScanBody(request), "card-value-scan:v1", "Scan card for value", "Card scan", "value", signal);
+}
+/** Training photo intake, on the owner's own photos only (never eBay's): find the cards in a photo
+ * when local image code can't, and label each straightened card. Batch work, so it may use Flex. */
+export type TrainingStep = "Find cards in photo" | "Label training card";
+export function runTrainingPhoto(request: VisualRequest, step: TrainingStep, signal?: AbortSignal): Promise<unknown> {
+    return runStructured(privatePhotoBody(request, step, step === "Find cards in photo" ? 1500 : 700), "training-intake:v1", step, step, "value", signal);
 }
 
 function privateTextBody(request: TextRequest, step: string, maximum: number, effort: "none" | "low" = "none") {
