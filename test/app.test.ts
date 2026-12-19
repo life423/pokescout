@@ -82,6 +82,7 @@ test("signed out, every API route answers 401 and only sign-in endpoints are ope
     const page = await fetch(base + "/");
     assert.equal(page.headers.get("x-frame-options"), "DENY");
     assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(page.headers.get("referrer-policy"), "same-origin", "Azure's sign-in gate needs a same-origin Referer on POSTs");
     assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
     const port = new URL(base).port;
     for (const host of ["pokescout.example.com", "calm-river.trycloudflare.com", `192.168.1.20:${port}`]) {

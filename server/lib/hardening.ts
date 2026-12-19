@@ -80,7 +80,9 @@ export function securityHeaders({ contentPolicy }: { contentPolicy: boolean }): 
         res.set({
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
-            "Referrer-Policy": "no-referrer",
+            // same-origin, not no-referrer: other sites still get no referrer, and Azure's sign-in gate refuses
+            // signed-in POSTs that carry no same-origin Referer.
+            "Referrer-Policy": "same-origin",
             "Cross-Origin-Opener-Policy": "same-origin",
             "Permissions-Policy": "camera=(self), microphone=(), geolocation=(), payment=(), usb=()",
             ...(contentPolicy && { "Content-Security-Policy": CSP }),
