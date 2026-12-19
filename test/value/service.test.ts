@@ -4,7 +4,7 @@ import fs from "node:fs";
 import express from "express";
 import { catalogQueries, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, variantFor } from "../../server/value/service.ts";
 import { parseSale, parseVolume } from "../../server/value/market-data.ts";
-import { createSalesStore, FILL_ROWS } from "../../server/value/sales-store.ts";
+import { createSalesStore, ENOUGH_ROWS, MAX_ROWS } from "../../server/value/sales-store.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
 
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
@@ -114,11 +114,8 @@ function fakeListings(perDay: number, today: string, extra: () => Json[] = () =>
         rows.push({ id: back * 1000 + n, title: "Charizard 4/102", price: 300, currency: "USD", sold_at: day, variant: "Holofoil", ingested_at: `${day}T01:00:00Z`, listing_url: `https://www.ebay.com/itm/${100000000000 + back * 1000 + n}` });
     }
     const paths: string[] = [];
-    let open = 0, most = 0;
     const get = async (path: string) => {
-        paths.push(path); open++; most = Math.max(most, open);
-        await new Promise(resolve => setTimeout(resolve, 1));
-        open--;
+        paths.push(path);
         const query = new URL(path, "https://x").searchParams;
         if (query.get("since")) return { data: extra(), pagination: { has_more: false } };
         const days = Number(query.get("period")!.replace("d", "")), from = new Date(end - (days - 1) * 86_400_000).toISOString().slice(0, 10);
@@ -126,31 +123,25 @@ function fakeListings(perDay: number, today: string, extra: () => Json[] = () =>
         const start = Number(query.get("cursor") ?? 0);
         return { data: all.slice(start, start + 20), pagination: { has_more: start + 20 < all.length, next_cursor: String(start + 20) } };
     };
-    return { get, paths, concurrency: () => most };
+    return { get, paths };
 }
 type Json = Record<string, any>;
 
-test("the sales store: a first read covers enough days in parallel windows with no gaps, later lookups ask only for new sales, a week on it reads again", async () => {
+test("the sales store: a first read takes only what the value needs, later lookups ask only for new sales, a week on it reads again", async () => {
     let now = Date.parse("2026-12-18T12:00:00Z");
     const busy = fakeListings(10, "2026-12-18", () => [{ id: 99999, title: "Charizard 4/102", price: 310, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil", ingested_at: "2026-12-18T11:00:00Z", listing_url: "https://www.ebay.com/itm/199999999999" }]);
     const store = createSalesStore({ get: busy.get, store: memory(), now: () => now });
     const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
     const first = await store.load(query);
-    // 10 a day: about FILL_ROWS sales, every day from today back complete, read by several windows at once.
-    assert.ok(first.sales.length >= FILL_ROWS && first.sales.length <= FILL_ROWS + 40, String(first.sales.length));
-    const days = new Map<string, number>();
-    for (const sale of first.sales) days.set(sale.soldOn, (days.get(sale.soldOn) ?? 0) + 1);
-    const ordered = [...days.keys()].sort().reverse();
-    assert.equal(ordered[0], "2026-12-18");
-    assert.ok(ordered.every((day, index) => day === new Date(Date.parse("2026-12-18") - index * 86_400_000).toISOString().slice(0, 10)), "no missing days");
-    assert.ok([...days.values()].every(count => count === 10), "no day half read");
-    assert.ok(busy.concurrency() >= 4, "windows read at the same time");
-    assert.ok(busy.paths.length <= 40, String(busy.paths.length));
+    // 10 a day: the newest ENOUGH_ROWS sell inside the estimate's 30-day window, so three pages and no more.
+    assert.equal(first.sales.length, ENOUGH_ROWS);
+    assert.equal(busy.paths.length, ENOUGH_ROWS / 20);
+    assert.equal(first.sales[0]!.soldOn, "2026-12-18");
     assert.equal(first.complete, false);
     const reads = busy.paths.length;
     await store.load(query);
     assert.equal(busy.paths.length, reads, "fresh: nothing read");
-    now += 7 * 3_600_000;
+    now += 13 * 3_600_000;
     const topped = await store.load(query);
     assert.match(busy.paths.at(-1)!, /since=2026-12-18T01%3A00%3A00Z/);
     assert.equal(topped.sales.length, first.sales.length + 1);
@@ -158,16 +149,23 @@ test("the sales store: a first read covers enough days in parallel windows with 
     now += 7 * 86_400_000;
     const before = busy.paths.length;
     await store.load(query);
-    assert.ok(busy.paths.length - before > 5, "a week on, read from scratch");
-    // A quiet card (one sale a week) reads its whole 180 days.
-    const quiet = fakeListings(0, "2026-12-18");
+    assert.equal(busy.paths.length - before, ENOUGH_ROWS / 20, "a week on, read again, the same few pages");
+    // A medium card (one sale a day) stops at MAX_ROWS; a quiet one (one a week) reads its whole 180 days.
+    const daily = fakeListings(1, "2026-12-18");
+    const medium = await createSalesStore({ get: daily.get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z") }).load({ ...query, cardId: 3 });
+    assert.equal(medium.sales.length, MAX_ROWS);
+    assert.equal(daily.paths.length, MAX_ROWS / 20);
     const sparse = fakeListings(1, "2026-12-18", undefined, 7);
-    const weekly = createSalesStore({ get: sparse.get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z") });
-    const slow = await weekly.load({ ...query, cardId: 1 });
+    const slow = await createSalesStore({ get: sparse.get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z") }).load({ ...query, cardId: 1 });
     assert.ok(slow.sales.length >= 20, String(slow.sales.length));
     assert.ok(slow.sales.at(-1)!.soldOn < "2026-07-01");
-    const empty = await createSalesStore({ get: quiet.get, store: memory() }).load({ ...query, cardId: 2 });
+    assert.equal(slow.complete, true);
+    const empty = await createSalesStore({ get: fakeListings(0, "2026-12-18").get, store: memory() }).load({ ...query, cardId: 2 });
     assert.deepEqual(empty, { sales: [], complete: true });
+    // A plain grade asks PKMNPrices to leave Pristine and Black Label sales out, so they aren't paid for.
+    const slabs = fakeListings(1, "2026-12-18");
+    await createSalesStore({ get: slabs.get, store: memory() }).load({ ...query, target: { kind: "graded", grader: "PSA", grade: "10", qualifier: null } });
+    assert.match(slabs.paths[0]!, /grade_qualifier=none/);
 });
 
 test("value lookups pause when today's PKMNPrices credits run low", async () => {
