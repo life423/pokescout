@@ -162,6 +162,7 @@ test("the Android app signs in through the phone's browser and only its own WebV
     assert.match(donePage, /<script src="\/account\/google\/app-finish\.js"><\/script>/);
     const script = await (await call("/account/google/app-finish.js")).text();
     assert.match(script, /fetch\("\/\.auth\/login\/google"/); assert.match(script, /location\.replace\("\/\?signin=ok"\)/);
+    assert.equal(done.headers.get("referrer-policy"), "same-origin", "the gate needs a same-origin Referer on the POST");
     const session = done.headers.getSetCookie().find(value => value.startsWith("ps_session="))!.split(";")[0];
     assert.deepEqual(await (await call("/api/ping", { cookie: session })).json(), { account: "andrew@example.com" });
 

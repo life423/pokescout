@@ -192,7 +192,8 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
             } catch { /* Only a generic outcome travels back to the page. */ }
         }
         // Signed in: the page passes Google's ID token to the Azure sign-in gate (where there is one), then opens the app.
-        if (result === "ok") { appPage(res, "Signing you in…", handoff!.idToken); return; }
+        // The gate refuses a POST without a same-origin Referer, so this page sends one.
+        if (result === "ok") { res.set("Referrer-Policy", "same-origin"); appPage(res, "Signing you in…", handoff!.idToken); return; }
         appPage(res, result === "declined" ? "Sign-in was cancelled." : result === "private"
             ? "Pokescout is private. That Google account can't sign in." : "Sign-in didn't finish.");
     });
@@ -225,9 +226,15 @@ a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;bac
 }
 
 // Same-origin, so the gate's session cookie lands in the WebView. Locally there is no gate and the POST 404s.
+// If the gate turns the token down, the page says so instead of going back to the gate, which would loop.
 const APP_FINISH_SCRIPT = `(() => {
-    const token = document.getElementById("signin").dataset.token;
-    fetch("/.auth/login/google", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id_token: token }), credentials: "same-origin" })
-        .catch(() => {}).finally(() => location.replace("/?signin=ok"));
+    const holder = document.getElementById("signin");
+    const failed = status => {
+        holder.closest("main").querySelector("p").textContent = "The site's sign-in gate didn't accept the sign-in (" + status + ").";
+        const again = document.createElement("a"); again.href = "${appStartPath}"; again.textContent = "Try again"; holder.replaceWith(again);
+    };
+    fetch("/.auth/login/google", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        referrerPolicy: "same-origin", body: JSON.stringify({ id_token: holder.dataset.token }) })
+        .then(response => response.ok || response.status === 404 ? location.replace("/?signin=ok") : failed(response.status), () => failed("offline"));
 })();
 `;
