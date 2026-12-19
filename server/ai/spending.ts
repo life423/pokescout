@@ -103,11 +103,18 @@ export function aiTier(): AiTier {
     const tier = process.env.POKESCOUT_AI_TIER?.trim().toLowerCase();
     return tier === "standard" || tier === "flex" ? tier : "fast";
 }
+/** Raw listing photos account for most of a search's cost. Keep the same
+ * model and evidence, but skip the Fast premium for these parallel calls.
+ * An explicitly configured Flex run keeps its usual fallback behavior. */
+export function requestTier(context: AiUsageContext, stage?: SearchSpendStage): AiTier {
+    const tier = aiTier();
+    return tier === "fast" && context.rawSearch && (stage === "review" || stage === "verify") ? "standard" : tier;
+}
 // "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
 const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };
 
 /** Worst-case cost of one request in USD, from its size. No network call. */
-export function estimateRequestUsd(body: any): number {
+export function estimateRequestUsd(body: any, processing = aiTier()): number {
     const rates = typeof body?.model === "string" ? RATES[body.model] : undefined;
     if (!rates) throw new AiSpendingError("AI_INPUT_PREFLIGHT", "This AI model has no known price, so no paid request was sent.", { scope: "search" });
     const output = body.max_output_tokens;
@@ -120,15 +127,15 @@ export function estimateRequestUsd(body: any): number {
     const inputTokens = Buffer.byteLength(text, "utf8") + images * TOKENS_PER_IMAGE;
     const long = longContext(body.model, inputTokens);
     // A fast call is held at the fast price; flex may fall back to standard, so it is held at standard.
-    const tier = aiTier() === "fast" ? TIER_PRICE.fast! : 1;
+    const tier = processing === "fast" || body.service_tier === "priority" ? TIER_PRICE.fast! : 1;
     return money(tier * (inputTokens * Math.max(rates.input, rates.write) * (long ? 2 : 1) + output * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
 /** Upper bound for a raw request. Reserve the whole published input context
  * for images because their tokenization varies by model; text-only requests
  * use a byte-per-token bound plus framing. The configured tier and the
  * highest cache-write rate apply; Flex reserves at standard rates. */
-export function reserveRawRequestUsd(body: any, countedInputTokens?: number | null): number {
-    const ordinary = estimateRequestUsd(body);
+export function reserveRawRequestUsd(body: any, countedInputTokens?: number | null, processing = aiTier()): number {
+    const ordinary = estimateRequestUsd(body, processing);
     let hasImage = false, unsupportedInput = false;
     const text = JSON.stringify(body, (_key, value) => {
         if (typeof value === "string" && value.startsWith("data:image/")) { hasImage = true; return ""; }
@@ -143,7 +150,7 @@ export function reserveRawRequestUsd(body: any, countedInputTokens?: number | nu
         ? Math.min(1_050_000, countedInputTokens! + 4096) : null;
     const input = counted ?? (hasImage ? 1_050_000 : Math.min(1_050_000, Buffer.byteLength(text, "utf8") + 4096));
     const long = longContext(body.model, input);
-    const tier = body.service_tier === "priority" || aiTier() === "fast" ? 2 : 1;
+    const tier = body.service_tier === "priority" || processing === "fast" ? 2 : 1;
     const bound = tier * (input * Math.max(rates.input, rates.write * 2) * (long ? 2 : 1) + body.max_output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6;
     return Math.max(ordinary, Math.ceil(bound * 1e9) / 1e9);
 }
@@ -251,7 +258,10 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             // Preparation shares the later search ID before its grader is
             // known, so even exempt administrators cannot overspend before
             // the raw classification is saved.
-            const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens) : baseEstimate;
+            // Only a resolved standard payload can use the smaller hold.
+            // Unspecified tiers retain the configured worst-case price.
+            const processing = (body as { service_tier?: string }).service_tier === "default" ? requestTier(context, stage) : aiTier();
+            const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
             const rawCap = stage === "review" || stage === "verify" ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
             if ((raw || stage === "prepare") && projected > rawCap) {

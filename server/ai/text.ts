@@ -5,7 +5,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
-import { aiSpending, aiTier, type SearchSpendStage } from "./spending.ts";
+import { aiSpending, requestTier, type SearchSpendStage } from "./spending.ts";
 import { sqlAiDispatch, createSqlAiDispatch } from "./sql-dispatch.ts";
 import { withStructuredAiSlot } from "./concurrency.ts";
 import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "./usage-context.ts";
@@ -331,12 +331,15 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
-            if (getBudgetContext().rawSearch && (stage === "review" || stage === "verify")) {
+            const context = getBudgetContext();
+            const tier = requestTier(context, stage);
+            const payload = tier === "fast" && wire.service_tier === "default" ? { ...wire, service_tier: "priority" } : wire;
+            if (context.rawSearch && (stage === "review" || stage === "verify")) {
                 const countStarted = performance.now();
                 countedTokens = await countInputTokens(wire, apiKey, active);
                 countElapsedMs = Math.round(performance.now() - countStarted);
             }
-            reservation = await aiSpending.reserve(wire, getBudgetContext(), stage, active, countedTokens);
+            reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
@@ -348,10 +351,6 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.
-            const tier = aiTier();
-            // Fast mode goes out as is; when OpenAI is short of fast capacity it
-            // serves the call at standard and reports that tier, which is what is billed.
-            if (body.service_tier === "default" && tier === "fast") return send(JSON.stringify({ ...wire, service_tier: "priority" }), 70_000);
             if (body.service_tier === "default" && tier === "flex" && !STANDARD_TIER_STEPS.has(step)) {
                 const started = performance.now();
                 let reuseHold = false;
@@ -371,10 +370,10 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 // Any other abandoned Flex request may still be billed, so its hold is booked as spent before the retry is held.
                 if (!reuseHold) {
                     await aiSpending.settle(reservation, null);
-                    reservation = await aiSpending.reserve(wire, getBudgetContext(), stage, active, countedTokens);
+                    reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
                 }
             }
-            return send(JSON.stringify(wire), 70_000);
+            return send(JSON.stringify(payload), 70_000);
         }, active, async (reply, result) => {
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));

@@ -15,6 +15,7 @@ const { createGradeStore, gradeAnswers, gradeRequestFor, rubricFor } = await imp
 const { GRADE_RUBRICS } = await import("../../server/ai/grade-rubrics.ts");
 const { publicListingAnalysisBody, runPublicListingAnalysis, setBatchCollector, saveBatchAnswer, DeferredForBatch } = await import("../../server/ai/text.ts");
 const { aiSpending } = await import("../../server/ai/spending.ts");
+const { withAiUsageContext } = await import("../../server/ai/usage-context.ts");
 const { FULL_ASSESSMENT_INSTRUCTIONS } = await import("../../server/search/listing-review.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 test.after(() => {
@@ -104,6 +105,47 @@ test("the grade request is read from the public analysis body and photo bytes", 
     assert.deepEqual(grade.stage, { analysisStage: "identity", analysisMode: "initial", schemaName: "listing_identity_reading_v2" });
     assert.deepEqual(grade.photoHashes, [createHash("sha256").update(Buffer.from([255, 216, 255, 1])).digest("hex")]);
     assert.equal(grade.instructionsHash, sha("fixture"));
+});
+
+test("raw identity and grading use standard processing with identical photo evidence and reuse", async t => {
+    const oldTier = process.env.POKESCOUT_AI_TIER;
+    process.env.POKESCOUT_AI_TIER = "fast";
+    process.env.OPENAI_API_KEY = "offline-fixture";
+    t.after(() => {
+        delete process.env.OPENAI_API_KEY;
+        if (oldTier === undefined) delete process.env.POKESCOUT_AI_TIER;
+        else process.env.POKESCOUT_AI_TIER = oldTier;
+    });
+    const held: unknown[] = [], sent: any[] = [];
+    t.mock.method(aiSpending, "reserve", async body => { held.push(body); return {} as any; });
+    t.mock.method(aiSpending, "settle", async () => {});
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        if (String(url).endsWith("/input_tokens")) return Response.json({ object: "response.input_tokens", input_tokens: 2000 });
+        const body = JSON.parse(options.body);
+        assert.deepEqual(body, held[sent.length]);
+        sent.push(body);
+        return Response.json({ status: "completed", service_tier: body.service_tier,
+            output: [{ type: "message", content: [{ type: "output_text", text: '{"ok":true}' }] }] });
+    });
+    const photos = ["data:image/jpeg;base64,/9j/AA==", "data:image/jpeg;base64,/9j/AQ=="];
+    for (const condition of [false, true]) {
+        const images = condition ? photos : photos.slice(0, 1);
+        const request = { images, instructions: condition ? FULL_ASSESSMENT_INSTRUCTIONS : "read identity",
+            prompt: JSON.stringify({ listingId: "v1|120000000999|0", sourceFingerprint: "b".repeat(64), listingTitle: "Test fixture",
+                sellerCondition: "", itemSpecifics: {}, conditionNotes: [], photoOrder: images.map((_, i) => i + 1),
+                analysisStage: condition ? "condition" : "identity", analysisMode: condition ? "deep" : "initial",
+                ...(condition && { identityEvidence: { name: null, number: null, set: null, release: null, edition: null } }) }),
+            schemaName: condition ? "listing_full_assessment_v2" : "listing_identity_reading_v2", schema: { type: "object" } };
+        const run = () => withAiUsageContext({ rawSearch: true }, () => runPublicListingAnalysis(request));
+        await run();
+        assert.equal(sent.at(-1).service_tier, "default");
+        assert.equal(sent.at(-1).model, "gpt-6-luna");
+        assert.deepEqual(sent.at(-1).input.at(-1).content.slice(1), images.map(image_url => ({ type: "input_image", image_url, detail: "high" })));
+        if (condition) assert.equal(sent.at(-1).reasoning.effort, "low");
+        await run();
+    }
+    assert.equal(sent.length, 2);
+    assert.equal(held.length, 2);
 });
 
 test("every grading schema in use has a registered rubric", () => {

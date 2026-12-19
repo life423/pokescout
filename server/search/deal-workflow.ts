@@ -27,9 +27,10 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
 
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
-/** Limit one raw search's share of the global AI slots. The spending guard
- * independently accounts for every concurrent request. */
-export const RAW_REVIEW_WORKERS = 16;
+/** Standard processing took about 32% more total worker time than Fast
+ * on the same photo requests. Allow enough overlap for comparable coverage
+ * within the review window. The global queue and spending caps still apply. */
+export const RAW_REVIEW_WORKERS = 22;
 /** Stop starting new raw photo reviews after this window; already-started
  * checks finish and only their supported results can be compared. */
 export const RAW_REVIEW_WINDOW_MS = 75_000;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
-import { runDealWorkflow, rawPriceCeilingReached, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
+import { runDealWorkflow, rawPriceCeilingReached, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
 import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
@@ -792,9 +792,11 @@ test("one failed listing does not prevent other completed copies reaching compar
 });
 
 test("condition assessment overlaps identification while raw workers remain bounded", async () => {
-    const f = harness(Array.from({ length: 8 }, () => card()));
+    const count = RAW_REVIEW_WORKERS * 2;
+    const f = harness(Array.from({ length: count }, () => card()));
     belowCeiling(f);
-    const first = { ...f.data, candidates: f.rows.slice(0, 4), identityCandidateIds: f.rows.slice(0, 4).map(r => r.id) };
+    const firstPage = f.rows.slice(0, RAW_REVIEW_WORKERS + 4);
+    const first = { ...f.data, candidates: firstPage, identityCandidateIds: firstPage.map(r => r.id) };
     const original = f.services.review;
     let release!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });
@@ -810,10 +812,10 @@ test("condition assessment overlaps identification while raw workers remain boun
     async function* incoming() { await waiting; assert.ok(conditionStarted); yield f.data; }
     const result = await runDealWorkflow(first, exact(card()), f.services, f.events, AbortSignal.timeout(5000), { incoming: incoming(), workers: 96 });
     assert.equal(result.status, "complete");
-    assert.ok(peak <= 16); assert.ok(conditionStarted);
-    assert.equal(f.calls.filter(call => call.stage === "initial").length, 8);
-    assert.equal(f.calls.filter(call => call.stage === "deep").length, 8);
-    assert.equal(result.evaluation?.evaluatedListingIds.length, 8);
+    assert.equal(peak, RAW_REVIEW_WORKERS); assert.ok(conditionStarted);
+    assert.equal(f.calls.filter(call => call.stage === "initial").length, count);
+    assert.equal(f.calls.filter(call => call.stage === "deep").length, count);
+    assert.equal(result.evaluation?.evaluatedListingIds.length, count);
 });
 
 test("a raw review deadline compares completed assessments and starts no new reviews", async () => {

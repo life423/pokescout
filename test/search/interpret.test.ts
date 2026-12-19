@@ -294,7 +294,7 @@ test("raw image workers reserve the full documented context bound before dispatc
         const a = createAiSpendingGuard({ directory, holdWaitMs: 0 }), b = createAiSpendingGuard({ directory, holdWaitMs: 0 });
         await a.configure({ paused: false, perSearchCapUsd: null });
         const context = { searchId: "d1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7d", rawSearch: true };
-        const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 9000,
+        const body = { model: "gpt-6-luna", service_tier: "priority", max_output_tokens: 9000,
             input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==", detail: "high" }] };
         const results = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => (index % 2 ? a : b).reserve(body, context, "review")));
         const accepted = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
@@ -387,12 +387,12 @@ test("concurrent counted image requests cannot reserve or settle beyond the raw 
         const context = { searchId: "7b1f1d2e-7a55-4c3b-9d0e-1f2a3b4c5d6e", rawSearch: true };
         const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 9000,
             input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] };
-        const results = await Promise.allSettled(Array.from({ length: 300 }, () => guard.reserve(body, context, "review", undefined, 5000)));
+        const results = await Promise.allSettled(Array.from({ length: 500 }, () => guard.reserve(body, context, "review", undefined, 5000)));
         const accepted = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-        assert.ok(accepted.length > 2, "accurate holds permit useful concurrency");
+        assert.ok(accepted.length > 300, "standard raw reviews must not reserve Fast prices");
         assert.ok(results.some(result => result.status === "rejected"), "the review budget still stops excess work");
         assert.ok((await guard.summary(context.searchId)).committedUsd <= 2.75);
-        await Promise.all(accepted.map(item => guard.settle(item, { service_tier: "priority", usage: {
+        await Promise.all(accepted.map(item => guard.settle(item, { service_tier: "default", usage: {
             input_tokens: 9096, output_tokens: 9000, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 9096,
                 cache_write_tokens_details: { ttl_30m_tokens: 0, ttl_12h_tokens: 9096 } } } })));
         assert.ok((await guard.summary(context.searchId)).settledUsd <= 3);
