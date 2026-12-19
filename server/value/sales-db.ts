@@ -5,7 +5,8 @@ import type { SoldSale } from "../../shared/market-value.ts";
 // Check value's sales and title reads in Pokescout's own database (server/db), when one is set up
 // (POKESCOUT_SQL_SERVER). The JSON stores stay the working copy and the fallback: every sale read from
 // PKMNPrices is also kept in sold_sales, and every title read in sale_checks, so the data outlives the
-// caches and a read made on one machine is found on another. Writes never make a lookup wait.
+// caches and a read made on one machine is found on another. Writes never make a lookup wait, and nothing is lost when the
+// database is down: the JSON stores mark what it hasn't taken yet and send it again on later lookups.
 
 type Repository = () => SalesRepository | undefined;
 /** The database, or none when it isn't set up or its settings are wrong (the app runs on its JSON stores either way). */
@@ -29,23 +30,24 @@ export function saleRow(cardId: number, sale: SoldSale): SaleRow {
     };
 }
 
-/** Keeps newly read sales in sold_sales, in the background. The promise is for tests; callers don't wait on it. */
-export function keepSales(cardId: number, sales: readonly SoldSale[], repository: Repository = database): Promise<void> {
-    if (!sales.length) return Promise.resolve();
+/** Keeps sales in sold_sales. True once every one is written (or can never be: the database would refuse it); false when
+ * there is no database or it couldn't be reached, so the caller keeps them pending and sends them again later. */
+export async function keepSales(cardId: number, sales: readonly SoldSale[], repository: Repository = database): Promise<boolean> {
+    if (!sales.length) return true;
     const db = repository();
-    if (!db) return Promise.resolve();
+    if (!db) return false;
     // A sale the database would refuse (an odd currency code, say) is skipped, not the whole batch.
     const rows = sales.flatMap(sale => { try { return [validateSale(saleRow(cardId, sale))]; } catch { return []; } });
-    return (async () => { for (let index = 0; index < rows.length; index += 200) await db.upsertSales(rows.slice(index, index + 200)); })()
-        .catch(error => console.error("Database write skipped (sold sales):", describe(error)));
+    try { for (let index = 0; index < rows.length; index += 200) await db.upsertSales(rows.slice(index, index + 200)); return true; }
+    catch (error) { console.error("Database write put off (sold sales):", describe(error)); return false; }
 }
 
-/** Keeps one title read in sale_checks, in the background. */
-export function keepTitleRead(saleId: number, model: string, result: unknown, repository: Repository = database): Promise<void> {
+/** Keeps one title read in sale_checks. True once written; false to try again later. */
+export async function keepTitleRead(saleId: number, model: string, result: unknown, repository: Repository = database): Promise<boolean> {
     const db = repository();
-    if (!db) return Promise.resolve();
-    return db.putSaleCheck({ source: SALE_SOURCE, sourceSaleId: String(saleId), kind: "condition", model, result })
-        .catch(error => console.error("Database write skipped (title read):", describe(error)));
+    if (!db) return false;
+    try { await db.putSaleCheck({ source: SALE_SOURCE, sourceSaleId: String(saleId), kind: "condition", model, result }); return true; }
+    catch (error) { console.error("Database write put off (title read):", describe(error)); return false; }
 }
 
 export const SAVED_READS_WAIT_MS = 3000;

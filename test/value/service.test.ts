@@ -127,7 +127,7 @@ function fakeListings(perDay: number, today: string, extra: () => Json[] = () =>
 }
 type Json = Record<string, any>;
 
-test("the sales store: a first read takes only what the value needs, later lookups ask only for new sales, a week on it reads again", async () => {
+test("the sales store: a first read takes only what the value needs, and later lookups, a week on too, ask only for new sales", async () => {
     let now = Date.parse("2026-12-18T12:00:00Z");
     const busy = fakeListings(10, "2026-12-18", () => [{ id: 99999, title: "Charizard 4/102", price: 310, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil", ingested_at: "2026-12-18T11:00:00Z", listing_url: "https://www.ebay.com/itm/199999999999" }]);
     const store = createSalesStore({ get: busy.get, store: memory(), now: () => now });
@@ -149,7 +149,8 @@ test("the sales store: a first read takes only what the value needs, later looku
     now += 7 * 86_400_000;
     const before = busy.paths.length;
     await store.load(query);
-    assert.equal(busy.paths.length - before, ENOUGH_ROWS / 20, "a week on, read again, the same few pages");
+    assert.equal(busy.paths.length - before, 1, "a week on, one page of new sales");
+    assert.match(busy.paths.at(-1)!, /since=/);
     // A medium card (one sale a day) stops at MAX_ROWS; a quiet one (one a week) reads its whole 180 days.
     const daily = fakeListings(1, "2026-12-18");
     const medium = await createSalesStore({ get: daily.get, store: memory(), now: () => Date.parse("2026-12-18T12:00:00Z") }).load({ ...query, cardId: 3 });

@@ -73,18 +73,26 @@ type Ask = (titles: { id: string; title: string }[], signal?: AbortSignal) => Pr
 const askModel: Ask = (titles, signal) => runSaleTitleRead({ instructions: INSTRUCTIONS, schema: SCHEMA, schemaName: "sale_title_reads_v1",
     prompt: JSON.stringify({ titles }) }, signal);
 
-/** Reads of the given sales' titles: saved ones first, then the rest in batches, each tried twice. A sale left unread isn't counted (service.ts). */
-/** Reads come from this machine's cache first, then the database (a read made elsewhere), and only then from the model.
- * A new read is kept in both. */
-export function createTitleReader({ ask = askModel, read = (keys: string[]) => readCacheMany<TitleRead>(keys, Infinity), write = (key: string, value: TitleRead) => writeCache(key, value),
+/** Reads of the given sales' titles: this machine's cache first, then the database (a read made elsewhere), and only then the
+ * model, in batches each tried twice; a new read is kept in both. A sale left unread isn't counted (service.ts). */
+/** A saved read; `mirrored` once the database has it (missing on reads saved before there was one). */
+type SavedRead = TitleRead & { mirrored?: boolean };
+export function createTitleReader({ ask = askModel, read = (keys: string[]) => readCacheMany<SavedRead>(keys, Infinity), write = (key: string, value: SavedRead) => writeCache(key, value),
     recall = savedTitleReads, keep = (id: number, value: TitleRead) => keepTitleRead(id, `title-read-${READ_VERSION}`, value) } = {}) {
+    /** Sends a read to the database in the background and marks it once taken; until then it stays unmarked and is sent again. */
+    const mirror = (id: number, value: TitleRead) => { void keep(id, value).then(done => done ? write(readKey(id), { ...value, mirrored: true }) : undefined).catch(() => {}); };
     return async function readTitles(sales: readonly { id: number; title: string }[], signal?: AbortSignal): Promise<{ reads: Map<number, TitleRead>; failed: boolean }> {
         const reads = new Map<number, TitleRead>();
         const unique = sales.filter((sale, index) => sales.findIndex(other => other.id === sale.id) === index);
         const saved = unique.length ? await read(unique.map(sale => readKey(sale.id))) : [];
-        unique.forEach((sale, index) => { const known = parseRead(saved[index]); if (known) reads.set(sale.id, known); });
+        unique.forEach((sale, index) => {
+            const known = parseRead(saved[index]);
+            if (!known) return;
+            reads.set(sale.id, known);
+            if ((saved[index] as SavedRead).mirrored !== true) mirror(sale.id, known);
+        });
         const elsewhere = await recall(unique.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
-        for (const [id, value] of elsewhere) { const known = parseRead(value); if (known) { reads.set(id, known); await write(readKey(id), known); } }
+        for (const [id, value] of elsewhere) { const known = parseRead(value); if (known) { reads.set(id, known); await write(readKey(id), { ...known, mirrored: true }); } }
         const missing = unique.filter(sale => !reads.has(sale.id));
         let failed = false;
         const batches: (typeof missing)[] = [];
@@ -99,7 +107,7 @@ export function createTitleReader({ ask = askModel, read = (keys: string[]) => r
                     if (!parsedRead || !batch.some(sale => sale.id === id)) continue;
                     reads.set(id, parsedRead);
                     await write(readKey(id), parsedRead);
-                    void keep(id, parsedRead);
+                    mirror(id, parsedRead);
                 }
             } catch (error) {
                 if (signal?.aborted) throw error;
