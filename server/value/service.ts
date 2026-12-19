@@ -15,7 +15,6 @@ import { checkSales, needsRead } from "./clean.ts";
 import { readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeRowsPerDay } from "./market-data.ts";
-import { MAX_ROWS } from "./sales-store.ts";
 import { createSeriesStore, seriesRows, seriesStore } from "./series-store.ts";
 import { createSalesStore, salesStore } from "./sales-store.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
@@ -71,11 +70,11 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
 // Each lookup is its own accounting scope: its PKMNPrices reads and AI checks are recorded under a fresh
 // id, and its credits are hard-capped (pricing/research-budget.ts refuses a request that could pass the cap).
 // The caps are the fewest credits each lookup needs, plus a little:
-//  - a value: the card record (1) and its sales, which stop at MAX_ROWS (a busy card stops at ENOUGH_ROWS);
+//  - a value: the card record (1) and up to six pages of 20 sales;
 //  - a card's prices: the card record;
 //  - finding a card: a few catalog searches of 8 rows and their card records;
 //  - a graph series: the card record and that range's rows.
-export const CREDIT_CAPS = { value: 1 + MAX_ROWS + 20, prices: 2, find: 100 } as const;
+export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
 export const seriesCap = (days: number, rowsPerDay: number) => 1 + seriesRows(days, rowsPerDay) + 10;
 function scoped<T>(signal: AbortSignal | undefined, creditCap: number, work: () => Promise<T>): Promise<T> {
     // A lookup inside another (finding a card's printings) spends under the outer one's cap.
@@ -125,7 +124,11 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         }) : [];
         const estimate = estimateValue(checked, request.target, today, reads);
         if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
-        return { printing, target: request.target, estimate, sales: checked, salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+        return { printing, target: request.target, estimate, sales: checked,
+            ...(request.target.kind === "raw" && request.target.condition !== "any" && {
+                anyConditionSaleIds: anySales.filter(sale => sale.counted).map(sale => sale.id),
+            }),
+            salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
     });
 }
 

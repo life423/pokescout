@@ -61,6 +61,24 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
     return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
 }
 
+test("a short answer fills the last spot by value rather than a costly duplicate grade", async () => {
+    const rows = [2299, 1767, 1205, 2325, 12156, 1330].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [5, 4, 2, 4, 4, 2], {
+        select: async () => ({ picks: [1, 2, 3, 4].map(i => pick(id(i))) }),
+    });
+    const conditions = ["lightly-played", "heavily-played", "damaged", "moderately-played", "moderately-played", "damaged"];
+    rows.forEach((row, i) => { f.reviews.get(row.id)!.conditionAssessment!.condition = conditions[i]; });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(row => row.total), [2299, 1767, 1205, 2325, 1330]);
+});
+
+test("all cheaper, better equivalents precede a selected copy even when they trade grade for price", async () => {
+    const rows = [listing(1, 100), listing(2, 120), listing(3, 150)];
+    const f = fixture(rows, [6, 7, 5], { select: async () => ({ picks: [pick(id(3))] }) });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.recommendations.at(-1)?.listingId, id(3));
+});
+
 test("only five strictly better equivalents allow a compact comparison entry", async () => {
     const rows = Array.from({ length: 7 }, (_, i) => listing(i + 1, 100 + i));
     const f = fixture(rows, [8, 8, 8, 8, 8, 8, 9], {
@@ -118,6 +136,18 @@ test("a sold, changed or uncheckable finalist is never recommended", async () =>
         assert.equal(result.recommendations.length, 0, kind);
         assert.equal(result.status, "insufficient-evidence");
     }
+});
+
+test("a damaged title cannot win on optimistic photos or suppress the next best offer", async () => {
+    const cheap = { ...listing(1, 19.99), title: "Mewtwo 10/102 Holo Rare Base Set Unlimited Pokemon Damaged" };
+    const other = listing(2, 32);
+    const f = fixture([cheap, other], [6, 5], { select: async ({ prompt }) => {
+        assert.deepEqual(JSON.parse(prompt).candidates.map(row => row.listingId), [other.id]);
+        return { picks: [pick(other.id, "only-reviewed-match")] };
+    } });
+    assert.deepEqual((await f.evaluate(request())).recommendations.map(row => row.listingId), [other.id]);
+    const fresh = fixture([other], [6], { finalist: async () => ({ ...other, cardCondition: "Damaged" }) });
+    assert.equal((await fresh.evaluate(request([other.id]))).recommendations.length, 0);
 });
 
 test("a seller-disclosed crease cannot pass a contradictory optimistic photo grade", async () => {

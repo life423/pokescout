@@ -15,7 +15,7 @@ import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 // so the first read takes newest first, 20 a page, until MAX_ROWS is reached or the card's 180 days
 // run out (a quiet card). Later lookups ask only for sales PKMNPrices collected since the newest one held (`since`):
 // a sale is never bought twice.
-// Credits: a busy card at most 100 sales once, a quiet one what it has, a repeat 0 to a few.
+// Credits: a busy raw card at most 120 sales once, a quiet one what it has, a repeat 0 to a few.
 // Every sale read is also kept in the database's sold_sales when one is set up (sales-db.ts); this store stays the working copy.
 
 type Get = (path: string, maxAgeHours?: number) => Promise<unknown>;
@@ -23,8 +23,10 @@ type Json = Record<string, any>;
 const object = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 const DAY = 86_400_000;
 
-/** The most rows a first read takes: a medium card's 90-day window. */
-export const MAX_ROWS = 100;
+/** One catalog row plus six raw pages fits the 121-credit value limit.
+ * A graded query already filters to one grade at the provider. */
+export const MAX_ROWS = 120;
+const rowLimit = (query: SalesQuery) => query.target.kind === "raw" ? MAX_ROWS : 100;
 const PAGE_SIZE = 20;
 /** Pages of new sales a top-up reads at most. */
 export const REFRESH_PAGES = 3;
@@ -114,7 +116,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
     async function fill(query: SalesQuery): Promise<Saved> {
         const params = baseQuery(query);
         const { rows, end, nextCursor } = await readPages(get, cursor => pathFor(query, params, cursor),
-            rows => rows.length >= MAX_ROWS, MAX_ROWS / PAGE_SIZE);
+            rows => rows.length >= rowLimit(query), rowLimit(query) / PAGE_SIZE);
         const stamp = new Date(now()).toISOString();
         return { version: 1, checkpoint: newest(rows), filledAt: stamp, refreshedAt: stamp, complete: end, sales: sorted(parsed(rows, query.variant)),
             backfill: nextCursor ? { cursor: nextCursor, rows: rows.length } : null };
@@ -125,7 +127,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
     async function recover(query: SalesQuery, saved: Saved): Promise<Saved["backfill"] | undefined> {
         const held = new Set(saved.sales.map(sale => sale.id)), params = baseQuery(query), seen = new Set<string>();
         let cursor: string | null = null, rows = 0;
-        for (let page = 0; page < MAX_ROWS / PAGE_SIZE; page++) {
+        for (let page = 0; page < rowLimit(query) / PAGE_SIZE; page++) {
             const body = await cachedPage(pathFor(query, params, cursor));
             if (!object(body) || !Array.isArray(body.data) || !body.data.length) return undefined;
             const parsedRows = parsed(body.data.filter(object), query.variant);
@@ -134,7 +136,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             const next = body.pagination?.next_cursor;
             if (!body.pagination?.has_more) return null;
             if (typeof next !== "string" || !next || seen.has(next)) return undefined;
-            if (rows >= MAX_ROWS) return { cursor: next, rows };
+            if (rows >= rowLimit(query)) return { cursor: next, rows };
             seen.add(next); cursor = next;
             const cachedNext = await cachedPage(pathFor(query, params, cursor));
             if (!cachedNext) return { cursor, rows };
@@ -175,10 +177,8 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 next = { ...next, unmirrored: [...pending] };
                 await store.write(key, next);
             }
-            // At most 100 initial/older rows per card, leaving the rest of the
-            // 121-credit lookup budget for catalog and other value requests.
-            // Save each accepted page before asking for another.
-            while (!next.complete && next.backfill && next.backfill.rows < MAX_ROWS) {
+            // Resume short samples from the saved cursor. Persist every page.
+            while (!next.complete && next.backfill && next.backfill.rows < rowLimit(query)) {
                 const boundary = next.backfill;
                 let body: unknown;
                 // A cursor page already purchased is immutable for this

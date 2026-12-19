@@ -8,8 +8,7 @@ import { decidePrintings } from "./printing.ts";
 // proxies, autographs, sealed packs or foreign copies, so those rules live here.
 //  1. Not this card: another number, language, lot, proxy, slab (rules here and the title read), or
 //     another printing (printing.ts). These never plot.
-//  2. A price we can't trust: the same item twice, sellers abroad
-//     when US sales are plenty. Sales of unknown sale type stay, at half weight (estimate.ts).
+//  2. The same item twice. Country and date filters need the selected condition (estimate.ts).
 // Each raw sale also gets its condition: the title's own words, else the title read, else unknown.
 // Outliers and the window are decided where the value is computed (estimate.ts).
 
@@ -74,8 +73,12 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
     const seenItems = new Set<string>();
     const checked: CheckedSale[] = items.map(sale => {
         const read = reads.get(sale.id), stated = target.kind === "raw" ? titleCondition(sale.title) : null;
-        const condition = target.kind !== "raw" ? null : stated ?? read?.condition ?? "unknown";
-        const base = { ...sale, counted: false, note: null, weight: 0, condition, conditionFrom: stated ? "title" as const : read && read.condition !== "unknown" ? "read" as const : null };
+        // Generic praise such as "Nice!" isn't a claim of Near Mint. Apply
+        // this to saved reads too, without paying to classify the title again.
+        const inferred = read?.condition === "NM" && !/\b(?:pack[ -]?fresh|gem|minty|n\s*\.\s*m\.?)\b/i.test(sale.title)
+            ? "unknown" : read?.condition;
+        const condition = target.kind !== "raw" ? null : stated ?? inferred ?? "unknown";
+        const base = { ...sale, counted: false, note: null, weight: 0, condition, conditionFrom: stated ? "title" as const : condition && condition !== "unknown" ? "read" as const : null };
         const call = printings.get(sale.id);
         if (call && !call.ok) return { ...base, reason: call.reason, graph: false };
         const problem = identityProblem(sale, printing, target, read);
@@ -85,13 +88,6 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
         seenItems.add(key);
         return { ...base, reason: null, counted: true, graph: true };
     });
-    const live = () => checked.filter(sale => sale.counted);
-    const drop = (sale: CheckedSale, reason: DropReason, note: string | null = null) => { sale.counted = false; sale.reason = reason; sale.note = note; };
-
-    // US sellers alone when there are plenty of them: overseas prices carry other shipping and fees. A blank country is unknown, not abroad.
-    if (live().filter(sale => sale.sellerCountry === "US").length >= US_SALES_ENOUGH)
-        for (const sale of live()) if (sale.sellerCountry && sale.sellerCountry !== "US") drop(sale, "foreign-seller");
-
     return checked;
 }
 

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../../server/ebay/card-damage.ts";
+import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../../server/ebay/card-damage.ts";
+
+test("damage labels concern the card itself", () => {
+    for (const title of ["Raichu 14/102 Damaged", "Raichu DMG", "Damaged card in a sleeve"]) assert.ok(listedAsDamaged(title));
+    for (const title of ["Not damaged", "Damaged sleeve", "Holder is damaged", "No damage", "May be damaged"]) assert.ok(!listedAsDamaged(title));
+});
 import { sellerDescriptionNotes } from "../../server/ebay/listings.ts";
 
 test("only an affirmative card crease disclosure triggers the safeguard", () => {

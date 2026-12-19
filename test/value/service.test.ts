@@ -52,6 +52,18 @@ test("an incomplete saved sales sample is identified without buying another page
     assert.equal(providerReads, 1, "only the supplied cached card metadata was requested");
 });
 
+test("more sales are the Any condition evidence for the same printing, never extra NM votes", async () => {
+    const row = parseSale(fixture("charizard-base-raw.json").data[0])!;
+    const sales = ["NM", "LP", "HP", "1st Edition NM", "NM Lot"].map((label, index) =>
+        ({ ...row, id: index + 1, itemId: String(100000000000 + index), title: "Charizard 4/102 " + label, price: 500 - index * 80 }));
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "NM" }, today: "2026-12-18" },
+        undefined, { get: async () => fixture("charizard-base-detail.json"), sales: { load: async () => ({ sales, complete: true }) },
+            read: async () => ({ reads: new Map(), failed: false }) });
+    assert.equal(value.estimate.price, 500);
+    assert.deepEqual(value.sales.filter(row => row.counted).map(row => row.id), [1]);
+    assert.deepEqual(value.anyConditionSaleIds, [3, 2, 1]);
+});
+
 test("targets: conditions, graders, half grades and qualifier tiers", () => {
     assert.deepEqual(parseTarget({ kind: "raw", condition: "LP" }), { kind: "raw", condition: "LP" });
     assert.deepEqual(parseTarget({ kind: "raw", condition: "any" }), { kind: "raw", condition: "any" });
@@ -156,9 +168,9 @@ test("old saved samples resume from cached cursors without rebuying pages, even 
     const [first, second] = await Promise.all([store.load(query), store.load(query)]);
     assert.equal(first.sales.length, MAX_ROWS);
     assert.equal(second.sales.length, MAX_ROWS);
-    assert.deepEqual(source.paths.map(path => new URL(path, "https://x").searchParams.get("cursor")), ["60", "80"]);
+    assert.deepEqual(source.paths.map(path => new URL(path, "https://x").searchParams.get("cursor")), ["60", "80", "100"]);
     await store.load(query);
-    assert.equal(source.paths.length, 2, "later lookups buy no additional old pages");
+    assert.equal(source.paths.length, 3, "later lookups buy no additional old pages");
 });
 
 test("old samples with missing cached pages never re-buy the first page", async () => {
@@ -202,10 +214,10 @@ test("a first lookup that reaches its budget retains the pages it bought", async
     assert.equal(partial.complete, false);
     assert.equal((await saved.read(storeKey(query))).sales.length, 40);
     assert.equal((await saved.read(storeKey(query))).backfill.cursor, "40");
-    allowed = 3;
+    allowed = 4;
     const resumed = await store.load(query);
     assert.equal(resumed.sales.length, MAX_ROWS);
-    assert.deepEqual(source.paths.map(path => new URL(path, "https://x").searchParams.get("cursor")), [null, "20", "40", "60", "80"]);
+    assert.deepEqual(source.paths.map(path => new URL(path, "https://x").searchParams.get("cursor")), [null, "20", "40", "60", "80", "100"]);
 });
 
 test("the sales store: a first read takes only what the value needs, and later lookups, a week on too, ask only for new sales", async () => {
@@ -214,7 +226,8 @@ test("the sales store: a first read takes only what the value needs, and later l
     const store = createSalesStore({ get: busy.get, store: memory(), now: () => now });
     const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
     const first = await store.load(query);
-    // A busy card buys at most 100 sales; repeats do not buy them again.
+    // A busy raw card uses up to six pages and one catalog credit.
+    assert.equal(busy.paths.length * 20 + 1, 121);
     assert.equal(first.sales.length, MAX_ROWS);
     assert.equal(busy.paths.length, MAX_ROWS / 20);
     assert.equal(first.sales[0]!.soldOn, "2026-12-18");

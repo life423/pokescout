@@ -120,7 +120,8 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     // An explicitly observed crease is more severe than a generic major mark.
     // Do not infer it from negated or speculative text.
     if (findings.some(observedCrease)) ceiling = 3;
-    if (centering === 1 && wear.some(level => level >= 1)) ceiling = Math.max(1, ceiling - 1);
+    // A larger centering defect cannot undo the combined wear penalty.
+    if (centering >= 1 && wear.some(level => level >= 1)) ceiling = Math.max(1, ceiling - 1);
     if (centering === 2) ceiling = Math.min(ceiling, 7);
     if (centering === 3) ceiling = Math.min(ceiling, 5);
     return ceiling;

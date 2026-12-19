@@ -440,7 +440,6 @@ function axisMoney(value: number) {
 const FIRST_SALES = 8;
 /** The two sources, TCGplayer then eBay sales, as two tabs. */
 function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) {
-    const [showAll, setShowAll] = useState(false);
     const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">(graded ? "ebay" : "tcgplayer");
@@ -471,11 +470,25 @@ function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) 
             <div className={styles.sourceHead}><h4>eBay sold listings</h4><p className={styles.sourceNote}>{what} · {counted.length.toLocaleString("en-US")} {counted.length === 1 ? "sale" : "sales"} used · via PKMNPrices</p></div>
             <div className={styles.sourceBody}><p className={styles.sourceNote}>Newest first. Shipping isn't included.</p>
             {value.salesCoverage?.complete === false && <p className={styles.sourceNote}>Based on a sample of {value.salesCoverage.sampled.toLocaleString("en-US")} saved {value.salesCoverage.sampled === 1 ? "sale" : "sales"}{graded ? "" : " across all conditions"}. Older sales may be missing.</p>}
-            {counted.length > 0 && <ul className={styles.sales}>{(showAll ? counted : counted.slice(0, FIRST_SALES)).map(sale => <Sale key={sale.id} sale={sale} />)}</ul>}
-            {!showAll && counted.length > FIRST_SALES && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show all {counted.length.toLocaleString("en-US")}</button>}
+            <SaleEvidence key={targetKey(value.target)} value={value} counted={counted} />
             </div>
         </section>
     </section>;
+}
+
+function SaleEvidence({ value, counted }: { value: CardValue; counted: CheckedSale[] }) {
+    const [showAll, setShowAll] = useState(false);
+    const any = new Set(value.anyConditionSaleIds);
+    const others = value.sales.filter(sale => !sale.counted && any.has(sale.id));
+    return <>
+        {counted.length > 0 && <ul className={styles.sales}>{(showAll ? counted : counted.slice(0, FIRST_SALES)).map(sale => <Sale key={sale.id} sale={sale} />)}</ul>}
+        {!showAll && counted.length > FIRST_SALES && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show all {counted.length.toLocaleString("en-US")}</button>}
+        {others.length > 0 && <details className={styles.relatedSales}>
+            <summary>View {others.length} more {others.length === 1 ? "sale" : "sales"} for this printing</summary>
+            <p className={styles.sourceNote}>Across all conditions, for comparison only. These sales don’t affect the {targetLabel(value.target)} price.</p>
+            <ul className={styles.sales}>{others.map(sale => <Sale key={sale.id} sale={sale} />)}</ul>
+        </details>}
+    </>;
 }
 
 function conditionText(sale: CheckedSale) {
@@ -484,7 +497,8 @@ function conditionText(sale: CheckedSale) {
     return sale.conditionFrom === "read" ? `${CONDITION_NAMES[sale.condition]} (read from the title)` : CONDITION_NAMES[sale.condition];
 }
 function Sale({ sale }: { sale: CheckedSale }) {
-    const detail = [sale.grader && sale.grade ? `${sale.grader} ${sale.grade}` : conditionText(sale), sale.saleType && SALE_TYPES[sale.saleType]].filter(Boolean).join(" · ");
+    const detail = [sale.grader && sale.grade ? `${sale.grader} ${sale.grade}` : conditionText(sale), sale.saleType && SALE_TYPES[sale.saleType],
+        sale.sellerCountry && sale.sellerCountry !== "US" && `Seller in ${sale.sellerCountry}`].filter(Boolean).join(" · ");
     return <li className={styles.sale}>
         <span className={styles.saleDate}>{dayLabel(sale.soldOn)}</span>
         <span className={styles.salePrice}>{money(sale.price)}</span>

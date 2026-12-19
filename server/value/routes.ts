@@ -53,7 +53,8 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
 /** PKMNPrices' own daily limit, shared by the whole app (not any one account's): said plainly, since it is the service that's out. */
 export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers, has used up its daily allowance for the whole app. New lookups come back at 6 PM Central; cards already looked up still show.";
 // Value lookups for everyone but the admin stop while PKMNPrices has fewer than this many credits left today, so deal
-// searches and grading keep a reserve. The admin is never held back. Pro allows 20,000 a day; a first lookup costs about 60 to 100 (capped at CREDIT_CAPS.value), a repeat 0 to a few.
+// searches and grading keep a reserve. The admin is never held back by the daily reserve.
+// The per-lookup limit still applies to everyone, including on a sales backfill.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
 export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {

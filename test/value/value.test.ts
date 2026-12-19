@@ -160,9 +160,23 @@ test("each raw sale gets a condition: the title's words, else the read, else unk
     assert.deepEqual([of(silent).condition, of(silent).conditionFrom], ["unknown", null]);
     assert.ok(checked.every(item => item.counted), "too few US sales to leave anyone out");
     const many = Array.from({ length: 20 }, (_, i) => sale(300 + i, "2026-12-11"));
-    const plenty = checkSales([...many, abroad, blank], printing, raw("NM"));
+    const plenty = checkSales([...many, abroad, blank], printing, raw("any"));
+    estimateValue(plenty, raw("any"), TODAY);
     assert.equal(plenty.find(item => item.id === abroad.id)!.reason, "foreign-seller");
     assert.equal(plenty.find(item => item.id === blank.id)!.counted, true);
+});
+
+test("a thin NM sample keeps explicit international matches and ignores generic praise", () => {
+    const domestic = Array.from({ length: 20 }, () => sale(300, "2026-12-11", { title: "Charizard 4/102 LP" }));
+    const vague = sale(440, "2026-12-13", { title: "Charizard 4/102 Nice!" });
+    const abroad = sale(342.06, "2026-12-09", { title: "Charizard 4/102 Near Mint", sellerCountry: "AU" });
+    const nm = sale(500, "2026-12-14", { title: "Charizard 4/102 NM" });
+    const reads = new Map<number, TitleRead>([[vague.id, { condition: "NM", confidence: 0.6, lot: false, graded: false, altered: false, edition: null }]]);
+    const checked = checkSales([...domestic, vague, abroad, nm], printing, raw("NM"), reads);
+    const estimate = estimateValue(checked, raw("NM"), TODAY, reads);
+    assert.deepEqual(checked.filter(row => row.counted).map(row => row.id), [nm.id, abroad.id]);
+    assert.equal(checked.find(row => row.id === vague.id)?.condition, "unknown");
+    assert.equal(estimate.price, 421.03);
 });
 
 test("weights: no sale over a tenth (1.5 equal shares when few), and a weighted median", () => {
@@ -245,6 +259,8 @@ test("audit fixes: hit points don't hide a condition, another Pokemon under an e
     assert.equal(titleCondition("Charizard 120 HP holo HP condition"), "HP");
     assert.equal(titleCondition("Charizard HP 120 heavily played"), "HP");
     assert.equal(titleCondition("Charizard 120 HP holo"), null);
+    assert.equal(titleCondition("Charizard 4/102 HP"), "HP");
+    assert.equal(titleCondition("Raichu HP 14/102"), "HP");
     const first: CardPrinting = { ...printing, edition: "first-edition", variant: "1st Edition Holofoil" };
     const venusaur = sale(400, "2026-12-01", { title: "1999 Pokemon 1st Edition Venusaur Holo", variant: null, attribution: "unknown" });
     const charizard = sale(9000, "2026-12-01", { title: "1999 Pokemon 1st Edition Charizard Holo", variant: null, attribution: "unknown" });

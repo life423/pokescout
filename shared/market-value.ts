@@ -90,6 +90,8 @@ export interface CardValue {
     target: ValueTarget;
     estimate: ValueEstimate;
     sales: CheckedSale[];
+    /** IDs used by the separate Any condition estimate for this same printing. */
+    anyConditionSaleIds?: number[];
     /** Whether the saved provider sample exhausted its 180-day result set. */
     salesCoverage?: { sampled: number; complete: boolean };
     tcgplayer: ConditionPrice[];

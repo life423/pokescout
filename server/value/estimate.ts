@@ -1,5 +1,5 @@
 import { targetLabel, type CheckedSale, type ValueEstimate, type ValueTarget } from "../../shared/market-value.ts";
-import { daysBetween } from "./clean.ts";
+import { daysBetween, US_SALES_ENOUGH } from "./clean.ts";
 import type { TitleRead } from "./condition.ts";
 
 // A specific condition uses only sales classified as that condition.
@@ -86,7 +86,16 @@ export function estimateValue(checked: CheckedSale[], target: ValueTarget, today
     if (target.kind === "raw" && target.condition !== "any") for (const sale of checked) {
         if (sale.counted && sale.condition !== target.condition) { sale.counted = false; sale.reason = "other-condition"; sale.weight = 0; }
     }
-    const pool = checked.filter(sale => sale.counted);
+    // Only domestic sales that could actually price this condition can
+    // displace international matches. Otherwise keep the half weight.
+    const eligible = checked.filter(sale => sale.counted);
+    const domestic = eligible.filter(sale => sale.sellerCountry === "US" && daysBetween(sale.soldOn, today) <= WINDOWS[2]);
+    if (domestic.length >= US_SALES_ENOUGH) for (const sale of eligible) {
+        if (sale.sellerCountry && sale.sellerCountry !== "US") {
+            sale.counted = false; sale.reason = "foreign-seller"; sale.weight = 0;
+        }
+    }
+    const pool = eligible.filter(sale => sale.counted);
     const scaled = (sale: CheckedSale) => sale.price;
 
     // The shortest window that holds enough sales, its outliers held out.

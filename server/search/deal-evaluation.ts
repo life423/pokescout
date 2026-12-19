@@ -11,7 +11,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, getListingDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
+import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -114,7 +114,13 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
     const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
     // Development replay judges each saved quote at the moment eBay gave it.
     const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
-    if (criteria.grader === "raw" && !recommendable(review)) return false;
+    if (criteria.grader === "raw") {
+        if (!recommendable(review)) return false;
+        // Check the held title before choosing, and repeat on the fresh
+        // finalist details. Seller wording never becomes a photo grade.
+        if (listedAsDamaged(details.title, details.cardCondition) && review.conditionAssessment?.condition !== "damaged") return false;
+        if (sellerDisclosesCardPeel([details.title, ...details.conditionNotes])) return false;
+    }
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
@@ -244,20 +250,32 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
     // assessed matches. A stronger cheaper copy must precede its weaker peer,
     // but that peer is still a valid lower-ranked purchase.
     const selected = new Map(picks.map(pick => [pick.listingId, pick]));
-    const remaining = candidates.filter(row => !selected.has(row.details.id)).sort((a, b) =>
-        gradeOf(b) - gradeOf(a) || a.review.refreshedTerms!.total! - b.review.refreshedTerms!.total! || a.details.id.localeCompare(b.details.id));
+    // A short answer used to fill every vacancy by PSA alone. Prefer
+    // alternatives with fewer strictly cheaper, equally good substitutes.
+    // Use the same edition, condition and dual-grade checks as the winner.
+    const count = Math.min(5, candidates.length);
+    const byQuality = (a: Candidate, b: Candidate) => gradeOf(b) - gradeOf(a) ||
+        a.review.refreshedTerms!.total! - b.review.refreshedTerms!.total! || a.details.id.localeCompare(b.details.id);
     const ordered: DealRecommendation[] = [], placed = new Set<string>();
     const place = (candidate: Candidate) => {
-        if (placed.has(candidate.details.id)) return;
-        const [stronger] = strongerLowerPricedCopies(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria, 1);
-        if (stronger) place(stronger);
+        if (placed.has(candidate.details.id) || ordered.length >= count) return;
+        const stronger = strongerLowerPricedCopies(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria, count);
+        for (const other of stronger.sort(byQuality)) place(other);
+        if (ordered.length >= count) return;
         placed.add(candidate.details.id);
         const total = candidate.review.refreshedTerms!.total!;
         ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
             reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(total)} delivered.`,
             sourceFingerprint: candidate.review.sourceFingerprint!, total });
     };
-    for (const candidate of [...picks.map(pick => candidates.find(row => row.details.id === pick.listingId)!), ...remaining]) place(candidate);
+    for (const pick of picks) place(candidates.find(row => row.details.id === pick.listingId)!);
+    if (ordered.length < count) {
+        const remaining = candidates.filter(row => !placed.has(row.details.id)).map(row => ({
+            row, beatenBy: strongerLowerPricedCopies(row, candidates, criteria, count).length,
+        }));
+        remaining.sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
+        for (const { row } of remaining) place(row);
+    }
     return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives, comparisons };
 }
 
@@ -469,10 +487,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const details = await deps.finalist(pick.listingId, signal);
                     signal?.throwIfAborted();
                     if (details.fromSearchSummary) return null;
-                    // A seller-reported peel is not a photo finding. Until it
-                    // can be resolved visually, withhold the copy rather than
-                    // turning the seller's words into a numerical estimate.
-                    if (sellerDisclosesCardPeel([details.title, ...details.conditionNotes])) return null;
                     // Browse summaries omit seller descriptions. A disclosed
                     // crease contradicts an optimistic photo grade; never turn
                     // seller prose into a grade, or recommend the unresolved copy.

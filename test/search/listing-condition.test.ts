@@ -28,6 +28,15 @@ test("saved raw assessments are rechecked against their findings and selected co
     assert.equal(original.grade, 7, "the retained receipt is not rewritten");
 });
 
+test("worse centering never raises the grade of a worn card", () => {
+    const grades = (["none-visible", "minor", "moderate", "major"] as const).map(severity => {
+        const findings = assessment().findings.map(item => item.area === "centering" ? { ...item, severity }
+            : item.area === "corners" ? { ...item, severity: "minor" as const } : item);
+        return findingsCeiling(findings);
+    });
+    assert.deepEqual(grades, [7, 6, 6, 5]);
+});
+
 test("raw condition follows cited wear independently of numerical company estimates", () => {
     const finding = (area: "edges" | "surface", detail: string) => ({ area, detail, severity: "minor" as const, photoIndices: [1] });
     assert.equal(conditionFromFindings([finding("edges", "Light edge whitening is visible.")]), "lightly-played");

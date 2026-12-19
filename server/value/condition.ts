@@ -16,7 +16,9 @@ import { keepTitleRead, savedTitleReads } from "./sales-db.ts";
 /** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. */
 export function titleCondition(title: string): ConditionCode | null {
     // A card's hit points ("120 HP", "HP 120") aren't its condition: removed first, so they can't hide a real "HP" or "heavily played".
-    const t = title.replace(/[_/|]/g, " ").replace(/\b\d{2,3}\s?hp\b|\bhp\s?\d{2,3}\b/gi, " ");
+    // Remove collector fractions first so "4/102 HP" doesn't turn into "102 HP".
+    const t = title.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
+        .replace(/[_/|]/g, " ").replace(/\b\d{2,3}\s?hp\b|\bhp\s?\d{2,3}\b/gi, " ");
     const found = new Set<ConditionCode>();
     if (/\b(?:dmg|damaged|creased?|crease[sd]?|water damage|torn|bent|poor)\b/i.test(t)) found.add("DMG");
     if (/\b(?:hp|heavily[\s-]played|heavy play)\b/i.test(t)) found.add("HP");
