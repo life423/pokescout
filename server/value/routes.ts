@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { CardScanUnreadable, readCardPhoto, scanForValue } from "./scan.ts";
 import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
+import { isAdmin } from "../accounts/unlimited.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
@@ -36,7 +37,7 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
     if (signal.aborted) return;
     if (error instanceof ValueInputError) { res.status(400).json({ error: error.message }); return; }
     if (error instanceof PricingProviderError) {
-        res.status(error.kind === "CONFIG" ? 503 : 429).json({ error: error.kind === "CREDITS" ? "Today's price lookups are used up. They reset at 6 PM Central." : "Prices are busy right now. Try again in a minute.", retryAt: error.retryAt ?? null });
+        res.status(error.kind === "CONFIG" ? 503 : 429).json({ error: error.kind === "CREDITS" ? PROVIDER_OUT : "Prices are busy right now. Try again in a minute.", retryAt: error.retryAt ?? null });
         return;
     }
     const spending = aiSpendingFailure(error);
@@ -46,14 +47,17 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
     res.status(502).json({ error: "The value could not be worked out right now. Try again shortly." });
 }
 
-// Value lookups stop while PKMNPrices has fewer than this many credits left today, so deal searches
-// and grading keep a reserve. Pro allows 20,000 a day; a first lookup costs about 60 to 160, a repeat nothing.
+/** PKMNPrices' own daily limit, shared by the whole app (not any one account's): said plainly, since it is the service that's out. */
+export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers, has used up its daily allowance for the whole app. New lookups come back at 6 PM Central; cards already looked up still show.";
+// Value lookups for everyone but the admin stop while PKMNPrices has fewer than this many credits left today, so deal
+// searches and grading keep a reserve. The admin is never held back. Pro allows 20,000 a day; a first lookup costs about 60 to 160, a repeat nothing.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
 export function valueRoutes(deps = { value: valueCard, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
     router.use(async (_req, res, next) => {
+        if (isAdmin((res.locals.account as { email?: string } | undefined)?.email)) { next(); return; }
         const left = await deps.creditsLeft().catch(() => null);
         if (left !== null && left < VALUE_CREDIT_RESERVE) { res.status(429).json({ error: "Price lookups are paused for today to save credits. They come back at 6 PM Central." }); return; }
         next();

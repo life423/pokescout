@@ -148,4 +148,16 @@ test("value lookups pause when today's PKMNPrices credits run low", async () => 
         assert.equal(response.status, 429);
         assert.match((await response.json() as { error: string }).error, /6 PM Central/);
     } finally { server.close(); }
+    // The admin is never held back by the app's own reserve.
+    const admin = express().use(express.json()).use((_req, res, next) => { res.locals.account = { email: "boss@example.com" }; next(); }).use("/value", valueRoutes({
+        value: (async () => { throw new Error("should not run"); }) as never, printings: (async () => [{ catalogId: "x" }]) as never, volume: (async () => []) as never,
+        scan: (async () => { throw new Error("should not run"); }) as never, creditsLeft: async () => 0 } as never));
+    const before = process.env.POKESCOUT_ADMIN_EMAILS;
+    process.env.POKESCOUT_ADMIN_EMAILS = "boss@example.com";
+    const adminServer = admin.listen(0);
+    try {
+        const port = (adminServer.address() as { port: number }).port;
+        const response = await fetch(`http://127.0.0.1:${port}/value/printings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) });
+        assert.notEqual(response.status, 429);
+    } finally { adminServer.close(); if (before === undefined) delete process.env.POKESCOUT_ADMIN_EMAILS; else process.env.POKESCOUT_ADMIN_EMAILS = before; }
 });
