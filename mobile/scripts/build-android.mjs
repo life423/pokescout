@@ -1,6 +1,9 @@
 // Builds the Android debug APK: npm run android (in mobile/), or npm run android from the repo root.
 //
 // The app opens the hosted Pokescout at https://pokescout.drewclark.io (POKESCOUT_APP_URL overrides it).
+// It signs in with Google's account sheet for the server's web OAuth client (GOOGLE_CLIENT_ID overrides it).
+// Google lets the sheet work only in an app signed with a key listed under that project's Android client,
+// which lists this PC's debug key.
 //
 // The APK lands in mobile/android/app/build/outputs/apk/debug/app-debug.apk.
 import fs from "node:fs";
@@ -18,16 +21,17 @@ function appUrl() {
 }
 
 const url = appUrl();
+// A client ID is not a secret: it is in every sign-in address.
+const serverClientId = process.env.GOOGLE_CLIENT_ID?.trim() || "807746430170-ova4g09c1vu1sdfje03b1fejni4q4tvd.apps.googleusercontent.com";
 const config = {
     appId: "app.pokescout",
     appName: "Pokescout",
     webDir: "www",
-    // The server tells the app's sign-in apart from a browser's by this.
-    appendUserAgent: "PokescoutApp/1",
     backgroundColor: "#13121f",
     // The app's own page (the "can't reach Pokescout" screen) lives at app.pokescout, apart from the server.
     server: { url, hostname: "app.pokescout", androidScheme: "https", errorPath: "index.html" },
     android: { allowMixedContent: false },
+    plugins: { GoogleSignIn: { serverClientId } },
 };
 fs.writeFileSync(path.join(mobile, "capacitor.config.json"), JSON.stringify(config, null, 2) + "\n");
 fs.writeFileSync(path.join(mobile, "www", "config.js"), `window.POKESCOUT_SERVER_URL = ${JSON.stringify(url)};\n`);

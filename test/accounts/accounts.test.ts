@@ -1,5 +1,6 @@
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
@@ -48,27 +49,26 @@ async function serve(t: test.TestContext, overrides: Partial<AccountDependencies
     const deps: AccountDependencies = { settings: () => settings, owner: identity => isOwner(identity, owner),
         accounts: createAccountStore(accountFile),
         sessions: createSessionStore(path.join(isolatedDataDir, `sessions-${Math.random()}.json`)),
-        exchange: async () => { throw new Error("no exchange configured"); }, now: Date.now, ...overrides };
+        exchange: async () => { throw new Error("no exchange configured"); }, keys: async () => [], now: Date.now, ...overrides };
     const accounts = accountRoutes(deps);
     const app = express();
     app.use("/api", localApi, accounts.gate, express.json());
     app.use("/api/account", accounts.api);
     app.get("/api/ping", (_req, res) => { res.json({ account: res.locals.account?.email ?? null }); });
-    app.use(accounts.callback);
+    app.use(express.json(), accounts.callback);
     const server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const call = (url: string, init: RequestInit & { cookie?: string; agent?: string } = {}) =>
-        fetch(base + url, { ...init, redirect: "manual", headers: { "X-Pokemon-Flipper": "1", ...(init.cookie ? { cookie: init.cookie } : {}),
-            ...(init.agent ? { "User-Agent": init.agent } : {}) } });
-    const start = async (agent?: string) => {
-        const response = await call("/api/account/google/start", { method: "POST", agent });
+    const call = (url: string, init: RequestInit & { cookie?: string } = {}) =>
+        fetch(base + url, { ...init, redirect: "manual", headers: { "X-Pokemon-Flipper": "1", ...(init.cookie ? { cookie: init.cookie } : {}) } });
+    const start = async () => {
+        const response = await call("/api/account/google/start", { method: "POST" });
         assert.equal(response.status, 200);
         const url = new URL((await response.json()).authorizationUrl);
         return { url, cookie: response.headers.get("set-cookie")!.split(";")[0] };
     };
-    return { call, start, accounts: deps.accounts, accountFile, setOwner: (value: NodeJS.ProcessEnv) => { owner = value; } };
+    return { call, start, base, accounts: deps.accounts, accountFile, setOwner: (value: NodeJS.ProcessEnv) => { owner = value; } };
 }
 
 test("sign-in round trip: only the starting browser finishes, the session gates the API, and sign-out ends it", async t => {
@@ -127,69 +127,46 @@ test("sign-in reports unavailable instead of starting when Google is not configu
     assert.equal((await (await call("/api/account")).json()).available, false);
 });
 
-test("the Android app signs in through the phone's browser and only its own WebView redeems the hand-back", async t => {
-    let nonce = "";
-    const { call, start } = await serve(t, { exchange: async () => idToken(good(nonce)) });
-    const app = "Mozilla/5.0 (Linux; Android 15; wv) Chrome/140 Mobile PokescoutApp/1";
-    const attempt = await start(app);
-    nonce = attempt.url.searchParams.get("nonce")!;
-    // The browser that finishes at Google never had the WebView's attempt cookie. It goes on through the hand-back
-    // address, which the hosted site's sign-in gate guards, so it arrives there with the gate's session.
-    const back = await call(`/account/google/callback?state=${attempt.url.searchParams.get("state")}&code=auth-code`);
-    assert.equal(back.status, 303);
-    assert.equal(back.headers.getSetCookie().some(value => value.startsWith("ps_session=")), false, "the phone's browser gets no session");
-    const handback = back.headers.get("location")!;
-    assert.match(handback, /^\/account\/google\/app-handback\?code=/);
-    const handed = await call(handback, { cookie: "AppServiceAuthSession=gate-session" });
-    assert.equal(handed.status, 200);
-    assert.match(await (await call(handback, { cookie: "AppServiceAuthSession=someone-else" })).text(), /outcome=failed/, "a hand-back passes the browser once");
-    const link = new URL((await handed.text()).match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&"));
-    assert.equal(link.searchParams.get("outcome"), "ok");
-    assert.match(link.searchParams.get("origin")!, /^http:\/\/127\.0\.0\.1:\d+$/);
-    const code = link.searchParams.get("code")!;
-    assert.ok(code.length >= 40);
+test("the Android app signs in with a Google-signed ID token from the phone's sign-in sheet, once per token", async t => {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256" };
+    const signed = (claims: Record<string, unknown>, key = privateKey, kid = "key-1") => {
+        const head = Buffer.from(JSON.stringify({ alg: "RS256", kid, typ: "JWT" })).toString("base64url");
+        const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+        return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), key).toString("base64url")}`;
+    };
+    const { call, base, accounts } = await serve(t, { keys: async () => [jwk] });
+    const send = (token: unknown) => fetch(`${base}/account/google/app-sign-in`, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: token }) });
+    const nonce = "phone-nonce-0123456789";
 
-    const stranger = await call(`/account/google/app-finish?code=${code}`);
-    const strangerPage = await stranger.text();
-    assert.match(strangerPage, /Sign-in didn't finish/, "a hand-back without the WebView's attempt cookie fails");
-    assert.match(strangerPage, /href="\/account\/google\/app-start"/, "with a way to try again instead of a loop back to the gate");
-    assert.equal(stranger.headers.getSetCookie().some(value => value.startsWith("ps_session=")), false);
-    assert.match(await (await call(`/account/google/app-finish?code=${code}`, { cookie: attempt.cookie })).text(), /Sign-in didn't finish/,
-        "a hand-back is single-use, even after a failed try");
+    const done = await send(signed(good(nonce)));
+    assert.equal(done.status, 200);
+    assert.equal(done.headers.get("cache-control"), "no-store");
+    const sessionHeader = done.headers.getSetCookie().find(value => value.startsWith("ps_session="))!;
+    assert.match(sessionHeader, /HttpOnly/);
+    assert.deepEqual(await (await call("/api/ping", { cookie: sessionHeader.split(";")[0] })).json(), { account: "andrew@example.com" });
 
-    const again = await start(app);
-    nonce = again.url.searchParams.get("nonce")!;
-    const secondBack = await call(`/account/google/callback?state=${again.url.searchParams.get("state")}&code=auth-code`);
-    const html = await (await call(secondBack.headers.get("location")!, { cookie: "AppServiceAuthSession=gate-session" })).text();
-    const second = new URL(html.match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&")).searchParams.get("code")!;
-    const done = await call(`/account/google/app-finish?code=${second}`, { cookie: again.cookie });
-    assert.equal(done.status, 303);
-    assert.equal(done.headers.get("location"), "/?signin=ok");
-    // The WebView gets the gate's session from the browser, lasting past the app closing, along with Pokescout's own.
-    const gate = done.headers.getSetCookie().find(value => value.startsWith("AppServiceAuthSession="))!;
-    assert.match(gate, /^AppServiceAuthSession=gate-session; Max-Age=28800; Path=\/;.*HttpOnly; Secure; SameSite=None/);
-    const session = done.headers.getSetCookie().find(value => value.startsWith("ps_session="))!.split(";")[0];
-    assert.deepEqual(await (await call("/api/ping", { cookie: session })).json(), { account: "andrew@example.com" });
-
-    const declined = await start(app);
-    const cancel = await (await call(`/account/google/callback?state=${declined.url.searchParams.get("state")}&error=access_denied`)).text();
-    assert.match(cancel, /outcome=declined/);
-    assert.doesNotMatch(cancel, /code=/);
-
-    // A signed-out WebView (sent here by MainActivity) starts an app attempt by plain navigation and goes to Google.
-    const started = await call("/account/google/app-start");
-    assert.equal(started.status, 302);
-    const google = new URL(started.headers.get("location")!);
-    assert.equal(google.origin + google.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
-    assert.match(started.headers.get("set-cookie")!, /^ps_signin=[^;]+;.*Path=\/account\/google;/);
-    nonce = google.searchParams.get("nonce")!;
-    const fromStart = await call(`/account/google/callback?state=${google.searchParams.get("state")}&code=auth-code`);
-    // Locally there is no gate: the hand-back goes on without its cookie, and the WebView gets none.
-    const local = new URL((await (await call(fromStart.headers.get("location")!)).text()).match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&"));
-    assert.equal(local.searchParams.get("outcome"), "ok", "it is an app attempt: the browser is handed back to the app");
-    const localDone = await call(`/account/google/app-finish?code=${local.searchParams.get("code")}`, { cookie: started.headers.get("set-cookie")!.split(";")[0] });
-    assert.equal(localDone.headers.get("location"), "/?signin=ok");
-    assert.equal(localDone.headers.getSetCookie().some(value => value.startsWith("AppServiceAuthSession=")), false);
+    assert.equal((await send(signed(good(nonce)))).status, 401, "a token's nonce signs in once");
+    const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+    for (const [token, why] of [
+        [signed(good("another-nonce-0123456789"), other), "signed by someone other than Google"],
+        [signed(good("third-nonce-0123456789"), privateKey, "unknown-key"), "signed with a key Google doesn't list"],
+        [idToken(good("fourth-nonce-0123456789")), "unsigned"],
+        [signed(good("short")), "without a real nonce"],
+        [signed(good("fifth-nonce-0123456789", { aud: "someone-else" })), "for another app"],
+        [signed(good("sixth-nonce-0123456789", { exp: 1 })), "expired"],
+        [42, "not a token"],
+    ] as const) {
+        const refused = await send(token);
+        assert.ok(refused.status === 400 || refused.status === 401, `a token ${why} is refused`);
+        assert.equal(refused.headers.getSetCookie().some(value => value.startsWith("ps_session=")), false);
+    }
+    const before = (await accounts.snapshot()).accounts;
+    const stranger = await send(signed(good("stranger-nonce-0123456789", { sub: "google-2", email: "someone@example.com" })));
+    assert.equal(stranger.status, 403);
+    assert.equal((await stranger.json()).code, "PRIVATE");
+    assert.deepEqual((await accounts.snapshot()).accounts, before, "no account record is made for anyone else");
 });
 
 test("only the owner's Google account passes: verified email and, once set, the permanent Google ID", () => {
@@ -218,13 +195,6 @@ test("any other Google account is turned away at the callback and no account rec
         assert.equal(back.headers.getSetCookie().some(value => value.startsWith("ps_session=")), false);
     }
     assert.deepEqual((await accounts.snapshot()).accounts, {}, "no account record exists for anyone but the owner");
-
-    const app = "Mozilla/5.0 (Linux; Android 15; wv) Chrome/140 Mobile PokescoutApp/1";
-    const phone = await start(app);
-    claims = good(phone.url.searchParams.get("nonce")!, { sub: "google-3", email: "someone@example.com" });
-    const html = await (await call(`/account/google/callback?state=${phone.url.searchParams.get("state")}&code=auth-code`)).text();
-    assert.match(html, /outcome=private/); assert.doesNotMatch(html, /code=/);
-    assert.match(html, /Pokescout is private/);
 });
 
 test("changing the owner in .env ends the old owner's session on the next request", async t => {
