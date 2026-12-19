@@ -52,17 +52,6 @@ export function getSalesRepository(): SalesRepository | undefined {
     return repository;
 }
 
-/**
- * Runs database work without making anyone wait for it (writes retry while a paused
- * database wakes). Failures are logged and dropped: the database only adds to what
- * the app already does.
- */
-export function inBackground(label: string, work: (sales: SalesRepository) => Promise<unknown>): void {
-    const sales = getSalesRepository();
-    if (!sales) return;
-    void work(sales).catch(error => console.error(`Database write skipped (${label}): ${describe(error)}`));
-}
-
 export async function stopDatabase(): Promise<void> {
     ready = undefined;
     repository = undefined;

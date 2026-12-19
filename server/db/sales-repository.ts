@@ -1,6 +1,6 @@
 // Sold sales and cached per-sale reads. Two implementations share this contract:
 // the Azure SQL one (sql-sales-repository.ts) and an in-memory one for tests.
-// Nothing in Check value uses this yet.
+// Check value keeps its sales and title reads here (server/value/sales-db.ts).
 
 export const CONDITION_LABELS = ["NM", "LP", "MP", "HP", "DMG"] as const;
 export type ConditionLabel = typeof CONDITION_LABELS[number];

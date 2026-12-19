@@ -3,6 +3,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import type { SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { parseSale, sameVariant, SOLD_PAGE_HOURS } from "./market-data.ts";
+import { keepSales } from "./sales-db.ts";
 
 // The eBay sales one lookup needs, kept so a card is paid for once. PKMNPrices bills one credit per sale returned,
 // so the first read takes only what the value needs: newest first, 20 a page, until the estimate's shortest window
@@ -10,6 +11,7 @@ import { parseSale, sameVariant, SOLD_PAGE_HOURS } from "./market-data.ts";
 // run out (a quiet card). Later lookups ask only for sales PKMNPrices collected since the newest one held (`since`),
 // and a week on the card is read again so corrected or moved sales are picked up.
 // Credits: a busy card about 60 once, a quiet one what it has, a repeat 0 to a few.
+// Every sale read is also kept in the database's sold_sales when one is set up (sales-db.ts); this store stays the working copy.
 
 type Get = (path: string, maxAgeHours?: number) => Promise<unknown>;
 type Json = Record<string, any>;
@@ -89,7 +91,7 @@ const parsed = (rows: Json[], variant: string | null) => rows.flatMap(row => {
     return sale && (!variant || (sale.variant && sameVariant(sale.variant, variant))) ? [sale] : [];
 });
 
-export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now() } = {}) {
+export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now(), keep = keepSales } = {}) {
     async function fill(query: SalesQuery): Promise<Saved> {
         const today = Date.parse(new Date(now()).toISOString().slice(0, 10)), params = baseQuery(query);
         const daysAgo = (row: Json) => typeof row.sold_at === "string" ? (today - Date.parse(row.sold_at.slice(0, 10))) / DAY : Infinity;
@@ -120,7 +122,11 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             if (saved?.version === 1 && age(saved.filledAt) < REFILL_DAYS * DAY && age(saved.refreshedAt) < REFRESH_HOURS * 3_600_000) next = saved;
             else if (saved?.version === 1 && saved.checkpoint && age(saved.filledAt) < REFILL_DAYS * DAY) next = await refresh(query, saved);
             else next = await fill(query);
-            if (next !== saved) await store.write(key, next);
+            if (next !== saved) {
+                await store.write(key, next);
+                const held = new Set(saved?.sales.map(sale => sale.id));
+                void keep(query.cardId, next.sales.filter(sale => !held.has(sale.id)));
+            }
             return { sales: next.sales, complete: next.complete };
         });
     }

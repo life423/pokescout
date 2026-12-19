@@ -7,7 +7,7 @@ import { dbSettings } from "../../server/db/config.ts";
 import { isTransientDbError, withDbRetry } from "../../server/db/retry.ts";
 import { loadSchemaFiles, splitBatches } from "../../server/db/migrate.ts";
 import { createMemorySalesRepository, validateSale, type SoldSale } from "../../server/db/sales-repository.ts";
-import { getSalesRepository, inBackground, startDatabase } from "../../server/db/index.ts";
+import { getSalesRepository, startDatabase } from "../../server/db/index.ts";
 
 const sale = (overrides: Partial<SoldSale> = {}): SoldSale => ({
     printingId: "base1-4-unlimited", source: "ebay", sourceSaleId: "1001", title: "Charizard Base Set 4/102 NM",
@@ -35,9 +35,6 @@ test("settings: test runs stay off the real database even when .env names it", (
 test("with no database configured the app's hooks do nothing", async () => {
     assert.equal(await startDatabase(), undefined);
     assert.equal(getSalesRepository(), undefined);
-    let ran = false;
-    inBackground("noop", async () => { ran = true; });
-    assert.equal(ran, false);
 });
 
 test("a paused or waking database counts as transient; real errors do not", () => {
