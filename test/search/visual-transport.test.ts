@@ -125,6 +125,7 @@ test("fast mode sends every call once at the priority tier and holds and prices 
     assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "priority" }), 0.02);
     assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "fast" }), 0.02);
     assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "default" }), 0.01);
+    assert.equal(reportedUsd("gpt-6-luna", { usage, service_tier: "batch" }), 0.005, "overnight Batch answers are booked at half the standard price");
 });
 
 test("flex answers are priced at half the standard rate", () => {

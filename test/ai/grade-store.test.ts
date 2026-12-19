@@ -13,7 +13,8 @@ process.env.OPENAI_TEXT_MODEL = "gpt-6-luna";
 delete process.env.OPENAI_API_KEY;
 const { createGradeStore, gradeAnswers, gradeRequestFor, rubricFor } = await import("../../server/ai/grade-store.ts");
 const { GRADE_RUBRICS } = await import("../../server/ai/grade-rubrics.ts");
-const { publicListingAnalysisBody, runPublicListingAnalysis } = await import("../../server/ai/text.ts");
+const { publicListingAnalysisBody, runPublicListingAnalysis, setBatchCollector, saveBatchAnswer, DeferredForBatch } = await import("../../server/ai/text.ts");
+const { aiSpending } = await import("../../server/ai/spending.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 test.after(() => {
     const target = fs.realpathSync(temporary), parent = fs.realpathSync(os.tmpdir());
@@ -130,4 +131,27 @@ test("listing analysis reuses a grade made under reworded instructions with no p
     process.env.POKESCOUT_AI_FRESH = "1";
     try { await assert.rejects(runPublicListingAnalysis(first), /OpenAI is not configured/); }
     finally { delete process.env.POKESCOUT_AI_FRESH; }
+});
+
+test("overnight pre-grading queues an unanswered check, and its batch answer serves the live search", async t => {
+    t.mock.method(globalThis, "fetch", () => assert.fail("a queued check is never sent live"));
+    const settled: unknown[] = [];
+    t.mock.method(aiSpending, "reserve", async () => ({ ledgerId: "batch", searchId: "batch", attemptId: "batch" }) as any);
+    t.mock.method(aiSpending, "settle", async (_reservation: unknown, result: unknown) => { settled.push(result); });
+    const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 3]).toString("base64")}`;
+    const request = { prompt: JSON.stringify({ listingId: "v1|120000000012|0", sourceFingerprint: "b".repeat(64), listingTitle: "Mewtwo 10/102",
+        itemSpecifics: {}, sellerCondition: "", conditionNotes: [], photoOrder: [1], analysisStage: "identity", analysisMode: "initial" }),
+        images: [image], instructions: "identity words for the batch", schemaName: "listing_identity_reading_v2", schema: { type: "object" } };
+    const queued: any[] = [];
+    setBatchCollector(item => queued.push(item));
+    try { await assert.rejects(runPublicListingAnalysis(request), DeferredForBatch); }
+    finally { setBatchCollector(null); }
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].step, "Confirm listing identity");
+    const usage = { input_tokens: 1000, output_tokens: 100 };
+    assert.equal(await saveBatchAnswer(queued[0], { status: "completed", usage,
+        output: [{ type: "message", content: [{ type: "output_text", text: '{"reading":"Mewtwo"}' }] }] }), true);
+    assert.deepEqual(settled, [{ status: "completed", usage, service_tier: "batch",
+        output: [{ type: "message", content: [{ type: "output_text", text: '{"reading":"Mewtwo"}' }] }] }], "booked at the batch price");
+    assert.deepEqual(await runPublicListingAnalysis(request), { reading: "Mewtwo" }, "the live search reuses the batch answer offline");
 });

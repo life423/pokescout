@@ -11,7 +11,7 @@ import { withStructuredAiSlot } from "./concurrency.ts";
 import { getBudgetContext, withAiDispatchSignal, withAcceptedAiResponse } from "./usage-context.ts";
 import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
-import { gradeStore, gradeRequestFor, type GradeReceipt } from "./grade-store.ts";
+import { gradeStore, gradeRequestFor, type GradeReceipt, type GradeRequest } from "./grade-store.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
@@ -186,6 +186,10 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
             await gradeStore.save(grade, prior.output, { source: "saved-answer" });
             return prior.output;
         }
+        if (batchCollector) {
+            batchCollector({ key, grade, step, images: request.images.length, body: wireBody(body) });
+            throw new DeferredForBatch("This photo check was queued for the overnight batch.");
+        }
         let receipt: GradeReceipt | null = null;
         const output = await runStructured(body, prefix, step, "Listing analysis",
             analysisMode === "verify" ? "verify" : "review", active, publicListingDispatch, settled => { receipt = settled; });
@@ -193,6 +197,30 @@ export async function runPublicListingAnalysis(request: VisualRequest, signal?: 
         await gradeStore.save(grade, output, { receipt });
         return output;
     }, signal);
+}
+
+/** Overnight pre-grading (scripts/overnight-grade.ts). While a collector is set, a listing photo check the
+ * grade store cannot answer is handed to it for OpenAI's Batch API instead of being sent, and the review
+ * fails as deferred. The batch answer is saved under the same keys, so the daytime search reuses it. */
+export interface DeferredAnalysis { key: string; grade: GradeRequest; step: string; images: number; body: Record<string, unknown> }
+export class DeferredForBatch extends Error {}
+let batchCollector: ((item: DeferredAnalysis) => void) | null = null;
+export function setBatchCollector(collector: ((item: DeferredAnalysis) => void) | null) { batchCollector = collector; }
+/** Saves one Batch API answer like a live one: spending ledger at the batch price, usage log, saved answer and grade store. */
+export async function saveBatchAnswer(item: DeferredAnalysis, result: any): Promise<boolean> {
+    const reservation = await aiSpending.reserve(item.body, getBudgetContext(), "review");
+    await aiSpending.settle(reservation, { ...result, service_tier: "batch" });
+    await logUsage({ step: item.step, model: String(item.body.model), images: item.images, status: 200, tier: "batch", usage: result?.usage ?? null, batch: true });
+    let output: unknown;
+    try { output = parseStructuredAiResponse(result, "Listing analysis"); }
+    catch (error) {
+        if (!(error instanceof StructuredAiResponseError)) throw error;
+        await writeCache(item.key, { version: 1, output: null });
+        return false;
+    }
+    await writeCache(item.key, { version: 1, output });
+    await gradeStore.save(item.grade, output, { receipt: { tier: "batch", usage: result?.usage ?? null } });
+    return true;
 }
 
 /** The in-person grader: a user's own photos of their own card (front, optional back and close-ups).

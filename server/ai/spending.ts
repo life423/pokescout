@@ -99,7 +99,8 @@ export function aiTier(): AiTier {
     const tier = process.env.POKESCOUT_AI_TIER?.trim().toLowerCase();
     return tier === "standard" || tier === "flex" ? tier : "fast";
 }
-const TIER_PRICE: Record<string, number> = { flex: 0.5, priority: 2, fast: 2 };
+// "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
+const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };
 
 /** Worst-case cost of one request in USD, from its size. No network call. */
 export function estimateRequestUsd(body: any): number {
