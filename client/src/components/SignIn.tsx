@@ -18,5 +18,6 @@ export function SignIn({ available, notice }: { available: boolean; notice?: str
             {busy ? "Opening Google…" : "Continue with Google"}
         </button>
         {!available && <p className={styles.quiet}>Sign-in is temporarily unavailable.</p>}
+        <p className={styles.agree}>By continuing, you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>, including that photos you grade are kept to improve Pokescout's grading.</p>
     </div>;
 }

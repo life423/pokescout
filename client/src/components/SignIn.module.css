@@ -5,3 +5,5 @@
 .google:hover:not(:disabled) { background: var(--primary-hover); }
 .google:disabled { opacity: .6; cursor: default; }
 .quiet { color: var(--quiet-action); font-size: var(--text-sm); }
+.agree { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.55; }
+.agree a { color: var(--link); text-underline-offset: 2px; }

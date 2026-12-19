@@ -41,11 +41,20 @@ export class LocalDisconnectError extends Error {
     constructor() { super("Disconnected locally. To finish revoking access, remove this app in your eBay account permissions."); }
 }
 
+/** POKESCOUT_BUYER_KEY: 32 random bytes in base64, for hosts whose home folder is read-only (the Azure container). */
+export function buyerKeySecret(values: NodeJS.ProcessEnv): Buffer | null {
+    const text = values.POKESCOUT_BUYER_KEY?.trim();
+    if (!text) return null;
+    const key = Buffer.from(text, "base64");
+    if (key.length !== 32 || key.toString("base64") !== text) throw new Error("POKESCOUT_BUYER_KEY must be 32 random bytes in base64 (openssl rand -base64 32).");
+    return key;
+}
+
 export function createBuyerConnection(options: {
     directory?: string; keyFile?: string; env?: NodeJS.ProcessEnv; now?: () => number; fetch?: typeof fetch;
 } = {}) {
     const vault = buyerVault(options.directory ?? path.join(DATA_DIR, "ebay-buyers"),
-        options.keyFile ?? path.join(os.homedir(), ".config", "pokemon-flipper", "buyer-oauth.key"));
+        options.keyFile ?? buyerKeySecret(options.env ?? process.env) ?? path.join(os.homedir(), ".config", "pokemon-flipper", "buyer-oauth.key"));
     const time = options.now ?? Date.now;
     const pending = new Map<BuyerEnvironment, Pending>();
     const access = new Map<BuyerEnvironment, CachedToken>();
@@ -99,11 +108,13 @@ export function createBuyerConnection(options: {
         return { configured: missing.length === 0, connected: Boolean(await connectionId(env)), missing };
     }
 
-    async function start(env: BuyerEnvironment, browserKey: string) {
+    /** returnTag tells the shared eBay return page where to send the browser: "h" (the hosted app) or "l<port>" (this computer). */
+    async function start(env: BuyerEnvironment, browserKey: string, returnTag = "") {
+        if (returnTag && !/^(?:h|l\d{2,5})$/.test(returnTag)) throw new Error("Unknown eBay return address.");
         const cfg = config(env);
         if (cfg.missing.length) throw new Error("Set " + cfg.missing.join(", ") + " to connect this eBay account.");
         if (!browserKey) throw restart();
-        const attempt: Pending = { env, browser: browserKey, id: randomUUID(), state: randomBytes(32).toString("base64url"), client: cfg.client, expires: time() + 10 * 60_000 };
+        const attempt: Pending = { env, browser: browserKey, id: randomUUID(), state: (returnTag ? returnTag + "." : "") + randomBytes(32).toString("base64url"), client: cfg.client, expires: time() + 10 * 60_000 };
         await vault.update(env, old => {
             if (usable(old?.grant, cfg)) throw new Error("An eBay buyer is already connected. Disconnect it before connecting another account.");
             return { id: attempt.id, grant: null };

@@ -29,3 +29,9 @@
 
 .signedOut { display: grid; gap: var(--space-4); width: 100%; max-width: 26rem; margin: var(--space-7) auto 0; padding: var(--space-5); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); }
 .signedOut h2 { font-size: var(--text-lg); font-weight: 650; }
+/* Footer: the legal links, quiet, at the end of every page. */
+.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); margin-top: var(--space-7); padding-top: var(--space-4); border-top: 1px solid var(--border-soft); color: var(--text-muted); font-size: var(--text-sm); }
+.footerLinks { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); }
+.footerLinks a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--quiet-action); text-decoration: none; }
+.footerLinks a:hover { color: var(--quiet-action-hover); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 40rem) { .footer { flex-direction: column-reverse; align-items: flex-start; gap: 0; } }

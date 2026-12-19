@@ -3,6 +3,10 @@ name: Security
 # Pushes to main run these through deploy.yml, which deploys only when they pass.
 on:
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "output/**"
   workflow_call:
   schedule:
     - cron: "17 9 * * 1" # Mondays, for advisories published since the last push
@@ -16,7 +20,8 @@ concurrency:
 
 jobs:
   secrets:
-    name: Secret scan (gitleaks, full history)
+    # Pushes and pull requests scan their new commits; the weekly run scans the full history.
+    name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -24,10 +29,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: |
+      - env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          range=""
+          if [ "$EVENT" = pull_request ] && [ -n "$BASE" ]; then range="$BASE..$GITHUB_SHA"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$' && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$GITHUB_SHA"; fi
           docker run --rm -v "$PWD:/repo:ro" \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git /repo --redact --no-banner --exit-code 1
+            git /repo --redact --no-banner --exit-code 1 ${range:+--log-opts="$range"}
 
   code:
     name: Code scan (Semgrep)
@@ -41,6 +53,8 @@ jobs:
 
   image:
     name: Container image (build and Trivy scan)
+    # Deploys scan the image they ship (deploy.yml), so pushes to main don't build it twice.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

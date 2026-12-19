@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBuyerConnection } from "../../server/ebay/buyer-connection.ts";
+import { buyerKeySecret, createBuyerConnection } from "../../server/ebay/buyer-connection.ts";
 
 const scope = "https://api.ebay.com/oauth/api_scope/buy.offer.auction";
 const tokens = { access_token: "test-access", token_type: "User Access Token", expires_in: 7200,
@@ -147,4 +147,33 @@ test("corrupted stored credentials fail closed without replacing the key or cont
     await assert.rejects(f.service.complete(state, "code", "session-a"));
     await assert.rejects(f.service.status("sandbox"));
     assert.equal(f.requests.length, 0);
+});
+
+test("a hosted install keeps its buyer key in POKESCOUT_BUYER_KEY instead of the read-only home folder", async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "buyer-oauth-env-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const env = { ...config, POKESCOUT_BUYER_KEY: key };
+    const fetch = async () => Response.json(tokens);
+    const first = createBuyerConnection({ directory: root, env, fetch });
+    const state = new URL(await first.start("sandbox", "session-a")).searchParams.get("state")!;
+    await first.complete(state, "code", "session-a");
+    // A new replica with the same secret reads the saved grant; nothing was written outside the data folder.
+    const second = createBuyerConnection({ directory: root, env, fetch });
+    assert.equal((await second.status("sandbox")).connected, true);
+    assert.deepEqual((await fs.readdir(root)).sort(), ["sandbox.enc"]);
+    assert.throws(() => buyerKeySecret({ POKESCOUT_BUYER_KEY: "short" }), /32 random bytes/);
+    assert.equal(buyerKeySecret({}), null);
+});
+
+test("the sign-in state starts with where it began, so the shared eBay return page can send it back", async t => {
+    const f = await fixture(t);
+    const hosted = new URL(await f.service.start("sandbox", "session-a", "h")).searchParams.get("state")!;
+    assert.match(hosted, /^h\.[\w-]{40,}$/);
+    await f.service.disconnect("sandbox");
+    const local = new URL(await f.service.start("sandbox", "session-a", "l3019")).searchParams.get("state")!;
+    assert.match(local, /^l3019\.[\w-]{40,}$/);
+    await f.service.complete(local, "code", "session-a");
+    assert.equal((await f.service.status("sandbox")).connected, true);
+    await assert.rejects(createBuyerConnection(f.options).start("production", "session-b", "https://evil.example"), /Unknown eBay return/);
 });

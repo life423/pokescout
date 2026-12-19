@@ -13,7 +13,9 @@ export interface StoredBuyer {
 
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
-async function privateKey(file: string, create: boolean): Promise<Buffer> {
+async function privateKey(file: string | Buffer, create: boolean): Promise<Buffer> {
+    // A hosted container has no private writable home folder, so its key arrives as a secret instead.
+    if (Buffer.isBuffer(file)) return file;
     if (create) {
         await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         // Publish a complete key once, even if two environments connect simultaneously.
@@ -37,7 +39,7 @@ async function privateKey(file: string, create: boolean): Promise<Buffer> {
     } finally { await handle.close(); }
 }
 
-export function buyerVault(directory: string, keyFile: string) {
+export function buyerVault(directory: string, keyFile: string | Buffer) {
     const file = (env: BuyerEnvironment) => path.join(directory, env + ".enc");
     const aad = (env: BuyerEnvironment) => Buffer.from("pokemon-flipper/ebay-buyer/v1/" + env);
 

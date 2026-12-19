@@ -3,6 +3,10 @@ name: Checks
 # Pushes to main run these through deploy.yml, which deploys only when they pass.
 on:
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "output/**"
   workflow_call:
 
 permissions:
