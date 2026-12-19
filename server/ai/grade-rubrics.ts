@@ -15,11 +15,15 @@
 export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     // Stage 1: card identity from the lead photo.
     listing_identity_reading_v2: {
-        1: ["7613b23bd7d79888ff2656a3df7e0a9da0458a8e94384d904b980c036155f09f"],
+        1: ["7613b23bd7d79888ff2656a3df7e0a9da0458a8e94384d904b980c036155f09f",
+            // December 19: shorter evidence (same triage outcomes on 60 copies)
+            "f7cc627dab460138fcceb255bcc46a07a4f85b9705a9c746489c75548204a415"],
     },
     // Stage 2: full identity and condition assessment (also the finalist second look).
     listing_full_assessment_v2: {
-        1: ["038af804b434b5d54c98a845c9b2a228a6c86bddda6f5e821bfca65dea8e3c95"],
+        1: ["038af804b434b5d54c98a845c9b2a228a6c86bddda6f5e821bfca65dea8e3c95",
+            // December 19: shorter identity evidence (grades within run-to-run noise on 40 copies)
+            "56a3d1ed627ff3a0f4b239d5ee58da41e0f16cb989c26b458680c9591df685de"],
     },
     // Graded slabs: label read.
     listing_slab_label_v3: {
