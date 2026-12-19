@@ -1,8 +1,6 @@
 // Builds the Android debug APK: npm run android (in mobile/), or npm run android from the repo root.
 //
-// The app opens Pokescout from the PC over the phone's USB or wireless debugging link, never the
-// internet: with the phone connected, run `adb reverse tcp:3019 tcp:3019` so the phone's
-// localhost:3019 is the PC's. POKESCOUT_APP_URL changes the address (http only for localhost).
+// The app opens the hosted Pokescout at https://pokescout.drewclark.io (POKESCOUT_APP_URL overrides it).
 //
 // The APK lands in mobile/android/app/build/outputs/apk/debug/app-debug.apk.
 import fs from "node:fs";
@@ -14,9 +12,8 @@ const mobile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
 
 function appUrl() {
-    const url = new URL(process.env.POKESCOUT_APP_URL?.trim() || "http://localhost:3019");
-    const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new Error("POKESCOUT_APP_URL must be https://, or http://localhost.");
+    const url = new URL(process.env.POKESCOUT_APP_URL?.trim() || "https://pokescout.drewclark.io");
+    if (url.protocol !== "https:") throw new Error("POKESCOUT_APP_URL must be an https:// address.");
     return url.origin;
 }
 
@@ -28,7 +25,7 @@ const config = {
     // The server tells the app's sign-in apart from a browser's by this.
     appendUserAgent: "PokescoutApp/1",
     backgroundColor: "#13121f",
-    // The app's own page (the "can't reach your PC" screen) lives at app.pokescout, apart from localhost.
+    // The app's own page (the "can't reach Pokescout" screen) lives at app.pokescout, apart from the server.
     server: { url, hostname: "app.pokescout", androidScheme: "https", errorPath: "index.html" },
     android: { allowMixedContent: false },
 };

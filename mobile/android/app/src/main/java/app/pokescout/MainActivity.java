@@ -2,6 +2,7 @@ package app.pokescout;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.webkit.CookieManager;
 import com.getcapacitor.BridgeActivity;
 
@@ -12,6 +13,12 @@ import com.getcapacitor.BridgeActivity;
  * code is bound to.
  */
 public class MainActivity extends BridgeActivity {
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(SignInRedirect.class);
+        super.onCreate(savedInstanceState);
+    }
 
     /**
      * The WebView writes cookies to disk only every so often, so an app closed soon after

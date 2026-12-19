@@ -19,5 +19,3 @@ button {
     font: inherit; font-weight: 600; padding: 12px 20px; border-radius: 999px; border: 0;
     background: oklch(96.9% 0.016 294); color: oklch(16.3% 0.019 279);
 }
-button.quiet { background: transparent; color: oklch(88% 0.024 285); border: 1px solid oklch(28.5% 0.037 278); }
-[hidden] { display: none !important; }

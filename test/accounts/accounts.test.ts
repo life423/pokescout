@@ -144,8 +144,11 @@ test("the Android app signs in through the phone's browser and only its own WebV
     assert.ok(code.length >= 40);
 
     const stranger = await call(`/account/google/app-finish?code=${code}`);
-    assert.equal(stranger.headers.get("location"), "/?signin=failed", "a hand-back without the WebView's attempt cookie fails");
-    assert.equal((await call(`/account/google/app-finish?code=${code}`, { cookie: attempt.cookie })).headers.get("location"), "/?signin=failed",
+    const strangerPage = await stranger.text();
+    assert.match(strangerPage, /Sign-in didn't finish/, "a hand-back without the WebView's attempt cookie fails");
+    assert.match(strangerPage, /href="\/account\/google\/app-start"/, "with a way to try again instead of a loop back to the gate");
+    assert.equal(stranger.headers.getSetCookie().some(value => value.startsWith("ps_session=")), false);
+    assert.match(await (await call(`/account/google/app-finish?code=${code}`, { cookie: attempt.cookie })).text(), /Sign-in didn't finish/,
         "a hand-back is single-use, even after a failed try");
 
     const again = await start(app);
@@ -153,7 +156,12 @@ test("the Android app signs in through the phone's browser and only its own WebV
     const html = await (await call(`/account/google/callback?state=${again.url.searchParams.get("state")}&code=auth-code`)).text();
     const second = new URL(html.match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&")).searchParams.get("code")!;
     const done = await call(`/account/google/app-finish?code=${second}`, { cookie: again.cookie });
-    assert.equal(done.headers.get("location"), "/?signin=ok");
+    const donePage = await done.text();
+    // The page hands Google's ID token to the Azure sign-in gate, by a same-origin script the content policy allows.
+    assert.equal(donePage.match(/data-token="([^"]+)"/)![1], idToken(good(nonce)));
+    assert.match(donePage, /<script src="\/account\/google\/app-finish\.js"><\/script>/);
+    const script = await (await call("/account/google/app-finish.js")).text();
+    assert.match(script, /fetch\("\/\.auth\/login\/google"/); assert.match(script, /location\.replace\("\/\?signin=ok"\)/);
     const session = done.headers.getSetCookie().find(value => value.startsWith("ps_session="))!.split(";")[0];
     assert.deepEqual(await (await call("/api/ping", { cookie: session })).json(), { account: "andrew@example.com" });
 
@@ -161,6 +169,16 @@ test("the Android app signs in through the phone's browser and only its own WebV
     const cancel = await (await call(`/account/google/callback?state=${declined.url.searchParams.get("state")}&error=access_denied`)).text();
     assert.match(cancel, /outcome=declined/);
     assert.doesNotMatch(cancel, /code=/);
+
+    // A signed-out WebView (sent here by MainActivity) starts an app attempt by plain navigation and goes to Google.
+    const started = await call("/account/google/app-start");
+    assert.equal(started.status, 302);
+    const google = new URL(started.headers.get("location")!);
+    assert.equal(google.origin + google.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+    assert.match(started.headers.get("set-cookie")!, /^ps_signin=[^;]+;.*Path=\/account\/google;/);
+    nonce = google.searchParams.get("nonce")!;
+    const fromStart = await (await call(`/account/google/callback?state=${google.searchParams.get("state")}&code=auth-code`)).text();
+    assert.match(fromStart, /outcome=ok/, "it is an app attempt: the browser is handed back to the app");
 });
 
 test("only the owner's Google account passes: verified email and, once set, the permanent Google ID", () => {

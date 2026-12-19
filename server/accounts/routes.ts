@@ -9,6 +9,8 @@ import { isAdmin, isUnlimited } from "./unlimited.ts";
 import { isOwner } from "./owner.ts";
 
 const callbackPath = "/account/google/callback", appFinishPath = "/account/google/app-finish", appCookiePath = "/account/google";
+/** The app's WebView opens this to sign in. Hosted, the Azure sign-in gate must let these three and the script through. */
+export const appStartPath = "/account/google/app-start", appFinishScriptPath = "/account/google/app-finish.js";
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
 const ATTEMPT_MS = 10 * 60_000, HANDOFF_MS = 2 * 60_000;
 /** The Android app's WebView adds this to its user agent (mobile/capacitor.config.ts). */
@@ -47,7 +49,20 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
     const attempts = new Map<string, { browser: string; nonce: string; verifier: string; redirectUri: string; expires: number; app: boolean }>();
     // Google refuses sign-in inside an app's WebView, so the app opens it in the phone's browser. The
     // browser comes back with a one-time code that only the WebView holding the attempt cookie can redeem.
-    const handoffs = new Map<string, { browser: string; accountId: string; expires: number }>();
+    // The handoff also carries Google's ID token, which the WebView hands to the Azure sign-in gate in front of
+    // the hosted app (its own Google sign-in, for the same OAuth client), so both let the app in.
+    const handoffs = new Map<string, { browser: string; accountId: string; idToken: string; expires: number }>();
+
+    /** Starts a Google sign-in for this browser and returns Google's address for it. */
+    function beginAttempt(req: Request, res: Response, settings: GoogleSettings, app: boolean): string {
+        for (const [state, attempt] of attempts) if (attempt.expires <= deps.now()) attempts.delete(state);
+        for (const [code, handoff] of handoffs) if (handoff.expires <= deps.now()) handoffs.delete(code);
+        const attempt = newAttempt(), browser = randomBytes(32).toString("hex"), uri = redirectUri(req);
+        attempts.set(attempt.state, { browser, nonce: attempt.nonce, verifier: attempt.verifier, redirectUri: uri, expires: deps.now() + ATTEMPT_MS, app });
+        // The attempt belongs to the browser that started it.
+        res.cookie(attemptCookie, browser, { path: app ? appCookiePath : callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: ATTEMPT_MS });
+        return authorizationUrl(settings, attempt, uri);
+    }
 
     async function signedIn(req: Request) {
         const token = cookieValue(req, sessionCookie);
@@ -102,13 +117,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
     api.post("/google/start", (req, res) => {
         const settings = deps.settings();
         if (!settings) { res.status(409).json({ error: "Sign-in is temporarily unavailable." }); return; }
-        for (const [state, attempt] of attempts) if (attempt.expires <= deps.now()) attempts.delete(state);
-        for (const [code, handoff] of handoffs) if (handoff.expires <= deps.now()) handoffs.delete(code);
-        const attempt = newAttempt(), browser = randomBytes(32).toString("hex"), uri = redirectUri(req), app = fromApp(req);
-        attempts.set(attempt.state, { browser, nonce: attempt.nonce, verifier: attempt.verifier, redirectUri: uri, expires: deps.now() + ATTEMPT_MS, app });
-        // The attempt belongs to the browser that started it from the protected API.
-        res.cookie(attemptCookie, browser, { path: app ? appCookiePath : callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: ATTEMPT_MS });
-        res.json({ authorizationUrl: authorizationUrl(settings, attempt, uri) });
+        res.json({ authorizationUrl: beginAttempt(req, res, settings, fromApp(req)) });
     });
     api.post("/sign-out", async (req, res) => {
         const token = cookieValue(req, sessionCookie);
@@ -131,13 +140,14 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
             if (error === "access_denied") outcome = "declined";
             else if (typeof code === "string" && code.length > 0 && code.length <= 4096 && error === undefined) {
                 try {
-                    const identity = identityFromIdToken(await deps.exchange(settings, code, attempt.verifier, attempt.redirectUri), settings, attempt.nonce, deps.now());
+                    const idToken = await deps.exchange(settings, code, attempt.verifier, attempt.redirectUri);
+                    const identity = identityFromIdToken(idToken, settings, attempt.nonce, deps.now());
                     // Anyone but the owner is turned away before an account record is ever made for them.
                     const account = deps.owner(identity) ? await deps.accounts.signIn(identity) : null;
                     if (!account) outcome = "private";
                     else if (account.status === "active" && attempt.app) {
                         handoff = randomBytes(32).toString("base64url");
-                        handoffs.set(handoff, { browser: attempt.browser, accountId: account.id, expires: deps.now() + HANDOFF_MS });
+                        handoffs.set(handoff, { browser: attempt.browser, accountId: account.id, idToken, expires: deps.now() + HANDOFF_MS });
                         outcome = "ok";
                     } else if (account.status === "active") {
                         const token = await deps.sessions.start(account.id, account.sessionVersion);
@@ -149,6 +159,17 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         }
         if (attempt?.app) { returnToApp(req, res, outcome, handoff); return; }
         res.redirect(303, `/?signin=${outcome}`);
+    });
+
+    // The app's WebView opens this when it isn't signed in (MainActivity); Google then opens in the phone's browser.
+    callback.get(appStartPath, (req, res) => {
+        privateResponse(res);
+        const settings = deps.settings();
+        if (!settings) { appPage(res, "Sign-in is temporarily unavailable."); return; }
+        res.redirect(302, beginAttempt(req, res, settings, true));
+    });
+    callback.get(appFinishScriptPath, (_req, res) => {
+        res.set("Cache-Control", "no-store").type("text/javascript").send(APP_FINISH_SCRIPT);
     });
 
     // The app's WebView opens this from the browser's hand-back link, carrying its attempt cookie.
@@ -170,7 +191,10 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
                 }
             } catch { /* Only a generic outcome travels back to the page. */ }
         }
-        res.redirect(303, `/?signin=${result}`);
+        // Signed in: the page passes Google's ID token to the Azure sign-in gate (where there is one), then opens the app.
+        if (result === "ok") { appPage(res, "Signing you in…", handoff!.idToken); return; }
+        appPage(res, result === "declined" ? "Sign-in was cancelled." : result === "private"
+            ? "Pokescout is private. That Google account can't sign in." : "Sign-in didn't finish.");
     });
     return { api, callback, gate, requireSignIn, requireAdmin };
 }
@@ -187,3 +211,23 @@ function returnToApp(req: Request, res: Response, outcome: string, code: string 
 a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#f2eefa;color:#0d0b14;text-decoration:none;font-weight:600}</style></head>
 <body><main><p>${message}</p><a href="${href}">Return to Pokescout</a></main></body></html>`);
 }
+
+const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** A page inside the app: a sign-in result, with a button to try again, or the hand-off to the Azure gate. */
+function appPage(res: Response, message: string, idToken?: string) {
+    res.status(200).type("html").send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Pokescout</title>
+<style>body{font:16px system-ui,sans-serif;background:#0d0b14;color:#f2eefa;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:24px}
+a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#f2eefa;color:#0d0b14;text-decoration:none;font-weight:600}</style></head>
+<body><main><p>${escapeHtml(message)}</p>${idToken ? `<div id="signin" data-token="${escapeHtml(idToken)}"></div><script src="${appFinishScriptPath}"></script>`
+        : `<a href="${appStartPath}">Sign in with Google</a>`}</main></body></html>`);
+}
+
+// Same-origin, so the gate's session cookie lands in the WebView. Locally there is no gate and the POST 404s.
+const APP_FINISH_SCRIPT = `(() => {
+    const token = document.getElementById("signin").dataset.token;
+    fetch("/.auth/login/google", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id_token: token }), credentials: "same-origin" })
+        .catch(() => {}).finally(() => location.replace("/?signin=ok"));
+})();
+`;
