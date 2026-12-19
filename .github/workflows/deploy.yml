@@ -2,9 +2,14 @@ name: Deploy
 
 # Every push to main is checked and, when every check passes, goes live at
 # https://pokescout.drewclark.io. Only the newest commit deploys.
+# Pushes that change only docs are neither checked nor deployed.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "output/**"
   workflow_dispatch:
 
 permissions:
@@ -52,11 +57,23 @@ jobs:
           client-id: 2871fb3e-51e9-4a82-b413-1a3f2aebb4e8
           tenant-id: 808b31a7-6937-4142-b032-cfec1b35815b
           subscription-id: dc3874fb-3678-492e-92f2-c0f47fafcf79
-      - name: Build and push the image
+      - name: Build the image, scan and start it, then push it
         if: steps.newest.outputs.skip != 'true'
         run: |
           az acr login --name "${REGISTRY%%.*}"
           docker build --build-arg POKESCOUT_VERSION="$GITHUB_SHA" --tag "$IMAGE:$GITHUB_SHA" .
+          # The image gates run here, on the image that ships, instead of on a second build.
+          id=$(docker create "$IMAGE:$GITHUB_SHA")
+          if docker export "$id" | tar -t | grep -E '(^|/)(\.env|data/accounts|secrets)(/|$)'; then echo "::error::Found files that must not be in the image"; exit 1; fi
+          docker rm "$id" >/dev/null
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress "$IMAGE:$GITHUB_SHA"
+          docker run -d --name ps --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e POKESCOUT_OWNER_EMAIL=owner@example.com -p 127.0.0.1:3019:3019 "$IMAGE:$GITHUB_SHA"
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-all-errors http://localhost:3019/ >/dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'X-Pokemon-Flipper: 1' http://localhost:3019/api/value/scan)" = 401
+          docker rm -f ps >/dev/null
           docker push "$IMAGE:$GITHUB_SHA"
       - name: Deploy, check the new build answers, roll back if it doesn't
         if: steps.newest.outputs.skip != 'true'
