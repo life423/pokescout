@@ -5,6 +5,8 @@ export interface ProviderContext {
     /** Server-owned HTTP card-search scope; never populated from request data.
      * It changes soft pacing only. Every dispatch still reserves its daily quota. */
     browseMode?: "interactive-card-search";
+    /** Most PKMNPrices credits this scope may spend (see pricing/research-budget.ts). */
+    creditCap?: number;
 }
 const context = new AsyncLocalStorage<ProviderContext>();
 
@@ -21,6 +23,6 @@ export function getProviderContext(): ProviderContext {
 // Watched searches keep separate discovery IDs but share the initiating
 // search's provider allowances, including nested per-listing work.
 export function getBudgetContext(): ProviderContext {
-    const { searchId, listingId, watchBudgetId } = getProviderContext();
-    return { searchId: watchBudgetId ?? searchId, listingId };
+    const { searchId, listingId, watchBudgetId, creditCap } = getProviderContext();
+    return { searchId: watchBudgetId ?? searchId, listingId, creditCap };
 }

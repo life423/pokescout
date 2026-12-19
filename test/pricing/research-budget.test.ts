@@ -7,7 +7,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createPriceResearchBudget, PriceResearchBudgetError, reservePriceRequest,
+import { createPriceResearchBudget, PriceResearchBudgetError, reservePriceRequest, worstCaseCredits,
     priceResearchSummary, assertPriceResearchAvailable, withPriceResearchSignal, getPriceResearchSignal } from "../../server/pricing/research-budget.ts";
 import { withProviderContext } from "../../server/lib/provider-context.ts";
 import { ROOT } from "../../server/lib/paths.ts";
@@ -247,4 +247,33 @@ test("default API preserves scope/signal, fails closed without a key, and namesp
         process.env.PKMNPRICES_API_KEY = "offline-namespace-one";
         assert.equal((await priceResearchSummary())?.unresolved, 1);
     });
+});
+
+test("a scope's credit cap refuses any request that could take it past the cap, counting each pending request at its page size", async t => {
+    const directory = await temporary(t), searchId = randomUUID(), budget = createPriceResearchBudget({ directory });
+    const context = { searchId, creditCap: 61 };
+    const card = await budget.reserve("/cards/12927?currency=usd", context);
+    await card.complete(Response.json({}, { headers: { "x-credits-charged": "1" } }), { id: 12927, name: "Charizard" });
+    // Two full pages of 20 fit; a page charged less than its size frees the difference.
+    const first = await budget.reserve("/cards/12927/listings/ebay?limit=20", context);
+    await first.complete(Response.json({}, { headers: { "x-credits-charged": "20" } }), { data: [] });
+    const second = await budget.reserve("/cards/12927/listings/ebay?limit=20", context);
+    await second.complete(Response.json({}, { headers: { "x-credits-charged": "12" } }), { data: [] });
+    const third = await budget.reserve("/cards/12927/listings/ebay?limit=20", context);
+    await assert.rejects(budget.reserve("/cards/12927/listings/ebay?limit=20", context), (error: PriceResearchBudgetError) => error.reason === "LIMIT");
+    await third.complete(Response.json({}, { headers: { "x-credits-charged": "20" } }), { data: [] });
+    await assert.rejects(budget.reserve("/cards/12927/prices/history?limit=30", context), (error: PriceResearchBudgetError) => error.reason === "LIMIT");
+    // 53 spent: a single record (1 credit) still fits, a default catalog page (50) never would.
+    await budget.reserve("/cards/1", context);
+    await assert.rejects(budget.reserve("/cards?name=x", context), (error: PriceResearchBudgetError) => error.reason === "LIMIT");
+});
+
+test("a request's most credits is its page size", () => {
+    assert.equal(worstCaseCredits("/cards/1?currency=usd"), 1);
+    assert.equal(worstCaseCredits("/cards?name=x"), 50);
+    assert.equal(worstCaseCredits("/cards?name=x&per_page=8"), 8);
+    assert.equal(worstCaseCredits("/cards?name=x&limit=100"), 50, "limit is not a catalog parameter");
+    assert.equal(worstCaseCredits("/cards/1/listings/ebay?limit=50"), 20);
+    assert.equal(worstCaseCredits("/cards/1/prices/history?period=180d"), 30);
+    assert.equal(worstCaseCredits("/cards/1/sales/volume?limit=181"), 181);
 });

@@ -177,13 +177,6 @@ async function readApiCache(path: string, maxAgeHours: number): Promise<ApiBody 
     }
     return cached;
 }
-async function cachedApiGet(path: string, maxAgeHours: number): Promise<ApiBody | null> {
-    const signal = getPriceResearchSignal();
-    signal?.throwIfAborted();
-    const saved = await readApiCache(path, maxAgeHours);
-    signal?.throwIfAborted();
-    return saved;
-}
 
 function creditLimitError(response: Response): PricingProviderError {
     coolingKind = "CREDITS";
@@ -249,20 +242,6 @@ async function finish(path: string, response: Response, body: ApiBody): Promise<
 
     return body;
 }
-
-export function catalogSample(params: URLSearchParams, cachedOnly = false) {
-    return (cachedOnly ? cachedApiGet : apiGet)("/cards?" + params, 24);
-}
-export function recentVolume(id: number, kind?: boolean, cachedOnly = false) {
-    const query = new URLSearchParams({ currency: "usd", period: "30d", limit: "64" });
-    if (kind !== undefined) query.set("graded", String(kind));
-    return (cachedOnly ? cachedApiGet : apiGet)("/cards/" + id + "/sales/volume?" + query, 6);
-}
-export function dailyRawHistory(id: string, variant: string, condition: string) {
-    const query = new URLSearchParams({ currency: "usd", period: "90d", variant, condition, limit: "90" });
-    return apiGet("/cards/" + id + "/prices/history?" + query, 12);
-}
-
 
 // Low-level provider transport; returns source data without a deal verdict.
 export { apiGet as pkmnPricesGet };

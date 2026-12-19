@@ -43,6 +43,8 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
     }
     const spending = aiSpendingFailure(error);
     if (spending) { res.status(503).json({ error: spending.message }); return; }
+    // The per-lookup credit cap (service.ts CREDIT_CAPS) is a backstop: a normal lookup stays under it.
+    if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") { console.error("Card value hit its credit cap:", error.message); res.status(429).json({ error: "This lookup reached its price-credit cap, so it stopped instead of spending more." }); return; }
     if (error instanceof PriceResearchBudgetError) { res.status(503).json({ error: "Prices could not be checked. Try again shortly." }); return; }
     console.error("Card value failed:", error instanceof Error ? error.message : error);
     res.status(502).json({ error: "The value could not be worked out right now. Try again shortly." });
@@ -51,7 +53,7 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
 /** PKMNPrices' own daily limit, shared by the whole app (not any one account's): said plainly, since it is the service that's out. */
 export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers, has used up its daily allowance for the whole app. New lookups come back at 6 PM Central; cards already looked up still show.";
 // Value lookups for everyone but the admin stop while PKMNPrices has fewer than this many credits left today, so deal
-// searches and grading keep a reserve. The admin is never held back. Pro allows 20,000 a day; a first lookup costs about 60 to 160, a repeat nothing.
+// searches and grading keep a reserve. The admin is never held back. Pro allows 20,000 a day; a first lookup costs about 60 to 100 (capped at CREDIT_CAPS.value), a repeat 0 to a few.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
 export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {

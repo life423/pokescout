@@ -36,6 +36,8 @@ interface Attempt {
     status: number | null;
     headers: Record<string, number>;
     rows: number | null;
+    /** The most this request could cost, counted against the scope's cap until its charge is known. */
+    worstCase?: number;
 }
 type Ledger = { searchId: string; attempts: Attempt[] } & (
     { version: 1; limit: number } | { version: 2; limit: null; historicalLimit: number | null }
@@ -44,7 +46,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const HASH = /^[a-f0-9]{64}$/;
 const LISTING = /^[a-zA-Z0-9_|:-]{1,200}$/;
 const HEADERS = new Set(["x-credits-charged", "x-credits-limit", "x-credits-remaining", "x-credits-balance", "x-credits-reset", "x-rate-limit", "x-rate-remaining", "x-rate-reset"]);
-const ATTEMPT_KEYS = new Set(["id", "requestHash", "endpoint", "listingId", "reservedAt", "completedAt", "state", "status", "headers", "rows"]);
+const ATTEMPT_KEYS = new Set(["id", "requestHash", "endpoint", "listingId", "reservedAt", "completedAt", "state", "status", "headers", "rows", "worstCase"]);
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -61,6 +63,24 @@ function request(path: string): { requestHash: string; endpoint: Endpoint } {
     return { requestHash: hash(path), endpoint: pathname.endsWith("/listings/ebay") ? "SOLD_LISTINGS"
         : /^\/(?:cards|sets)$/.test(pathname) ? "CATALOG" : /^\/cards\/[^/]+$/.test(pathname) ? "CARD" : "OTHER" };
 }
+// PKMNPrices bills one credit per row returned (https://www.pkmnprices.com/docs/rate-limits), so the most a
+// request can cost is its page size. Every scope (one lookup, one search, one script run) has a hard cap: a
+// request that could take the scope past it is refused before it is sent, so no lookup can run away.
+export const DEFAULT_CREDIT_CAP = 200;
+const PAGE_DEFAULTS: [RegExp, string, number, number][] = [
+    [/\/listings\/[a-z]+$/, "limit", 20, 20],
+    [/\/(?:prices\/history|sales\/volume)$/, "limit", 30, 365],
+    [/^\/(?:cards|sets|sealed)$/, "per_page", 50, 100],
+];
+/** The most credits one request can be charged: its page size, or 1 for a single record. */
+export function worstCaseCredits(path: string): number {
+    const [pathname, query = ""] = path.split("?", 2) as [string, string?];
+    const rule = PAGE_DEFAULTS.find(([pattern]) => pattern.test(pathname));
+    if (!rule) return 1;
+    const [, param, fallback, max] = rule, asked = Number(new URLSearchParams(query).get(param));
+    return Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, max) : fallback;
+}
+const spent = (attempt: Attempt) => attempt.state === "COMPLETE" ? attempt.headers["x-credits-charged"] ?? attempt.rows ?? 0 : attempt.worstCase ?? 0;
 function numericHeaders(response: Response): Record<string, number> {
     const headers: Record<string, number> = {};
     for (const name of HEADERS) {
@@ -85,7 +105,7 @@ function validAttempt(value: unknown): value is Attempt {
         !date(attempt.reservedAt) || !["PENDING", "COMPLETE", "UNRESOLVED"].includes(attempt.state) ||
         !attempt.headers || typeof attempt.headers !== "object" || Array.isArray(attempt.headers) ||
         Object.entries(attempt.headers).some(([key, value]) => !HEADERS.has(key) || !count(value)) ||
-        attempt.rows !== null && !count(attempt.rows)) return false;
+        attempt.rows !== null && !count(attempt.rows) || attempt.worstCase !== undefined && !count(attempt.worstCase)) return false;
     if (attempt.state === "COMPLETE") return date(attempt.completedAt) && Number.isInteger(attempt.status) && attempt.status! >= 100 && attempt.status! <= 599;
     return attempt.completedAt === null && attempt.status === null && attempt.rows === null && Object.keys(attempt.headers).length === 0;
 }
@@ -151,9 +171,12 @@ export function createPriceResearchBudget({ directory, now = Date.now, providerK
         async reserve(path: string, context: ProviderContext, signal?: AbortSignal): Promise<PriceRequestReservation> {
             signal?.throwIfAborted(); const id = scope(context.searchId), target = request(path);
             const attempt: Attempt = { ...target, id: randomUUID(), listingId: context.listingId && LISTING.test(context.listingId) ? context.listingId : null,
-                reservedAt: new Date(now()).toISOString(), completedAt: null, state: "PENDING", status: null, headers: {}, rows: null };
+                reservedAt: new Date(now()).toISOString(), completedAt: null, state: "PENDING", status: null, headers: {}, rows: null, worstCase: worstCaseCredits(path) };
+            const cap = context.creditCap ?? Infinity;
             await edit(id, async ledger => {
                 signal?.throwIfAborted();
+                const used = ledger.attempts.reduce((sum, value) => sum + spent(value), 0);
+                if (used + attempt.worstCase! > cap) throw new PriceResearchBudgetError(`This lookup reached its cap of ${cap} price credits; it shows what it already has.`, "LIMIT");
                 const next: Ledger = { version: 2, searchId: id, limit: null,
                     historicalLimit: ledger.version === 1 ? ledger.limit : ledger.historicalLimit, attempts: [...ledger.attempts, attempt] };
                 await writeJsonAtomic(fileFor(id), next);
@@ -220,5 +243,6 @@ export function assertPriceResearchAvailable(signal = getPriceResearchSignal()) 
 }
 export function reservePriceRequest(path: string, signal = getPriceResearchSignal()) {
     signal?.throwIfAborted(); requireLiveProvider("PKMNPRICES"); scope(getBudgetContext().searchId);
-    return currentBudget().reserve(path, getBudgetContext(), signal);
+    const context = getBudgetContext();
+    return currentBudget().reserve(path, { ...context, creditCap: context.creditCap ?? DEFAULT_CREDIT_CAP }, signal);
 }

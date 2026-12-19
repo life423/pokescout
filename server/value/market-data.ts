@@ -1,4 +1,4 @@
-import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
+import { seriesStore } from "./series-store.ts";
 import { CONDITION_ORDER, type ConditionPrice, type DailyPrice, type DailyVolume, type SaleType, type SoldSale } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 
@@ -6,15 +6,15 @@ import type { ConditionCode } from "../../shared/photo-grade.ts";
 // accounted transport (pricing/pkmnprices.ts). Contract: https://www.pkmnprices.com/docs
 //  GET /cards/:id                  TCGplayer market price per condition and printing (daily)
 //  GET /cards/:id/listings/ebay    individual eBay sold sales, newest first, 20 a page (read into sales-store.ts)
-//  GET /cards/:id/sales/volume     PKMNPrices' own daily eBay sale counts and medians
+//  GET /cards/:id/sales/volume     PKMNPrices' own daily eBay sale counts and medians (kept in series-store.ts)
+//  GET /cards/:id/prices/history   TCGplayer's daily price per condition (kept in series-store.ts)
 
-type Get = (path: string, maxAgeHours?: number) => Promise<unknown>;
 type Json = Record<string, any>;
 const object = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 const day = (value: unknown): string | null => typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) && Number.isFinite(Date.parse(value.slice(0, 10))) ? value.slice(0, 10) : null;
 
-/** Sold pages and volume are saved for 6 hours. */
+/** Sold pages are saved for 6 hours. */
 export const SOLD_PAGE_HOURS = 6;
 
 const CONDITION_NAMES: Record<string, ConditionCode> = { "near mint": "NM", "lightly played": "LP", "moderately played": "MP", "heavily played": "HP", damaged: "DMG" };
@@ -64,10 +64,6 @@ export function parseSale(row: unknown): SoldSale | null {
         sellerCountry: typeof row.seller_country === "string" ? row.seller_country.toUpperCase() : null, url, itemId };
 }
 
-export async function loadConditionPrices(cardId: number, variant: string, get: Get = pkmnPricesGet): Promise<ConditionPrice[]> {
-    return parseConditionPrices(await get(`/cards/${cardId}?currency=usd`, 24), variant);
-}
-
 /** PKMNPrices' daily eBay sale counts for one printing, raw or graded. Independent of our filters. */
 export function parseVolume(body: unknown, variant: string, graded: boolean, unlabeled = false): DailyVolume[] {
     if (!object(body) || !Array.isArray(body.data)) return [];
@@ -88,11 +84,15 @@ export function parseVolume(body: unknown, variant: string, graded: boolean, unl
 }
 
 export const VOLUME_PERIODS = [30, 90, 180, 365] as const;
-/** Each day is one row and one credit (400 at most a call). Unfiltered (`unlabeled`), a day can have a row per variant, so read up to twice as many. */
-export async function loadVolume(cardId: number, variant: string, graded: boolean, periodDays: typeof VOLUME_PERIODS[number], get: Get = pkmnPricesGet, unlabeled = false): Promise<DailyVolume[]> {
-    const params = new URLSearchParams({ currency: "usd", period: `${periodDays}d`, graded: String(graded), ...!unlabeled && { variant }, limit: String(Math.min(400, (periodDays + 5) * (unlabeled ? 2 : 1))) });
-    return parseVolume(await get(`/cards/${cardId}/sales/volume?${params}`, SOLD_PAGE_HOURS), variant, graded, unlabeled);
+const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+/** PKMNPrices' daily eBay sale counts for one printing over the last `periodDays` days. Unfiltered (`unlabeled`), a day has a row per variant. */
+export async function loadVolume(cardId: number, variant: string, graded: boolean, periodDays: typeof VOLUME_PERIODS[number], series = seriesStore, unlabeled = false): Promise<DailyVolume[]> {
+    const params = { currency: "usd", graded: String(graded), ...!unlabeled && { variant } };
+    const rows = await series.load(`value-series:v1:volume:${cardId}:${unlabeled ? "all" : variant.toLowerCase()}:${graded}`,
+        { path: `/cards/${cardId}/sales/volume`, params, rowsPerDay: volumeRowsPerDay(unlabeled), rowKey: row => `${row.date}|${row.currency}|${row.variant}|${row.graded}` }, periodDays);
+    return parseVolume({ data: rows }, variant, graded, unlabeled).filter(item => item.date >= since(periodDays));
 }
+export const volumeRowsPerDay = (unlabeled: boolean) => unlabeled ? 2 : 1;
 
 const HISTORY_NAMES: Record<ConditionCode, string> = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
 /** TCGplayer's daily market price for one printing and condition, oldest first. */
@@ -108,15 +108,10 @@ export function parseConditionHistory(body: unknown, variant: string, condition:
     }
     return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
-export async function loadConditionHistory(cardId: number, variant: string, condition: ConditionCode, periodDays: typeof VOLUME_PERIODS[number], get: Get = pkmnPricesGet): Promise<DailyPrice[]> {
-    const found: DailyPrice[] = [];
-    // One row a day; a year may come back over a few pages.
-    for (let page = 1; page <= 4; page++) {
-        const params = new URLSearchParams({ currency: "usd", period: `${periodDays}d`, variant, condition: HISTORY_NAMES[condition], limit: String(periodDays + 5), page: String(page) });
-        const body = await get(`/cards/${cardId}/prices/history?${params}`, 12);
-        found.push(...parseConditionHistory(body, variant, condition));
-        const pages = object(body) && object(body.pagination) ? Number(body.pagination.total_pages) : 1;
-        if (!(page < pages)) break;
-    }
-    return found.filter((item, index) => found.findIndex(other => other.date === item.date) === index).sort((a, b) => a.date.localeCompare(b.date));
+/** TCGplayer's daily price for one printing and condition over the last `periodDays` days. */
+export async function loadConditionHistory(cardId: number, variant: string, condition: ConditionCode, periodDays: typeof VOLUME_PERIODS[number], series = seriesStore): Promise<DailyPrice[]> {
+    const params = { currency: "usd", variant, condition: HISTORY_NAMES[condition] };
+    const rows = await series.load(`value-series:v1:history:${cardId}:${variant.toLowerCase()}:${condition}`,
+        { path: `/cards/${cardId}/prices/history`, params, rowsPerDay: 1, rowKey: row => `${row.date}|${row.source}|${row.currency}|${row.condition}|${row.variant}` }, periodDays);
+    return parseConditionHistory({ data: rows }, variant, condition).filter(item => item.date >= since(periodDays));
 }
