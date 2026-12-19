@@ -89,7 +89,7 @@ const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOSt
 export async function loadVolume(cardId: number, variant: string, graded: boolean, periodDays: typeof VOLUME_PERIODS[number], series = seriesStore, unlabeled = false): Promise<DailyVolume[]> {
     const params = { currency: "usd", graded: String(graded), ...!unlabeled && { variant } };
     const rows = await series.load(`value-series:v1:volume:${cardId}:${unlabeled ? "all" : variant.toLowerCase()}:${graded}`,
-        { path: `/cards/${cardId}/sales/volume`, params, rowsPerDay: volumeRowsPerDay(unlabeled), rowKey: row => `${row.date}|${row.currency}|${row.variant}|${row.graded}` }, periodDays);
+        { path: `/cards/${cardId}/sales/volume`, params, rowsPerDay: volumeRowsPerDay(unlabeled), provisional: true, rowKey: row => `${row.date}|${row.currency}|${row.variant}|${row.graded}` }, periodDays);
     return parseVolume({ data: rows }, variant, graded, unlabeled).filter(item => item.date >= since(periodDays));
 }
 export const volumeRowsPerDay = (unlabeled: boolean) => unlabeled ? 2 : 1;

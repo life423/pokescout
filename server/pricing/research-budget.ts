@@ -80,7 +80,12 @@ export function worstCaseCredits(path: string): number {
     const [, param, fallback, max] = rule, asked = Number(new URLSearchParams(query).get(param));
     return Number.isSafeInteger(asked) && asked > 0 ? Math.min(asked, max) : fallback;
 }
-const spent = (attempt: Attempt) => attempt.state === "COMPLETE" ? attempt.headers["x-credits-charged"] ?? attempt.rows ?? 0 : attempt.worstCase ?? 0;
+// A completed request counts what PKMNPrices reported it charged, else the rows it returned. Only a 2xx response
+// is billed (429 and errors are free). A billed response with neither keeps its reserved worst case, so an
+// unexpected shape or a missing header can never let a scope spend past its cap.
+const spent = (attempt: Attempt) => attempt.state !== "COMPLETE" ? attempt.worstCase ?? 0
+    : attempt.status! < 200 || attempt.status! > 299 ? attempt.headers["x-credits-charged"] ?? 0
+    : attempt.headers["x-credits-charged"] ?? attempt.rows ?? attempt.worstCase ?? 0;
 function numericHeaders(response: Response): Record<string, number> {
     const headers: Record<string, number> = {};
     for (const name of HEADERS) {

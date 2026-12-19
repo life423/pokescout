@@ -277,3 +277,17 @@ test("a request's most credits is its page size", () => {
     assert.equal(worstCaseCredits("/cards/1/prices/history?period=180d"), 30);
     assert.equal(worstCaseCredits("/cards/1/sales/volume?limit=181"), 181);
 });
+
+test("the cap keeps a billed response's reserved worst case when its charge can't be read, and counts throttled responses as free", async t => {
+    const directory = await temporary(t), searchId = randomUUID(), budget = createPriceResearchBudget({ directory });
+    const context = { searchId, creditCap: 45 };
+    // No charge header and a shape with no rows to count: it may have cost its whole page of 20.
+    const odd = await budget.reserve("/cards/1/listings/ebay?limit=20", context);
+    await odd.complete(Response.json({}), { unexpected: true });
+    // A 429 is never billed.
+    const throttled = await budget.reserve("/cards/1/listings/ebay?limit=20", context);
+    await throttled.complete(Response.json({ error: { limit_type: "per_minute" } }, { status: 429 }), { error: {} });
+    const second = await budget.reserve("/cards/1/listings/ebay?limit=20", context);
+    await second.complete(Response.json({}, { headers: { "x-credits-charged": "20" } }), { data: [] });
+    await assert.rejects(budget.reserve("/cards/1/listings/ebay?limit=20", context), (error: PriceResearchBudgetError) => error.reason === "LIMIT");
+});
