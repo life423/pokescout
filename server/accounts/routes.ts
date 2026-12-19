@@ -9,8 +9,14 @@ import { isAdmin, isUnlimited } from "./unlimited.ts";
 import { isOwner } from "./owner.ts";
 
 const callbackPath = "/account/google/callback", appFinishPath = "/account/google/app-finish", appCookiePath = "/account/google";
-/** The app's WebView opens this to sign in. Hosted, the Azure sign-in gate must let these three and the script through. */
-export const appStartPath = "/account/google/app-start", appFinishScriptPath = "/account/google/app-finish.js";
+/** The app's WebView opens this to sign in. Hosted, the Azure sign-in gate lets it, the callback and appFinishPath through. */
+export const appStartPath = "/account/google/app-start";
+/** The phone's browser passes through here on its way back to the app. The gate is NOT told to let it through. */
+export const appHandbackPath = "/account/google/app-handback";
+/** The Azure sign-in gate's session cookie (Easy Auth). */
+export const GATE_COOKIE = "AppServiceAuthSession";
+/** How long the gate's session lasts (Easy Auth's default cookie expiration, 8 hours). */
+const GATE_SESSION_MS = 8 * 60 * 60_000;
 const sessionCookie = "ps_session", attemptCookie = "ps_signin";
 const ATTEMPT_MS = 10 * 60_000, HANDOFF_MS = 2 * 60_000;
 /** The Android app's WebView adds this to its user agent (mobile/capacitor.config.ts). */
@@ -49,9 +55,10 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
     const attempts = new Map<string, { browser: string; nonce: string; verifier: string; redirectUri: string; expires: number; app: boolean }>();
     // Google refuses sign-in inside an app's WebView, so the app opens it in the phone's browser. The
     // browser comes back with a one-time code that only the WebView holding the attempt cookie can redeem.
-    // The handoff also carries Google's ID token, which the WebView hands to the Azure sign-in gate in front of
-    // the hosted app (its own Google sign-in, for the same OAuth client), so both let the app in.
-    const handoffs = new Map<string, { browser: string; accountId: string; idToken: string; expires: number }>();
+    // Hosted, the Azure sign-in gate in front of the app has its own session, which only the browser can get (Google
+    // refuses the WebView). The browser goes back through appHandbackPath, which the gate guards, so it arrives
+    // with the gate's session cookie; the handoff carries that cookie to the WebView, and both locks let the app in.
+    const handoffs = new Map<string, { browser: string; accountId: string; gateSession?: string; expires: number }>();
 
     /** Starts a Google sign-in for this browser and returns Google's address for it. */
     function beginAttempt(req: Request, res: Response, settings: GoogleSettings, app: boolean): string {
@@ -147,7 +154,7 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
                     if (!account) outcome = "private";
                     else if (account.status === "active" && attempt.app) {
                         handoff = randomBytes(32).toString("base64url");
-                        handoffs.set(handoff, { browser: attempt.browser, accountId: account.id, idToken, expires: deps.now() + HANDOFF_MS });
+                        handoffs.set(handoff, { browser: attempt.browser, accountId: account.id, expires: deps.now() + HANDOFF_MS });
                         outcome = "ok";
                     } else if (account.status === "active") {
                         const token = await deps.sessions.start(account.id, account.sessionVersion);
@@ -157,7 +164,8 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
                 } catch { /* Only a generic outcome travels back to the page. */ }
             }
         }
-        if (attempt?.app) { returnToApp(req, res, outcome, handoff); return; }
+        if (attempt?.app && handoff) { res.redirect(303, `${appHandbackPath}?${new URLSearchParams({ code: handoff })}`); return; }
+        if (attempt?.app) { returnToApp(req, res, outcome, null); return; }
         res.redirect(303, `/?signin=${outcome}`);
     });
 
@@ -168,8 +176,16 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         if (!settings) { appPage(res, "Sign-in is temporarily unavailable."); return; }
         res.redirect(302, beginAttempt(req, res, settings, true));
     });
-    callback.get(appFinishScriptPath, (_req, res) => {
-        res.set("Cache-Control", "no-store").type("text/javascript").send(APP_FINISH_SCRIPT);
+    // Behind the gate: a browser without the gate's session signs in to it first, then lands here with its cookie.
+    // Locally there is no gate and no cookie, and the hand-back goes on without one.
+    callback.get(appHandbackPath, (req, res) => {
+        privateResponse(res);
+        const { code } = req.query;
+        const handoff = typeof code === "string" ? handoffs.get(code) : undefined;
+        if (!handoff || handoff.expires <= deps.now() || handoff.gateSession !== undefined) { returnToApp(req, res, "failed", null); return; }
+        const gateSession = cookieValue(req, GATE_COOKIE);
+        handoff.gateSession = gateSession && gateSession.length <= 8192 ? gateSession : "";
+        returnToApp(req, res, "ok", code as string);
     });
 
     // The app's WebView opens this from the browser's hand-back link, carrying its attempt cookie.
@@ -187,13 +203,13 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
                 if (account?.status === "active" && deps.owner(account)) {
                     const token = await deps.sessions.start(account.id, account.sessionVersion);
                     res.cookie(sessionCookie, token, { ...sessionCookieOptions(req), maxAge: SESSION_LIFETIME_MS });
+                    // The gate's cookie as the gate itself sets it, but lasting: the WebView drops session cookies when it closes.
+                    if (handoff.gateSession) res.cookie(GATE_COOKIE, handoff.gateSession, { path: "/", sameSite: "none", httpOnly: true, secure: true, maxAge: GATE_SESSION_MS });
                     result = "ok";
                 }
             } catch { /* Only a generic outcome travels back to the page. */ }
         }
-        // Signed in: the page passes Google's ID token to the Azure sign-in gate (where there is one), then opens the app.
-        // The gate refuses a POST without a same-origin Referer, so this page sends one.
-        if (result === "ok") { res.set("Referrer-Policy", "same-origin"); appPage(res, "Signing you in…", handoff!.idToken); return; }
+        if (result === "ok") { res.redirect(303, "/?signin=ok"); return; }
         appPage(res, result === "declined" ? "Sign-in was cancelled." : result === "private"
             ? "Pokescout is private. That Google account can't sign in." : "Sign-in didn't finish.");
     });
@@ -215,26 +231,11 @@ a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;bac
 
 const escapeHtml = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** A page inside the app: a sign-in result, with a button to try again, or the hand-off to the Azure gate. */
-function appPage(res: Response, message: string, idToken?: string) {
+/** A sign-in result inside the app, with a button to try again (it never goes back to the gate, which would loop). */
+function appPage(res: Response, message: string) {
     res.status(200).type("html").send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Pokescout</title>
 <style>body{font:16px system-ui,sans-serif;background:#0d0b14;color:#f2eefa;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:24px}
 a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#f2eefa;color:#0d0b14;text-decoration:none;font-weight:600}</style></head>
-<body><main><p>${escapeHtml(message)}</p>${idToken ? `<div id="signin" data-token="${escapeHtml(idToken)}"></div><script src="${appFinishScriptPath}"></script>`
-        : `<a href="${appStartPath}">Sign in with Google</a>`}</main></body></html>`);
+<body><main><p>${escapeHtml(message)}</p><a href="${appStartPath}">Sign in with Google</a></main></body></html>`);
 }
-
-// Same-origin, so the gate's session cookie lands in the WebView. Locally there is no gate and the POST 404s.
-// If the gate turns the token down, the page says so instead of going back to the gate, which would loop.
-const APP_FINISH_SCRIPT = `(() => {
-    const holder = document.getElementById("signin");
-    const failed = status => {
-        holder.closest("main").querySelector("p").textContent = "The site's sign-in gate didn't accept the sign-in (" + status + ").";
-        const again = document.createElement("a"); again.href = "${appStartPath}"; again.textContent = "Try again"; holder.replaceWith(again);
-    };
-    fetch("/.auth/login/google", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        referrerPolicy: "same-origin", body: JSON.stringify({ id_token: holder.dataset.token }) })
-        .then(response => response.ok || response.status === 404 ? location.replace("/?signin=ok") : failed(response.status), () => failed("offline"));
-})();
-`;

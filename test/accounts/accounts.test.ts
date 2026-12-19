@@ -133,11 +133,17 @@ test("the Android app signs in through the phone's browser and only its own WebV
     const app = "Mozilla/5.0 (Linux; Android 15; wv) Chrome/140 Mobile PokescoutApp/1";
     const attempt = await start(app);
     nonce = attempt.url.searchParams.get("nonce")!;
-    // The browser that finishes at Google never had the WebView's attempt cookie.
+    // The browser that finishes at Google never had the WebView's attempt cookie. It goes on through the hand-back
+    // address, which the hosted site's sign-in gate guards, so it arrives there with the gate's session.
     const back = await call(`/account/google/callback?state=${attempt.url.searchParams.get("state")}&code=auth-code`);
-    assert.equal(back.status, 200);
+    assert.equal(back.status, 303);
     assert.equal(back.headers.getSetCookie().some(value => value.startsWith("ps_session=")), false, "the phone's browser gets no session");
-    const link = new URL((await back.text()).match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&"));
+    const handback = back.headers.get("location")!;
+    assert.match(handback, /^\/account\/google\/app-handback\?code=/);
+    const handed = await call(handback, { cookie: "AppServiceAuthSession=gate-session" });
+    assert.equal(handed.status, 200);
+    assert.match(await (await call(handback, { cookie: "AppServiceAuthSession=someone-else" })).text(), /outcome=failed/, "a hand-back passes the browser once");
+    const link = new URL((await handed.text()).match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&"));
     assert.equal(link.searchParams.get("outcome"), "ok");
     assert.match(link.searchParams.get("origin")!, /^http:\/\/127\.0\.0\.1:\d+$/);
     const code = link.searchParams.get("code")!;
@@ -153,16 +159,15 @@ test("the Android app signs in through the phone's browser and only its own WebV
 
     const again = await start(app);
     nonce = again.url.searchParams.get("nonce")!;
-    const html = await (await call(`/account/google/callback?state=${again.url.searchParams.get("state")}&code=auth-code`)).text();
+    const secondBack = await call(`/account/google/callback?state=${again.url.searchParams.get("state")}&code=auth-code`);
+    const html = await (await call(secondBack.headers.get("location")!, { cookie: "AppServiceAuthSession=gate-session" })).text();
     const second = new URL(html.match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&")).searchParams.get("code")!;
     const done = await call(`/account/google/app-finish?code=${second}`, { cookie: again.cookie });
-    const donePage = await done.text();
-    // The page hands Google's ID token to the Azure sign-in gate, by a same-origin script the content policy allows.
-    assert.equal(donePage.match(/data-token="([^"]+)"/)![1], idToken(good(nonce)));
-    assert.match(donePage, /<script src="\/account\/google\/app-finish\.js"><\/script>/);
-    const script = await (await call("/account/google/app-finish.js")).text();
-    assert.match(script, /fetch\("\/\.auth\/login\/google"/); assert.match(script, /location\.replace\("\/\?signin=ok"\)/);
-    assert.equal(done.headers.get("referrer-policy"), "same-origin", "the gate needs a same-origin Referer on the POST");
+    assert.equal(done.status, 303);
+    assert.equal(done.headers.get("location"), "/?signin=ok");
+    // The WebView gets the gate's session from the browser, lasting past the app closing, along with Pokescout's own.
+    const gate = done.headers.getSetCookie().find(value => value.startsWith("AppServiceAuthSession="))!;
+    assert.match(gate, /^AppServiceAuthSession=gate-session; Max-Age=28800; Path=\/;.*HttpOnly; Secure; SameSite=None/);
     const session = done.headers.getSetCookie().find(value => value.startsWith("ps_session="))!.split(";")[0];
     assert.deepEqual(await (await call("/api/ping", { cookie: session })).json(), { account: "andrew@example.com" });
 
@@ -178,8 +183,13 @@ test("the Android app signs in through the phone's browser and only its own WebV
     assert.equal(google.origin + google.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
     assert.match(started.headers.get("set-cookie")!, /^ps_signin=[^;]+;.*Path=\/account\/google;/);
     nonce = google.searchParams.get("nonce")!;
-    const fromStart = await (await call(`/account/google/callback?state=${google.searchParams.get("state")}&code=auth-code`)).text();
-    assert.match(fromStart, /outcome=ok/, "it is an app attempt: the browser is handed back to the app");
+    const fromStart = await call(`/account/google/callback?state=${google.searchParams.get("state")}&code=auth-code`);
+    // Locally there is no gate: the hand-back goes on without its cookie, and the WebView gets none.
+    const local = new URL((await (await call(fromStart.headers.get("location")!)).text()).match(/href="(pokescout:[^"]+)"/)![1].replace(/&amp;/g, "&"));
+    assert.equal(local.searchParams.get("outcome"), "ok", "it is an app attempt: the browser is handed back to the app");
+    const localDone = await call(`/account/google/app-finish?code=${local.searchParams.get("code")}`, { cookie: started.headers.get("set-cookie")!.split(";")[0] });
+    assert.equal(localDone.headers.get("location"), "/?signin=ok");
+    assert.equal(localDone.headers.getSetCookie().some(value => value.startsWith("AppServiceAuthSession=")), false);
 });
 
 test("only the owner's Google account passes: verified email and, once set, the permanent Google ID", () => {

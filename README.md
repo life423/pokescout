@@ -57,7 +57,7 @@ eBay allows one OAuth return address per keyset, so the hosted app and local ins
 
 ## Android app
 
-The Android app (Capacitor, in `mobile/`) opens the hosted Pokescout at https://pokescout.drewclark.io in its own WebView. Google refuses sign-in inside a WebView, so when the site's Azure sign-in gate asks for one, the app opens Google in Chrome instead; Chrome hands a one-time code back to the app, and the app signs in to both the gate and Pokescout with it. The gate lets the hand-back addresses through: `/account/google/app-start`, `/account/google/callback`, `/account/google/app-finish` and `/account/google/app-finish.js`.
+The Android app (Capacitor, in `mobile/`) opens the hosted Pokescout at https://pokescout.drewclark.io in its own WebView. Google refuses sign-in inside a WebView, so when the site's Azure sign-in gate asks for one, the app opens Google in Chrome instead; Chrome signs in to the gate too (on its way through `/account/google/app-handback`, which the gate guards), then hands a one-time code back to the app, which carries Chrome's gate session and Pokescout's own sign-in into the app. The gate lets three hand-back addresses through: `/account/google/app-start`, `/account/google/callback` and `/account/google/app-finish`.
 
 Run `npm run android` (Android Studio installed) and install `mobile/android/app/build/outputs/apk/debug/app-debug.apk` with `adb install -r` over USB or wireless debugging.
 
