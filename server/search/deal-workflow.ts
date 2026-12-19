@@ -27,6 +27,24 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
 
 /** Title hints affect scheduling only. Keep one in four opportunities for mislabeled copies. */
 export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
+    if (criteria.minPrice == null && criteria.maxPrice == null) return orderByPrinting(rows, criteria);
+    // Browse excludes shipping from the item-price filter. A cheaper item can
+    // still reach the floor. Recheck every quote, including stale ones, in turn.
+    const lower = Math.round((criteria.minPrice ?? 0) * 100);
+    const upper = Math.round((criteria.maxPrice ?? Infinity) * 100);
+    const within: SearchListing[] = [], unknown: SearchListing[] = [], outside: SearchListing[] = [];
+    for (const row of rows) {
+        if (row.total === null || !Number.isFinite(row.total)) {
+            unknown.push(row);
+            continue;
+        }
+        const cents = Math.round(row.total * 100);
+        (cents >= lower && cents <= upper ? within : outside).push(row);
+    }
+    return [within, unknown, outside].flatMap(group => orderByPrinting(group, criteria));
+}
+
+function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
     const sorted = [...rows].sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
     if (!number) return sorted;

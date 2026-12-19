@@ -69,6 +69,27 @@ for (const [card] of cards) test("raw scheduling keeps mislabeled copies: " + ca
     assert.deepEqual(new Set(order), new Set(input));
 });
 
+test("exact price: prioritize delivered matches, then missing quotes, without dropping stale offers", () => {
+    const target = parseCardSearch({ name: "Raichu", set: "Base Set", number: "14/102", minPrice: 39.88, maxPrice: 39.88 });
+    const tooCheap = row("Raichu 14/102", 19.99);
+    const exact = { ...row("Raichu 14/102", 39.88), price: 34.88, shipping: 5 };
+    const bargain = row("old foil", 39.88);
+    const tooHigh = row("Raichu 14/102", 39.89);
+    const unknown = { ...row("Raichu 14/102", 1), price: 30, shipping: null, total: null };
+    const inventory = [tooCheap, tooHigh, bargain, unknown, exact];
+    const scheduled = prioritizeRawListings(inventory, target);
+    assert.deepEqual(scheduled, [exact, bargain, unknown, tooCheap, tooHigh]);
+    assert.deepEqual(inventory, [tooCheap, tooHigh, bargain, unknown, exact]);
+});
+
+test("price bounds retain a mislabeled review slot inside the requested range", () => {
+    const criteria = parseCardSearch({ name: "Ditto", set: "Fossil", number: "3/62", minPrice: 10, maxPrice: 20 });
+    const match = (price: number) => row("Ditto 3/62", price);
+    const misnamed = row("Vintage", 12);
+    const scheduled = prioritizeRawListings([match(1), misnamed, match(16), match(19), match(10), match(20)], criteria);
+    assert.deepEqual(scheduled.map(x => x.total), [10, 16, 19, 12, 20, 1]);
+});
+
 test("Raichu: moderate perimeter whitening plus slight centering cannot force a four", () => {
     assert.equal(findingsCeiling([
         { area: "edges", severity: "moderate", detail: "Bottom whitening", photoIndices: [2] },
