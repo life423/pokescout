@@ -683,3 +683,9 @@ test("an eBay rate limit cannot turn a partially refreshed pool into a best deal
     }, select: async () => assert.fail("ranking an incomplete pool") });
     await assert.rejects(f.evaluate(request()), EbayError);
 });
+
+test("a search that leaves condition out gets the same comparison key as the parsed search (any condition)", async () => {
+    const { dealCriteriaKey } = await import("../../shared/deals.ts");
+    // A request that leaves condition out means "any", in the comparison's key as in the search itself.
+    assert.equal(dealCriteriaKey({ name: "Mew", grader: "raw" } as never), dealCriteriaKey(parseCardSearch({ name: "Mew" })));
+});

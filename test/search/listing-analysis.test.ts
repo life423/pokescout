@@ -141,6 +141,20 @@ test("AI-observed wear cannot pass a Near mint filter just because the seller cl
     assert.equal(any.eligibleForComparison, true);
 });
 
+test("a raw copy's offer check reads this search's held result instead of an eBay listing read; graded copies still read the listing", async () => {
+    let reads = 0;
+    const held = { ...details, aspects: {}, cardCondition: null, conditionNotes: [], fromSearchSummary: true };
+    const refresh = createOfferRefresher({ summary: id => id === details.id ? held : null, details: async () => { reads++; return details; } });
+    const raw = await refresh(input);
+    assert.equal(reads, 0, "no eBay call for a raw copy whose search result is held");
+    assert.equal(raw.refreshedTerms.total, 29);
+    assert.equal(raw.sourceFingerprint, listingSourceFingerprint(details), "the held result and the listing read name the same evidence");
+    await refresh({ ...input, listingId: "v1|120000000009|0" }).catch(() => {});
+    assert.equal(reads, 1, "a copy without a held result reads the listing");
+    await refresh({ ...input, criteria: { ...input.criteria, grader: "PSA", grade: "9" } }).catch(() => {});
+    assert.equal(reads, 2, "graded copies always read the listing");
+});
+
 test("final offer refresh uses current terms, rejects mismatches and never invokes AI", async () => {
     let current = details, calls = 0;
     const refresh = createOfferRefresher({ details: async id => { calls++; assert.equal(id, details.id); return current; } });

@@ -83,7 +83,7 @@ export function dealCriteriaKey(criteria: CardSearchRequest | null): string {
     const norm = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
     const price = (value: unknown) => value == null || typeof value === "string" && !value.trim() ? null : Number(value);
     return JSON.stringify([norm(criteria?.name), criteria?.year || 0, norm(criteria?.number), norm(criteria?.set),
-        criteria?.finish ?? "any", criteria?.condition ?? "near-mint", criteria?.grader ?? "raw",
+        criteria?.finish ?? "any", criteria?.condition ?? "any", criteria?.grader ?? "raw",
         criteria?.grader && criteria.grader !== "raw" ? criteria.grade ?? "" : "", criteria?.edition ?? "any",
         price(criteria?.minPrice), price(criteria?.maxPrice)]);
 }
