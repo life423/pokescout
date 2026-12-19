@@ -89,6 +89,59 @@ return page;
 const page = await openPage(false);
 
 const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,thin,error,printing,ranges,sources,menu,signedout").split(",");
+
+// Andrew's rules for Check value, checked on the page as it is (see client/src/components/CardValue.tsx).
+// Every state (each raw condition, Any, each grader at several grades) at every width, with UI_STEPS=value-search,rules.
+async function checkRules(page: Page, state: string) {
+    await page.waitForFunction(() => !document.body.innerText.includes("Loading the price history"), undefined, { timeout: 60_000 }).catch(() => {});
+    for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: width < 800 ? 844 : width > 2000 ? 1440 : 1000 });
+        await page.waitForTimeout(250);
+        const found: string[] = await page.evaluate(() => {
+            const out: string[] = [];
+            const panel = document.querySelector('[aria-label="Card value"]');
+            if (!panel) return ["no value panel"];
+            const text = (panel as HTMLElement).innerText;
+            const boxes = [...panel.querySelectorAll("[data-source]")].map(box => box.getAttribute("data-source"));
+            if (boxes.join(",") !== "tcgplayer,ebay") out.push(`estimates are ${boxes.join(",") || "missing"}, not TCGplayer then eBay`);
+            const graded = !!panel.querySelector('[aria-label="Grading company"] [aria-pressed="true"]');
+            if (graded && !/TCGplayer doesn't price graded cards/.test(text)) out.push("graded without the note that TCGplayer doesn't price graded cards");
+            for (const [pattern, what] of [[/left out/i, "a left-out list"], [/% (?:lower|higher)/i, "a % lower/higher line"], [/confidence/i, "a confidence label"], [/find it cheaper/i, "Find it cheaper"],
+                [/read the \d+ newest/i, "a process note"], [/no sale (?:counts )?more than a tenth/i, "weighting notes"], [/\b\d{1,3}%\s*$/m, "a sale's share"]] as const)
+                if (pattern.test(text)) out.push(`shows ${what}`);
+            const ebay = panel.querySelector('[data-source="ebay"]') as HTMLElement | null;
+            const basis = ebay?.querySelector("p:last-child")?.textContent ?? "";
+            // "Estimated" shows exactly when fewer than 5 sales were in the chosen condition or grade.
+            const inCondition = Number(ebay?.dataset.inCondition ?? NaN);
+            if (Number.isFinite(inCondition) && /\$/.test(ebay?.textContent ?? "") && /Estimated/.test(ebay?.querySelector("p")?.textContent ?? "") !== inCondition < 5) out.push(`Estimated label is wrong for ${inCondition} sales in condition`);
+            if (!/^TCGplayer/.test(panel.querySelector('[data-source="tcgplayer"] p')?.textContent ?? "") || !/^eBay sales/.test(ebay?.querySelector("p")?.textContent ?? "")) out.push("an estimate isn't labeled with its source");
+            const svg = panel.querySelector("figure svg");
+            if (svg) {
+                const lines = [...svg.querySelectorAll("polyline")];
+                if (lines.length !== (graded ? 1 : 2)) out.push(`chart has ${lines.length} lines, wanted ${graded ? 1 : 2}`);
+                if (svg.querySelector("circle, [stroke-dasharray]") || lines.some(line => getComputedStyle(line).strokeDasharray !== "none")) out.push("chart has dots or dashes");
+                const ends = lines.map(line => { const xs = (line.getAttribute("points") ?? "").trim().split(/\s+/).map(point => Number(point.split(",")[0])); return [Math.min(...xs), Math.max(...xs)]; });
+                if (ends.length === 2 && (Math.abs(ends[0]![0]! - ends[1]![0]!) > 2 || Math.abs(ends[0]![1]! - ends[1]![1]!) > 2)) out.push("the two lines don't span the same days");
+                const plot = svg.querySelector("line.grid, line");
+                const dates = [...svg.querySelectorAll("text")].filter(node => /^[A-Z][a-z]{2} \d{1,2}$/.test(node.textContent ?? ""));
+                if (dates.length < 3) out.push(`only ${dates.length} dates under the chart`);
+                void plot;
+            } else if (!/No .* sales to chart/.test(text)) out.push("no chart");
+            const sources = [...panel.querySelectorAll('[aria-label="Sources"] section')].map(section => section.getAttribute("aria-label"));
+            if (sources.join(",") !== "TCGplayer,eBay sales") out.push(`sources are ${sources.join(",") || "missing"}`);
+            const used = /(\d[\d,]*) (?:\S+ \d+ )?sales? used/.exec(text)?.[1], from = /^(\d[\d,]*) sales?/i.exec(basis)?.[1];
+            if (used && from && used !== from) out.push(`counts disagree: ${from} in the estimate, ${used} in the sources`);
+            const tabs = panel.querySelector('[aria-label="Sources"] [role="tablist"]') as HTMLElement | null;
+            if (!tabs || tabs.offsetParent === null) out.push("no TCGplayer / eBay sales tabs over the sources");
+            for (const link of panel.querySelectorAll('[aria-label="eBay sales"] a')) if (!/^https:\/\/www\.ebay\.com\/itm\/\d+/.test((link as HTMLAnchorElement).href)) out.push("a sale links somewhere other than its eBay listing");
+            for (const control of panel.querySelectorAll("button, select, a")) { const box = (control as HTMLElement).getBoundingClientRect(); if (box.width && box.height < 43.5) out.push(`a control is ${Math.round(box.height)}px tall: ${(control.textContent ?? "").trim().slice(0, 30)}`); }
+            if (document.documentElement.scrollWidth > window.innerWidth + 1) out.push("the page scrolls sideways");
+            return out;
+        });
+        for (const problem of found) errors.push(`${state} at ${width}: ${problem}`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+}
 await page.goto(base);
 await page.waitForSelector("nav");
 if (steps.includes("home")) await shoot(page, "01-home");
@@ -162,7 +215,18 @@ if (steps.includes("printing")) {
     if (await others.count() > 1) { await others.last().click(); await settled(page); await shoot(page, "05b-other-printing"); }
 }
 if (steps.includes("ranges")) for (const range of ["30D", "180D", "1Y", "90D"]) { await page.getByRole("button", { name: range, exact: true }).click(); await page.waitForTimeout(1500); }
-if (steps.includes("sources")) { await page.getByText("See the sources", { exact: true }).click(); await shoot(page, "06-sources"); }
+if (steps.includes("sources")) { await page.getByRole("region", { name: "Sources" }).or(page.locator('[aria-label="Sources"]')).first().scrollIntoViewIfNeeded(); await shoot(page, "06-sources"); }
+if (steps.includes("rules")) {
+    for (const name of ["Any condition", "Near Mint", "Lightly Played", "Moderately Played", "Heavily Played", "Damaged"]) {
+        await page.getByRole("button", { name, exact: true }).click(); await settled(page); await checkRules(page, name); if (name === "Lightly Played") await shoot(page, "r-lp");
+    }
+    for (const grader of ["PSA", "CGC", "BGS", "SGC"]) {
+        await page.getByRole("group", { name: "Grading company" }).getByRole("button", { name: grader }).click(); await settled(page);
+        for (const grade of (process.env.UI_GRADES ?? "10,9,8").split(",")) {
+            await page.getByLabel("Grade", { exact: true }).selectOption(grade); await settled(page); await checkRules(page, `${grader} ${grade}`); if (grader === "PSA") await shoot(page, `r-psa${grade}`);
+        }
+    }
+}
 
 if (steps.includes("menu")) {
     await page.getByRole("button", { name: /account/i }).first().click(); await page.waitForTimeout(300); await shoot(page, "07-account-menu");

@@ -8,7 +8,7 @@ import { decidePrintings } from "./printing.ts";
 // proxies, autographs, sealed packs or foreign copies, so those rules live here.
 //  1. Not this card: another number, language, lot, proxy, slab (rules here and the title read), or
 //     another printing (printing.ts). These never plot.
-//  2. A price we can't trust: the same item twice, an unpaid auction relisted for less, sellers abroad
+//  2. A price we can't trust: the same item twice, sellers abroad
 //     when US sales are plenty. Sales of unknown sale type stay, at half weight (estimate.ts).
 // Each raw sale also gets its condition: the title's own words, else the title read, else unknown.
 // Outliers and the window are decided where the value is computed (estimate.ts).
@@ -16,9 +16,6 @@ import { decidePrintings } from "./printing.ts";
 const DAY = 86_400_000;
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
 
-export const RELIST_DAYS = 21;
-export const RELIST_DROP = 0.7;
-export const RELIST_MIN_WORDS = 7;
 /** Sellers abroad are left out only when US sellers alone give this many sales. */
 export const US_SALES_ENOUGH = 20;
 
@@ -60,13 +57,6 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     return null;
 }
 
-function titleKey(title: string) {
-    return new Set(title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(word => word.length > 1));
-}
-function sameTitle(a: string, b: string) {
-    const left = titleKey(a), right = titleKey(b);
-    return left.size === right.size && [...left].every(word => right.has(word));
-}
 
 /** The raw sales whose condition the title rules can't settle, and that may still be this card: the ones worth a title read. */
 export function needsRead(sales: readonly SoldSale[], printing: CardPrinting, target: ValueTarget): SoldSale[] {
@@ -99,17 +89,6 @@ export function checkSales(input: readonly SoldSale[], printing: CardPrinting, t
     if (live().filter(sale => sale.sellerCountry === "US").length >= US_SALES_ENOUGH)
         for (const sale of live()) if (sale.sellerCountry && sale.sellerCountry !== "US") drop(sale, "foreign-seller");
 
-    // Relist: the same auction title sells again soon after for much less, so the winning bidder likely never paid.
-    // Short titles are shared by many sellers (eBay's catalog title), so only a distinctive title can be a relist.
-    for (const sale of live()) {
-        if (sale.saleType !== "auction" || titleKey(sale.title).size < RELIST_MIN_WORDS) continue;
-        const later = checked.find(other => other !== sale && other.graph && other.soldOn >= sale.soldOn &&
-            daysBetween(sale.soldOn, other.soldOn) <= RELIST_DAYS && other.price <= sale.price * RELIST_DROP && sameTitle(sale.title, other.title) &&
-            !(other.soldOn === sale.soldOn && other.id < sale.id));
-        if (!later) continue;
-        const gap = daysBetween(sale.soldOn, later.soldOn);
-        drop(sale, "unpaid-relist", `Sold again ${gap === 0 ? "the same day" : `${gap} day${gap === 1 ? "" : "s"} later`} for $${later.price.toFixed(2)}`);
-    }
     return checked;
 }
 

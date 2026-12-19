@@ -53,7 +53,8 @@ export function weightedMedian(items: { price: number; weight: number }[]): numb
 }
 
 /** No weight above the cap's share of the total: the excess is spread over the rest. */
-export function capWeights(weights: number[], cap = Math.max(WEIGHT_CAP, 1.5 / Math.max(1, weights.length))): number[] {
+// With fewer than ten sales no cap under a tenth is possible; there every sale counts the same.
+export function capWeights(weights: number[], cap = Math.max(WEIGHT_CAP, 1 / Math.max(1, weights.length))): number[] {
     const out = [...weights];
     for (let round = 0; round < 50; round++) {
         const total = out.reduce((sum, weight) => sum + weight, 0), limit = cap * total;
@@ -137,11 +138,13 @@ export function estimateValue(checked: CheckedSale[], target: ValueTarget, today
 
     const label = targetLabel(target), within = windowText(windowDays);
     if (target.kind === "graded")
-        return { ...NONE, price: cents(middle), basis: `From ${salesText(used.length)} of ${label} in ${within}`, salesUsed: used.length, windowDays };
+        return { ...NONE, price: cents(middle), estimated: used.length < ESTIMATED_BELOW, salesUsed: used.length, inCondition: used.length, windowDays,
+            basis: `${used.length < ESTIMATED_BELOW ? "Estimated from" : "From"} ${salesText(used.length)} of ${label} in ${within}` };
 
     const anyValue = weightedMedian(used.map((sale, index) => ({ price: sale.price, weight: weights[index]! })))!;
     if (target.condition === "any")
-        return { ...NONE, price: cents(middle), basis: `What a raw copy sold for, every condition mixed: from ${salesText(used.length)} in ${within}`, salesUsed: used.length, windowDays, scale: 1 };
+        return { ...NONE, price: cents(middle), estimated: used.length < ESTIMATED_BELOW, salesUsed: used.length, inCondition: used.length, windowDays, scale: 1,
+            basis: `${used.length < ESTIMATED_BELOW ? "Estimated from what" : "What"} a raw copy sold for, every condition mixed: from ${salesText(used.length)} in ${within}` };
 
     const wanted: ConditionCode = target.condition;
     const price = cents(middle * ladder![wanted]);

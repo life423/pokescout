@@ -24,6 +24,18 @@ function labelEdition(variant: string, printing: CardPrinting): Edition {
     return printing.edition === "shadowless" ? "shadowless" : "unlimited";
 }
 const own = (printing: CardPrinting): Edition => printing.edition ?? "unlimited";
+const words = (text: string) => new Set(text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean));
+/** Whether a title names the card: every word of its name ("Dark Charizard", "Umbreon VMAX"). */
+export function namesCard(title: string, name: string) {
+    const have = words(title);
+    return [...words(name)].every(word => have.has(word));
+}
+/** "Exact" sales PKMNPrices pinned to this card; "shared" ones (collected for more than one card) and "unknown" ones only when the
+ * title names this card's name or number. A title naming another Pokemon under an edition word is still another card. */
+export function isThisCard(sale: SoldSale, printing: CardPrinting) {
+    if (namesCard(sale.title, printing.name) || namesNumber(sale.title, printing.number)) return true;
+    return sale.attribution === "exact";
+}
 /** Whether an edition the title names is this printing's. A Shadowless copy's title may also say "Unlimited". */
 function matches(edition: Edition, printing: CardPrinting) {
     return edition === own(printing) || (printing.edition === "shadowless" && edition === "unlimited");
@@ -39,15 +51,15 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
     const calls = new Map<number, PrintingCall>();
     const named = (sale: SoldSale) => titleEdition(sale.title) ?? edition(sale);
     for (const sale of sales) {
+        // First, is it this card at all: PKMNPrices pinned it to this card, or the title names its name or number.
+        if (!isThisCard(sale, printing)) { calls.set(sale.id, { ok: false, reason: "wrong-card" }); continue; }
         const said = named(sale);
         // The title names an edition: that settles it, but a label of another finish is still another card.
         if (said) { calls.set(sale.id, matches(said, printing) && (!sale.variant || sameFinish(sale.variant, printing.variant)) ? { ok: true, from: "title" } : { ok: false, reason: "wrong-card" }); continue; }
         if (sale.variant) {
             // Another edition's label, or another finish's (an unfiltered read brings the reverse holos too).
             if (labelEdition(sale.variant, printing) !== own(printing) || !sameFinish(sale.variant, printing.variant)) { calls.set(sale.id, { ok: false, reason: "wrong-card" }); continue; }
-            // "Shared" sales were collected for more than one catalog card, and "unknown" ones weren't pinned down:
-            // they count when the title names this card's number.
-            calls.set(sale.id, sale.attribution === "exact" || namesNumber(sale.title, printing.number) ? { ok: true, from: "label" } : { ok: false, reason: "wrong-card" });
+            calls.set(sale.id, { ok: true, from: "label" });
             continue;
         }
         // Unlabeled with a silent title: Unlimited by default; never a 1st Edition or a Shadowless copy.

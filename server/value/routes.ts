@@ -7,11 +7,12 @@ import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { ValueTarget } from "../../shared/market-value.ts";
-import { cardVolume, conditionHistory, findCardForValue, printingOptions, valueCard, ValueInputError } from "./service.ts";
+import { cardPrices, cardVolume, conditionHistory, findCardForValue, printingOptions, valueCard, ValueInputError } from "./service.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
 
 // POST /api/value             { catalogId, finish?, firstEdition?, target }   one card's value and every sale behind it
+// GET  /api/value/prices      ?catalogId&finish&firstEdition                TCGplayer's prices alone, at once, while the sales are read
 // POST /api/value/find        { input }                                    free text read the way Find a card reads it: the printings it could be
 // POST /api/value/printings   { name, number?, set? }                      the printings a card could be
 // POST /api/value/scan         { photo }                                    one front photo read for the card, its printings and condition
@@ -53,7 +54,7 @@ export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers,
 // searches and grading keep a reserve. The admin is never held back. Pro allows 20,000 a day; a first lookup costs about 60 to 160, a repeat nothing.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
-export function valueRoutes(deps = { value: valueCard, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
+export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
     router.use(async (_req, res, next) => {
@@ -74,6 +75,12 @@ export function valueRoutes(deps = { value: valueCard, find: findCardForValue, p
         if (!target || typeof catalogId !== "string") { res.status(400).json({ error: "Choose a card and a grade or condition." }); return; }
         const signal = abortOnClose(res);
         try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target }, signal)); }
+        catch (error) { failure(res, error, signal); }
+    });
+    router.get("/prices", async (req: Request, res: Response) => {
+        if (typeof req.query.catalogId !== "string") { res.status(400).json({ error: "Choose a card." }); return; }
+        const signal = abortOnClose(res);
+        try { res.json(await deps.prices({ catalogId: req.query.catalogId, finish: finishOf(req.query.finish), firstEdition: req.query.firstEdition === "true" }, signal)); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/find", async (req: Request, res: Response) => {
