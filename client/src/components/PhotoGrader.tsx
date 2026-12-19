@@ -5,6 +5,7 @@ import { BLOCKING, ISSUE_TEXT, UPLOAD_ISSUE_TEXT, canScanCards, imageFiles, live
 import { CONDITION_CODES, CONDITION_NAMES, MAX_CLOSE_UPS, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
 import { CameraCapture } from "./CameraCapture";
 import { ScanValue } from "./ScanValue";
+import type { FindCheaper } from "./CardValue";
 import styles from "./PhotoGrader.module.css";
 
 type Side = "front" | "back";
@@ -51,7 +52,7 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
     return "No photo grades left today. More at midnight Central.";
 }
 
-export function PhotoGrader() {
+export function PhotoGrader({ onFindCheaper }: { onFindCheaper?: FindCheaper } = {}) {
     const [photos, setPhotos] = useState<Partial<Record<Side, CardPhoto>>>({});
     const [closeUps, setCloseUps] = useState<CardPhoto[]>([]);
     const [camera, setCamera] = useState<Target | null>(null);
@@ -182,7 +183,7 @@ export function PhotoGrader() {
         {camera !== null && <CameraCapture side={typeof camera === "number" ? "close-up" : camera} onCapture={photo => keep(camera, [photo])} onCancel={() => setCamera(null)}
             onUpload={() => { const target = camera; setCamera(null); upload(target); }} />}
 
-        {phase === "result" && result ? <Result result={result} front={photos.front} retakeName={photo => targetName(retakeTarget(photo))}
+        {phase === "result" && result ? <Result onFindCheaper={onFindCheaper} result={result} front={photos.front} retakeName={photo => targetName(retakeTarget(photo))}
             onRetake={photo => takePhoto(retakeTarget(photo))} onAgain={startOver} />
         : phase === "grading" ? <Grading photo={photos.front} count={1 + (photos.back ? 1 : 0) + closeUps.length} onCancel={() => { abort.current?.abort(); setPhase("capture"); }} />
         : <>
@@ -303,8 +304,8 @@ function Grading({ photo, count, onCancel }: { photo?: CardPhoto; count: number;
     </div>;
 }
 
-function Result({ result, front, retakeName, onRetake, onAgain }: {
-    result: PhotoGradeResult; front?: CardPhoto; retakeName: (photo: number) => string; onRetake: (photo: number) => void; onAgain: () => void;
+function Result({ result, front, retakeName, onRetake, onAgain, onFindCheaper }: {
+    result: PhotoGradeResult; front?: CardPhoto; retakeName: (photo: number) => string; onRetake: (photo: number) => void; onAgain: () => void; onFindCheaper?: FindCheaper;
 }) {
     const retakePhoto = result.retake?.photo ?? 1, retakeLabel = retakeName(retakePhoto);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -338,7 +339,7 @@ function Result({ result, front, retakeName, onRetake, onAgain }: {
                 </div>
             </div>
         </div>
-        {result.card?.name && <ScanValue result={result} />}
+        {result.card?.name && <ScanValue result={result} onFindCheaper={onFindCheaper} />}
         <p className={styles.summary}>{result.summary}</p>
         <ul className={styles.areas}>
             {result.areas.map(area => {
