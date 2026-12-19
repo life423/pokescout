@@ -19,11 +19,14 @@ RUN npm run build
 FROM ${BUILD_IMAGE} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && mkdir /data
+RUN npm ci --omit=dev --no-audit --no-fund && mkdir /data && touch /app/.container
 
 # 3. The runtime.
 FROM ${RUNTIME_IMAGE}
-ENV NODE_ENV=production \
+# The commit this image was built from, shown by /healthz so a deploy can tell its build is live.
+ARG POKESCOUT_VERSION=dev
+ENV POKESCOUT_VERSION=${POKESCOUT_VERSION} \
+    NODE_ENV=production \
     PORT=3019 \
     POKESCOUT_LISTEN_HOST=0.0.0.0 \
     POKEMON_FLIPPER_STORAGE=file \
@@ -37,6 +40,8 @@ COPY shared ./shared
 COPY scripts/start.mjs ./scripts/start.mjs
 COPY client/src/popular-cards.json ./client/src/popular-cards.json
 COPY --from=build /app/client/dist ./client/dist
+# Marks a container for listenHost (the cloud has no /.dockerenv).
+COPY --from=deps /app/.container ./.container
 # Saved data (accounts, sessions, grader photos, caches, spend ledgers) lives on a volume.
 COPY --from=deps --chown=65532:65532 /data /data
 USER 65532:65532

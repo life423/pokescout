@@ -1,0 +1,73 @@
+name: Deploy
+
+# Every push to main is checked and, when every check passes, goes live at
+# https://pokescout.drewclark.io. Only the newest commit deploys.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: pokescoutacr.azurecr.io
+  IMAGE: pokescoutacr.azurecr.io/pokescout
+  RESOURCE_GROUP: rg-pokescout-app
+  APP: pokescout
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+  security:
+    uses: ./.github/workflows/security.yml
+
+  deploy:
+    needs: [checks, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One deploy at a time; a newer push waiting here replaces an older one that hasn't started.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # OpenID Connect sign-in to Azure; no stored password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Skip if main has moved on
+        id: newest
+        run: |
+          head=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "A newer commit ($head) will deploy instead."; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+      # These IDs name the app registration that may push images and update the app; they are not secrets.
+      - if: steps.newest.outputs.skip != 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: 2871fb3e-51e9-4a82-b413-1a3f2aebb4e8
+          tenant-id: 808b31a7-6937-4142-b032-cfec1b35815b
+          subscription-id: dc3874fb-3678-492e-92f2-c0f47fafcf79
+      - name: Build and push the image
+        if: steps.newest.outputs.skip != 'true'
+        run: |
+          az acr login --name "${REGISTRY%%.*}"
+          docker build --build-arg POKESCOUT_VERSION="$GITHUB_SHA" --tag "$IMAGE:$GITHUB_SHA" .
+          docker push "$IMAGE:$GITHUB_SHA"
+      - name: Deploy, check the new build answers, roll back if it doesn't
+        if: steps.newest.outputs.skip != 'true'
+        run: |
+          previous=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.template.containers[0].image" -o tsv)
+          host=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.configuration.ingress.fqdn" -o tsv)
+          echo "Live now: $previous"
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" --image "$IMAGE:$GITHUB_SHA" --revision-suffix "${GITHUB_SHA:0:12}-${GITHUB_RUN_ATTEMPT}" --output none
+          # /healthz answers "ok <commit>" (it is the only path outside the sign-in gate). Wait up to 8 minutes.
+          for attempt in $(seq 1 48); do
+            body=$(curl --silent --max-time 20 "https://$host/healthz" || true)
+            if [ "$body" = "ok $GITHUB_SHA" ]; then echo "Live: $GITHUB_SHA"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::The new build never answered its health check. Rolling back to $previous."
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" --image "$previous" --revision-suffix "rollback-${GITHUB_SHA:0:8}-${GITHUB_RUN_ATTEMPT}" --output none
+          exit 1

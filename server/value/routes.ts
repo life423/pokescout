@@ -6,12 +6,16 @@ import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { ValueTarget } from "../../shared/market-value.ts";
-import { cardVolume, printingOptions, valueCard, ValueInputError } from "./service.ts";
+import { cardVolume, conditionHistory, findCardForValue, printingOptions, valueCard, ValueInputError } from "./service.ts";
+import { SearchInterpretationError } from "../search/interpret.ts";
+import { SearchInputError } from "../search/card-search.ts";
 
 // POST /api/value             { catalogId, finish?, firstEdition?, target }   one card's value and every sale behind it
+// POST /api/value/find        { input }                                    free text read the way Find a card reads it: the printings it could be
 // POST /api/value/printings   { name, number?, set? }                      the printings a card could be
 // POST /api/value/scan         { photo }                                    one front photo read for the card, its printings and condition
 // GET  /api/value/volume      ?catalogId&finish&graded&days              daily sale counts for the trend graph
+// GET  /api/value/history     ?catalogId&finish&condition&days           TCGplayer's daily price for one condition, for the trend graph
 
 const FINISHES = ["holo", "reverse-holo", "non-holo"] as const;
 type Finish = typeof FINISHES[number];
@@ -46,7 +50,7 @@ function failure(res: Response, error: unknown, signal: AbortSignal) {
 // and grading keep a reserve. Pro allows 20,000 a day; a first lookup costs about 60 to 160, a repeat nothing.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
-export function valueRoutes(deps = { value: valueCard, printings: printingOptions, volume: cardVolume, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
+export function valueRoutes(deps = { value: valueCard, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
     router.use(async (_req, res, next) => {
@@ -67,6 +71,17 @@ export function valueRoutes(deps = { value: valueCard, printings: printingOption
         const signal = abortOnClose(res);
         try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target }, signal)); }
         catch (error) { failure(res, error, signal); }
+    });
+    router.post("/find", async (req: Request, res: Response) => {
+        const input = req.body?.input;
+        if (typeof input !== "string" || !input.trim() || input.length > 240) { res.status(400).json({ error: "Type the card, in 240 characters or fewer." }); return; }
+        const signal = abortOnClose(res);
+        try { res.json(await deps.find(input, signal)); }
+        catch (error) {
+            if (!signal.aborted && error instanceof SearchInputError) { res.status(422).json({ error: error.message }); return; }
+            if (!signal.aborted && error instanceof SearchInterpretationError) { res.status(error.status).json({ error: error.message }); return; }
+            failure(res, error, signal);
+        }
     });
     router.post("/printings", async (req: Request, res: Response) => {
         const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
@@ -93,6 +108,13 @@ export function valueRoutes(deps = { value: valueCard, printings: printingOption
         if (typeof req.query.catalogId !== "string" || !finish) { res.status(400).json({ error: "Choose a card and finish." }); return; }
         const signal = abortOnClose(res);
         try { res.json({ days: await deps.volume(req.query.catalogId, finish, req.query.graded === "true", days, signal, undefined, req.query.firstEdition === "true") }); }
+        catch (error) { failure(res, error, signal); }
+    });
+    router.get("/history", async (req: Request, res: Response) => {
+        const finish = finishOf(req.query.finish), days = Number(req.query.days), condition = req.query.condition as ConditionCode;
+        if (typeof req.query.catalogId !== "string" || !finish || !CONDITION_CODES.includes(condition)) { res.status(400).json({ error: "Choose a card, finish and condition." }); return; }
+        const signal = abortOnClose(res);
+        try { res.json({ days: await deps.history(req.query.catalogId, finish, condition, days, signal, undefined, req.query.firstEdition === "true") }); }
         catch (error) { failure(res, error, signal); }
     });
     return router;

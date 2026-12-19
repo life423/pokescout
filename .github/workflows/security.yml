@@ -1,9 +1,9 @@
 name: Security
 
+# Pushes to main run these through deploy.yml, which deploys only when they pass.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
   schedule:
     - cron: "17 9 * * 1" # Mondays, for advisories published since the last push
 

@@ -115,3 +115,12 @@
 .baseline { stroke: var(--border-soft); stroke-width: 1; }
 .bridge { fill: none; stroke: var(--text-muted); stroke-width: 1.4; stroke-dasharray: 1 4; stroke-linecap: round; opacity: .8; }
 .keyBridge { width: 14px; height: 0; border-top: 2px dotted var(--text-muted); }
+/* Keep the selected condition close to the value it controls. */
+.picker { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-soft); }
+.row { grid-template-columns: 7rem minmax(0, 1fr); }
+.head { gap: var(--space-2); }
+.ranges button { min-width: 44px; min-height: 44px; }
+.chip:hover, .ranges button:hover { background: var(--surface-hover); }
+.chip:focus-visible, .ranges button:focus-visible, .cheaper:focus-visible, .sources summary:focus-visible, .gradeSelect select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 30rem) { .row { grid-template-columns: 1fr; gap: var(--space-1); } }
+@media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }

@@ -1,23 +1,42 @@
-/* Check a card's value: the same calm page shape as Grade a card, one field and one action. */
-.lookup { display: grid; gap: var(--space-4); max-width: 40rem; margin: 0 auto; padding: var(--space-6) 0 var(--space-7); }
-.lookup h2 { font-size: var(--text-xl); font-weight: 750; letter-spacing: -.02em; line-height: 1.15; }
-.lede { color: var(--text-soft); font-size: var(--text-md); max-width: 34rem; }
+/* Check a card's value: the page's full width, one search field that leads, then the card. */
+.lookup { display: grid; gap: var(--space-5); padding: var(--space-5) 0 var(--space-7); }
+.intro { display: grid; gap: var(--space-2); max-width: 46rem; }
+.intro h2 { font-size: clamp(var(--text-xl), 2.4vw + 1rem, 2.75rem); font-weight: 780; letter-spacing: -.025em; line-height: 1.08; }
+.lede { color: var(--text-soft); font-size: clamp(var(--text-md), .4vw + .9rem, 1.1875rem); line-height: 1.5; }
+.ways { display: grid; gap: var(--space-3); }
+
 .form { display: flex; gap: var(--space-2); }
-.field { flex: 1; min-width: 0; }
-.field input { width: 100%; min-height: calc(var(--tap) + 8px); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-control);
-    background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-md); }
+.field { position: relative; flex: 1; min-width: 0; }
+.searchIcon { position: absolute; left: var(--space-4); top: 50%; translate: 0 -50%; width: 22px; height: 22px; fill: none; stroke: var(--text-muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
+.field input { width: 100%; min-height: 60px; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px); border: 1px solid var(--border-control); border-radius: var(--radius-card);
+    background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-lg); }
+.field input::placeholder { color: var(--text-muted); }
 .field input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.submit { flex: none; min-height: calc(var(--tap) + 8px); padding: 0 var(--space-5); border: 0; border-radius: var(--radius-control);
-    background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 700; cursor: pointer; }
+.submit { flex: none; min-height: 60px; padding: 0 var(--space-6); border: 0; border-radius: var(--radius-card);
+    background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
-.hint { color: var(--text-muted); font-size: var(--text-sm); }
-.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-@media (max-width: 30rem) { .form { flex-direction: column; } }
 
-/* The scan button leads: big, in thumb reach, foil-edged. */
+/* Suggestions as you type: a raised list under the field. */
+.suggestions { position: absolute; z-index: 20; inset: calc(100% + 6px) 0 auto; margin: 0; padding: var(--space-1); list-style: none; display: grid;
+    border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-raised); box-shadow: var(--lift); max-height: min(24rem, 60vh); overflow-y: auto; }
+.suggestions li { display: flex; align-items: baseline; gap: var(--space-3); min-height: var(--tap); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); cursor: pointer; }
+.suggestions li[aria-selected="true"] { background: var(--surface-selected); }
+.suggestions span { font-weight: 650; }
+.suggestions small { color: var(--text-muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.status { display: flex; align-items: center; gap: var(--space-3); color: var(--text-soft); font-size: var(--text-md); }
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--foil-cyan); animation: spin .8s linear infinite; }
+@keyframes spin { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.read { color: var(--text-muted); font-size: var(--text-sm); }
+.hint { color: var(--text-muted); font-size: var(--text-sm); }
+.problem { color: var(--error-text); font-size: var(--text-md); }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Phones and tablets only: the scan button leads, big, in thumb reach, foil-edged. */
 .scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid var(--border-selected);
-    border-radius: var(--radius-panel, 14px); background: var(--surface-selected); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    border-radius: var(--radius-card); background: var(--surface-selected); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .scan:hover { background: var(--surface-hover); }
 .scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--foil-cyan); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -28,5 +47,11 @@
 .scanned img { flex: none; width: 56px; aspect-ratio: 63 / 88; object-fit: cover; border-radius: 4px; }
 .reading { font-weight: 700; }
 .small { color: var(--text-muted); font-size: var(--text-sm); }
-.problem { color: var(--text-soft); font-size: var(--text-sm); }
 .again { margin-top: var(--space-2); min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+
+@media (max-width: 40rem) {
+    .lookup { gap: var(--space-4); padding-top: var(--space-3); }
+    .field input { min-height: 52px; font-size: var(--text-md); }
+    .submit { min-height: 52px; padding: 0 var(--space-4); }
+}
+@media (max-width: 30rem) { .form { flex-direction: column; } }

@@ -41,7 +41,10 @@ const secondaryServer = PORT === 3017 ? http.createServer(app) : null;
 const shutdown = new AbortController();
 const isProduction = process.env.NODE_ENV === "production";
 const LISTEN_HOST = listenHost();
-// Nothing answers a name other than localhost, pages included (DNS rebinding, stray proxies).
+// Liveness for the cloud's probes and the deploy check: the build it runs, nothing else.
+// It answers any host, ahead of the host check, because probes address the replica directly.
+app.get("/healthz", (_req, res) => { res.set("Cache-Control", "no-store").type("text").send(`ok ${process.env.POKESCOUT_VERSION ?? "dev"}`); });
+// Nothing answers a name other than localhost (or the hosted public name), pages included.
 app.use(localHostOnly);
 app.use(securityHeaders({ contentPolicy: isProduction }));
 app.use("/api", localApi);

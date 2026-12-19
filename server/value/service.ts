@@ -5,11 +5,15 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
 import { resolveCatalog } from "../search/catalog.ts";
+import { createSearchPlanner } from "../search/plan.ts";
+import { SearchInterpretationError } from "../search/interpret.ts";
+import { tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import type { CardPrinting, CardValue, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
+import type { CardPrinting, CardValue, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
 import { checkSales } from "./clean.ts";
 import { estimateValue } from "./estimate.ts";
-import { loadSoldSales, loadVolume, parseConditionPrices, VOLUME_PERIODS } from "./market-data.ts";
+import { loadConditionHistory, loadSoldSales, loadVolume, parseConditionPrices, VOLUME_PERIODS } from "./market-data.ts";
+import type { ConditionCode } from "../../shared/photo-grade.ts";
 
 // One card's value from its exact printing and a grade or condition. Usable on any card in the
 // app (a catalog pick, a search result) and after a photo scan.
@@ -106,6 +110,17 @@ export async function cardVolume(catalogId: string, finish: Finish, graded: bool
     });
 }
 
+/** TCGplayer's daily price for one condition, for the trend graph: PKMNPrices doesn't split eBay sales by condition. */
+export async function conditionHistory(catalogId: string, finish: Finish, condition: ConditionCode, periodDays: number, signal?: AbortSignal, get = pkmnPricesGet, firstEdition = false): Promise<DailyPrice[]> {
+    const id = cardId(catalogId);
+    const period = VOLUME_PERIODS.find(days => days === periodDays);
+    if (!period) throw new ValueInputError("Choose 30, 90, 180 or 365 days.");
+    return scoped(signal, async () => {
+        const printing = printingFrom(await get(`/cards/${id}?currency=usd`, 24), finish, firstEdition);
+        return loadConditionHistory(id, printing.variant, condition, period, get);
+    });
+}
+
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: Finish; firstEdition: boolean; edition: CardPrinting["edition"]; image: string | null }
 
 type CardQuery = { name: string; number?: string | null; set?: string | null };
@@ -134,22 +149,98 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
     return tries.filter(query => { const key = JSON.stringify([query.name.toLowerCase(), query.number, query.set?.toLowerCase() ?? null]); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 4);
 }
 
+/** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately. */
+export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet): Promise<PrintingOption[]> {
+    const records = choices.filter(choice => choice.catalogId.startsWith("pkmnprices-")).slice(0, 8);
+    const lists = await Promise.all(records.map(async choice => {
+        const detail = await get(`/cards/${cardId(choice.catalogId)}?currency=usd`, 24).catch(() => null);
+        const finishes = detail ? finishesOf(detail) : choice.finishes;
+        const base = { catalogId: choice.catalogId, name: choice.name, number: choice.number, set: choice.set, image: choice.image ?? null };
+        return finishes.flatMap(finish => [{ ...base, finish, firstEdition: false, edition: choice.edition ?? null },
+            ...detail && hasFirstEdition(detail, finish) ? [{ ...base, finish, firstEdition: true, edition: "first-edition" as const }] : []]);
+    }));
+    return lists.flat();
+}
+
+// Find a card's own reading of free text (nicknames, misspellings, then one checked AI read of the
+// wording) and its catalog match. Check value skips only the catalog photo check, which it doesn't show.
+const planValueSearch = createSearchPlanner({ photoEditions: async choices => choices });
+
+export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
+/** "charizard base set holo", "moonbreon psa 10", "1st edition blastoise": the printings it could be, and a grade or condition when one was typed. */
+export async function findCardForValue(input: string, signal?: AbortSignal, deps = { plan: planValueSearch, printings: printingOptions, get: pkmnPricesGet }): Promise<CardFind> {
+    return scoped(signal, async () => {
+        let plan: Awaited<ReturnType<typeof planValueSearch>>;
+        try { plan = await deps.plan({ input }, signal); }
+        catch (error) {
+            // Find a card turns away what its deal search can't compare (an SGC slab, a rarity it has no field for).
+            // A value lookup can still find the card from the words alone; another language it can't.
+            if (!(error instanceof SearchInterpretationError) || error.status >= 500) throw error;
+            if (FOREIGN.test(input)) throw new ValueInputError("Values here are for English cards only.");
+            return findByWords(input, signal, deps.printings);
+        }
+        signal?.throwIfAborted();
+        const criteria = plan.criteria;
+        let options = await printingsFromChoices(plan.choices, deps.get);
+        // A match only TCGdex knew (no price record yet in hand) is looked up in the price catalog by name and number.
+        if (!options.length) for (const choice of plan.choices.slice(0, 4)) {
+            const found = await deps.printings({ name: choice.name, number: choice.number, set: null }, signal);
+            options.push(...found.filter(item => !options.some(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition)));
+        }
+        if (!options.length) options = await deps.printings({ name: criteria.name, number: criteria.number || null, set: criteria.set || null }, signal);
+        // "Charizard 151": the set printed only a Charizard ex. The catalog wants the full printed name, so try the usual endings.
+        if (!options.length && criteria.set && !/\b(?:ex|v|vmax|vstar|gx)\b/i.test(criteria.name))
+            for (const ending of ["ex", "V", "VMAX", "VSTAR", "GX"]) {
+                options = await deps.printings({ name: `${criteria.name} ${ending}`, number: criteria.number || null, set: criteria.set }, signal);
+                if (options.length) break;
+            }
+        // PKMNPrices files Base Set 1st Edition under its Shadowless record, so an edition the catalog match
+        // didn't hold is looked up again by the card's number, which finds every record that printed it.
+        const editionTest = criteria.edition === "first-edition" ? (option: PrintingOption) => option.firstEdition
+            : criteria.edition === "shadowless" ? (option: PrintingOption) => /shadowless/i.test(option.set) && !option.firstEdition : null;
+        if (editionTest && !options.some(editionTest)) {
+            const known = options[0];
+            const more = known ? await deps.printings({ name: known.name, number: known.number, set: null }, signal)
+                : criteria.edition === "shadowless" ? await deps.printings({ name: criteria.name, number: criteria.number || null, set: "Base Set (Shadowless)" }, signal) : [];
+            if (more.some(editionTest)) options = more;
+        }
+        const keep = (test: (option: PrintingOption) => boolean) => { if (options.some(test)) options = options.filter(test); };
+        if (criteria.finish && criteria.finish !== "any") keep(option => option.finish === criteria.finish);
+        if (criteria.edition === "first-edition") keep(option => option.firstEdition);
+        else if (criteria.edition === "unlimited" || criteria.edition === "shadowless") keep(option => !option.firstEdition);
+        if (criteria.edition === "shadowless") keep(option => /shadowless/i.test(option.set));
+        else if (criteria.edition === "unlimited") keep(option => !/shadowless/i.test(option.set));
+        const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
+            : criteria.condition === "near-mint" ? { kind: "raw", condition: "NM" } : criteria.condition === "lightly-played" ? { kind: "raw", condition: "LP" } : null;
+        return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
+    });
+}
+
+const FOREIGN = /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/i;
+const SLAB = /\b(PSA|CGC|BGS|SGC)\s*(?:grade\s*)?(10|[1-9](?:\.5)?)\b/i;
+const RARITY = /\b(?:special illustration(?: rare)?|illustration rare|secret rare|ultra rare|hyper rare|full art|alt(?:ernate)? art|sir|ir|rare holo|rare)\b/gi;
+/** The words alone, read in code: the catalog's name, number and set search, with a slab grade pulled out first. */
+async function findByWords(input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<CardFind> {
+    const tidied = tidyCardText(input);
+    const slab = SLAB.exec(tidied.text);
+    const words = tidied.text.replace(SLAB, " ").replace(RARITY, " ").replace(/\s+/g, " ").trim();
+    const fraction = words.match(/\b([a-z]*\d+[a-z]*)\s*\/\s*([a-z]*\d+[a-z]*)\b/i);
+    const name = (fraction ? words.replace(fraction[0], " ") : words).replace(/\s+/g, " ").trim();
+    const options = name ? await printings({ name, number: fraction ? `${fraction[1]}/${fraction[2]}` : null, set: null }, signal) : [];
+    const grader = slab?.[1]!.toUpperCase() as "PSA" | undefined;
+    return { input: tidied.text, options, target: slab ? { kind: "graded", grader: grader!, grade: slab[2]!, qualifier: null } : null, notes: tidied.notes, truncated: false };
+}
+
+const setWords = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+/** Whether every typed word is in the catalog's words: "151" in "SV: Scarlet & Violet 151", "base" in "Base Set". */
+const setNames = (catalogSet: string, typed: string) => { const have = new Set(setWords(catalogSet)); return setWords(typed).every(word => have.has(word) || word === "set"); };
+
 /** The printings a scanned or typed card could be: one per catalog record and finish. */
 export async function printingOptions(card: CardQuery, signal?: AbortSignal, resolve = resolvePkmnPricesCatalog, resolveYear = resolveCatalog, get = pkmnPricesGet): Promise<PrintingOption[]> {
     if (!card.name?.trim()) throw new ValueInputError("The card's name is needed to find its printing.");
     // Finishes and editions come from the record's own price variants (one cached call each), never guessed:
     // a Shadowless record prices 1st Edition and Unlimited separately, so each is its own choice.
-    const options = async (choices: CatalogChoice[]): Promise<PrintingOption[]> => {
-        const records = choices.filter(choice => choice.catalogId.startsWith("pkmnprices-")).slice(0, 8);
-        const lists = await Promise.all(records.map(async choice => {
-            const detail = await get(`/cards/${cardId(choice.catalogId)}?currency=usd`, 24).catch(() => null);
-            const finishes = detail ? finishesOf(detail) : choice.finishes;
-            const base = { catalogId: choice.catalogId, name: choice.name, number: choice.number, set: choice.set, image: choice.image ?? null };
-            return finishes.flatMap(finish => [{ ...base, finish, firstEdition: false, edition: choice.edition ?? null },
-                ...detail && hasFirstEdition(detail, finish) ? [{ ...base, finish, firstEdition: true, edition: "first-edition" as const }] : []]);
-        }));
-        return lists.flat();
-    };
+    const options = (choices: CatalogChoice[]) => printingsFromChoices(choices, get);
     return scoped(signal, async () => {
         // "1999 Charizard holo": only TCGdex knows release years. Find the printing there, then its PKMNPrices record.
         const year = !card.number && !card.set ? Number(card.name.match(/\b(?:19[89]\d|20[0-4]\d)\b/)?.[0]) || null : null;
@@ -167,7 +258,9 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
         }
         for (const query of catalogQueries(card)) {
             const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }) }, signal);
-            if (found?.candidates.length) return await options(found.candidates);
+            // The catalog matches loosely: every word asked for ("charizard ex" in "151") must be in the card's name or set.
+            const candidates = (found?.candidates ?? []).filter(choice => setNames(`${choice.name} ${choice.set}`, `${query.name.replace(NOISE, " ")} ${query.set ?? ""}`));
+            if (candidates.length) return await options(candidates);
         }
         return [];
     });

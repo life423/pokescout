@@ -20,7 +20,7 @@ export function setKey(name: string): string {
 // Catalog names that sellers and slab labels shorten: nearly every listing and
 // label says "Expedition", not "Expedition Base Set". Add a set here when its
 // catalog name has words sellers leave out.
-const SHORTENED: [catalog: string, written: string][] = [["Expedition Base Set", "Expedition"]];
+const SHORTENED: [catalog: string, written: string][] = [["Expedition Base Set", "Expedition"], ["Scarlet & Violet 151", "151"]];
 /** The set name nearly every seller writes. eBay requires every query word, so
  * a word sellers leave out would hide their listings. */
 export const sellerSetName = (set: string) => SHORTENED.find(([catalog]) => setKey(catalog) === setKey(set))?.[1] ?? set;

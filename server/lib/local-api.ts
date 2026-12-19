@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import { allowedHost } from "./hardening.ts";
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
@@ -16,7 +17,7 @@ export const localApi: RequestHandler = (req, res, next) => {
     try { host = new URL(`http://${req.get("host")}`); }
     catch { res.status(403).json({ error: "Use the local app to make this request." }); return; }
     const origin = req.get("origin");
-    const trustedHost = LOCAL_HOSTS.includes(host.hostname);
+    const trustedHost = allowedHost(host.hostname, req.protocol);
     const trustedOrigin = !origin || origin === `${req.protocol}://${host.host}`;
     if (!trustedHost || !trustedOrigin || req.get("sec-fetch-site") === "cross-site" || req.get("x-pokemon-flipper") !== "1") {
         res.status(403).json({ error: "This API is available through the local Pokémon Flipper app. Reload the app and try again." });

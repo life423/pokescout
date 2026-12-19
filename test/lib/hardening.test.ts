@@ -46,3 +46,17 @@ test("pages opened on 127.0.0.1 move to localhost so the sign-in cookie is the s
     assert.equal((await fetch(`http://127.0.0.1:${port}/`, { method: "POST", redirect: "manual" })).status, 200);
     assert.equal((await fetch(`http://localhost:${port}/`, { redirect: "manual" })).status, 200);
 });
+
+test("hosted, the app answers its one https public name and nothing wider", async () => {
+    const { allowedHost, publicOrigin } = await import("../../server/lib/hardening.ts");
+    const env = { POKESCOUT_PUBLIC_ORIGIN: "https://pokescout.drewclark.io" };
+    assert.equal(allowedHost("pokescout.drewclark.io", "https", env), true);
+    assert.equal(allowedHost("pokescout.drewclark.io", "http", env), false, "plain http is refused");
+    for (const host of ["drewclark.io", "evil.pokescout.drewclark.io", "pokescout.drewclark.io.evil.com", "pokescout.happyhill-1234.eastus2.azurecontainerapps.io"])
+        assert.equal(allowedHost(host, "https", env), false, host);
+    assert.equal(allowedHost("localhost", "http", env), true);
+    assert.equal(allowedHost("pokescout.drewclark.io", "https", {}), false, "nothing public without the setting");
+    for (const value of ["http://pokescout.drewclark.io", "https://*.drewclark.io", "https://pokescout.drewclark.io:8443", "https://pokescout.drewclark.io/app", "pokescout.drewclark.io", "https://user@pokescout.drewclark.io", "https://localhost"])
+        assert.equal(publicOrigin({ POKESCOUT_PUBLIC_ORIGIN: value }), null, value);
+    assert.equal(publicOrigin({ POKESCOUT_PUBLIC_ORIGIN: "https://pokescout.drewclark.io/" })?.origin, "https://pokescout.drewclark.io");
+});

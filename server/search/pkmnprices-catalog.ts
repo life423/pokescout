@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CatalogQuery, CatalogResolution } from "./catalog.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { setKey } from "../../shared/sets.ts";
+import { catalogSetName, setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
@@ -15,7 +15,7 @@ const object = (value: unknown): value is RecordValue => value !== null && typeo
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 const text = (value: unknown, length = 160): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= length;
 const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
-const sameSet = (left: string, right: string) => setKey(left) === setKey(right) ||
+const sameSet = (left: string, right: string) => setKey(left) === setKey(right) || setKey(catalogSetName(left)) === setKey(catalogSetName(right)) ||
     [left, right].every(value => /^(?:celebrations(?: classic collection)?|classic collection)$/.test(setKey(value)));
 export interface PkmnCatalogDependencies { get: (path: string) => Promise<unknown> }
 

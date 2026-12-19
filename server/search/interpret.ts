@@ -4,6 +4,7 @@ import type { SearchInterpretation } from "../../shared/search-interpretation.ts
 import { runTextStructured } from "../ai/text.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
+import { tidyCardText } from "../../shared/card-text.ts";
 
 export class SearchInterpretationError extends Error {
     constructor(message: string, readonly code = "SEARCH_INTERPRETATION", readonly status = 422, options?: ErrorOptions) {
@@ -91,14 +92,17 @@ export function createSearchInterpreter({ interpret = (text: string, signal?: Ab
 }, signal) }: { interpret?: (text: string, signal?: AbortSignal) => Promise<unknown> } = {}) {
     return async function plan(input: string, signal?: AbortSignal): Promise<SearchInterpretation> {
         if (typeof input !== "string" || !input.trim() || input.trim().length > 300) return fail("Enter a card request of up to 300 characters.");
-        const text = input.trim().replace(/\s+/g, " ");
+        // Nicknames and misspelled Pokémon names are settled in code first, so the reading works from the real name.
+        const tidied = tidyCardText(input);
+        const text = tidied.text;
         signal?.throwIfAborted();
         checkPriceText(text);
         try {
             const context = getAiUsageContext();
             const answer = await withAiUsageContext({ searchId: context.searchId ?? randomUUID() }, () => interpret(text, signal));
             signal?.throwIfAborted();
-            return validateInterpretation(answer, text);
+            const reading = validateInterpretation(answer, text);
+            return tidied.notes.length ? { ...reading, notes: [...tidied.notes, ...reading.notes] } : reading;
         } catch (error) {
             signal?.throwIfAborted();
             if (error instanceof SearchInterpretationError) throw error;

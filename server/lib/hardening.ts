@@ -4,18 +4,41 @@ import type { RequestHandler } from "express";
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
- * Every request must be addressed to localhost. The server listens on loopback only,
- * so another Host can arrive only through DNS rebinding or a proxy someone set up; both
- * are refused for every path, pages included.
+ * The one public name the hosted app answers, from POKESCOUT_PUBLIC_ORIGIN (for example
+ * https://pokescout.drewclark.io). It must be https with no path, port or wildcard; anything
+ * else is ignored, so a typo cannot open the app wider.
+ */
+export function publicOrigin(env: NodeJS.ProcessEnv = process.env): URL | null {
+    const value = env.POKESCOUT_PUBLIC_ORIGIN?.trim();
+    if (!value) return null;
+    try {
+        const url = new URL(value);
+        const plain = url.protocol === "https:" && !url.port && (url.pathname === "/" || url.pathname === "") && !url.search && !url.hash &&
+            !url.username && !url.password && /^[a-z0-9.-]+$/.test(url.hostname) && url.hostname.includes(".");
+        return plain ? new URL(url.origin) : null;
+    } catch { return null; }
+}
+
+/** Requests the app answers: localhost, or the configured public name reached over https. */
+export function allowedHost(hostname: string, protocol: string, env: NodeJS.ProcessEnv = process.env): boolean {
+    if (LOCAL_HOSTS.has(hostname)) return true;
+    const origin = publicOrigin(env);
+    return !!origin && protocol === "https" && hostname === origin.hostname;
+}
+
+/**
+ * Every request must be addressed to localhost, or to the one public name over https when
+ * the app is hosted. Any other Host (DNS rebinding, the cloud's default address, a stray
+ * proxy) is refused for every path, pages included.
  */
 export const localHostOnly: RequestHandler = (req, res, next) => {
     let hostname = "";
     try { hostname = new URL(`http://${req.get("host") ?? ""}`).hostname; } catch { /* refused below */ }
-    if (!LOCAL_HOSTS.has(hostname)) { res.status(421).type("text").set("Cache-Control", "no-store").send("Pokescout only answers on localhost."); return; }
+    if (!allowedHost(hostname, req.protocol)) { res.status(421).type("text").set("Cache-Control", "no-store").send("Pokescout doesn't answer on this address."); return; }
     // Browsers keep separate cookies for 127.0.0.1 and localhost, so a page opened on the
     // numeric address would look signed out. Pages move to localhost; the API and the sign-in
     // returns (whose attempt cookie lives on the host that started them) are left alone.
-    if (hostname !== "localhost" && (req.method === "GET" || req.method === "HEAD") && !/^\/(api|account|ebay)\//.test(req.path)) {
+    if (LOCAL_HOSTS.has(hostname) && hostname !== "localhost" && (req.method === "GET" || req.method === "HEAD") && !/^\/(api|account|ebay)\//.test(req.path)) {
         // nosemgrep: ajinabraham.njsscan.redirect.open_redirect.express_open_redirect -- the host is fixed to localhost
         res.redirect(308, `http://localhost:${req.socket.localPort}${req.originalUrl}`);
         return;
@@ -24,10 +47,11 @@ export const localHostOnly: RequestHandler = (req, res, next) => {
 };
 
 /**
- * Where the server listens. Loopback always, except inside a container, where Docker's
- * port mapping (bound to 127.0.0.1 on the host, see docker-compose.yml) needs 0.0.0.0.
+ * Where the server listens. Loopback always, except inside a container (Docker marks it with
+ * /.dockerenv, the Pokescout image with /app/.container), where the port mapping or the cloud's
+ * ingress needs 0.0.0.0.
  */
-export function listenHost(env: NodeJS.ProcessEnv = process.env, inContainer = fs.existsSync("/.dockerenv")): string {
+export function listenHost(env: NodeJS.ProcessEnv = process.env, inContainer = fs.existsSync("/.dockerenv") || fs.existsSync("/app/.container")): string {
     const requested = env.POKESCOUT_LISTEN_HOST?.trim();
     if (!requested || requested === "127.0.0.1") return "127.0.0.1";
     if (requested === "0.0.0.0" && inContainer) return "0.0.0.0";

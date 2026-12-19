@@ -51,7 +51,8 @@ test("the account gate is mounted before every router, handler and body parser i
     const source = await fs.readFile(path.join(ROOT, "server", "app.ts"), "utf8");
     const gate = source.indexOf('app.use("/api", accounts.gate);');
     assert.ok(gate > 0, "app.ts mounts accounts.gate on /api");
-    const before = source.slice(0, gate);
+    // The one route ahead of it is the health check, which answers "ok <build>" and nothing else.
+    const before = source.slice(0, gate).replace(/^app\.get\("\/healthz", .*$/m, "");
     assert.doesNotMatch(before, /app\.(get|post|put|delete|patch|all)\(/, "no route handler sits ahead of the gate");
     for (const line of before.split("\n").filter(line => /^\s*app\.use\(/.test(line)))
         assert.doesNotMatch(line, /Routes\(|\.api\b|\.callback\b|express\.json\(|express\.static\(|builtClient|vite/, `ahead of the gate: ${line.trim()}`);
@@ -69,6 +70,9 @@ test("signed out, every API route answers 401 and only sign-in endpoints are ope
             assert.equal(response.status, 401, `${method} ${route}`);
         }
     }
+    const health = await fetch(base + "/healthz");
+    assert.equal(health.status, 200);
+    assert.equal(await health.text(), "ok dev", "the health check shows the build and nothing else");
     const status = await fetch(base + "/api/account", { headers });
     assert.equal(status.status, 200);
     assert.equal((await status.json()).signInRequired, true);

@@ -21,10 +21,21 @@ function processGone(pid: number): boolean {
     catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
 
-function staleLock(content: string): boolean {
-    let owner: { pid?: unknown; host?: unknown } | null = null;
+// In the cloud a replaced container never comes back, and its successor has another host name,
+// so its locks would block the ledgers for good. There, POKESCOUT_LEASE_TAKEOVER_MS lets a lock
+// from another host be recovered once it is that old. Leases last milliseconds; minutes is safe.
+function takeoverMs(): number | null {
+    const value = Number(process.env.POKESCOUT_LEASE_TAKEOVER_MS);
+    return Number.isSafeInteger(value) && value >= 60_000 ? value : null;
+}
+
+function staleLock(content: string, now = Date.now()): boolean {
+    let owner: { pid?: unknown; host?: unknown; at?: unknown } | null = null;
     try { owner = JSON.parse(content); } catch { return false; }
-    return !!owner && Number.isSafeInteger(owner.pid) && (owner.pid as number) > 0 && owner.host === os.hostname() &&
+    if (!owner) return false;
+    const takeover = takeoverMs();
+    if (takeover !== null && owner.host !== os.hostname() && typeof owner.at === "number" && now - owner.at > takeover) return true;
+    return Number.isSafeInteger(owner.pid) && (owner.pid as number) > 0 && owner.host === os.hostname() &&
         processGone(owner.pid as number);
 }
 
@@ -45,7 +56,7 @@ export async function recoverStaleLock(lock: string): Promise<boolean> {
     try {
         if (await fs.readFile(lock, "utf8").catch(() => null) !== content) return false;
         await fs.unlink(lock);
-        console.error(`Recovered a stale lock left by a stopped process: ${path.basename(lock)}`);
+        console.error(`Recovered a stale lock left by a stopped process or replaced container: ${path.basename(lock)}`);
         return true;
     } catch { return false; }
     finally { await fs.unlink(breaker).catch(() => {}); }
@@ -58,7 +69,7 @@ export async function withFileLease<T>(file: string, run: () => Promise<T>, opti
     if (sqlDocument(file)) return withDocumentLock(file, run, options.signal);
     await fs.mkdir(path.dirname(file), { recursive: true });
     const lock = `${file}.lock`, deadline = Date.now() + 10_000;
-    const owner = JSON.stringify({ nonce: randomUUID(), pid: process.pid, host: os.hostname() });
+    const owner = JSON.stringify({ nonce: randomUUID(), pid: process.pid, host: os.hostname(), at: Date.now() });
     let checkedStale = 0;
     for (;;) {
         options.signal?.throwIfAborted();

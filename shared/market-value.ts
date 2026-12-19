@@ -86,6 +86,8 @@ export interface CardPrinting {
 }
 
 export interface DailyVolume { date: string; sales: number; median: number | null }
+/** One day of TCGplayer's market price for a condition. */
+export interface DailyPrice { date: string; price: number }
 
 export interface CardValue {
     printing: CardPrinting;

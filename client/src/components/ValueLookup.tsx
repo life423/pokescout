@@ -1,54 +1,62 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { scanCardForValue, type CardScanResult } from "../api";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult } from "../api";
 import { liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
 import { targetLabel } from "../../../shared/market-value.ts";
+import { suggestCards, type CardSuggestion } from "../../../shared/card-text.ts";
+import popular from "../popular-cards.json" with { type: "json" };
 import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
 import type { FindCheaper, ValueSuggestion } from "./CardValue";
 import styles from "./ValueLookup.module.css";
 
-// "Check a card's value". On a phone the camera comes first: point it at the card and the shot
-// takes itself, one AI read names the card and its condition, and the value comes up.
-// Typing the card is the other way in. No deal search here, and no full grade.
+// "Check a card's value". Type the card the way you'd say it ("charizard base set holo", "moonbreon",
+// "1st edition blastoise psa 9"): Find a card's own reading turns it into the printings it could be.
+// On a phone or tablet the camera is the other way in: the shot takes itself and one read names the card.
 
-/** "Charizard 4/102 Base Set" → name Charizard, number 4/102, set Base Set; "Umbreon #215" → number 215. */
-export function parseCardQuery(input: string): { name: string; number: string | null; set: string | null } {
-    const text = input.trim().replace(/\s+/g, " ");
-    const fraction = text.match(/\b([a-z]*\d+[a-z]*)\s*\/\s*([a-z]*\d+[a-z]*)\b/i);
-    const hash = fraction ? null : text.match(/#\s*([a-z]*\d+[a-z]*)\b/i);
-    const number = fraction ? `${fraction[1]}/${fraction[2]}` : hash ? hash[1]! : null;
-    const at = fraction?.index ?? hash?.index ?? -1;
-    if (at < 0) return { name: text, number: null, set: null };
-    const before = text.slice(0, at).trim(), after = text.slice(at + (fraction ?? hash)![0].length).trim();
-    return { name: before || after, number, set: before && after ? after : null };
+/** Phones and tablets: a touch screen as the main pointer, or the Android app. Never decided by width. */
+export function canScanCards(): boolean {
+    if (typeof window === "undefined") return false;
+    const native = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() ?? false;
+    return native || window.matchMedia?.("(pointer: coarse)").matches === true;
 }
 
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
+type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string };
 
 export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) {
     const [text, setText] = useState("");
-    const [card, setCard] = useState<ReturnType<typeof parseCardQuery> | null>(null);
+    const [typed, setTyped] = useState<Typed | null>(null);
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
+    const [scanner] = useState(canScanCards);
     const fileInput = useRef<HTMLInputElement>(null), cameraInput = useRef<HTMLInputElement>(null);
     const abort = useRef<AbortController | null>(null);
+    const searches = useRef(0);
     useEffect(() => () => abort.current?.abort(), []);
 
-    function submit(event: FormEvent) {
-        event.preventDefault();
-        const parsed = parseCardQuery(text);
-        if (parsed.name) { abort.current?.abort(); setScan(null); setCard(parsed); }
+    function restart() {
+        abort.current?.abort();
+        const controller = new AbortController();
+        abort.current = controller;
+        return controller;
+    }
+    async function find(input: string) {
+        const query = input.trim();
+        if (!query) return;
+        const controller = restart();
+        setScan(null);
+        setTyped({ phase: "finding", text: query });
+        try { setTyped({ phase: "done", text: query, result: await findCardForValue(query, controller.signal), id: ++searches.current }); }
+        catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
     }
     function startScan() {
-        setCard(null);
         // A live camera needs a secure page; otherwise the phone's own camera app takes the photo.
         if (liveCameraAvailable()) setCamera(true); else cameraInput.current?.click();
     }
     async function read(photo: CardPhoto) {
         setCamera(false);
-        abort.current?.abort();
-        const controller = new AbortController();
-        abort.current = controller;
+        const controller = restart();
+        setTyped(null);
         setScan({ phase: "reading", photo });
         try { setScan({ phase: "done", photo, result: await scanCardForValue(photo.dataUrl, controller.signal) }); }
         catch (reason) { if (!controller.signal.aborted) setScan({ phase: "failed", photo, error: reason instanceof Error ? reason.message : "The card couldn't be read. Try again." }); }
@@ -60,28 +68,40 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
         catch (reason) { setScan({ phase: "failed", photo: null, error: reason instanceof Error ? reason.message : "That photo couldn't be opened." }); }
     }
 
-    const result = scan?.phase === "done" ? scan.result : null;
-    const reading = result?.reading;
-    const suggestions: ValueSuggestion[] = result?.target ? [{ label: `From photo · ${targetLabel(result.target)}`, target: result.target }] : [];
+    const scanned = scan?.phase === "done" ? scan.result : null;
+    const reading = scanned?.reading;
+    const found = typed?.phase === "done" ? typed.result : null;
+    const scanSuggestions: ValueSuggestion[] = scanned?.target ? [{ label: `From photo · ${targetLabel(scanned.target)}`, target: scanned.target }] : [];
+    const typedSuggestions: ValueSuggestion[] = found?.target ? [{ label: `You typed · ${targetLabel(found.target)}`, target: found.target }] : [];
+    const idle = !typed && !scan;
     return <section className={styles.lookup} aria-labelledby="value-title">
         <input ref={fileInput} type="file" accept="image/*" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
         <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
         {camera && <CameraCapture side="front" auto title="Scan a card" onCapture={photo => void read(photo)} onCancel={() => setCamera(false)}
             onUpload={() => { setCamera(false); fileInput.current?.click(); }} />}
 
-        <h2 id="value-title">Check a card's value</h2>
-        <p className={styles.lede}>Point your camera at the card and its value comes up: one number from recent eBay sales, checked against TCGplayer.</p>
-        <button type="button" className={styles.scan} onClick={startScan}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><rect x="8.5" y="7" width="7" height="10" rx="1.2" /></svg>
-            <span><strong>{scan ? "Scan another card" : "Scan a card"}</strong><small>Hold it in the frame; the photo takes itself</small></span>
-        </button>
-        <form className={styles.form} onSubmit={submit} role="search">
-            <label className={styles.field}>
-                <span className={styles.srOnly}>Card</span>
-                <input type="search" value={text} onChange={event => setText(event.target.value)} placeholder="Or type it: Charizard 4/102" autoComplete="off" enterKeyHint="search" />
-            </label>
-            <button type="submit" className={styles.submit} disabled={!text.trim()}>Check value</button>
-        </form>
+        <header className={styles.intro}>
+            <h2 id="value-title">Check a card's value</h2>
+            <p className={styles.lede}>{scanner ? "Scan the card or type it. One value comes up from recent eBay sold prices, with TCGplayer's market price beside it."
+                : "Type any card the way you'd say it: a name and set, a card number, even a nickname. One value comes up from recent eBay sold prices, with TCGplayer's market price beside it."}</p>
+        </header>
+        <div className={styles.ways}>
+            {scanner && <button type="button" className={styles.scan} onClick={startScan}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><rect x="8.5" y="7" width="7" height="10" rx="1.2" /></svg>
+                <span><strong>{scan ? "Scan another card" : "Scan a card"}</strong><small>Hold it in the frame; the photo takes itself</small></span>
+            </button>}
+            <CardSearchField value={text} onChange={setText} onSearch={query => { setText(query); void find(query); }} busy={typed?.phase === "finding"}
+                placeholder={scanner ? "Or type it: moonbreon, charizard base set…" : "Charizard base set holo, moonbreon, 1st edition Blastoise PSA 9…"} />
+        </div>
+
+        {typed?.phase === "finding" && <p className={styles.status} aria-live="polite"><span className={styles.spinner} aria-hidden="true" />Finding “{typed.text}”…</p>}
+        {typed?.phase === "failed" && <p className={styles.problem} role="alert">{typed.error}</p>}
+        {found && <>
+            {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
+            {found.options.length
+                ? <CardValueLookup key={found.id} card={{ name: found.input }} preset={found.options} suggestions={typedSuggestions} onFindCheaper={onFindCheaper} more={found.truncated} />
+                : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
+        </>}
 
         {scan && <div className={styles.scanned} aria-live="polite">
             {scan.photo && <img src={scan.photo.dataUrl} alt="Your photo of the card" />}
@@ -93,10 +113,49 @@ export function ValueLookup({ onFindCheaper }: { onFindCheaper?: FindCheaper }) 
                         <p className={styles.small}>{[reading!.set, reading!.firstEdition && "1st Edition", reading!.slab ? `${reading!.slab.grader} ${reading!.slab.grade ?? ""} slab` : reading!.condition && `Looks ${reading!.condition} from the photo`].filter(Boolean).join(" · ")}</p></>}
             </div>
         </div>}
-        {result && (result.options.length
-            ? <CardValueLookup key={result.id} card={reading!} preset={result.options} suggestions={suggestions} onFindCheaper={onFindCheaper} />
-            : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and number instead.</p>)}
-        {card && <CardValueLookup key={JSON.stringify(card)} card={card} onFindCheaper={onFindCheaper} />}
-        {!card && !scan && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
+        {scanned && (scanned.options.length
+            ? <CardValueLookup key={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} onFindCheaper={onFindCheaper} />
+            : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
+        {idle && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
     </section>;
+}
+
+const POPULAR = popular.cards.map(card => ({ name: card.name, number: card.number, set: card.set }));
+
+/** One search field with suggestions as you type: nicknames, well-known cards and every Pokémon. Plain code, instant. */
+function CardSearchField({ value, onChange, onSearch, busy, placeholder }: { value: string; onChange: (value: string) => void; onSearch: (value: string) => void; busy: boolean; placeholder: string }) {
+    const [open, setOpen] = useState(false);
+    const [active, setActive] = useState(-1);
+    const id = useId();
+    const suggestions = useMemo(() => suggestCards(value, POPULAR), [value]);
+    const shown = open && suggestions.length > 0 && !(suggestions.length === 1 && suggestions[0]!.value.toLowerCase() === value.trim().toLowerCase());
+    function choose(item: CardSuggestion) { setOpen(false); setActive(-1); onSearch(item.value); }
+    function submit(event: FormEvent) {
+        event.preventDefault();
+        if (shown && active >= 0) { choose(suggestions[active]!); return; }
+        setOpen(false);
+        if (value.trim()) onSearch(value);
+    }
+    function keys(event: KeyboardEvent<HTMLInputElement>) {
+        if (event.key === "ArrowDown" && suggestions.length) { event.preventDefault(); setOpen(true); setActive(index => (index + 1) % suggestions.length); }
+        else if (event.key === "ArrowUp" && shown) { event.preventDefault(); setActive(index => (index <= 0 ? suggestions.length : index) - 1); }
+        else if (event.key === "Escape" && shown) { event.preventDefault(); setOpen(false); setActive(-1); }
+    }
+    return <form className={styles.form} onSubmit={submit} role="search">
+        <div className={styles.field}>
+            <label htmlFor={`${id}-input`} className={styles.srOnly}>Card</label>
+            <svg className={styles.searchIcon} viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+            <input id={`${id}-input`} type="search" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false} enterKeyHint="search"
+                role="combobox" aria-expanded={shown} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={shown && active >= 0 ? `${id}-${active}` : undefined}
+                onChange={event => { onChange(event.target.value); setOpen(true); setActive(-1); }} onKeyDown={keys}
+                onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} />
+            {shown && <ul id={`${id}-list`} role="listbox" aria-label="Suggestions" className={styles.suggestions}>
+                {suggestions.map((item, index) => <li key={item.value} id={`${id}-${index}`} role="option" aria-selected={index === active}
+                    onMouseDown={event => { event.preventDefault(); choose(item); }} onMouseEnter={() => setActive(index)}>
+                    <span>{item.label}</span>{item.detail && <small>{item.detail}</small>}
+                </li>)}
+            </ul>}
+        </div>
+        <button type="submit" className={styles.submit} disabled={!value.trim() || busy}>{busy ? "Finding…" : "Check value"}</button>
+    </form>;
 }

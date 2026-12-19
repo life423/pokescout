@@ -138,7 +138,7 @@ export function estimateValue(checked: CheckedSale[], target: ValueTarget, tcgpl
             for (const sale of counted) sale.weight = Math.round(saleWeight(sale, today) / total * 1000) / 1000;
             const price = cents(Math.min(reference * factor / 10_000, ...better));
             return { price, method: "ebay-calibrated", confidence: "medium", salesUsed: used, windowDays: Math.max(...plans.map(item => item.windowDays)), check: check(price),
-                basis: `${matched.length ? `Only ${salesText(matched.length)} said ${targetLabel(target)}` : `No recent sale said ${targetLabel(target)}`}, so this uses ${salesText(used)} in other conditions and how TCGplayer prices each condition` };
+                basis: `From ${salesText(used)} on eBay in other conditions, scaled to ${targetLabel(target)} by TCGplayer's price for each condition` };
         }
         exclude(pool, wanted === "NM" ? "condition-unstated" : "other-condition");
         for (const sale of pool) if (!sale.statedCondition) sale.reason = "condition-unstated";

@@ -13,7 +13,8 @@ const pending = new Map<number, { resolve(value: any): void; reject(error: Error
 function marketRequest(request: { key: string; now: number; since?: number; body?: unknown; once?: boolean }): Promise<any> {
     if (!worker) {
         const started = new Worker(new URL("./market-cache-worker.mjs", import.meta.url),
-            { workerData: path.join(DATA_DIR, "market-data.sqlite"), execArgv: [] });
+            // SQLite's WAL needs local disk; hosted, POKESCOUT_MARKET_CACHE_FILE puts this cache off the network share.
+            { workerData: process.env.POKESCOUT_MARKET_CACHE_FILE?.trim() || path.join(DATA_DIR, "market-data.sqlite"), execArgv: [] });
         worker = started;
         const stopped = (cause: Error) => {
             if (worker !== started) return;

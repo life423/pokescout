@@ -47,3 +47,27 @@ test("tunnel names are refused even when the old POKESCOUT_PUBLIC_HOSTS setting 
     assert.equal(await status({ Host: tunnel, "X-Forwarded-Proto": "https" }), 403);
     assert.equal(await status({ Host: `localhost:${port}` }), 200);
 });
+
+test("hosted, the API accepts the public name over https from its own origin only", async t => {
+    const previous = process.env.POKESCOUT_PUBLIC_ORIGIN;
+    process.env.POKESCOUT_PUBLIC_ORIGIN = "https://pokescout.example.com";
+    t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_PUBLIC_ORIGIN; else process.env.POKESCOUT_PUBLIC_ORIGIN = previous; });
+    const app = express();
+    app.set("trust proxy", "loopback");
+    app.use("/api", localApi);
+    app.get("/api/ping", (_req, res) => { res.json({ ok: true }); });
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const port = (server.address() as { port: number }).port;
+    const status = (headers: Record<string, string>) => new Promise<number | undefined>((resolve, reject) => {
+        const request = http.get(`http://127.0.0.1:${port}/api/ping`, { headers: { "X-Pokemon-Flipper": "1", ...headers } }, response => {
+            response.resume(); response.on("end", () => resolve(response.statusCode)); });
+        request.on("error", reject);
+    });
+    const host = "pokescout.example.com";
+    assert.equal(await status({ Host: host, "X-Forwarded-Proto": "https", Origin: `https://${host}` }), 200);
+    assert.equal(await status({ Host: host }), 403, "plain http is refused");
+    assert.equal(await status({ Host: host, "X-Forwarded-Proto": "https", Origin: "https://evil.example" }), 403);
+    assert.equal(await status({ Host: "other.example.com", "X-Forwarded-Proto": "https" }), 403);
+});

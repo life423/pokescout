@@ -1,0 +1,119 @@
+import species from "./pokemon-names.json" with { type: "json" };
+
+// Tidies what someone types for a card before it is understood: collector nicknames become the
+// card they mean, and a misspelled Pokémon name becomes the real one. Plain code, no AI, shared by
+// Find a card and Check value (server) and the search suggestions (client).
+
+export const POKEMON_NAMES: readonly string[] = species.names;
+
+/** Nicknames collectors use for one specific card. Only well-known ones, each naming a single printing. */
+export const CARD_NICKNAMES: readonly { nickname: string; card: string }[] = [
+    { nickname: "moonbreon", card: "Umbreon VMAX 215/203 Evolving Skies" },
+    { nickname: "umbreon alt art", card: "Umbreon VMAX 215/203 Evolving Skies" },
+    { nickname: "rayquaza alt art", card: "Rayquaza VMAX 218/203 Evolving Skies" },
+    { nickname: "lugia alt art", card: "Lugia V 186/195 Silver Tempest" },
+    { nickname: "giratina alt art", card: "Giratina V 186/196 Lost Origin" },
+    { nickname: "sylveon alt art", card: "Sylveon VMAX 212/203 Evolving Skies" },
+];
+// Short words that stand for longer ones.
+const WORDS: readonly [RegExp, string][] = [
+    [/\bzard\b/gi, "Charizard"],
+    [/\b(?:1st|first)\s*ed\.?(?!i)\b/gi, "1st Edition"],
+    [/\bshadowles\b/gi, "Shadowless"],
+];
+// Words that are never a misspelled Pokémon, though some sit close to one.
+const KEEP = new Set(["edition", "unlimited", "shadowless", "holo", "holofoil", "reverse", "promo", "secret", "illustration", "special", "celebrations",
+    "evolving", "skies", "fossil", "jungle", "rocket", "gym", "heroes", "challenge", "genesis", "discovery", "revelation", "destiny", "expedition",
+    "aquapolis", "skyridge", "legendary", "collection", "classic", "silver", "tempest", "origin", "brilliant", "stars", "astral", "radiance", "paldea",
+    "obsidian", "flames", "paradox", "temporal", "forces", "twilight", "masquerade", "shrouded", "fable", "stellar", "crown", "surging", "sparks",
+    "prismatic", "evolutions", "journey", "together", "rivals", "black", "white", "bolt", "flare", "mega", "dark", "light", "shining", "radiant",
+    "alolan", "galarian", "hisuian", "paldean", "vmax", "vstar", "graded", "ungraded", "mint", "played", "lightly", "moderately", "heavily", "damaged",
+    "pokemon", "card", "cards", "english", "japanese", "first", "base", "team", "trainer", "energy", "stadium", "supporter", "full", "art", "alternate",
+    "hidden", "fates", "shiny", "vault", "crystal", "storm", "power", "keepers", "great", "encounters", "majestic", "dawn", "arceus", "triumphant",
+    "undaunted", "unleashed", "emerging", "guardians", "rising", "burning", "shadows", "crimson", "invasion", "ultra", "prism", "lost", "thunder",
+    "unbroken", "bonds", "unified", "minds", "cosmic", "eclipse", "sword", "shield", "rebel", "clash", "darkness", "ablaze", "vivid", "voltage",
+    "battle", "styles", "chilling", "reign", "fusion", "strike", "delta", "spark", "scarlet", "violet", "destined", "phantasmal", "ascended"]);
+
+const letters = (text: string) => text.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+const SPECIES = POKEMON_NAMES.filter(name => !/\s/.test(name)).map(name => ({ name, key: letters(name) })).filter(item => item.key.length >= 4);
+const KNOWN = new Set(SPECIES.map(item => item.key));
+
+/** Edit distance with swaps of neighbors (Damerau), stopping early past `limit`. */
+export function editDistance(a: string, b: string, limit = 3): number {
+    if (Math.abs(a.length - b.length) > limit) return limit + 1;
+    const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j++) rows[0]![j] = j;
+    for (let i = 1; i <= a.length; i++) {
+        let best = Infinity;
+        for (let j = 1; j <= b.length; j++) {
+            const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+            let value = Math.min(rows[i - 1]![j]! + 1, rows[i]![j - 1]! + 1, rows[i - 1]![j - 1]! + cost);
+            if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) value = Math.min(value, rows[i - 2]![j - 2]! + 1);
+            rows[i]![j] = value;
+            best = Math.min(best, value);
+        }
+        if (best > limit) return limit + 1;
+    }
+    return rows[a.length]![b.length]!;
+}
+
+/** The Pokémon a misspelled word most likely means, when exactly one is close enough. */
+export function correctPokemonWord(word: string): string | null {
+    const key = letters(word);
+    if (key.length < 5 || KNOWN.has(key) || KEEP.has(key) || key !== word.toLowerCase().replace(/[^a-z]/g, "") || /\d/.test(word)) return null;
+    const limit = key.length >= 8 ? 2 : 1;
+    let best: { name: string; distance: number }[] = [];
+    for (const item of SPECIES) {
+        const distance = editDistance(key, item.key, limit);
+        if (distance > limit) continue;
+        if (!best.length || distance < best[0]!.distance) best = [{ name: item.name, distance }];
+        else if (distance === best[0]!.distance) best.push({ name: item.name, distance });
+    }
+    return best.length === 1 ? best[0]!.name : null;
+}
+
+export interface TidiedCardText { text: string; notes: string[] }
+/** "moonbreon" → "Umbreon VMAX 215/203 Evolving Skies"; "charzard base set" → "Charizard base set". */
+export function tidyCardText(input: string): TidiedCardText {
+    let text = input.trim().replace(/\s+/g, " ");
+    const notes: string[] = [];
+    const plain = text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    // A nickname names the card outright; the rest of what was typed (a grade, a condition) stays.
+    for (const { nickname, card } of [...CARD_NICKNAMES].sort((a, b) => b.nickname.length - a.nickname.length)) {
+        if (!(` ${plain} `).includes(` ${nickname} `) || /\d+\s*\/\s*\d+/.test(text)) continue;
+        const words = nickname.split(" ").map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        text = text.replace(new RegExp(`\\b${words.join("[^a-z0-9]+")}\\b`, "i"), card).trim();
+        notes.push(`Read “${nickname}” as ${card}.`);
+        break;
+    }
+    for (const [pattern, replacement] of WORDS) text = text.replace(pattern, replacement);
+    text = text.replace(/[\p{L}'’.-]+/gu, word => {
+        const fixed = correctPokemonWord(word);
+        if (!fixed) return word;
+        notes.push(`Read “${word}” as ${fixed}.`);
+        return fixed;
+    });
+    return { text, notes };
+}
+
+export interface CardSuggestion { label: string; detail: string | null; value: string }
+/** Suggestions as someone types: nicknames, then known cards and Pokémon whose name starts with the text, then ones containing it. */
+export function suggestCards(input: string, cards: readonly { name: string; number: string; set: string }[] = [], limit = 8): CardSuggestion[] {
+    const query = input.trim().toLowerCase().replace(/\s+/g, " ");
+    if (query.length < 2) return [];
+    const found: CardSuggestion[] = [];
+    const add = (item: CardSuggestion) => { if (found.length < limit && !found.some(other => other.value.toLowerCase() === item.value.toLowerCase())) found.push(item); };
+    for (const { nickname, card } of CARD_NICKNAMES) if (nickname.startsWith(query)) add({ label: nickname[0]!.toUpperCase() + nickname.slice(1), detail: card, value: card });
+    const known = cards.map(card => ({ label: `${card.name} ${card.number}`, detail: card.set, value: `${card.name} ${card.number} ${card.set}` }));
+    const species = POKEMON_NAMES.map(name => ({ label: name, detail: null, value: name }));
+    const starts = (item: CardSuggestion) => item.label.toLowerCase().startsWith(query) || item.value.toLowerCase().startsWith(query);
+    const inside = (item: CardSuggestion) => ` ${item.value.toLowerCase()}`.includes(` ${query}`);
+    // A Pokémon first when its name is what's typed so far, then that Pokémon's well-known cards.
+    for (const item of species) if (starts(item)) { add(item); break; }
+    for (const item of known) if (starts(item)) add(item);
+    for (const item of species) if (starts(item)) add(item);
+    for (const item of known) if (inside(item)) add(item);
+    // A misspelled first word still finds its Pokémon.
+    if (found.length < 3 && query.length >= 5) { const fixed = correctPokemonWord(query.split(" ")[0]!); if (fixed) add({ label: fixed, detail: null, value: fixed }); }
+    return found;
+}

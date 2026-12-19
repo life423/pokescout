@@ -47,6 +47,12 @@ docker compose up -d --build
 
 The image is distroless and runs as an unprivileged user with a read-only filesystem. It holds no secrets: compose reads `.env` when the container starts. Saved data lives in the `pokescout-data` volume, and the port is published on `127.0.0.1:3019` only. Stop `npm run search` first, because both use port 3019. Development still uses `npm run dev` or `npm run search:dev`.
 
+## Hosting at pokescout.drewclark.io
+
+Every push to `main` runs the checks and security scans (`deploy.yml`). When they pass, it builds the image, pushes it to the private registry `pokescoutacr`, and updates the Azure Container App `pokescout` in `rg-pokescout-app`. Then it waits until `/healthz` answers with the new commit. If it never does, it rolls back to the previous image. GitHub signs in to Azure with OpenID Connect, so no Azure password is stored in GitHub.
+
+Two locks guard the hosted app. Azure's built-in sign-in (Easy Auth, Google) stops anyone who isn't signed in before they reach the app. Then the app's owner check admits only the owner's account. Only `/healthz` (it answers `ok <commit>`) is outside the first lock. The app answers only `POKESCOUT_PUBLIC_ORIGIN` over https, so the cloud's default address gets nothing. Keys are Container App secrets. Saved data is on the Azure Files share `data` in `stpokescoutdata`. The market cache lives on the replica's local disk, because SQLite needs it. The app runs one replica at most and scales to zero when idle, so scheduled sniper work only runs while it is awake.
+
 ## Android app
 
 The Android app is a thin shell (Capacitor, in `mobile/`) that opens Pokescout from your PC over the phone's USB or wireless debugging link. Nothing is exposed to the internet; the server stays bound to localhost.
@@ -90,7 +96,7 @@ npm test -- --test-concurrency=4
 npm run build
 ```
 
-Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials. On every push it also runs `npm audit` (high and critical fail), a gitleaks secret scan of the full history, a Semgrep code scan, and a Docker image build with a Trivy vulnerability scan and a start-up check. Nothing is published or deployed. Dependabot proposes weekly dependency and action updates.
+Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials. On every push and pull request it also runs `npm audit` (high and critical fail), a gitleaks secret scan of the full history, a Semgrep code scan, and a Docker image build with a Trivy vulnerability scan and a start-up check. Pull requests are only checked; pushes to `main` deploy (see Hosting). Dependabot proposes weekly dependency and action updates.
 
 For the offline browser fixture, build the client and run `node --import tsx test/manual/card-search-preview.ts`, then open [localhost:3020](http://localhost:3020). Fixture prices and condition estimates are invented and prominently labeled; its example images use public seller-image URLs. It makes no AI or listing API calls. The Blastoise fixture with Any condition and no price ceiling exercises three automatic stages, recommendations, galleries and chat. Mewtwo exercises ambiguous catalog selection. Error, Empty, Slow, Search partial and review/gallery error scenarios are also available.
 

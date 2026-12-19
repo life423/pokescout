@@ -1,5 +1,5 @@
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
-import { CONDITION_ORDER, type ConditionPrice, type DailyVolume, type SaleType, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
+import { CONDITION_ORDER, type ConditionPrice, type DailyPrice, type DailyVolume, type SaleType, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 
 // PKMNPrices reads for the card value. Every call goes through the existing cached,
@@ -110,4 +110,31 @@ export const VOLUME_PERIODS = [30, 90, 180, 365] as const;
 export async function loadVolume(cardId: number, variant: string, graded: boolean, periodDays: typeof VOLUME_PERIODS[number], get: Get = pkmnPricesGet, unlabeled = false): Promise<DailyVolume[]> {
     const params = new URLSearchParams({ currency: "usd", period: `${periodDays}d`, graded: String(graded), ...!unlabeled && { variant }, limit: String(Math.min(400, (periodDays + 5) * (unlabeled ? 2 : 1))) });
     return parseVolume(await get(`/cards/${cardId}/sales/volume?${params}`, SOLD_PAGE_HOURS), variant, graded, unlabeled);
+}
+
+const HISTORY_NAMES: Record<ConditionCode, string> = { NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" };
+/** TCGplayer's daily market price for one printing and condition, oldest first. */
+export function parseConditionHistory(body: unknown, variant: string, condition: ConditionCode): DailyPrice[] {
+    if (!object(body) || !Array.isArray(body.data)) return [];
+    const days = new Map<string, DailyPrice>();
+    for (const row of body.data) {
+        if (!object(row) || row.source !== "tcgplayer" || (row.currency ?? "USD").toUpperCase() !== "USD") continue;
+        if (typeof row.variant === "string" && !sameVariant(row.variant, variant)) continue;
+        if (CONDITION_NAMES[String(row.condition ?? "").trim().toLowerCase()] !== condition) continue;
+        const date = day(row.date), price = positive(row.avg) ? row.avg : positive(row.market_price) ? row.market_price : null;
+        if (date && price !== null && !days.has(date)) days.set(date, { date, price });
+    }
+    return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+export async function loadConditionHistory(cardId: number, variant: string, condition: ConditionCode, periodDays: typeof VOLUME_PERIODS[number], get: Get = pkmnPricesGet): Promise<DailyPrice[]> {
+    const found: DailyPrice[] = [];
+    // One row a day; a year may come back over a few pages.
+    for (let page = 1; page <= 4; page++) {
+        const params = new URLSearchParams({ currency: "usd", period: `${periodDays}d`, variant, condition: HISTORY_NAMES[condition], limit: String(periodDays + 5), page: String(page) });
+        const body = await get(`/cards/${cardId}/prices/history?${params}`, 12);
+        found.push(...parseConditionHistory(body, variant, condition));
+        const pages = object(body) && object(body.pagination) ? Number(body.pagination.total_pages) : 1;
+        if (!(page < pages)) break;
+    }
+    return found.filter((item, index) => found.findIndex(other => other.date === item.date) === index).sort((a, b) => a.date.localeCompare(b.date));
 }

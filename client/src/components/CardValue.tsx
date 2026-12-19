@@ -58,6 +58,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
     const estimate = current?.estimate ?? null;
     const label = targetLabel(target);
     return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
+        <TargetPicker target={target} onChange={setTarget} suggestions={suggestions} />
         <div className={styles.head} aria-live="polite">
             <p className={styles.eyebrow}>Market value · {label}</p>
             {error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={() => setAttempt(n => n + 1)}>Try again</button></div>
@@ -82,12 +83,9 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
                         Find it cheaper <span>under {money(estimate.price!)}</span></button>}
                 </>}
         </div>
-        <TargetPicker target={target} onChange={setTarget} suggestions={suggestions} />
-        {/* While a new selection loads, the last one's graph and sources stay, faded and labeled, never passed off as current. */}
-        {shown && <div className={styles.detail} data-stale={!current || undefined} aria-hidden={!current || undefined}>
-            {!current && <p className={styles.staleNote}>{error ? `Showing ${targetLabel(shown.target)}; ${label} couldn't load` : `Still showing ${targetLabel(shown.target)} while ${label} loads`}</p>}
-            <TrendGraph key={targetKey(shown.target)} value={shown} firstEdition={firstEdition} />
-            <Sources value={shown} />
+        {current && <div className={styles.detail}>
+            <TrendGraph key={targetKey(current.target)} value={current} firstEdition={firstEdition} />
+            <Sources value={current} />
         </div>}
     </section>;
 }
@@ -123,14 +121,14 @@ function TargetPicker({ target, onChange, suggestions }: { target: ValueTarget; 
             </div>
         </div>}
         <div className={styles.row}>
-            <span className={styles.fieldLabel}>Raw</span>
+            <span className={styles.fieldLabel}>Raw condition</span>
             <div className={styles.chips} role="group" aria-label="Raw condition">
-                {CONDITION_CODES.map(code => <button key={code} type="button" className={styles.chip} title={CONDITION_NAMES[code]}
+                {CONDITION_CODES.map(code => <button key={code} type="button" className={styles.chip} title={CONDITION_NAMES[code]} aria-label={CONDITION_NAMES[code]}
                     aria-pressed={target.kind === "raw" && target.condition === code} onClick={() => onChange({ kind: "raw", condition: code as ConditionCode })}>{code}</button>)}
             </div>
         </div>
         <div className={styles.row}>
-            <span className={styles.fieldLabel}>Graded</span>
+            <span className={styles.fieldLabel}>Graded card</span>
             <div className={styles.chips} role="group" aria-label="Grading company">
                 {GRADERS.map(item => <button key={item} type="button" className={styles.chip} aria-pressed={graded?.grader === item}
                     onClick={() => onChange({ kind: "graded", grader: item, grade: gradesFor(item).includes(grade) ? grade : "9", qualifier: null })}>{item}</button>)}
