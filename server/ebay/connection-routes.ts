@@ -16,7 +16,8 @@ function privateResponse(res: Response) {
     res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
 }
 
-export function ebayConnectionRoutes(connection: Connection, reconcileSandbox: () => Promise<unknown>) {
+/** eBay allows one OAuth return address per keyset, so the hosted app and local installs share one return page (client/public/ebay-return.html). */
+export function ebayConnectionRoutes(connection: Connection, reconcileSandbox: () => Promise<unknown>, returnTag: (req: Request) => string = () => "") {
     const api = Router();
     const callback = Router();
 
@@ -42,7 +43,7 @@ export function ebayConnectionRoutes(connection: Connection, reconcileSandbox: (
         if (!settings.configured) { res.status(409).json({ error: "eBay sign-in is temporarily unavailable." }); return; }
         // A new attempt belongs to the browser that launched it from the protected local API.
         const browserKey = randomBytes(32).toString("hex");
-        const authorizationUrl = await connection.start(env, browserKey);
+        const authorizationUrl = await connection.start(env, browserKey, returnTag(req));
         res.cookie(cookie, browserKey, { path: callbackPath, sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: 10 * 60_000 });
         res.json({ authorizationUrl });
     });

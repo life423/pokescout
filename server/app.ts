@@ -7,7 +7,7 @@ import { startDeletionPolling } from "./ebay/deletion-queue.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
 import { localApi } from "./lib/local-api.ts";
-import { listenHost, localHostOnly, rateLimit, securityHeaders } from "./lib/hardening.ts";
+import { listenHost, localHostOnly, publicOrigin, rateLimit, securityHeaders } from "./lib/hardening.ts";
 import { ownerWarnings } from "./accounts/owner.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
@@ -15,6 +15,7 @@ import { startDatabase, stopDatabase } from "./db/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
 import { createSniperScheduler } from "./sniper/scheduler.ts";
+import { keepAwakeWhileArmed } from "./sniper/keep-awake.ts";
 import { sniperRoutes } from "./sniper/routes.ts";
 import { ebayConnectionRoutes } from "./ebay/connection-routes.ts";
 import { buyerConnection } from "./ebay/buyer-connection.ts";
@@ -136,7 +137,8 @@ app.use("/api/sniper", (req, res, next) => {
     next();
 });
 app.use("/api/sniper", sniperRoutes(auctionSniper, sniperCapabilities, readSniperQuote, () => shutdown.signal));
-const ebayConnection = ebayConnectionRoutes(buyerConnection, () => auctionSniper.reconcileBuyerJobs());
+const ebayConnection = ebayConnectionRoutes(buyerConnection, () => auctionSniper.reconcileBuyerJobs(),
+    req => req.hostname === publicOrigin()?.hostname ? "h" : "l" + PORT);
 app.use("/api/ebay/connection", (req, res, next) => {
     if (req.body?.environment === "sandbox" || req.query.environment === "sandbox") return accounts.requireAdmin(req, res, next);
     next();
@@ -251,4 +253,5 @@ server.listen(PORT, LISTEN_HOST, () => {
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
     // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
     void startDatabase(shutdown.signal);
+    keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
 });

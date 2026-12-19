@@ -79,3 +79,25 @@ test("only the initiating browser can finish sign-in, and the redirect removes t
     assert.deepEqual(await publicDisconnect.json(), { configured: false, connected: false });
     assert.deepEqual(disconnects, ["sandbox", "production"]);
 });
+
+test("sign-in tells eBay's shared return page which app started it", async t => {
+    const tags: string[] = [];
+    const { api } = ebayConnectionRoutes({
+        status: async () => ({ configured: true, connected: false, missing: [] }),
+        start: async (_env, _key, tag) => { tags.push(tag ?? ""); return "https://auth.sandbox.ebay.com/oauth2/authorize?state=x"; },
+        complete: async () => "sandbox",
+        disconnect: async () => {},
+    }, async () => {}, req => req.get("x-test-host") === "hosted" ? "h" : "l3019");
+    const app = express();
+    app.use("/api/ebay/connection", localApi, express.json(), api);
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const host of ["hosted", "local"]) {
+        const response = await fetch(base + "/api/ebay/connection/start", { method: "POST",
+            headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1", "x-test-host": host }, body: JSON.stringify({ environment: "sandbox" }) });
+        assert.equal(response.status, 200);
+    }
+    assert.deepEqual(tags, ["h", "l3019"]);
+});
