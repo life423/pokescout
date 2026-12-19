@@ -8,7 +8,6 @@ import { SignIn } from "./components/SignIn";
 import { AccountMenu } from "./components/AccountMenu";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
-import type { CheaperSearch } from "./components/CardValue";
 import { ValueLookup } from "./components/ValueLookup";
 import { TrainingReview } from "./components/TrainingReview";
 import { fetchAccount, signOut, type AccountState } from "./api";
@@ -39,9 +38,6 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
-    // "Find it cheaper" on a scanned card opens a deal search for it.
-    const [cheaper, setCheaper] = useState<CheaperSearch | null>(null);
-    const findCheaper = useCallback((search: CheaperSearch) => { setCheaper(search); setView("search"); window.scrollTo({ top: 0 }); }, []);
     const [view, setView] = useState<"search" | "value" | "grade" | "auctions" | "admin" | "training">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "training" ? "training" : "search";
@@ -107,9 +103,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} cheaper={cheaper} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
-                {page === "value" && <ValueLookup onFindCheaper={findCheaper} />}
-                {page === "grade" && <PhotoGrader onFindCheaper={findCheaper} />}
+                <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
+                {page === "value" && <ValueLookup />}
+                {page === "grade" && <PhotoGrader />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}

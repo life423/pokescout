@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
 import { catalogQueries, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, variantFor } from "../../server/value/service.ts";
-import { loadSoldSales, parseSale, parseVolume } from "../../server/value/market-data.ts";
+import { parseSale, parseVolume } from "../../server/value/market-data.ts";
+import { createSalesStore, FILL_ROWS } from "../../server/value/sales-store.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
 
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
@@ -18,14 +19,19 @@ test("the printing comes from the catalog's own variant label", () => {
     assert.throws(() => printingFrom(detail, "reverse-holo"), /no prices in this finish/);
 });
 
-test("a card value from recorded responses, rules only: no AI is asked", async () => {
+// A store that keeps everything in memory.
+const memory = () => { const saved = new Map<string, any>(); return { read: async (key: string) => saved.get(key) ?? null, write: async (key: string, value: any) => { saved.set(key, value); } }; };
+
+test("a card value from recorded responses, graded: no title reads are asked", async () => {
     const pages: Record<string, unknown> = { "/cards/12927?currency=usd": fixture("charizard-base-detail.json") };
     const psa = fixture("charizard-base-psa8.json");
     const get = async (path: string) => pages[path] ?? (path.includes("/listings/ebay?") ? { ...psa, pagination: { has_more: false } } : null);
-    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "graded", grader: "PSA", grade: "8", qualifier: null }, today: "2026-12-18" }, undefined, get);
+    let asked = 0;
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "graded", grader: "PSA", grade: "8", qualifier: null }, today: "2026-12-18" }, undefined,
+        { get, sales: createSalesStore({ get, store: memory() }), read: async sales => { asked += sales.length; return { reads: new Map(), failed: false }; } });
     assert.equal(value.printing.finish, "holo");
+    assert.equal(asked, 0);
     assert.ok(value.sales.every(sale => sale.reason !== null || sale.counted));
-    assert.equal(value.estimate.method, "ebay");
     assert.ok(value.estimate.price! > 1000);
     assert.equal(value.tcgplayer.length, 5);
     assert.deepEqual(value.notes, []);
@@ -33,6 +39,7 @@ test("a card value from recorded responses, rules only: no AI is asked", async (
 
 test("targets: conditions, graders, half grades and qualifier tiers", () => {
     assert.deepEqual(parseTarget({ kind: "raw", condition: "LP" }), { kind: "raw", condition: "LP" });
+    assert.deepEqual(parseTarget({ kind: "raw", condition: "any" }), { kind: "raw", condition: "any" });
     assert.equal(parseTarget({ kind: "raw", condition: "EX" }), null);
     assert.deepEqual(parseTarget({ kind: "graded", grader: "CGC", grade: 9.5 }), { kind: "graded", grader: "CGC", grade: "9.5", qualifier: null });
     assert.deepEqual(parseTarget({ kind: "graded", grader: "CGC", grade: "10", qualifier: "Pristine" }), { kind: "graded", grader: "CGC", grade: "10", qualifier: "Pristine" });
@@ -76,34 +83,58 @@ test("printing search: a year with no set goes through the dated catalog first",
     assert.deepEqual(options.map(option => option.catalogId), ["pkmnprices-12927"]);
 });
 
-test("Shadowless: Unlimited and 1st Edition are priced apart, and unlabeled sales belong to Unlimited", async () => {
+test("Shadowless: Unlimited and 1st Edition are priced apart; a card with a 1st Edition reads every printing so unlabeled sales come too", async () => {
     assert.equal(variantFor(shadowless, "holo"), "Unlimited Holofoil");
     assert.equal(variantFor(shadowless, "holo", true), "1st Edition Holofoil");
     assert.equal(hasFirstEdition(shadowless, "holo"), true);
     assert.equal(hasFirstEdition(baseSet, "holo"), false);
     assert.equal(printingFrom(shadowless, "holo", true).edition, "first-edition");
     assert.throws(() => printingFrom(baseSet, "holo", true), /no 1st Edition prices/);
-    const row = { id: 1, title: "Shadowless Blastoise 2/102", price: 500, currency: "USD", sold_at: "2026-12-10T00:00:00Z", variant: null };
-    assert.equal(parseSale(row), null);
-    assert.equal(parseSale(row, "Unlimited Holofoil")!.variant, "Unlimited Holofoil");
+    const row = { id: 1, title: "Shadowless Blastoise 2/102", price: 500, currency: "USD", sold_at: "2026-12-10T00:00:00Z", variant: null, listing_url: "https://www.ebay.com/itm/123456789012" };
+    assert.equal(parseSale(row)!.variant, null);
+    assert.equal(parseSale(row)!.url, "https://www.ebay.com/itm/123456789012?nordt=true&orig_cvip=true");
     const page = { data: [row, { ...row, id: 2, variant: "1st Edition Holofoil", price: 4000 }], pagination: { has_more: false } };
     const paths: string[] = [];
-    const { sales } = await loadSoldSales(19079, "Unlimited Holofoil", { kind: "raw", condition: "NM" }, async path => { paths.push(path); return page; }, true);
-    assert.deepEqual(sales.map(sale => sale.id), [1]);
+    const store = createSalesStore({ get: async path => { paths.push(path); return page; }, store: memory() });
+    const { sales } = await store.load({ cardId: 19079, variant: null, target: { kind: "raw", condition: "NM" } });
+    assert.deepEqual(sales.map(sale => sale.id), [1, 2]);
     assert.ok(!paths[0]!.includes("variant="));
-    const volume = { data: [{ date: "2026-12-10", currency: "USD", variant: null, graded: false, sales: 3, median: 500 }, { date: "2026-12-11", currency: "USD", variant: "1st Edition Holofoil", graded: false, sales: 1, median: 4000 }] };
-    assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false, true).map(day => day.sales), [3]);
-    assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false), []);
+    const volume = { data: [{ date: "2026-12-10", currency: "USD", variant: null, graded: false, sales: 3, median: 500 }, { date: "2026-12-10", currency: "USD", variant: "Unlimited Holofoil", graded: false, sales: 1, median: 700 },
+        { date: "2026-12-11", currency: "USD", variant: "1st Edition Holofoil", graded: false, sales: 1, median: 4000 }] };
+    // An unfiltered day's unlabeled and labeled rows add up.
+    assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false, true), [{ date: "2026-12-10", sales: 4, median: 550 }]);
+    assert.deepEqual(parseVolume(volume, "Unlimited Holofoil", false).map(day => day.sales), [1]);
 });
 
-test("a busy raw card reads on until two weeks are covered, a graded one stops at three pages", async () => {
-    let calls = 0;
-    const get = async () => { calls++; return { data: Array.from({ length: 20 }, (_, index) => ({ id: calls * 100 + index, title: "Charizard 4/102", price: 300, currency: "USD", sold_at: `2026-12-${String(18 - calls).padStart(2, "0")}`, variant: "Holofoil" })), pagination: { has_more: true, next_cursor: `c${calls}` } }; };
-    await loadSoldSales(12927, "Holofoil", { kind: "raw", condition: "NM" }, get);
-    assert.equal(calls, 5);
-    calls = 0;
-    await loadSoldSales(12927, "Holofoil", { kind: "graded", grader: "PSA", grade: "9", qualifier: null }, get);
-    assert.equal(calls, 3);
+test("the sales store: a first read goes back until it holds enough, later lookups ask only for new sales, a week on it reads again", async () => {
+    let now = Date.parse("2026-12-18T12:00:00Z");
+    const paths: string[] = [];
+    const page = (index: number, day: string) => ({ data: Array.from({ length: 20 }, (_, row) => ({ id: index * 100 + row, title: "Charizard 4/102", price: 300, currency: "USD", sold_at: day, variant: "Holofoil",
+        ingested_at: `${day}T0${row % 10}:00:00Z` })), pagination: { has_more: true, next_cursor: `c${index + 1}` } });
+    const get = async (path: string) => { paths.push(path); return path.includes("since=") ? { data: [{ id: 99999, title: "Charizard 4/102", price: 310, currency: "USD", sold_at: "2026-12-18", variant: "Holofoil", ingested_at: "2026-12-18T11:00:00Z" }], pagination: { has_more: false } }
+        : page(paths.length, "2026-12-17"); };
+    const store = createSalesStore({ get, store: memory(), now: () => now });
+    const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "NM" } as const };
+    const first = await store.load(query);
+    assert.equal(paths.length, FILL_ROWS / 20);
+    assert.equal(first.sales.length, FILL_ROWS);
+    assert.equal(first.complete, false);
+    await store.load(query);
+    assert.equal(paths.length, FILL_ROWS / 20, "fresh: nothing read");
+    now += 7 * 3_600_000;
+    const topped = await store.load(query);
+    assert.match(paths.at(-1)!, /since=2026-12-17T09%3A00%3A00Z/);
+    assert.equal(topped.sales.length, FILL_ROWS + 1);
+    assert.equal(topped.sales[0]!.id, 99999);
+    now += 7 * 86_400_000;
+    paths.length = 0;
+    await store.load(query);
+    assert.equal(paths.length, FILL_ROWS / 20, "a week on, read from scratch");
+    // A quiet card's first read stops once it reaches 90 days back with enough sales.
+    paths.length = 0;
+    const quiet = createSalesStore({ get: async path => { paths.push(path); return page(paths.length, "2026-08-01"); }, store: memory(), now: () => now });
+    await quiet.load({ ...query, cardId: 1 });
+    assert.equal(paths.length, 3);
 });
 
 test("value lookups pause when today's PKMNPrices credits run low", async () => {

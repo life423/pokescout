@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
-import { CardValuePanel, FINISH_NAMES, type FindCheaper, type ValueSuggestion } from "./CardValue";
+import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
 import styles from "./ScanValue.module.css";
 
 // A card's value from what we know of it (name, number, set): find its exact printing in the
@@ -9,20 +9,20 @@ import styles from "./ScanValue.module.css";
 
 const optionKey = (option: PrintingOption) => `${option.catalogId}:${option.finish}:${option.firstEdition ? "1st" : ""}`;
 
-export function ScanValue({ result, onFindCheaper }: { result: PhotoGradeResult; onFindCheaper?: FindCheaper }) {
+export function ScanValue({ result }: { result: PhotoGradeResult }) {
     if (!result.card?.name) return null;
     const suggestions: ValueSuggestion[] = [
         ...result.condition ? [{ label: `Raw · ${result.condition}`, target: { kind: "raw" as const, condition: result.condition } }] : [],
         ...result.psa ? [{ label: `If PSA ${result.psa}`, target: { kind: "graded" as const, grader: "PSA" as const, grade: String(result.psa), qualifier: null } }] : [],
         ...result.cgc ? [{ label: `If CGC ${result.cgc}`, target: { kind: "graded" as const, grader: "CGC" as const, grade: String(result.cgc), qualifier: null } }] : [],
     ];
-    return <CardValueLookup card={{ ...result.card, name: result.card.name }} suggestions={suggestions} onFindCheaper={onFindCheaper} />;
+    return <CardValueLookup card={{ ...result.card, name: result.card.name }} suggestions={suggestions} />;
 }
 
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown. */
-export function CardValueLookup({ card, finish, suggestions = [], preset, more = false, onFindCheaper }: {
+export function CardValueLookup({ card, finish, suggestions = [], preset, more = false }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[];
-    preset?: PrintingOption[]; more?: boolean; onFindCheaper?: FindCheaper;
+    preset?: PrintingOption[]; more?: boolean;
 }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
     const [chosen, setChosen] = useState<PrintingOption | null>(null);
@@ -63,6 +63,6 @@ export function CardValueLookup({ card, finish, suggestions = [], preset, more =
         </div>}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
             card={chosen} onChangePrinting={options.length > 1 ? () => setPicking(true) : undefined}
-            initialTarget={suggestions[0]?.target} suggestions={suggestions} onFindCheaper={onFindCheaper} />}
+            initialTarget={suggestions[0]?.target} suggestions={suggestions} />}
     </div>;
 }

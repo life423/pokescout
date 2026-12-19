@@ -1,10 +1,12 @@
 import type { ConditionCode } from "./photo-grade.ts";
 
-// The card value: one number from recent eBay sold sales, and every source behind it.
+// The card value: one number from eBay sold sales, and every source behind it.
 // The server computes all of it; the client only shows what it returns.
 
 export type SaleType = "auction" | "fixed_price" | "best_offer_accepted";
 export const CONDITION_ORDER: ConditionCode[] = ["NM", "LP", "MP", "HP", "DMG"];
+/** A raw sale's condition: one of the five, or unknown when neither the title rules nor the title read could tell. */
+export type ConditionClass = ConditionCode | "unknown";
 
 /** One eBay sale as PKMNPrices records it. */
 export interface SoldSale {
@@ -18,59 +20,59 @@ export interface SoldSale {
     grader: string | null;
     grade: string | null;
     qualifier: string | null;
-    variant: string;
+    /** PKMNPrices' printing label, or null when the title didn't pin one down (its Unlimited sales on cards with a 1st Edition). */
+    variant: string | null;
     attribution: "exact" | "shared" | "unknown";
     sellerCountry: string | null;
     url: string | null;
     itemId: string | null;
 }
 
-/** Why a sale was left out of the value. */
+/** Why a sale was left out of the value. One reason per sale, set where it is decided. */
 export type DropReason =
-    | "wrong-card" | "other-grade" | "lot" | "special-printing" | "other-language" | "altered" | "graded-as-raw"
-    | "not-usd" | "duplicate" | "no-sale-type" | "foreign-seller"
-    | "unpaid-relist" | "unconfirmed-spike" | "runaway-auction" | "outlier-high" | "outlier-low"
-    | "outside-window" | "other-condition" | "condition-unstated";
+    | "wrong-card" | "unclear-printing" | "other-grade" | "lot" | "special-printing" | "other-language" | "altered" | "graded-as-raw"
+    | "not-usd" | "duplicate" | "foreign-seller" | "unpaid-relist" | "outlier-high" | "outlier-low" | "outside-window";
 
 export const DROP_LABELS: Record<DropReason, string> = {
-    "wrong-card": "A different card or printing", "other-grade": "A different grade", lot: "A lot or several cards",
-    "special-printing": "A special or error printing", "other-language": "Not an English card", altered: "Signed, altered or a proxy",
+    "wrong-card": "A different card or printing", "unclear-printing": "Printing unclear: priced like another printing",
+    "other-grade": "A different grade", lot: "A lot or several cards",
+    "special-printing": "A special or error printing", "other-language": "Not an English card", altered: "Signed, altered, trimmed or a proxy",
     "graded-as-raw": "Graded or slabbed", "not-usd": "Not a US dollar sale", duplicate: "The same sale listed twice",
-    "no-sale-type": "Sold price not confirmed", "foreign-seller": "Seller outside the US",
-    "unpaid-relist": "Probably unpaid: relisted for less soon after", "unconfirmed-spike": "A price jump no later sale confirms",
-    "runaway-auction": "An auction far above Buy It Now prices", "outlier-high": "Far above the other sales",
-    "outlier-low": "Far below the other sales", "outside-window": "Older than the sales used",
-    "other-condition": "Seller listed another condition", "condition-unstated": "Seller didn't state a condition",
+    "foreign-seller": "Seller outside the US", "unpaid-relist": "Probably unpaid: relisted for less soon after",
+    "outlier-high": "Far above the other sales", "outlier-low": "Far below the other sales", "outside-window": "Older than the sales used",
 };
 
-/** A sale after the checks. `graph` is false only for sales of a different card, which never plot. */
+/** A sale after the checks. `graph` is false only for sales that aren't this card at all. */
 export interface CheckedSale extends SoldSale {
     counted: boolean;
     reason: DropReason | null;
     note: string | null;
     graph: boolean;
-    /** The condition the seller's title states, raw cards only. */
-    statedCondition: ConditionCode | null;
+    /** A raw sale's condition, and where it came from: the title's own words, or a read of the title. Null on graded cards. */
+    condition: ConditionClass | null;
+    conditionFrom: "title" | "read" | null;
     /** The sale's share of the value, 0 to 1; 0 when it was not counted. */
     weight: number;
 }
 
 export type ValueTarget =
-    | { kind: "raw"; condition: ConditionCode }
+    | { kind: "raw"; condition: ConditionCode | "any" }
     | { kind: "graded"; grader: "PSA" | "CGC" | "BGS" | "SGC"; grade: string; qualifier: "Pristine" | "Black Label" | null };
 
 export interface ConditionPrice { condition: ConditionCode; price: number; asOf: string }
 
 export interface ValueEstimate {
     price: number | null;
-    method: "ebay" | "ebay-calibrated" | "tcgplayer" | null;
-    confidence: "high" | "medium" | "low" | "none";
-    /** One plain line under the number, e.g. "Based on 14 sales in the last 30 days". */
+    /** True when few sales were listed in the chosen condition, so the number mostly comes from other conditions. */
+    estimated: boolean;
+    /** One plain line under the number, e.g. "From 212 sales in the last 30 days: 9 listed as Near Mint, the rest adjusted to it". */
     basis: string;
     salesUsed: number;
+    /** Sales whose own condition is the chosen one (raw cards). */
+    inCondition: number;
     windowDays: number | null;
-    /** TCGplayer's price for the same condition, as a check; raw cards only. */
-    check: { price: number; differencePct: number } | null;
+    /** What a raw sale of mixed condition is worth in the chosen condition: the eBay line's multiplier. 1 for "any". */
+    scale: number | null;
 }
 
 export interface CardPrinting {
@@ -100,6 +102,6 @@ export interface CardValue {
 }
 
 export function targetLabel(target: ValueTarget): string {
-    if (target.kind === "raw") return ({ NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" } as const)[target.condition];
+    if (target.kind === "raw") return ({ any: "Any condition", NM: "Near Mint", LP: "Lightly Played", MP: "Moderately Played", HP: "Heavily Played", DMG: "Damaged" } as const)[target.condition];
     return `${target.grader} ${target.grade}${target.qualifier ? " " + target.qualifier : ""}`;
 }

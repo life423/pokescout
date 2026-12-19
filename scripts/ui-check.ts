@@ -128,9 +128,9 @@ for (const [index, query] of lookups.entries()) {
     await settled(page);
     if (steps.includes("value-search")) await shoot(page, `02-value-${index}-${query.replace(/\W+/g, "-")}`);
 }
-if (steps.includes("conditions")) for (const code of ["LP", "MP", "NM"]) {
+if (steps.includes("conditions")) for (const code of ["Lightly Played", "Moderately Played", "Near Mint"]) {
     await page.getByRole("button", { name: code, exact: true }).click(); await settled(page);
-    if (code === "LP") await shoot(page, "03-condition-lp");
+    if (code === "Lightly Played") await shoot(page, "03-condition-lp");
 }
 if (steps.includes("graded")) {
     await page.getByRole("group", { name: "Grading company" }).getByRole("button", { name: "PSA" }).click(); await settled(page); await shoot(page, "04-graded-psa");
@@ -138,7 +138,7 @@ if (steps.includes("graded")) {
 }
 if (steps.includes("graded")) {
     // Back to a selection already seen: must be instant, from the panel's own cache.
-    await page.getByRole("button", { name: "LP", exact: true }).click();
+    await page.getByRole("button", { name: "Lightly Played", exact: true }).click();
     if (await page.getByText(/^Reading /).count()) errors.push("Going back to LP refetched instead of using the cached answer");
 }
 if (steps.includes("thin")) {
@@ -150,7 +150,7 @@ if (steps.includes("thin")) {
 }
 if (steps.includes("error")) {
     failNext = true;
-    await page.getByRole("button", { name: "HP", exact: true }).click(); await settled(page);
+    await page.getByRole("button", { name: "Heavily Played", exact: true }).click(); await settled(page);
     if (!(await page.getByRole("button", { name: "Try again" }).count())) errors.push("A failed lookup shows no Try again");
     await shoot(page, "05d-error");
     await page.getByRole("button", { name: "Try again" }).click(); await settled(page);
@@ -162,7 +162,7 @@ if (steps.includes("printing")) {
     if (await others.count() > 1) { await others.last().click(); await settled(page); await shoot(page, "05b-other-printing"); }
 }
 if (steps.includes("ranges")) for (const range of ["30D", "180D", "1Y", "90D"]) { await page.getByRole("button", { name: range, exact: true }).click(); await page.waitForTimeout(1500); }
-if (steps.includes("sources")) { await page.getByText("See the sources").click(); await shoot(page, "06-sources"); }
+if (steps.includes("sources")) { await page.getByText("See the sources", { exact: true }).click(); await shoot(page, "06-sources"); }
 
 if (steps.includes("menu")) {
     await page.getByRole("button", { name: /account/i }).first().click(); await page.waitForTimeout(300); await shoot(page, "07-account-menu");

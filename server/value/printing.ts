@@ -1,0 +1,77 @@
+import type { CardPrinting, SoldSale } from "../../shared/market-value.ts";
+import { namesNumber } from "./clean.ts";
+
+// Which printing each sale is: our own call, because PKMNPrices labels a sale's printing only when its
+// title named one. On a card that also has a 1st Edition that leaves most sales unlabeled (137 of 200
+// Dark Charizard rows), and they are overwhelmingly Unlimited copies. Each sale ends with one answer:
+//  - the title names an edition: that edition, whatever the label says;
+//  - otherwise PKMNPrices' label, when it has one;
+//  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing; unless its price
+//    sits nearer the 1st Edition's (or Shadowless) sales than Unlimited's, which makes it unclear.
+
+export type Edition = "first-edition" | "shadowless" | "unlimited";
+export type PrintingCall = { ok: true; from: "title" | "label" | "default" } | { ok: false; reason: "wrong-card" | "unclear-printing" };
+
+export function titleEdition(title: string): Edition | null {
+    if (/\b(?:1st|first)[\s-]*ed(?:ition|\.)?\b/i.test(title)) return "first-edition";
+    if (/\bshadowless\b|\bno[\s-]shadow\b/i.test(title)) return "shadowless";
+    if (/\bunlimited\b/i.test(title)) return "unlimited";
+    return null;
+}
+/** The edition a PKMNPrices label names on this record: Shadowless records label their Unlimited copies "Unlimited". */
+function labelEdition(variant: string, printing: CardPrinting): Edition {
+    if (/\b(?:1st|first)\b/i.test(variant)) return "first-edition";
+    return printing.edition === "shadowless" ? "shadowless" : "unlimited";
+}
+const own = (printing: CardPrinting): Edition => printing.edition ?? "unlimited";
+/** Whether an edition the title names is this printing's. A Shadowless copy's title may also say "Unlimited". */
+function matches(edition: Edition, printing: CardPrinting) {
+    return edition === own(printing) || (printing.edition === "shadowless" && edition === "unlimited");
+}
+const premium = (printing: CardPrinting) => own(printing) === "unlimited";
+const logMedian = (prices: number[]) => {
+    const sorted = prices.map(Math.log).sort((a, b) => a - b), middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+/** Each sale's printing call. `edition` gives a title read's edition, for wording the rules miss. */
+export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinting, edition: (sale: SoldSale) => Edition | null = () => null): Map<number, PrintingCall> {
+    const calls = new Map<number, PrintingCall>();
+    const named = (sale: SoldSale) => titleEdition(sale.title) ?? edition(sale);
+    for (const sale of sales) {
+        const said = named(sale);
+        // The title names an edition: that settles it, but a label of another finish is still another card.
+        if (said) { calls.set(sale.id, matches(said, printing) && (!sale.variant || sameFinish(sale.variant, printing.variant)) ? { ok: true, from: "title" } : { ok: false, reason: "wrong-card" }); continue; }
+        if (sale.variant) {
+            // Another edition's label, or another finish's (an unfiltered read brings the reverse holos too).
+            if (labelEdition(sale.variant, printing) !== own(printing) || !sameFinish(sale.variant, printing.variant)) { calls.set(sale.id, { ok: false, reason: "wrong-card" }); continue; }
+            // "Shared" sales were collected for more than one catalog card, and "unknown" ones weren't pinned down:
+            // they count when the title names this card's number.
+            calls.set(sale.id, sale.attribution === "exact" || namesNumber(sale.title, printing.number) ? { ok: true, from: "label" } : { ok: false, reason: "wrong-card" });
+            continue;
+        }
+        // Unlabeled with a silent title: Unlimited by default; never a 1st Edition or a Shadowless copy.
+        calls.set(sale.id, own(printing) === "unlimited" ? { ok: true, from: "default" } : { ok: false, reason: own(printing) === "first-edition" ? "wrong-card" : "unclear-printing" });
+    }
+    // The price check on that default: the premium printing's sales and this printing's confirmed ones, three of each at least.
+    if (premium(printing)) {
+        const confirmed = sales.filter(sale => { const call = calls.get(sale.id); return call?.ok && call.from !== "default"; }).map(sale => sale.price);
+        const other = sales.filter(sale => { const said = named(sale) ?? (sale.variant ? labelEdition(sale.variant, printing) : null); return said === "first-edition" || said === "shadowless"; }).map(sale => sale.price);
+        if (confirmed.length >= 3 && other.length >= 3) {
+            const mine = logMedian(confirmed), theirs = logMedian(other);
+            if (theirs > mine) {
+                const midpoint = (mine + theirs) / 2;
+                for (const sale of sales) {
+                    const call = calls.get(sale.id);
+                    if (call?.ok && call.from === "default" && Math.log(sale.price) > midpoint) calls.set(sale.id, { ok: false, reason: "unclear-printing" });
+                }
+            }
+        }
+    }
+    return calls;
+}
+/** "Holofoil" and "Unlimited Holofoil" name the same finish. */
+function sameFinish(a: string, b: string) {
+    const finish = (label: string) => label.toLowerCase().replace(/\b(?:1st|first)\s+edition\b|\bunlimited\b/g, "").replace(/[\s-]+/g, " ").trim();
+    return finish(a) === finish(b);
+}

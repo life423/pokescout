@@ -1,16 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { loadSoldSales, parseConditionPrices, parseSale, parseVolume } from "../../server/value/market-data.ts";
-import { checkSales, identityProblem, statedCondition } from "../../server/value/clean.ts";
-import { estimateValue, outliers, weightedMedian } from "../../server/value/estimate.ts";
-import type { CardPrinting, CheckedSale, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import { parseConditionPrices, parseSale, parseVolume } from "../../server/value/market-data.ts";
+import { checkSales, identityProblem } from "../../server/value/clean.ts";
+import { titleCondition, createTitleReader, type TitleRead } from "../../server/value/condition.ts";
+import { decidePrintings } from "../../server/value/printing.ts";
+import { capWeights, estimateValue, fitLadder, weightedMedian } from "../../server/value/estimate.ts";
+import type { CardPrinting, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 
 // Recorded PKMNPrices responses for Base Set Charizard (December 2026). No live calls.
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
 const printing: CardPrinting = { catalogId: "pkmnprices-12927", cardId: 12927, name: "Charizard", number: "4/102", set: "Base Set", finish: "holo",
     edition: null, variant: "Holofoil", image: null };
-const raw = (condition: "NM" | "LP" | "MP" | "HP" | "DMG"): ValueTarget => ({ kind: "raw", condition });
+const raw = (condition: "NM" | "LP" | "MP" | "HP" | "DMG" | "any"): ValueTarget => ({ kind: "raw", condition });
 const psa8: ValueTarget = { kind: "graded", grader: "PSA", grade: "8", qualifier: null };
 const TODAY = "2026-12-18";
 let nextId = 1;
@@ -27,49 +29,45 @@ test("parses TCGplayer condition prices and sold sales from recorded responses",
     const sales = fixture("charizard-base-raw.json").data.map(parseSale);
     assert.equal(sales.length, 20);
     assert.deepEqual(sales[0], { id: 180576279, title: "Charizard 4/102 Base Set Holo", price: 325, currency: "USD", soldOn: "2026-12-17", saleType: "fixed_price",
-        grader: null, grade: null, qualifier: null, variant: "Holofoil", attribution: "exact", sellerCountry: "US", url: "https://www.ebay.com/itm/800791604910", itemId: "800791604910" });
+        grader: null, grade: null, qualifier: null, variant: "Holofoil", attribution: "exact", sellerCountry: "US", url: "https://www.ebay.com/itm/800791604910?nordt=true&orig_cvip=true", itemId: "800791604910" });
     const volume = parseVolume(fixture("charizard-base-volume.json"), "Holofoil", false);
     assert.ok(volume.length > 5 && volume.every(day => day.sales >= 0));
     assert.equal(volume.at(-1)!.date, "2026-12-17");
     assert.equal(volume.at(-1)!.sales, 11);
 });
 
-test("sold pages follow the cursor and stop at three pages", async () => {
-    const paths: string[] = [];
-    const page = fixture("charizard-base-psa8.json");
-    const { sales, complete } = await loadSoldSales(12927, "Holofoil", psa8, async path => { paths.push(path); return { ...page, pagination: { has_more: true, next_cursor: `c${paths.length}`, count: 20 } }; });
-    assert.equal(paths.length, 3);
-    assert.match(paths[0]!, /^\/cards\/12927\/listings\/ebay\?graded=true&period=180d&sort=date_desc&limit=20&variant=Holofoil&grader=PSA&grade=8$/);
-    assert.match(paths[1]!, /cursor=/);
-    assert.equal(complete, false);
-    assert.equal(sales.length, 60);
-});
-
 test("titles state conditions plainly, and hedges count as the lower one", () => {
-    assert.equal(statedCondition("Charizard 4/102 Holo LP/NM"), "LP");
-    assert.equal(statedCondition("Charizard Holo Unlimited MP"), "MP");
-    assert.equal(statedCondition("Charizard Holo Rare 120 HP Stage 2"), null);
-    assert.equal(statedCondition("Charizard Base Set DMG"), "DMG");
-    assert.equal(statedCondition("Charizard Base Set Near Mint"), "NM");
-    assert.equal(statedCondition("Charizard PSA 8 NM-MT"), null);
+    assert.equal(titleCondition("Charizard 4/102 Holo LP/NM"), "LP");
+    assert.equal(titleCondition("Charizard Holo Unlimited MP"), "MP");
+    assert.equal(titleCondition("Charizard Holo Rare 120 HP Stage 2"), null);
+    assert.equal(titleCondition("Charizard HP 120 Holo"), null);
+    assert.equal(titleCondition("Charizard Base Set DMG"), "DMG");
+    assert.equal(titleCondition("Charizard Base Set Near Mint"), "NM");
+    assert.equal(titleCondition("Charizard PSA 8 NM-MT"), null);
+    assert.equal(titleCondition("Charizard Base Set Very Good"), "MP");
+    assert.equal(titleCondition("Charizard Base Set Excellent"), "LP");
+    assert.equal(titleCondition("Charizard Base Set poor condition"), "DMG");
 });
 
-test("wrong printings, graded copies, lots and special printings never price a raw card", () => {
-    const check = (title: string, extra: Partial<SoldSale> = {}) => identityProblem(sale(300, "2026-12-17", { title, ...extra }), printing, raw("NM"));
-    assert.equal(check("Charizard 4/102 1st Edition Shadowless Holo"), "wrong-card");
+test("not the card: another number, slabs (words between grader and grade too), lots, trimmed and special printings", () => {
+    const check = (title: string, extra: Partial<SoldSale> = {}, read?: TitleRead) => identityProblem(sale(300, "2026-12-17", { title, ...extra }), printing, raw("NM"), read);
     assert.equal(check("Charizard 11/102 Base Set Holo"), "wrong-card");
     assert.equal(check("ACE Graded Charizard 4/102 Base Set"), "graded-as-raw");
     assert.equal(check("Charizard 4/102 PSA 9 Mint"), "graded-as-raw");
+    assert.equal(check("Charizard 4/102 Base Set Holo Rare English 1999 PSA EX 5"), "graded-as-raw");
     assert.equal(check("Charizard 4/102 Base Set Holo Lot of 3"), "lot");
     assert.equal(check("Charizard 4/102 Base Set Holo Japanese"), "other-language");
     assert.equal(check("Charizard 4/102 Proxy Holo"), "altered");
+    assert.equal(check("Dark Charizard 4/82 Holo Moderately Played Altered Trimmed"), "wrong-card");
+    assert.equal(check("Charizard 4/102 Holo Moderately Played Trimmed"), "altered");
     assert.equal(check("Charizard 4/102 Base Set 4th Print UK"), "special-printing");
-    assert.equal(check("Charizard 4/102 Base Set Holo", { attribution: "shared" }), null);
-    assert.equal(check("Charizard Base Set Holo", { attribution: "shared" }), "wrong-card");
-    assert.equal(check("Charizard Base Set Holo #4", { attribution: "unknown" }), "wrong-card");
     assert.equal(check("Charizard 4/102 Base Set Holo", { grader: "PSA", grade: "8" }), "other-grade");
     assert.equal(check("Charizard ex TAG TEAM Holo 4/102"), null);
     assert.equal(check("Charizard 4/102 Base Set Holo Unlimited LP"), null);
+    // The title read catches what the rules miss.
+    const read = (extra: Partial<TitleRead>): TitleRead => ({ condition: "unknown", confidence: 0, graded: false, lot: false, altered: false, edition: null, ...extra });
+    assert.equal(check("Charizard 4/102 Base Set Holo beauty", {}, read({ graded: true })), "graded-as-raw");
+    assert.equal(check("Charizard 4/102 Base Set Holo trio", {}, read({ lot: true })), "lot");
     const slab = (title: string, extra: Partial<SoldSale> = {}) => identityProblem(sale(1200, "2026-12-17", { title, grader: "PSA", grade: "8", ...extra }), printing, psa8);
     assert.equal(slab("Charizard 4/102 PSA 8 NM-MT"), null);
     assert.equal(slab("Charizard 4/102 PSA 9"), "other-grade");
@@ -78,7 +76,54 @@ test("wrong printings, graded copies, lots and special printings never price a r
         { kind: "graded", grader: "CGC", grade: "10", qualifier: null }), "other-grade");
 });
 
-test("a sale relisted soon after for much less is treated as unpaid; a confirmed rise is kept", () => {
+const darkCharizard: CardPrinting = { catalogId: "pkmnprices-26320", cardId: 26320, name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo",
+    edition: null, variant: "Unlimited Holofoil", image: null };
+const dark = (price: number, title: string, extra: Partial<SoldSale> = {}) => sale(price, "2026-12-10", { title: `Dark Charizard 4/82 ${title}`, variant: null, attribution: "unknown", ...extra });
+
+test("printing layer: unlabeled sales with a silent title are Unlimited, titles settle the rest both ways", () => {
+    const sales = [dark(180, "Holo"), dark(190, "Holo LP"), dark(520, "1st Edition Holo"), dark(200, "Unlimited Holo"), dark(185, "Holo", { variant: "Unlimited Holofoil", attribution: "exact" }),
+        dark(500, "Holo", { variant: "1st Edition Holofoil", attribution: "exact" }), dark(210, "Unlimited Holo", { variant: "1st Edition Holofoil", attribution: "exact" }),
+        dark(60, "Reverse Holo", { variant: "Reverse Holofoil", attribution: "exact" })];
+    const calls = decidePrintings(sales, darkCharizard);
+    const call = (index: number) => calls.get(sales[index]!.id);
+    assert.deepEqual(call(0), { ok: true, from: "default" });
+    assert.deepEqual(call(1), { ok: true, from: "default" });
+    assert.deepEqual(call(2), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(call(3), { ok: true, from: "title" });
+    assert.deepEqual(call(4), { ok: true, from: "label" });
+    assert.deepEqual(call(5), { ok: false, reason: "wrong-card" });
+    // A label that contradicts the title goes to the title's printing.
+    assert.deepEqual(call(6), { ok: true, from: "title" });
+    assert.deepEqual(call(7), { ok: false, reason: "wrong-card" });
+    // The 1st Edition printing takes only sales that say so.
+    const first = decidePrintings(sales, { ...darkCharizard, edition: "first-edition", variant: "1st Edition Holofoil" });
+    assert.deepEqual(first.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
+    assert.deepEqual(first.get(sales[2]!.id), { ok: true, from: "title" });
+    assert.deepEqual(first.get(sales[5]!.id), { ok: true, from: "label" });
+    // A title read names an edition in wording the rules miss.
+    const read = decidePrintings([sales[0]!], darkCharizard, () => "first-edition");
+    assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
+});
+
+test("printing layer: a silent unlabeled sale priced like the 1st Edition is unclear", () => {
+    const sales = [dark(180, "Unlimited"), dark(190, "Unlimited"), dark(200, "Unlimited"), dark(500, "1st Edition"), dark(520, "1st Ed"), dark(540, "First Edition"),
+        dark(210, "Holo"), dark(480, "Holo")];
+    const calls = decidePrintings(sales, darkCharizard);
+    assert.deepEqual(calls.get(sales[6]!.id), { ok: true, from: "default" });
+    assert.deepEqual(calls.get(sales[7]!.id), { ok: false, reason: "unclear-printing" });
+});
+
+test("printing layer: Shadowless takes an unlabeled sale only when its title says Shadowless", () => {
+    const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
+    const unlabeled = (title: string) => sale(500, "2026-12-10", { title, variant: null, attribution: "unknown" });
+    const sales = [unlabeled("Shadowless Blastoise 2/102 Holo NM"), unlabeled("Blastoise 2/102 Holo Base Set"), unlabeled("1st Edition Shadowless Blastoise 2/102")];
+    const calls = decidePrintings(sales, shadowless);
+    assert.deepEqual(calls.get(sales[0]!.id), { ok: true, from: "title" });
+    assert.deepEqual(calls.get(sales[1]!.id), { ok: false, reason: "unclear-printing" });
+    assert.deepEqual(calls.get(sales[2]!.id), { ok: false, reason: "wrong-card" });
+});
+
+test("a sale relisted soon after for much less is treated as unpaid; duplicates count once", () => {
     const unpaid = sale(900, "2026-12-01", { title: "1999 Charizard Holo Base Set 4/102 PSA 8 NM-MT Gem", saleType: "auction", grader: "PSA", grade: "8" });
     const relist = sale(600, "2026-12-09", { title: "1999 Charizard Holo Base Set 4/102 PSA 8 NM-MT Gem", saleType: "auction", grader: "PSA", grade: "8" });
     const others = [610, 590, 620, 605].map((price, i) => sale(price, `2026-12-1${i}`, { grader: "PSA", grade: "8", title: `Charizard PSA 8 copy ${i}` }));
@@ -89,75 +134,84 @@ test("a sale relisted soon after for much less is treated as unpaid; a confirmed
     assert.equal(first.graph, true);
     assert.equal(checked.find(item => item.id === relist.id)!.counted, true);
 
-    const spikeBase = [500, 510, 495].map((price, i) => sale(price, `2026-11-2${i}`, { grader: "PSA", grade: "8", title: `Charizard PSA 8 base ${i}` }));
-    const lone = sale(800, "2026-12-10", { grader: "PSA", grade: "8", title: "Charizard PSA 8 lone" });
-    assert.equal(checkSales([...spikeBase, lone], printing, psa8).find(item => item.id === lone.id)!.reason, "unconfirmed-spike");
-    const confirmedA = sale(800, "2026-12-10", { grader: "PSA", grade: "8", title: "Charizard PSA 8 up a" });
-    const confirmedB = sale(780, "2026-12-12", { grader: "PSA", grade: "8", title: "Charizard PSA 8 up b" });
-    const risen = checkSales([...spikeBase, confirmedA, confirmedB], printing, psa8);
-    assert.equal(risen.find(item => item.id === confirmedA.id)!.counted, true);
-});
-
-test("an auction far above Buy It Now prices is held out, and duplicates count once", () => {
     const fixed = [100, 105, 98, 102].map((price, i) => sale(price, `2026-12-1${i}`, { title: `Charizard 4/102 NM copy ${i}` }));
-    const runaway = sale(190, "2026-12-09", { saleType: "auction", title: "Charizard 4/102 NM auction" });
     const twice = sale(101, "2026-12-16", { itemId: fixed[0]!.itemId, title: "Charizard 4/102 NM same item" });
-    const checked = checkSales([...fixed, runaway, twice], printing, raw("NM"));
-    assert.equal(checked.find(item => item.id === runaway.id)!.reason, "runaway-auction");
+    const raws = checkSales([...fixed, twice], printing, raw("NM"));
     // Newest first: the later copy of the same item counts, the earlier one is the duplicate.
-    assert.equal(checked.find(item => item.id === fixed[0]!.id)!.reason, "duplicate");
-    assert.equal(checked.find(item => item.id === fixed[0]!.id)!.graph, false);
-    assert.equal(checked.find(item => item.id === twice.id)!.counted, true);
+    assert.equal(raws.find(item => item.id === fixed[0]!.id)!.reason, "duplicate");
+    assert.equal(raws.find(item => item.id === twice.id)!.counted, true);
 });
 
-test("outliers use 4.45 MAD or half the median, whichever is wider", () => {
-    const items = [100, 102, 98, 101, 99, 300, 30].map(price => ({ ...sale(price, "2026-12-10"), counted: true, reason: null, note: null, graph: true, statedCondition: null, weight: 0 })) as CheckedSale[];
-    const held = outliers(items);
-    assert.deepEqual([...held.entries()].map(([item, reason]) => [item.price, reason]).sort(), [[30, "outlier-low"], [300, "outlier-high"]]);
+test("each raw sale gets a condition: the title's words, else the read, else unknown; sellers abroad only go when US sales are plenty", () => {
+    const reads = new Map<number, TitleRead>();
+    const lp = sale(400, "2026-12-10", { title: "Charizard 4/102 Holo LP" });
+    const hinted = sale(380, "2026-12-10", { title: "Charizard 4/102 Holo light wear" });
+    const silent = sale(300, "2026-12-10", { title: "Charizard 4/102 Holo" });
+    reads.set(hinted.id, { condition: "LP", confidence: 0.7, graded: false, lot: false, altered: false, edition: null });
+    const abroad = sale(320, "2026-12-10", { sellerCountry: "GB" }), blank = sale(330, "2026-12-10", { sellerCountry: null });
+    const checked = checkSales([lp, hinted, silent, abroad, blank], printing, raw("NM"), reads);
+    const of = (item: SoldSale) => checked.find(other => other.id === item.id)!;
+    assert.deepEqual([of(lp).condition, of(lp).conditionFrom], ["LP", "title"]);
+    assert.deepEqual([of(hinted).condition, of(hinted).conditionFrom], ["LP", "read"]);
+    assert.deepEqual([of(silent).condition, of(silent).conditionFrom], ["unknown", null]);
+    assert.ok(checked.every(item => item.counted), "too few US sales to leave anyone out");
+    const many = Array.from({ length: 20 }, (_, i) => sale(300 + i, "2026-12-11"));
+    const plenty = checkSales([...many, abroad, blank], printing, raw("NM"));
+    assert.equal(plenty.find(item => item.id === abroad.id)!.reason, "foreign-seller");
+    assert.equal(plenty.find(item => item.id === blank.id)!.counted, true);
+});
+
+test("weights: no sale over a tenth (1.5 equal shares when few), and a weighted median", () => {
+    const capped = capWeights([10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+    const total = capped.reduce((sum, weight) => sum + weight, 0);
+    assert.ok(capped.every(weight => weight / total <= 0.1 + 1e-9));
+    const few = capWeights([5, 1, 1, 1]);
+    assert.ok(few[0]! / few.reduce((sum, weight) => sum + weight, 0) <= 1.5 / 4 + 1e-9);
     assert.equal(weightedMedian([{ price: 10, weight: 1 }, { price: 20, weight: 1 }]), 15);
     assert.equal(weightedMedian([{ price: 10, weight: 1 }, { price: 20, weight: 3 }]), 20);
 });
 
-test("Base Set Charizard: PSA 8 from 30 days of sales, raw values by condition", () => {
-    const tcg = parseConditionPrices(fixture("charizard-base-detail.json"), "Holofoil");
+test("the condition ladder follows the card's own sales, pulled toward the typical one, and never rises with wear", () => {
+    const sales = [...Array.from({ length: 30 }, () => ({ price: 500, condition: "NM" as const, weight: 1 })), ...Array.from({ length: 30 }, () => ({ price: 250, condition: "LP" as const, weight: 1 })),
+        ...Array.from({ length: 5 }, () => ({ price: 400, condition: "HP" as const, weight: 1 }))];
+    const ladder = fitLadder(sales);
+    assert.ok(ladder.LP < 0.65 && ladder.LP > 0.45, String(ladder.LP));
+    assert.ok(ladder.MP <= ladder.LP && ladder.HP <= ladder.MP && ladder.DMG <= ladder.HP);
+    assert.deepEqual(fitLadder([]), fitLadder([]));
+});
+
+test("every raw condition from one fit; any condition is the raw prices as they sold; few sales in a condition are called an estimate", () => {
+    const make = () => [...Array.from({ length: 12 }, (_, i) => sale(400 + i, "2026-12-1" + (i % 8), { title: `Charizard 4/102 LP ${i}` })),
+        ...Array.from({ length: 12 }, (_, i) => sale(320 + i, "2026-12-1" + (i % 8), { title: `Charizard 4/102 MP ${i}` })),
+        ...Array.from({ length: 30 }, (_, i) => sale(300 + i, "2026-12-0" + (1 + i % 9), { title: `Charizard 4/102 Holo ${i}` }))];
+    const value = (target: ValueTarget) => estimateValue(checkSales(make(), printing, target), target, TODAY);
+    const nm = value(raw("NM")), lp = value(raw("LP")), mp = value(raw("MP")), any = value(raw("any"));
+    assert.ok(nm.price! > lp.price! && lp.price! > mp.price!, `${nm.price} ${lp.price} ${mp.price}`);
+    assert.ok(lp.price! > 380 && lp.price! < 440, String(lp.price));
+    assert.equal(nm.estimated, true);
+    assert.equal(nm.inCondition, 0);
+    assert.match(nm.basis, /^Estimated from 54 sales in other conditions in the last 30 days, adjusted to Near Mint; none was listed as Near Mint$/);
+    assert.equal(lp.estimated, false);
+    assert.match(lp.basis, /^From 54 sales in the last 30 days: 12 listed as Lightly Played, the rest adjusted to it/);
+    assert.ok(any.price! > 300 && any.price! < 360, String(any.price));
+    assert.equal(any.scale, 1);
+    assert.ok(Math.abs(nm.scale! * any.price! - nm.price!) < 1);
+    const checked = checkSales(make(), printing, raw("NM"));
+    estimateValue(checked, raw("NM"), TODAY);
+    const weights = checked.filter(item => item.counted).map(item => item.weight);
+    assert.ok(Math.abs(weights.reduce((sum, weight) => sum + weight, 0) - 1) < 0.01);
+    assert.ok(Math.max(...weights) <= 0.1 + 0.001);
+});
+
+test("Base Set Charizard PSA 8 from recorded sales, and nothing at all gives no number", () => {
     const slabs = checkSales(fixture("charizard-base-psa8.json").data.map(parseSale), printing, psa8);
-    const graded = estimateValue(slabs, psa8, tcg, TODAY);
-    assert.equal(graded.method, "ebay");
-    assert.equal(graded.windowDays, 30);
-    assert.equal(graded.confidence, "high");
+    const graded = estimateValue(slabs, psa8, TODAY);
     assert.ok(graded.price! > 1100 && graded.price! < 1350, String(graded.price));
+    assert.match(graded.basis, /^From \d+ sales of PSA 8 in the last \d+ days$/);
     // The two UK fourth-print copies at $5,000 never count.
     assert.ok(slabs.filter(item => item.price >= 4999).every(item => item.reason === "special-printing"));
-    const weights = slabs.filter(item => item.counted).reduce((sum, item) => sum + item.weight, 0);
-    assert.ok(Math.abs(weights - 1) < 0.01);
-
-    const moderately = estimateValue(checkSales(fixture("charizard-base-raw.json").data.map(parseSale), printing, raw("MP")), raw("MP"), tcg, TODAY);
-    assert.equal(moderately.method, "ebay");
-    assert.equal(moderately.salesUsed, 3);
-
-    const nearMint = checkSales(fixture("charizard-base-raw.json").data.map(parseSale), printing, raw("NM"));
-    const nm = estimateValue(nearMint, raw("NM"), tcg, TODAY);
-    assert.equal(nm.method, "ebay-calibrated");
-    assert.ok(nm.price! > 700 && nm.price! < 1000, String(nm.price));
-    assert.ok(nearMint.filter(item => item.counted).every(item => item.reason === null && item.weight > 0));
-    assert.ok(nearMint.some(item => item.reason === "condition-unstated"));
-});
-
-test("too few sales falls back to TCGplayer, and nothing at all gives no number", () => {
-    const tcg = [{ condition: "NM" as const, price: 50, asOf: "" }];
-    const one = checkSales([sale(48, "2026-12-10", { title: "Charizard 4/102 NM" })], printing, raw("NM"));
-    assert.deepEqual(estimateValue(one, raw("NM"), tcg, TODAY).method, "tcgplayer");
-    const nothing = estimateValue([], psa8, [], TODAY);
+    const nothing = estimateValue([], psa8, TODAY);
     assert.equal(nothing.price, null);
-    assert.equal(nothing.confidence, "none");
-});
-
-test("Shadowless Unlimited: an unattributed sale counts only when its title says Shadowless", () => {
-    const shadowless: CardPrinting = { ...printing, catalogId: "pkmnprices-19079", cardId: 19079, name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", variant: "Unlimited Holofoil" };
-    const unattributed = (title: string) => sale(500, "2026-12-10", { title, variant: "Unlimited Holofoil", attribution: "unknown" });
-    assert.equal(identityProblem(unattributed("Shadowless Blastoise 2/102 Holo NM"), shadowless, raw("NM")), null);
-    assert.equal(identityProblem(unattributed("Blastoise 2/102 Holo Base Set"), shadowless, raw("NM")), "wrong-card");
-    assert.equal(identityProblem(unattributed("1st Edition Shadowless Blastoise 2/102"), shadowless, raw("NM")), "wrong-card");
 });
 
 test("rules without AI: autographs, sketches and sealed packs aren't the card", () => {
@@ -170,17 +224,21 @@ test("rules without AI: autographs, sketches and sealed packs aren't the card", 
     assert.equal(identityProblem(sale(400, "2026-12-01", { title: "Charizard 4/102 Base Set Holo pack fresh NM" }), printing, raw("NM")), null);
 });
 
-test("a card whose price climbed isn't a runaway auction: auctions compare with nearby sales only", () => {
-    const psa10: ValueTarget = { kind: "graded", grader: "PSA", grade: "10", qualifier: null };
-    const slab = (price: number, soldOn: string, saleType: SoldSale["saleType"]) => sale(price, soldOn, { title: `Charizard 4/102 Base Set PSA 10 ${nextId}`, grader: "PSA", grade: "10", saleType });
-    const sales = [slab(34800, "2026-11-27", "fixed_price"), slab(32600, "2026-11-23", "auction"), slab(38600, "2026-11-04", "auction"),
-        slab(8000, "2026-08-16", "fixed_price"), slab(10300, "2026-08-14", "fixed_price"), slab(10000, "2026-07-23", "fixed_price")];
-    const checked = checkSales(sales, printing, psa10);
-    assert.ok(checked.filter(item => item.price > 30000).every(item => item.counted), "the November sales count");
-    const estimate = estimateValue(checked, psa10, [], TODAY);
-    assert.ok(estimate.price! > 30000, `value follows the recent sales, got ${estimate.price}`);
-    // An auction far above Buy It Now sales in the same weeks is still held out (as a spike or a runaway).
-    const spike = checkSales([slab(30000, "2026-12-10", "auction"), slab(10000, "2026-12-08", "fixed_price"), slab(10200, "2026-12-05", "fixed_price"), slab(9900, "2026-12-01", "fixed_price")], printing, psa10);
-    assert.equal(spike[0]!.counted, false);
-    assert.ok(["runaway-auction", "unconfirmed-spike"].includes(spike[0]!.reason!));
+test("title reads: saved ones are reused, the rest go in batches, and a failed read leaves those sales unknown", async () => {
+    const saved = new Map<string, TitleRead>(), asked: number[] = [];
+    const reader = createTitleReader({
+        ask: async titles => { asked.push(titles.length); return { sales: titles.map(item => ({ id: item.id, condition: "LP", confidence: 0.8, graded: false, lot: false, altered: false, edition: "unstated" })) }; },
+        read: async keys => keys.map(key => saved.get(key) ?? null), write: async (key, value) => { saved.set(key, value); } });
+    const sales = Array.from({ length: 45 }, (_, i) => ({ id: 1000 + i, title: `Charizard ${i}` }));
+    const first = await reader(sales);
+    assert.deepEqual(asked, [40, 5]);
+    assert.equal(first.reads.get(1000)!.condition, "LP");
+    assert.equal(first.reads.get(1000)!.edition, null);
+    const again = await reader(sales);
+    assert.deepEqual(asked, [40, 5]);
+    assert.equal(again.reads.size, 45);
+    const broken = createTitleReader({ ask: async () => { throw new Error("paused"); }, read: async keys => keys.map(() => null), write: async () => {} });
+    const failed = await broken([{ id: 1, title: "x" }]);
+    assert.equal(failed.failed, true);
+    assert.equal(failed.reads.size, 0);
 });

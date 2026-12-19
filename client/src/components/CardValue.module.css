@@ -12,17 +12,11 @@
 .placeholder { height: calc(var(--text-hero) * 1.1); width: 60%; border-radius: var(--radius-control); background: var(--surface-panel); animation: pulse 1.2s ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: .5; } }
 .basis { color: var(--text-soft); font-size: var(--text-sm); }
-.meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; font-size: var(--text-sm); color: var(--text-muted); }
-.check { font-variant-numeric: tabular-nums; }
-.cheaper { justify-self: start; display: inline-flex; align-items: baseline; gap: var(--space-2); min-height: var(--tap); margin-top: var(--space-3); padding: var(--space-2) var(--space-4); border: 1px solid transparent; border-radius: var(--radius-control); background: var(--primary); color: var(--on-primary); font: inherit; font-weight: 700; cursor: pointer; }
-.cheaper:hover { background: var(--primary-hover); }
-.cheaper span { font-weight: 500; font-size: var(--text-sm); opacity: .85; }
+/* The two estimates side by side (stacked on a phone), each labeled with its source and its chart line's swatch. */
+.estimates { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--space-4) var(--space-6); }
+.estimate { display: grid; gap: var(--space-1); align-content: start; }
+.from { display: flex; align-items: center; gap: var(--space-2); color: var(--text-soft); font-size: var(--text-sm); font-weight: 650; }
 .error { color: var(--error-text); font-size: var(--text-sm); }
-.confidence { display: inline-flex; align-items: center; gap: var(--space-2); }
-.bars { display: inline-flex; gap: 2px; align-items: flex-end; }
-.bars i { display: block; width: 4px; border-radius: 1px; background: var(--border-control); }
-.bars i:nth-child(1) { height: 6px; } .bars i:nth-child(2) { height: 9px; } .bars i:nth-child(3) { height: 12px; }
-.bars i[data-on] { background: var(--foil-cyan); }
 
 .picker { display: grid; gap: var(--space-2); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -42,26 +36,31 @@
 .ranges button { min-height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-muted);
     font-size: var(--text-xs); font-weight: 700; cursor: pointer; }
 .ranges button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); }
-.graphBox { width: 100%; }
+.graphBox { position: relative; width: 100%; }
+.graphBox svg { touch-action: pan-y; cursor: crosshair; }
+.graphBox svg:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
+/* Reading a day: a thin guide, that day's bar lit, and a card with its numbers. */
+.guide { stroke: var(--text-soft); stroke-width: 1; }
+.bar[data-on] { fill: var(--text-soft); }
+.tip { position: absolute; top: 0; transform: translateX(-50%); display: grid; gap: 2px; min-width: 11rem; max-width: 16rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--surface-raised, var(--surface-2)); font-size: var(--text-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
+.tip strong { font-weight: 700; }
+.tip span { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.tip small { color: var(--text-muted); font-size: var(--text-xs); }
+.tip i { display: inline-block; }
 .graphBox svg { display: block; overflow: visible; }
 .grid { stroke: var(--border-soft); stroke-width: 1; }
 .axis { fill: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .bar { fill: var(--border-control); }
-.line { fill: none; stroke: var(--foil-cyan); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+/* Two lines in two colors: eBay sold prices (lavender) and TCGplayer's price (cyan). */
+.line { fill: none; stroke: var(--foil-cyan); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.ebayLine { fill: none; stroke: var(--foil-lavender); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .marketLine { fill: none; stroke: var(--text-muted); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; opacity: .8; }
-.ours line { stroke: var(--foil-cyan); stroke-width: 1.4; stroke-dasharray: 5 4; }
-.ours text { fill: var(--foil-cyan); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
-.dot { fill: var(--text-soft); stroke: var(--bg); stroke-width: 1; }
-.dotOut { fill: none; stroke: var(--text-muted); stroke-width: 1.2; opacity: .7; }
 .legend > span { white-space: nowrap; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--text-muted); font-size: var(--text-xs); }
-.keyDot, .keyOut, .keyLine, .keyBar, .keyMarket, .keyOurs, .keyBridge { display: inline-block; vertical-align: middle; margin-right: 6px; }
-.keyDot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-soft); }
-.keyOut { width: 8px; height: 8px; border-radius: 50%; border: 1.2px solid var(--text-muted); }
+.keyLine, .keyBar, .keyEbay { display: inline-block; vertical-align: middle; margin-right: 6px; }
 .keyLine { width: 14px; height: 2px; background: var(--foil-cyan); }
 .keyBar { width: 6px; height: 10px; background: var(--border-control); }
-.keyMarket { width: 14px; height: 2px; background: var(--text-muted); }
-.keyOurs { width: 14px; height: 0; border-top: 2px dashed var(--foil-cyan); }
+.keyEbay { width: 14px; height: 3px; border-radius: 2px; background: var(--foil-lavender); }
 .graphNote { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; }
 
 .sources { border-top: 1px solid var(--border-soft); padding-top: var(--space-3); }
@@ -76,7 +75,7 @@
 .sale[data-out] { color: var(--text-muted); }
 .saleDate { color: var(--text-muted); }
 .salePrice { font-weight: 700; font-variant-numeric: tabular-nums; }
-.saleType { color: var(--text-muted); font-size: var(--text-xs); align-self: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saleType { color: var(--text-muted); font-size: var(--text-xs); align-self: center; overflow-wrap: anywhere; }
 .saleShare { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--text-xs); align-self: center; }
 .saleTitle { grid-column: 1 / -1; color: var(--text-muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saleTitle em { font-style: normal; color: var(--warning); }
@@ -91,7 +90,6 @@
 .fine { margin-top: var(--space-3); color: var(--text-muted); font-size: var(--text-xs); }
 
 /* Value states. */
-.priceLine { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-3); }
 .estimateTag { padding: 2px var(--space-2); border: 1px solid var(--border-control); border-radius: var(--radius-pill); color: var(--text-soft); font-size: var(--text-xs); font-weight: 650; letter-spacing: .02em; }
 .status { color: var(--text-muted); font-size: var(--text-sm); margin-top: var(--space-2); }
 .thin { display: grid; gap: var(--space-3); padding-top: var(--space-1); }
@@ -113,15 +111,13 @@
 @media (max-width: 26rem) { .row { grid-template-columns: 1fr; gap: var(--space-1); } }
 
 .baseline { stroke: var(--border-soft); stroke-width: 1; }
-.bridge { fill: none; stroke: var(--text-muted); stroke-width: 1.4; stroke-dasharray: 1 4; stroke-linecap: round; opacity: .8; }
-.keyBridge { width: 14px; height: 0; border-top: 2px dotted var(--text-muted); }
 /* Keep the selected condition close to the value it controls. */
 .picker { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-soft); }
 .row { grid-template-columns: 7rem minmax(0, 1fr); }
 .head { gap: var(--space-2); }
 .ranges button { min-width: 44px; min-height: 44px; }
 .chip:hover, .ranges button:hover { background: var(--surface-hover); }
-.chip:focus-visible, .ranges button:focus-visible, .cheaper:focus-visible, .sources summary:focus-visible, .gradeSelect select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.chip:focus-visible, .ranges button:focus-visible, .sources summary:focus-visible, .gradeSelect select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 30rem) { .row { grid-template-columns: 1fr; gap: var(--space-1); } }
 @media (prefers-reduced-motion: reduce) { .placeholder { animation: none; } }
 

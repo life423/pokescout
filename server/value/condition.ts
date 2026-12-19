@@ -1,0 +1,105 @@
+import { readCacheMany, writeCache } from "../lib/cache.ts";
+import { createLimiter } from "../lib/concurrency.ts";
+import { runSaleTitleRead } from "../ai/text.ts";
+import type { ConditionClass } from "../../shared/market-value.ts";
+import type { ConditionCode } from "../../shared/photo-grade.ts";
+
+// A raw sale's condition, from its title only (PKMNPrices gives no condition and no photos, and
+// eBay's own listing fields may not be used to model prices). Two steps:
+//  1. Rules: the plain words sellers use ("LP", "Near Mint", "Excellent", "Very Good", "Poor").
+//  2. One cheap AI read of the title for what the rules left open. It also says whether the title
+//     describes a slab, a lot, an altered card or a named printing the rules missed. Each sale is
+//     read once: the answer is saved under its sale id for good.
+// What neither can tell is "unknown", which still counts (estimate.ts gives it its own factor).
+
+/** The condition a title states in plain words. Hedges ("LP/NM") count as the lower one. */
+export function titleCondition(title: string): ConditionCode | null {
+    const t = title.replace(/[_/|]/g, " ");
+    const found = new Set<ConditionCode>();
+    if (/\b(?:dmg|damaged|creased?|crease[sd]?|water damage|torn|bent|poor)\b/i.test(t)) found.add("DMG");
+    if (/\b(?:hp|heavily[\s-]played|heavy play)\b/i.test(t) && !/\b\d{2,3}\s?hp\b/i.test(t) && !/\bhp\s?\d{2,3}\b/i.test(t)) found.add("HP");
+    if (/\b(?:mp|moderately[\s-]played|moderate play|very good|vg)\b/i.test(t)) found.add("MP");
+    if (/\b(?:lp|lightly[\s-]played|light play|excellent)\b/i.test(t)) found.add("LP");
+    if (/\b(?:nm|near[\s-]?mint|mint)\b/i.test(t) && !/\bnm[\s-]?mt\b/i.test(t)) found.add("NM");
+    for (const condition of ["DMG", "HP", "MP", "LP", "NM"] as ConditionCode[]) if (found.has(condition)) return condition;
+    return null;
+}
+
+/** What one read of a title found. */
+export interface TitleRead {
+    condition: ConditionClass;
+    /** How sure the read is of the condition, 0 to 1: a sale's weight in the value is multiplied by it. */
+    confidence: number;
+    graded: boolean;
+    lot: boolean;
+    altered: boolean;
+    edition: "first-edition" | "shadowless" | "unlimited" | null;
+}
+
+export const READ_BATCH = 40;
+const READ_VERSION = "v1";
+const readKey = (id: number) => `value-title-read:${READ_VERSION}:${id}`;
+const limit = createLimiter(8);
+
+const INSTRUCTIONS = `You read eBay sold-listing titles for single English Pokemon cards and say what each title tells about the card.
+For each title return:
+- condition: the raw card condition the title claims, on TCGplayer's scale. NM = near mint, mint, pack fresh, gem (when not graded). LP = lightly played, excellent, EX condition, light wear, minor whitening. MP = moderately played, very good, VG, played, noticeable wear. HP = heavily played, good, heavy wear. DMG = damaged, creased, bent, torn, water damage, poor. "unknown" when the title says nothing about condition. Card names like "Charizard ex", "EX" cards, "GX", "HP 120" are not conditions. Never guess from price or rarity.
+- confidence: 0 to 1, how clearly the title states that condition (1 for a plain word like "Lightly Played", 0.6 for a loose hint like "clean" or "great shape", 0 for unknown).
+- graded: true only when the title describes a graded or slabbed card (PSA, BGS, CGC, SGC, TAG, ACE or another grader with a grade, "graded", "slab").
+- lot: true when the sale is several cards, a bundle or a playset.
+- altered: true for proxies, customs, fakes, signed or autographed cards, trimmed or altered cards.
+- edition: "first-edition" when the title says 1st Edition in any wording (1st ed, first ed, 1st ed. stamp), "shadowless" when it says shadowless or no shadow, "unlimited" when it says unlimited, otherwise "unstated".
+Return one entry per title, with the same id.`;
+const SCHEMA = {
+    type: "object", additionalProperties: false, required: ["sales"],
+    properties: { sales: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "condition", "confidence", "graded", "lot", "altered", "edition"],
+        properties: { id: { type: "string" }, condition: { type: "string", enum: ["NM", "LP", "MP", "HP", "DMG", "unknown"] }, confidence: { type: "number" },
+            graded: { type: "boolean" }, lot: { type: "boolean" }, altered: { type: "boolean" }, edition: { type: "string", enum: ["first-edition", "shadowless", "unlimited", "unstated"] } } } } },
+};
+
+function parseRead(value: unknown): TitleRead | null {
+    if (!value || typeof value !== "object") return null;
+    const item = value as Record<string, unknown>;
+    if (!["NM", "LP", "MP", "HP", "DMG", "unknown"].includes(item.condition as string) || typeof item.confidence !== "number" ||
+        typeof item.graded !== "boolean" || typeof item.lot !== "boolean" || typeof item.altered !== "boolean") return null;
+    const edition = ["first-edition", "shadowless", "unlimited"].includes(item.edition as string) ? item.edition as TitleRead["edition"] : null;
+    const confidence = Math.min(1, Math.max(0, item.confidence));
+    return { condition: item.condition as ConditionClass, confidence: item.condition === "unknown" ? 0 : confidence, graded: item.graded, lot: item.lot, altered: item.altered, edition };
+}
+
+type Ask = (titles: { id: string; title: string }[], signal?: AbortSignal) => Promise<unknown>;
+const askModel: Ask = (titles, signal) => runSaleTitleRead({ instructions: INSTRUCTIONS, schema: SCHEMA, schemaName: "sale_title_reads_v1",
+    prompt: JSON.stringify({ titles }) }, signal);
+
+/** Reads of the given sales' titles: saved ones first, then the rest in batches. A read that fails leaves those sales unread (unknown). */
+export function createTitleReader({ ask = askModel, read = (keys: string[]) => readCacheMany<TitleRead>(keys, Infinity), write = (key: string, value: TitleRead) => writeCache(key, value) } = {}) {
+    return async function readTitles(sales: readonly { id: number; title: string }[], signal?: AbortSignal): Promise<{ reads: Map<number, TitleRead>; failed: boolean }> {
+        const reads = new Map<number, TitleRead>();
+        const unique = sales.filter((sale, index) => sales.findIndex(other => other.id === sale.id) === index);
+        const saved = unique.length ? await read(unique.map(sale => readKey(sale.id))) : [];
+        unique.forEach((sale, index) => { const known = parseRead(saved[index]); if (known) reads.set(sale.id, known); });
+        const missing = unique.filter(sale => !reads.has(sale.id));
+        let failed = false;
+        const batches: (typeof missing)[] = [];
+        for (let index = 0; index < missing.length; index += READ_BATCH) batches.push(missing.slice(index, index + READ_BATCH));
+        await Promise.all(batches.map(batch => limit(async () => {
+            if (failed) return;
+            try {
+                const answer = await ask(batch.map(sale => ({ id: String(sale.id), title: sale.title })), signal) as { sales?: unknown[] };
+                for (const entry of Array.isArray(answer?.sales) ? answer.sales : []) {
+                    const id = Number((entry as { id?: unknown })?.id), parsedRead = parseRead(entry);
+                    if (!parsedRead || !batch.some(sale => sale.id === id)) continue;
+                    reads.set(id, parsedRead);
+                    await write(readKey(id), parsedRead);
+                }
+            } catch (error) {
+                if (signal?.aborted) throw error;
+                failed = true;
+                console.error("Sale title read failed:", error instanceof Error ? error.message : error);
+            }
+        })));
+        return { reads, failed };
+    };
+}
+
+export const readTitles = createTitleReader();

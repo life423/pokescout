@@ -10,9 +10,11 @@ import { SearchInterpretationError } from "../search/interpret.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrinting, CardValue, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
-import { checkSales } from "./clean.ts";
+import { checkSales, needsRead } from "./clean.ts";
+import { readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
-import { loadConditionHistory, loadSoldSales, loadVolume, parseConditionPrices, VOLUME_PERIODS } from "./market-data.ts";
+import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS } from "./market-data.ts";
+import { createSalesStore, salesStore } from "./sales-store.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 
 // One card's value from its exact printing and a grade or condition. Usable on any card in the
@@ -77,7 +79,11 @@ const cardId = (catalogId: string) => {
 
 export interface ValueRequest { catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
-export async function valueCard(request: ValueRequest, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardValue> {
+export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles }
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles };
+
+export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
+    const { get, sales: store, read } = { ...LIVE, ...deps };
     const id = cardId(request.catalogId);
     return scoped(signal, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
@@ -86,14 +92,18 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, get
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
         const tcgplayer = parseConditionPrices(detail, printing.variant);
-        const unlabeled = !request.firstEdition && hasFirstEdition(detail, finish);
-        const { sales, complete } = await loadSoldSales(id, printing.variant, request.target, get, unlabeled);
+        // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
+        const unfiltered = hasFirstEdition(detail, finish);
+        const { sales, complete } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
         signal?.throwIfAborted();
-        const checked = checkSales(sales, printing, request.target);
+        const { reads, failed } = await read(needsRead(sales, printing, request.target), signal);
+        signal?.throwIfAborted();
+        const checked = checkSales(sales, printing, request.target, reads);
         const today = request.today ?? new Date().toISOString().slice(0, 10);
-        const estimate = estimateValue(checked, request.target, tcgplayer, today);
+        const estimate = estimateValue(checked, request.target, today, reads);
         const notes: string[] = [];
-        if (!complete && sales.length) notes.push(`Read the ${sales.length} newest sales.`);
+        if (!complete && sales.length) notes.push(`Read the ${sales.length.toLocaleString("en-US")} newest sales.`);
+        if (failed) notes.push("Some titles couldn't be read for their condition just now; those sales count as condition unknown.");
         return { printing, target: request.target, estimate, sales: checked, tcgplayer, checkedAt: new Date().toISOString(), notes };
     });
 }

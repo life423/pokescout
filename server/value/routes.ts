@@ -23,7 +23,7 @@ type Finish = typeof FINISHES[number];
 export function parseTarget(input: unknown): ValueTarget | null {
     if (!input || typeof input !== "object") return null;
     const value = input as Record<string, unknown>;
-    if (value.kind === "raw") return CONDITION_CODES.includes(value.condition as ConditionCode) ? { kind: "raw", condition: value.condition as ConditionCode } : null;
+    if (value.kind === "raw") return value.condition === "any" || CONDITION_CODES.includes(value.condition as ConditionCode) ? { kind: "raw", condition: value.condition as ConditionCode | "any" } : null;
     if (value.kind !== "graded" || !["PSA", "CGC", "BGS", "SGC"].includes(value.grader as string)) return null;
     const grade = String(value.grade ?? "");
     if (!/^(?:10|[1-9](?:\.5)?)$/.test(grade)) return null;

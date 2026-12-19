@@ -16,7 +16,7 @@ import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
 import { SlabLabel } from "./SlabLabel";
 import { Drawer } from "./Drawer";
-import { AnyCardValue, type CheaperSearch } from "./CardValue";
+import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, listingDomId, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
@@ -85,7 +85,7 @@ export interface SearchGate {
     hint: string | null;
 }
 
-export function CardSearch({ onShippingSettings, gate, cheaper, onCheckValue }: { onShippingSettings: () => void; gate?: SearchGate; cheaper?: CheaperSearch | null; onCheckValue?: () => void }) {
+export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShippingSettings: () => void; gate?: SearchGate; onCheckValue?: () => void }) {
     const [form, setForm] = useState(initial);
     type OptionKey = "card" | "condition" | "price" | "printing" | "finish" | "edition";
     const [openOption, setOpenOption] = useState<OptionKey | null>(null);
@@ -219,22 +219,6 @@ export function CardSearch({ onShippingSettings, gate, cheaper, onCheckValue }: 
             return next;
         });
     }
-    // "Find it cheaper" from a card's value: search that exact printing and condition or grade, capped at the value.
-    const autoRun = useRef(false);
-    function findCheaper({ printing, target, maxPrice }: CheaperSearch) {
-        if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
-        clearReviews(); setPlan(null); setSelectedCatalogId(null); setOpenOption(null); setError(""); setValueOpen(false);
-        originalIntent.current = null;
-        changedAfterText.current.clear();
-        const condition = target.kind !== "raw" ? "any" : target.condition === "NM" ? "near-mint" : target.condition === "LP" ? "lightly-played" : "any";
-        setForm({ ...initial, name: printing.name, number: printing.number, set: printing.set, finish: printing.finish, edition: printing.edition ?? "any", condition,
-            grader: target.kind === "graded" ? target.grader : "raw", grade: target.kind === "graded" ? target.grade : initial.grade, maxPrice: String(maxPrice) });
-        manualFields.current = new Set<keyof SearchInput>(["number", "set", "finish", "edition", "condition", "grader", "grade", "maxPrice"]);
-        autoRun.current = true;
-        requestAnimationFrame(() => searchForm.current?.scrollIntoView({ block: "start", behavior: "auto" }));
-    }
-    useEffect(() => { if (autoRun.current) { autoRun.current = false; void search(); } }, [form]);
-    useEffect(() => { if (cheaper) findCheaper(cheaper); }, [cheaper]);
     function chooseFavorite({ name, number, set, finish }: Favorite) {
         clearReviews();
         setPlan(null);
@@ -658,7 +642,7 @@ export function CardSearch({ onShippingSettings, gate, cheaper, onCheckValue }: 
         {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
             {valueOpen && <AnyCardValue catalogId={selectedCard.catalogId} finishes={selectedCard.finishes} finish={form.finish !== "any" ? form.finish as "holo" : undefined}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
-                    : { kind: "raw", condition: form.condition === "lightly-played" ? "LP" : "NM" }} onFindCheaper={findCheaper} />}
+                    : { kind: "raw", condition: form.condition === "lightly-played" ? "LP" : form.condition === "near-mint" ? "NM" : "any" }} />}
         </Drawer>}
         {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
@@ -723,7 +707,7 @@ export function CardSearch({ onShippingSettings, gate, cheaper, onCheckValue }: 
         </section>}
         {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={gate?.signedOut ? undefined : setFavoriteValue} />}
         <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
-            {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} onFindCheaper={search => { setFavoriteValue(null); findCheaper(search); }} />}
+            {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} />}
         </Drawer>
         <details className={styles.searchCoverage}><summary>{graded ? "About graded cards" : "About condition estimates"}</summary>{graded ? <p>We read the grading company and grade from the same label, then check the card, set, number, edition and finish. We compare matching copies by price plus shipping. A certificate number is optional. Photos cannot prove authenticity.</p> : <p>Condition and estimated grades describe what is visible in seller photos. They are not professional grades or authentication, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p>}</details>
         <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>
