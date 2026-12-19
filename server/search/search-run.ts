@@ -6,6 +6,7 @@ import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
+import { searchCapReached } from "../ebay/search-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -78,6 +79,7 @@ export function reviewFailure(error: unknown): SearchRequestFailure {
     if (error instanceof SearchRequestFailure) return error;
     const guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
     if (guard instanceof SearchCostLimitError) return new SearchRequestFailure("The photo review budget has been reached.", "limit");
+    if (searchCapReached(error)) return new SearchRequestFailure(budget!.message, "limit");
     const message = error instanceof SearchInputError ? error.message : ebayRateLimited(error) ? rateLimitMessage
         : guard ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
         : budget ? budget.message : error instanceof ListingReviewError ? error.message
@@ -89,6 +91,7 @@ export function reviewFailure(error: unknown): SearchRequestFailure {
 }
 function offerFailure(error: unknown): SearchRequestFailure {
     const budget = ebayBudgetFailure(error);
+    if (searchCapReached(error)) return new SearchRequestFailure(budget!.message, "limit");
     const message = error instanceof SearchInputError ? error.message : ebayRateLimited(error) ? rateLimitMessage : budget ? budget.message
         : "Could not confirm the current listing price and availability.";
     return new SearchRequestFailure(message, ebayRateLimited(error) || budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing");

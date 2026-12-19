@@ -5,10 +5,8 @@ export interface Seller {
     feedbackScore: number | null;
 }
 
-export type EbaySearchAllowance = { searchId: string; used: number } & (
-    { limit: number; remaining: number; policy?: never; historicalLimit?: never } |
-    { limit: null; remaining: null; policy: "daily-reserve"; historicalLimit: number | null }
-);
+/** One search's eBay calls against its hard cap (30). */
+export type EbaySearchAllowance = { searchId: string; used: number; limit: number; remaining: number };
 // Today's eBay Browse allowance, from eBay's own count and local reservations.
 export interface EbayUsage {
     searchBudget?: EbaySearchAllowance;

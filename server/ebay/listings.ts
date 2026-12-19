@@ -366,10 +366,11 @@ function anyLeft(waiters: Waiter[]): AbortSignal {
     return controller.signal;
 }
 
-/** Search result pages already carry each listing's lead photo, price, quoted
- * shipping and seller. The first photo glance of an ungraded copy reads those
- * instead of spending a getItem call; copies that pass get full details. */
-const SUMMARY_MAX_AGE_MS = 15 * 60_000;
+/** Search result pages already carry each listing's full photo gallery, price, quoted
+ * shipping and seller. An ungraded copy's first look, full check, offer check and
+ * comparison read those instead of spending a getItem call; finalist re-grades read
+ * the listing. A result is held for an hour, long enough for one search to finish. */
+export const SUMMARY_MAX_AGE_MS = 60 * 60_000;
 const searchSummaries = new Map<string, { details: ListingDetails; at: number }>();
 export function rememberSearchSummaries(items: readonly unknown[] | undefined) {
     const at = Date.now();

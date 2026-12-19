@@ -54,9 +54,11 @@ test("invalid schema and non-copy photos cannot fabricate grades", () => {
 test("identity, source and byte changes invalidate shared analysis while private terms stay separate", () => {
     const fingerprint = listingSourceFingerprint(details);
     assert.equal(listingSourceFingerprint({ ...details, price: 999, shipping: 8, shippingDestination: "12345" }), fingerprint);
-    assert.equal(listingSourceFingerprint({ ...details, aspects: Object.fromEntries(Object.entries(details.aspects).reverse()) }), fingerprint);
+    // A search result and a getItem read of the same listing name the same evidence: item
+    // specifics and the seller's condition label exist only in the getItem read.
+    assert.equal(listingSourceFingerprint({ ...details, aspects: {}, cardCondition: null, conditionNotes: [], fromSearchSummary: true }), fingerprint);
     for (const changed of [{ ...details, id: "v1|120000000003|0" }, { ...details, title: details.title + " worn" },
-        { ...details, conditionNotes: ["Small crease"] }, { ...details, images: [urls[4]!] }]) assert.notEqual(listingSourceFingerprint(changed), fingerprint);
+        { ...details, condition: "Graded" }, { ...details, images: [urls[4]!] }]) assert.notEqual(listingSourceFingerprint(changed), fingerprint);
     const jpeg = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 0]).toString("base64")}`;
     const request = { prompt: JSON.stringify({ listingId: details.id, sourceFingerprint: fingerprint, listingTitle: details.title,
         itemSpecifics: details.aspects, sellerCondition: "Ungraded", conditionNotes: [], photoOrder: [1], analysisMode: "initial", analysisStage: "identity" }),

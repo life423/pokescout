@@ -9,6 +9,7 @@ import { SearchRequestFailure } from "../../../shared/search-failure.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../../ai/spending.ts";
 import { ebayRateLimited, EbayAuthenticationError } from "../../ebay/api.ts";
 import { ebayBudgetFailure } from "../../ebay/daily-budget.ts";
+import { searchCapReached } from "../../ebay/search-budget.ts";
 import { OFFER_QUOTE_MAX_AGE_MS } from "../../ebay/listings.ts";
 import { configuredShippingZip, withShippingDestination } from "../../ebay/shipping-destination.ts";
 import { createSharedWork } from "../../lib/shared-work.ts";
@@ -159,7 +160,7 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     };
     const fatal = (error: unknown) => {
         const guard = aiSpendingFailure(error);
-        if (guard instanceof SearchCostLimitError || error instanceof SearchRequestFailure && error.scope === "limit") { limited = true; return false; }
+        if (guard instanceof SearchCostLimitError || error instanceof SearchRequestFailure && error.scope === "limit" || searchCapReached(error)) { limited = true; return false; }
         return Boolean(guard && guard.scope !== "listing" || ebayRateLimited(error) || ebayBudgetFailure(error) ||
             error instanceof EbayAuthenticationError || error instanceof StorageUnavailableError ||
             error instanceof SearchRequestFailure && error.scope === "search");

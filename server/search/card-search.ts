@@ -10,7 +10,7 @@ import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
-import { getCurrentOfferDetails, getListingDetails, quotedShipping, rememberSearchSummaries, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, quotedShipping, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
@@ -21,10 +21,10 @@ import { saveGradedInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 
-// Three Browse pages form the retrieval pool. Final prices need reviewed offers.
-// Every fresh request still goes through the existing daily-reserve guard.
+// Three Browse pages (600 listings) form the retrieval pool: one call per 200 listings.
+// Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
 export const SEARCH_PAGE_SIZE = 200;
-export const SEARCH_QUERY_LIMIT = SEARCH_POOL_SIZE / SEARCH_PAGE_SIZE;
+export const SEARCH_QUERY_LIMIT = 3;
 /** Graded searches are price-sorted, so three pages reach past the picks. */
 export const GRADED_QUERY_LIMIT = 3;
 export const DETAIL_CONCURRENCY = 60;
@@ -391,7 +391,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // obtains authoritative details, preflights them and only then calls AI.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${graded ? GRADED_QUERY_LIMIT * SEARCH_PAGE_SIZE : SEARCH_POOL_SIZE}). Results cover a sample of eBay.`,
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${(graded ? GRADED_QUERY_LIMIT : SEARCH_QUERY_LIMIT) * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
         request.grader === "raw" ? "Automatic review checks each eligible listing's current details, seller photos and condition before comparing deals."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
@@ -517,8 +517,9 @@ export async function getSearchListingDetails(input: unknown, signal?: AbortSign
     signal?.throwIfAborted();
     return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => limitSearchDetails(async () => {
         signal?.throwIfAborted();
+        // Opening a raw row shows the gallery this search already holds: no getItem call.
         const details = body.quoteOnly ? await getCurrentOfferDetails(listingId, signal)
-            : await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
+            : (criteria.grader === "raw" ? searchSummaryDetails(listingId) : null) ?? await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
         signal?.throwIfAborted();
         if (details.id !== listingId) throw new SearchInputError("The returned listing did not match this offer.");
         if (body.quoteOnly) return gradedQuote(details, criteria, configuredShippingZip(), new Date());

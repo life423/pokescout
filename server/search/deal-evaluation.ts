@@ -10,10 +10,11 @@ import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
+import { searchCapReached } from "../ebay/search-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
@@ -39,6 +40,8 @@ interface Dependencies {
     ready(): Promise<void>;
     context(searchId: string, listingId: string): Promise<ReviewContext | null>;
     details(listingId: string, signal?: AbortSignal): Promise<ListingDetails>;
+    /** This search's own result for a raw copy, read instead of one getItem per compared copy. */
+    summary(listingId: string): ListingDetails | null;
     select(request: SelectionRequest, signal?: AbortSignal): Promise<unknown>;
     market(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[], signal?: AbortSignal): Promise<MarketComparison[]>;
     marketDeadline(milliseconds: number): AbortSignal;
@@ -270,7 +273,7 @@ const replaySelect: Dependencies["select"] = async (request, signal) => {
 };
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: getCurrentOfferDetails, select: replaySelect,
+        details: getCurrentOfferDetails, summary: searchSummaryDetails, select: replaySelect,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
@@ -292,9 +295,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         signal?.throwIfAborted();
                         if (failure || !saved || dealCriteriaKey(saved.criteria) !== dealCriteriaKey(criteria) || !supportedReview(saved.review, criteria, true)) continue;
                         let details: ListingDetails;
-                        try { details = await deps.details(id, signal); }
+                        try { details = (criteria.grader === "raw" ? deps.summary(id) : null) ?? await deps.details(id, signal); }
                         catch (error) {
                             signal?.throwIfAborted();
+                            // At the search's eBay call cap, a copy without a held result is left out of the comparison.
+                            if (searchCapReached(error)) continue;
                             if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
                             // A removed/unavailable copy must not cancel comparison of other current copies.
                             continue;

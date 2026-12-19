@@ -36,22 +36,25 @@ function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) 
     return { dependencies, searches: () => searches };
 }
 
-test("ungraded discovery reads every relevance page until results end, without detail work or choosing a winner", async () => {
+test("ungraded discovery reads at most three relevance pages (600 listings, 3 eBay calls), without detail work or choosing a winner", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
-    const f = deps([], { search: async parameters => ({ total: 900, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(Number(parameters.get("offset")) + n, n + 1)) }) });
+    const offsets: string[] = [];
+    const f = deps([], { search: async parameters => { offsets.push(parameters.get("offset")!);
+        return { total: 5000, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(Number(parameters.get("offset")) + n, n + 1)) }; } });
     Object.defineProperty(f.dependencies, "details", { get() { throw new Error("Discovery must not access the former eager-detail dependency"); } });
     const result = await runCardSearch(request, f.dependencies);
-    // 900 matches: five pages, the last one partly empty in the fixture.
-    assert.equal(result.searchesCompleted, 5);
-    assert.equal(result.searched, 1000);
-    assert.equal(result.totalFound, 1000);
+    // 5,000 matches: still only three pages.
+    assert.deepEqual(offsets, ["0", "200", "400"]);
+    assert.equal(result.searchesCompleted, 3);
+    assert.equal(result.searched, 600);
+    assert.equal(result.totalFound, 5000);
     assert.equal(result.detailChecks, 0);
     assert.equal(result.detailAttempts, 0);
     assert.equal(result.timings?.detailsMs, 0);
     assert.equal(result.verified.length, 0);
     assert.equal(result.best, null);
-    assert.equal(result.candidates.length, 1000);
-    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 1000 }, (_, n) => id(n)));
+    assert.equal(result.candidates.length, 600);
+    assert.deepEqual(result.identityCandidateIds, Array.from({ length: 600 }, (_, n) => id(n)));
     assert.ok(result.candidates.every(row => row.detailStatus === "summary" && row.detailsCheckedAt === null && !row.sourceFingerprint));
     assert.match(result.notice, /sample of eBay/);
 });

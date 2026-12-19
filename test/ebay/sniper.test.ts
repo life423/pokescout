@@ -24,7 +24,7 @@ function config(t: TestContext, values: Record<string, string>) {
     }
 }
 
-test("reminder rereads live auction terms against the same Browse allowance and uses the opening minimum", async t => {
+test("reminder rereads live auction terms on the auction's own call count, never a search's capped one, and uses the opening minimum", async t => {
     offlineEbayCredentials(t);
     config(t, { EBAY_SHIP_TO_ZIP: "76133" });
     let browse = 0;
@@ -37,10 +37,12 @@ test("reminder rereads live auction terms against the same Browse allowance and 
         assert.match(new Headers(init.headers).get("X-EBAY-C-ENDUSERCTX")!, /76133/);
         return Response.json(++browse === 1 ? auction() : { ...auction(), bidCount: 1, currentBidPrice: usd("10.00"), minimumPriceToBid: usd("10.50") });
     });
-    const first = await readSniperQuote(itemId, "reminder", undefined, "sniper-test");
-    const second = await readSniperQuote(itemId, "reminder", undefined, "sniper-test");
+    // The auction was armed from a search; its bid-time checks never count toward that search's 30.
+    const first = await readSniperQuote(itemId, "reminder", undefined, "search-that-armed-it");
+    const second = await readSniperQuote(itemId, "reminder", undefined, "search-that-armed-it");
     assert.deepEqual([first.currentBid, first.minimumBid, first.shipping, second.currentBid, second.minimumBid], [null, 10, 2, 10, 10.50]);
-    assert.equal(await withProviderContext({ searchId: "sniper-test" }, async () => (await browseSearchAllowance())?.used), 2);
+    assert.equal(await withProviderContext({ searchId: `sniper-${itemId.split("|")[1]}` }, async () => (await browseSearchAllowance())?.used), 2);
+    assert.equal(await withProviderContext({ searchId: "search-that-armed-it" }, async () => (await browseSearchAllowance())?.used), 0);
 });
 
 test("sandbox checks first bid and existing bidder with distinct tokens, and preserves unknown terms", async t => {

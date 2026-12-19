@@ -529,8 +529,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
 
 interface Dependencies {
     ready: () => Promise<void>;
-    /** glance: an ungraded first look, which may use the search result instead of getItem. */
-    details: (id: string, signal?: AbortSignal, glance?: boolean) => Promise<ListingDetails>;
+    /** fromSearch: an ungraded first look or full check, which reads the search result instead of getItem. */
+    details: (id: string, signal?: AbortSignal, fromSearch?: boolean) => Promise<ListingDetails>;
     images: typeof loadListingImages;
     read: typeof runPublicListingAnalysis;
     certificate: typeof lookupPsa;
@@ -571,13 +571,16 @@ function reviewInput(input: unknown, allowMode = true) {
     return { criteria: parseCardSearch(input.criteria), listingId: input.listingId, searchId: input.searchId, mode: (input.mode ?? "initial") as ListingReviewMode };
 }
 
-export function createOfferRefresher({ details: readDetails = getCurrentOfferDetails, now = () => new Date(),
+/** A raw copy's offer check reads this search's own result page (its price, shipping and
+ * availability are from this run) instead of one getItem per copy; graded copies and
+ * copies without a held result still read the listing. */
+export function createOfferRefresher({ details: readDetails = getCurrentOfferDetails, summary = searchSummaryDetails, now = () => new Date(),
     readSaved = readReviewContext, save = saveReviewContext } = {}) {
     return async (input: unknown, signal?: AbortSignal): Promise<ListingOfferRefresh> => {
         const { listingId, searchId, criteria } = reviewInput(input, false);
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, async () => {
             signal?.throwIfAborted();
-            const details = await readDetails(listingId, signal);
+            const details = (criteria.grader === "raw" ? summary(listingId) : null) ?? await readDetails(listingId, signal);
             signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
             const sourceFingerprint = listingSourceFingerprint(details);
@@ -612,12 +615,15 @@ export function createOfferRefresher({ details: readDetails = getCurrentOfferDet
 export const refreshListingOffer = createOfferRefresher();
 
 /** Listing details for a review, spending as few eBay calls as the evidence allows.
- * A first glance reads the search result. A closer check reuses saved details (up
- * to the seven-day cache) when this search's result shows the same title, photos,
- * price and shipping; a listing that changed, or has no saved copy, is read again. */
-async function searchDetails(id: string, signal?: AbortSignal, glance?: boolean): Promise<ListingDetails> {
+ * An ungraded first look and full condition check read the search result: it already
+ * carries every seller photo, the price and the quoted shipping (December 19 test:
+ * the gallery matched getItem on every listing checked), so a raw search no longer
+ * spends one getItem per listing. Finalist re-grades and graded copies read the
+ * listing; those reuse saved details (up to the seven-day cache) when this search's
+ * result shows the same title, photos, price and shipping. */
+async function searchDetails(id: string, signal?: AbortSignal, fromSearch?: boolean): Promise<ListingDetails> {
     const summary = searchSummaryDetails(id);
-    if (glance && summary) return summary;
+    if (fromSearch && summary) return summary;
     return limitSearchDetails(async () => {
         signal?.throwIfAborted();
         if (summary) {
@@ -634,7 +640,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         await assertSqlStorageReady();
         const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
-    }, details: (id, signal, glance) => searchDetails(id, signal, glance), images: loadListingImages, read: runPublicListingAnalysis,
+    }, details: (id, signal, fromSearch) => searchDetails(id, signal, fromSearch), images: loadListingImages, read: runPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
@@ -654,7 +660,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         signal?.throwIfAborted();
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, uncapped: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
-            const details = await dependencies.details(listingId, signal, mode === "initial" && criteria.grader === "raw"); signal?.throwIfAborted();
+            const details = await dependencies.details(listingId, signal, mode !== "verify" && criteria.grader === "raw"); signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
             const at = dependencies.now().toISOString();
             const destination = configuredShippingZip();
