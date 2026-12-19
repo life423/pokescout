@@ -7,7 +7,10 @@ import { spawn } from "node:child_process";
 // import an isolation fixture. Provider mocks must not touch real ledgers.
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pokemon-test-suite-"));
 try {
-    const child = spawn(process.execPath, ["--import", "tsx", "--test", ...process.argv.slice(2), "test/**/*.test.*"], {
+    // Each test file starts a TypeScript worker and several suites spawn more
+    // processes. Unbounded CPU-count concurrency can starve their local servers
+    // and turn request deadlines into spurious failures on busy machines.
+    const child = spawn(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=4", ...process.argv.slice(2), "test/**/*.test.*"], {
         stdio: "inherit",
         env: { ...process.env, TMPDIR: directory, TEMP: directory, TMP: directory, POKEMON_FLIPPER_DATA_DIR: directory, POKEMON_FLIPPER_STORAGE: "file", POKEMON_FLIPPER_SQL_TEST: "0" },
     });

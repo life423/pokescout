@@ -28,7 +28,7 @@ await withShippingDestination(async () => {
         const listings = [];
         for (const id of plan.identityCandidateIds as string[]) {
             const details = await readCache<ListingDetails>(listingCacheKey(id), WEEK_HOURS);
-            if (details) listings.push(searchListingFromDetails(details, details.retrievedAt ?? entry.savedAt, [], criteria));
+            if (details) listings.push(searchListingFromDetails(details, details.retrievedAt ?? entry.savedAt, []));
         }
         if (!listings.length || listings.length < plan.identityCandidateIds.length * 0.8) { skipped++; continue; }
         const result: CardSearchResponse = { mode: "comparison", searchId: plan.searchId, query: [criteria.name, criteria.number, criteria.set].filter(Boolean).join(" "),

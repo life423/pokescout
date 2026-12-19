@@ -47,7 +47,11 @@ test("interactive Browse bypasses only soft pacing while preserving inherited sc
     assert.equal(current?.used, 603); assert.equal(current?.remaining, 4397);
 
     await withProviderContext({ searchId: "automation-fixture" }, async () => {
-        await assert.rejects(ebayGet("/buy/browse/v1/item/automation", { signal: AbortSignal.timeout(100) }), { name: "AbortError" });
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 100);
+        try {
+            await assert.rejects(ebayGet("/buy/browse/v1/item/automation", { signal: controller.signal }), { name: "AbortError" });
+        } finally { clearTimeout(timer); }
         assert.equal((await browseSearchAllowance())?.used, 0, "Cancelled pacing must not reserve a provider request");
     });
     assert.equal(browse, 3, "Automation still waits at the account pacing boundary");

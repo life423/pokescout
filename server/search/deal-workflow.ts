@@ -7,11 +7,25 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 
-/** A copy is skipped once this many cheaper copies hold at least this grade (luna's top PSA estimate). */
+/** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
+export const PRICE_CEILING_BUFFER = 1.2;
 
-/** Reviews a search keeps in flight at once. OpenAI allows this account 10,000
- * requests a minute; each Flex review takes about half a minute. */
+/** Skip only beyond the approved 20% band after five cheaper strong copies exist. */
+export function rawPriceCeilingReached(listing: SearchListing, all: readonly SearchListing[], reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest): boolean {
+    if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total)) return false;
+    let stronger = 0, cheapest = Infinity;
+    for (const other of all) {
+        if (other.id === listing.id || other.total == null || !Number.isFinite(other.total) || !(other.total < listing.total)) continue;
+        const review = reviews[other.id]?.result;
+        if (review?.identityAnalysis === "full-photo-assessment" && (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
+            ["mint", "near-mint"].includes(review.conditionAssessment?.condition ?? "") &&
+            supportedReview(review, criteria, true)) { stronger++; cheapest = Math.min(cheapest, other.total); }
+    }
+    return stronger >= PRICE_CEILING_COPIES && Math.round(listing.total * 100) > Math.round(cheapest * PRICE_CEILING_BUFFER * 100);
+}
+
+/** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
 export interface WorkflowServices {
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
@@ -73,7 +87,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
         if (status === "no-eligible" && (failedListings.size || unusableAssessments.size)) {
             status = "partial";
-            note = "Some listing reviews could not finish. Completed evidence is retained; continue analysis to retry the unfinished work.";
+            note = "The search is incomplete. Completed evidence is retained for a later retry.";
         }
         return { status, note, groups, criteria, reviews, evaluation };
     };
@@ -92,21 +106,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             events.reviewed(listing.id, reviews[listing.id]!, completed);
         }, listing => events.started(listing.id), signal, failed, () => reviewLimited, workers);
     };
-    // Price ceiling (December 18 decision): once five cheaper copies of the selected printing
-    // already hold the top grade, a pricier copy cannot beat them on grade, so its full check is
-    // skipped. On five saved searches this skipped about 60% of full checks and moved one
-    // fifth-place pick of 25. Cheaper copies are checked first so the ceiling forms early.
+    // Five cheaper supported copies establish a ceiling, but the approved 20%
+    // band keeps nearby, potentially cleaner copies in the full check.
     const ceilingReached = (listing: SearchListing) => {
         // Saved-answer replay asks what the recording asked, before the ceiling existed.
-        if (criteria.grader !== "raw" || listing.total == null || !Number.isFinite(listing.total) || replaySavedAiOnly()) return false;
-        let stronger = 0;
-        for (const other of all) {
-            if (other.id === listing.id || other.total == null || !(other.total < listing.total)) continue;
-            const review = reviews[other.id]?.result;
-            if (review?.identityAnalysis === "full-photo-assessment" && (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
-                supportedReview(review, criteria, true) && ++stronger >= PRICE_CEILING_COPIES) return true;
-        }
-        return false;
+        return !replaySavedAiOnly() && rawPriceCeilingReached(listing, all, reviews, criteria);
     };
     const byTotal = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity);
     const assess = async (queue: SearchListing[], quiet = false) => {
@@ -139,7 +143,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
         const append = (batch: CardSearchResponse) => {
             data = batch; all = [...batch.verified, ...batch.candidates];
-            for (const listing of reviewCandidates(batch, criteria)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
+            for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
             // With the printing known, cheaper copies are triaged first so the price ceiling can form early.
             if (criteria.set && criteria.number) identities.sort(byTotal);
             events.received?.(batch); wake();
@@ -276,7 +280,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         signal.throwIfAborted();
         if (graded) return await gradedFlow();
         if (!options.selected) {
-            const queue = reviewCandidates(data, criteria);
+            const queue = reviewCandidates(data);
             if (!queue.length && !options.incoming) return outcome("no-eligible", "No listings were ready for photo identification after checking seller feedback, photos and delivered prices.");
             await pipeline();
         }
@@ -351,10 +355,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             throw new Error("The comparison no longer matches the reviewed listings and current prices.");
         }
         return outcome(data.partialReason || unusableAssessments.size || failedListings.size ? "partial" : "complete",
-            failedListings.size ? `${failedListings.size} listing checks could not finish. These deals compare the completed reviews; saved work is retained.` :
-            unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? " was" : "s were"} excluded because ${unusableAssessments.size === 1 ? "its photo assessment" : "their photo assessments"} could not be completed. These deals compare the completed reviews.`
+            failedListings.size ? "These deals compare the completed reviews; the search is incomplete and saved work is retained." :
+            unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? " was" : "s were"} excluded. These deals compare the completed photo assessments.`
                 : data.partialReason === "ebay-rate-limited" ? "eBay limited the search before all pages loaded. These deals compare the listings received."
-                : data.partialReason ? "Some listing checks could not finish. These deals compare the completed reviews." : "");
+                : data.partialReason ? "The search is incomplete. These deals compare the completed reviews." : "");
     } catch (error) {
         signal.throwIfAborted();
         if (error instanceof SearchRequestFailure && error.scope === "limit")

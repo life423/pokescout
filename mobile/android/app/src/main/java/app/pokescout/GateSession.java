@@ -81,8 +81,7 @@ final class GateSession {
                 if (cookies != null) connection.setRequestProperty("Cookie", cookies);
                 connection.setRequestProperty(HEADER, token);
                 int status = connection.getResponseCode();
-                List<String> setCookies = connection.getHeaderFields().get("Set-Cookie");
-                if (setCookies != null) for (String cookie : setCookies) CookieManager.getInstance().setCookie(url, cookie);
+                for (String cookie : HttpHeaders.values(connection.getHeaderFields(), "Set-Cookie")) CookieManager.getInstance().setCookie(url, cookie);
                 if (status == 401) { connection.disconnect(); expired.signInAgain(); return null; }
                 if (status >= 300 && status < 400) {
                     String location = connection.getHeaderField("Location");

@@ -106,7 +106,7 @@ async function runBatches(items: DeferredAnalysis[]) {
         }
         if (!state.output_file_id) continue;
         const output = await (await api(`files/${state.output_file_id}/content`)).text();
-        await withAiUsageContext({ searchId: ledgerId, uncapped: true }, async () => {
+        await withAiUsageContext({ searchId: ledgerId }, async () => {
             for (const line of output.split("\n").filter(Boolean)) {
                 const row = JSON.parse(line), item = batch.items.get(row.custom_id);
                 if (!item) continue;

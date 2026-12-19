@@ -137,7 +137,7 @@ export function createSeriesStore({ get = pkmnPricesGet as Get, store = cacheSto
             if (!saved) saved = await whole(query, days, today, stamp);
             if (saved !== before) await store.write(key, saved);
             return saved.rows;
-        }, { timeoutError: () => new SeriesBusyError("This card's price history is being read by another request. Try again in a moment.") }));
+        }, { independentWork: true, timeoutError: () => new SeriesBusyError("This card's price history is being read by another request. Try again in a moment.") }));
     }
     return { load };
 }

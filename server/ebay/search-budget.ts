@@ -2,7 +2,7 @@ import { readDataFile } from "../storage/data-file.ts";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import type { EbaySearchAllowance } from "../../shared/types.ts";
-import { createLimiter } from "../lib/concurrency.ts";
+import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -36,7 +36,7 @@ export function requireBrowseSearchId(searchId = getBudgetContext().searchId): s
 // Count requests under their original search across restarts and continuations.
 // The search's hard cap and the app's daily reserve both control admission.
 export function createSearchBrowseBudget({ directory }: { directory: string }) {
-    const serial = createLimiter(1);
+    const serial = createKeyedLock();
     const fileFor = (id: string) => path.join(directory, `${createHash("sha256").update(id).digest("hex")}.json`);
     const read = async (id: string): Promise<Ledger> => {
         let value: unknown;
@@ -59,7 +59,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
         },
         reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true }: { capped?: boolean } = {}): Promise<void> {
             const id = requireBrowseSearchId(searchId);
-            return serial(async () => {
+            return serial(id, async () => {
                 signal?.throwIfAborted();
                 try {
                     await withFileLease(fileFor(id), async () => {

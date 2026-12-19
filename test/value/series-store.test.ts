@@ -152,6 +152,26 @@ test("separate processes loading the same series at once buy its rows once", asy
     assert.equal(bought.length, 366, "one process bought the year; the others read it");
 });
 
+test("separate processes loading the same sales buy the page once", async t => {
+    const directory = await fs.mkdtemp(path.join(isolatedDataDir, "sales-processes-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const ledger = path.join(directory, "bought.log");
+    const source = `import fs from "node:fs";
+        const { createSalesStore } = await import("./server/value/sales-store.ts");
+        const get = async () => {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            fs.appendFileSync(process.env.SALES_LEDGER, "page\\n");
+            return { data: [{ id: 1, title: "card", price: 50, currency: "USD", sold_at: "2026-12-18T00:00:00Z", ingested_at: "2026-12-18T00:00:00Z", listing_url: "https://www.ebay.com/itm/123456789012" }], pagination: { has_more: false } };
+        };
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, Number(process.env.SALES_START) - Date.now())));
+        const result = await createSalesStore({ get, keep: async () => false }).load({ cardId: 123, variant: null, target: { kind: "raw", condition: "any" } });
+        console.log(result.sales.length);`;
+    const env = { ...process.env, POKEMON_FLIPPER_DATA_DIR: directory, POKEMON_FLIPPER_STORAGE: "file", SALES_LEDGER: ledger, SALES_START: String(Date.now() + 6_000) };
+    const children = await Promise.all([0, 1, 2].map(() => promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", source], { cwd: ROOT, env })));
+    assert.deepEqual(children.map(child => child.stdout.trim()), ["1", "1", "1"]);
+    assert.equal((await fs.readFile(ledger, "utf8")).trim(), "page");
+});
+
 test("requests for different ranges of one card at once read it one at a time and buy no row twice", async () => {
     const now = Date.parse("2026-12-19T12:00:00Z");
     const api = fakeSeries(() => now);

@@ -23,6 +23,21 @@ const usage = (searchId: string, used: number) =>
 
 test("the hard cap is 30 eBay calls per search", () => assert.equal(EBAY_SEARCH_CALL_CAP, 30));
 
+test("a slow reservation for one search does not block another search's ledger", async t => {
+    const directory = await temporary(t), budget = createSearchBrowseBudget({ directory });
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const first = budget.reserve("one", async () => { entered(); await held; });
+    await started;
+    let secondFinished = false;
+    const second = budget.reserve("two", async () => {}).then(() => { secondFinished = true; });
+    try {
+        for (let i = 0; i < 500 && !secondFinished; i++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.equal(secondFinished, true, "unrelated searches do not share the local search lock");
+    } finally { release(); await Promise.all([first, second]); }
+});
+
 test("parallel instances never let one search exceed 30 eBay calls", async t => {
     const directory = await temporary(t), a = createSearchBrowseBudget({ directory }), b = createSearchBrowseBudget({ directory });
     const requests = EBAY_SEARCH_CALL_CAP + 14;

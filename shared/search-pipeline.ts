@@ -28,7 +28,7 @@ export type SearchRunEvent =
     | { type: "stopped" }
     | { type: "error"; message: string };
 
-export function reviewCandidates(result: CardSearchResponse, _criteria?: { condition?: string; grader?: string }): SearchListing[] {
+export function reviewCandidates(result: CardSearchResponse): SearchListing[] {
     const rows = new Map([...result.verified, ...result.candidates].map(item => [item.id, item]));
     return [...new Set(result.identityCandidateIds ?? [])].flatMap(id => {
         const item = rows.get(id); return item ? [item] : [];
@@ -152,7 +152,7 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
     }) : rows;
     // Every copy the finished comparison weighed, so a pick can be explained against the whole field.
     const compared = recommendations.length && valid ? supported.filter(item => evaluation.evaluatedListingIds.includes(item.id) && visibleRows.some(row => row.id === item.id)) : [];
-    return { rows: visibleRows, provisional, recommendations, compared, best, candidate: null };
+    return { rows: visibleRows, provisional, recommendations, compared, best };
 }
 
 const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().toLowerCase();

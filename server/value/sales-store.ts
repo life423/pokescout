@@ -2,6 +2,10 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
+import { withFileLease } from "../lib/file-lease.ts";
+import { DATA_DIR } from "../lib/paths.ts";
+import { createHash } from "node:crypto";
+import path from "node:path";
 import type { SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { parseSale, sameVariant, SOLD_PAGE_HOURS } from "./market-data.ts";
 import { keepSales } from "./sales-db.ts";
@@ -48,6 +52,11 @@ interface Store { read(key: string): Promise<Saved | null>; write(key: string, v
 const cacheStore: Store = { read: key => readCache<Saved>(key, Infinity), write: (key, value) => writeCache(key, value) };
 const shared = createSharedWork();
 const locked = createKeyedLock();
+const leaseFile = (key: string) => path.join(DATA_DIR, "sales-leases", `${createHash("sha256").update(key).digest("hex")}.json`);
+const lease = <T>(key: string, work: () => Promise<T>) => withFileLease(leaseFile(key), work, {
+    independentWork: true,
+    timeoutError: () => new Error("This card's sales are being read by another request. Try again in a moment."),
+});
 
 /** Which sales one lookup reads: a raw card's (every printing when `variant` is null, so unlabeled sales come too) or one exact grade's. */
 export interface SalesQuery { cardId: number; variant: string | null; target: ValueTarget }
@@ -124,7 +133,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
      * from scratch only the first time, or when it had no sales at all (that read costs nothing). */
     async function load(query: SalesQuery): Promise<StoredSales> {
         const key = storeKey(query);
-        return shared(key, () => locked(key, async () => {
+        return shared(key, () => locked(key, () => lease(key, async () => {
             const saved = await store.read(key);
             const age = (stamp: string) => now() - Date.parse(stamp);
             let next: Saved;
@@ -141,17 +150,17 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             }
             mirror(key, query.cardId, next);
             return { sales: next.sales, complete: next.complete };
-        }));
+        })));
     }
     /** Sends the sales the database hasn't taken, in the background; once it has, they're marked so they aren't sent again. */
     function mirror(key: string, cardId: number, saved: Saved) {
         const ids = new Set(saved.unmirrored ?? saved.sales.map(sale => sale.id));
         if (!ids.size) return;
-        void keep(cardId, saved.sales.filter(sale => ids.has(sale.id))).then(done => { if (done) return locked(key, async () => {
+        void keep(cardId, saved.sales.filter(sale => ids.has(sale.id))).then(done => { if (done) return locked(key, () => lease(key, async () => {
             const current = await store.read(key);
             if (current?.version !== 1) return;
             await store.write(key, { ...current, unmirrored: (current.unmirrored ?? current.sales.map(sale => sale.id)).filter(id => !ids.has(id)) });
-        }); }).catch(error => console.error("Sales store mirror skipped:", error instanceof Error ? error.message : error));
+        })); }).catch(error => console.error("Sales store mirror skipped:", error instanceof Error ? error.message : error));
     }
     return { load };
 }

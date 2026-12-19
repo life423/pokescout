@@ -5,7 +5,7 @@ import { parseConditionPrices, parseSale, parseVolume } from "../../server/value
 import { checkSales, identityProblem } from "../../server/value/clean.ts";
 import { titleCondition, createTitleReader, type TitleRead } from "../../server/value/condition.ts";
 import { decidePrintings } from "../../server/value/printing.ts";
-import { capWeights, estimateValue, fitLadder, weightedMedian } from "../../server/value/estimate.ts";
+import { capWeights, estimateValue, weightedMedian } from "../../server/value/estimate.ts";
 import { mixedPrice, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
 
 // Recorded PKMNPrices responses for Base Set Charizard (December 2026). No live calls.
@@ -167,36 +167,30 @@ test("weights: no sale over a tenth (1.5 equal shares when few), and a weighted 
     assert.equal(weightedMedian([{ price: 10, weight: 1 }, { price: 20, weight: 3 }]), 20);
 });
 
-test("the condition ladder follows the card's own sales, pulled toward the typical one, and never rises with wear", () => {
-    const sales = [...Array.from({ length: 30 }, () => ({ price: 500, condition: "NM" as const, weight: 1 })), ...Array.from({ length: 30 }, () => ({ price: 250, condition: "LP" as const, weight: 1 })),
-        ...Array.from({ length: 5 }, () => ({ price: 400, condition: "HP" as const, weight: 1 }))];
-    const ladder = fitLadder(sales);
-    assert.ok(ladder.LP < 0.65 && ladder.LP > 0.45, String(ladder.LP));
-    assert.ok(ladder.MP <= ladder.LP && ladder.HP <= ladder.MP && ladder.DMG <= ladder.HP);
-    assert.deepEqual(fitLadder([]), fitLadder([]));
-});
-
-test("every raw condition from one fit; any condition is the raw prices as they sold; few sales in a condition are called an estimate", () => {
+test("a specific condition uses only matching sales; any condition mixes raw prices", () => {
     const make = () => [...Array.from({ length: 12 }, (_, i) => sale(400 + i, "2026-12-1" + (i % 8), { title: `Charizard 4/102 LP ${i}` })),
         ...Array.from({ length: 12 }, (_, i) => sale(320 + i, "2026-12-1" + (i % 8), { title: `Charizard 4/102 MP ${i}` })),
         ...Array.from({ length: 30 }, (_, i) => sale(300 + i, "2026-12-0" + (1 + i % 9), { title: `Charizard 4/102 Holo ${i}` }))];
     const value = (target: ValueTarget) => estimateValue(checkSales(make(), printing, target), target, TODAY);
     const nm = value(raw("NM")), lp = value(raw("LP")), mp = value(raw("MP")), any = value(raw("any"));
-    assert.ok(nm.price! > lp.price! && lp.price! > mp.price!, `${nm.price} ${lp.price} ${mp.price}`);
+    assert.equal(nm.price, null, "no Near Mint sales must not produce a Near Mint price");
+    assert.ok(lp.price! > mp.price!, `${lp.price} ${mp.price}`);
     assert.ok(lp.price! > 380 && lp.price! < 440, String(lp.price));
-    assert.equal(nm.estimated, true);
     assert.equal(nm.inCondition, 0);
-    assert.match(nm.basis, /^Estimated from 54 sales in other conditions in the last 30 days, adjusted to Near Mint; none was listed as Near Mint$/);
     assert.equal(lp.estimated, false);
-    assert.match(lp.basis, /^From 54 sales in the last 30 days: 12 listed as Lightly Played, the rest adjusted to it/);
+    assert.match(lp.basis, /^From 12 sales listed as Lightly Played in the last 180 days$/);
     assert.ok(any.price! > 300 && any.price! < 360, String(any.price));
     assert.equal(any.scale, 1);
-    assert.ok(Math.abs(nm.scale! * any.price! - nm.price!) < 1);
     const checked = checkSales(make(), printing, raw("NM"));
     estimateValue(checked, raw("NM"), TODAY);
-    const weights = checked.filter(item => item.counted).map(item => item.weight);
-    assert.ok(Math.abs(weights.reduce((sum, weight) => sum + weight, 0) - 1) < 0.01);
-    assert.ok(Math.max(...weights) <= 0.1 + 0.001);
+    assert.ok(checked.every(item => !item.counted && item.reason === "other-condition"));
+    const mixed = checkSales([...make(), sale(520, "2026-12-15", { title: "Charizard 4/102 NM" }),
+        sale(25, "2026-12-14", { title: "Charizard 4/102 damaged" })], printing, raw("NM"));
+    const onlyNm = estimateValue(mixed, raw("NM"), TODAY);
+    assert.equal(onlyNm.price, 520);
+    assert.equal(onlyNm.salesUsed, 1);
+    assert.equal(onlyNm.estimated, true);
+    assert.deepEqual(mixed.filter(item => item.counted).map(item => item.condition), ["NM"]);
 });
 
 test("Base Set Charizard PSA 8 from recorded sales, and nothing at all gives no number", () => {

@@ -11,6 +11,20 @@ test("every value route the UI check serves, the card scan included, goes throug
     assert.ok(!spends("/api/valuex"));
 });
 
+test("the live UI check cannot exceed 20 answers or bypass the limit with an invalid setting", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ui-replay-limit-"));
+    try {
+        let spent = 0;
+        const work = async () => ++spent;
+        const live = createReplay({ dir, live: true, max: 100 });
+        for (let i = 0; i < 20; i++) await live(`request-${i}`, work);
+        await assert.rejects(live("request-21", work), /More than 20 live answers/);
+        const invalid = createReplay({ dir, live: true, max: Number.NaN });
+        await assert.rejects(invalid("invalid-setting", work), /More than 0 live answers/);
+        assert.equal(spent, 20);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("the UI check's replay spends nothing unless live, records what it spends, and stops at its cap", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "ui-replay-"));
     try {

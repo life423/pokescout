@@ -31,7 +31,7 @@ export interface SoldSale {
 /** Why a sale was left out of the value. One reason per sale, set where it is decided. */
 export type DropReason =
     | "wrong-card" | "unclear-printing" | "other-grade" | "lot" | "special-printing" | "other-language" | "altered" | "graded-as-raw"
-    | "not-usd" | "duplicate" | "foreign-seller" | "outlier-high" | "outlier-low" | "outside-window";
+    | "not-usd" | "duplicate" | "foreign-seller" | "other-condition" | "outlier-high" | "outlier-low" | "outside-window";
 
 /** A sale after the checks. `graph` is false only for sales that aren't this card at all. */
 export interface CheckedSale extends SoldSale {
@@ -54,15 +54,15 @@ export interface ConditionPrice { condition: ConditionCode; price: number; asOf:
 
 export interface ValueEstimate {
     price: number | null;
-    /** True when few sales were listed in the chosen condition, so the number mostly comes from other conditions. */
+    /** True when the number is based on only a few matching sales. */
     estimated: boolean;
-    /** One plain line under the number, e.g. "From 212 sales in the last 30 days: 9 listed as Near Mint, the rest adjusted to it". */
+    /** One plain line explaining the sales behind the number. */
     basis: string;
     salesUsed: number;
     /** Sales whose own condition is the chosen one (raw cards). */
     inCondition: number;
     windowDays: number | null;
-    /** What a raw sale of mixed condition is worth in the chosen condition: the eBay line's multiplier. 1 for "any". */
+    /** Retained for compatibility with older saved value responses. */
     scale: number | null;
 }
 
@@ -90,6 +90,8 @@ export interface CardValue {
     target: ValueTarget;
     estimate: ValueEstimate;
     sales: CheckedSale[];
+    /** Whether the saved provider sample exhausted its 180-day result set. */
+    salesCoverage?: { sampled: number; complete: boolean };
     tcgplayer: ConditionPrice[];
     /** Raw cards: our estimate for every condition, from the same sales. Empty for a graded card. */
     conditions: ConditionEstimate[];

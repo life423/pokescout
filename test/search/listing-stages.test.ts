@@ -510,6 +510,43 @@ test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reus
     assert.equal(cache.calls.filter(call => call.schemaName === "listing_full_assessment_v2").length, 2);
 });
 
+test("a full-size saved condition review reuses its own photo rendition", async () => {
+    const local = { ...input, searchId: "a83e726a-0323-442a-bd36-e57d5bed6015" };
+    const cache = analysisCache(), sizes: (number | undefined)[] = [];
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        images: async (urls, _signal, options) => {
+            sizes.push(options?.rendition);
+            return urls.map(url => { const actual = options?.rendition ? url.replace("s-l1600", `s-l${options.rendition}`) : url;
+                return { url: actual, dataUrl: `bytes:${actual}` }; });
+        } });
+    await reviewer(local);
+    await reviewer({ ...local, mode: "deep" });
+    const calls = cache.calls.length;
+    await reviewer(local);
+    assert.equal(sizes.at(-1), undefined, "saved full-size bytes are checked at their original size");
+    assert.equal(cache.calls.length, calls, "reopening the saved review does not buy another assessment");
+});
+
+test("an older 1000px condition review stays reusable after the full-size upgrade", async () => {
+    const local = { ...input, searchId: "a93e726a-0323-442a-bd36-e57d5bed6015" };
+    const cache = analysisCache(), sizes: (number | undefined)[] = [];
+    let simulateLegacy = true;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        images: async (urls, _signal, options) => {
+            sizes.push(options?.rendition);
+            const rendition = options?.rendition ?? (simulateLegacy ? 1000 : undefined);
+            return urls.map(url => { const actual = rendition ? url.replace("s-l1600", `s-l${rendition}`) : url;
+                return { url: actual, dataUrl: `bytes:${actual}` }; });
+        } });
+    await reviewer(local);
+    await reviewer({ ...local, mode: "deep" });
+    const calls = cache.calls.length;
+    simulateLegacy = false;
+    await reviewer(local);
+    assert.equal(sizes.at(-1), 1000);
+    assert.equal(cache.calls.length, calls, "the upgrade does not repurchase unchanged older evidence");
+});
+
 test("saved legacy single-grade results stay readable but do not skip the combined full scope", async () => {
     const local = { ...input, searchId: "a73e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(), receipts = receiptStore();
@@ -783,7 +820,7 @@ test("one readable slab view replaces all raw grading and comparison calls, with
         market: async request => { assert.equal(request.grader, "PSA"); return []; } });
     const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: null,
         totalFound: rows.length, searched: rows.length, detailChecks: rows.length, identityCandidateIds: rows.map(row => row.id), excluded: 0, verified: [],
-        candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [], target)), best: null, notice: "" }, target, {
+        candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [])), best: null, notice: "" }, target, {
         graded(data, emit, signal) {
             return runGradedSelection(data, target, { ...this, now: () => +now,
                 quote: async row => ({ ...row, gradedQuote: "available" }) }, emit, signal);

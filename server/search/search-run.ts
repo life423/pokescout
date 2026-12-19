@@ -1,8 +1,7 @@
 import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
-import { applyListingSnapshot, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
+import { applyListingSnapshot, groupIdentifiedPrintings, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
-import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -16,7 +15,7 @@ import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type Rep
 import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
 import { reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
-import { admitSearchReview, loadGradedInventory, saveGradedInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
+import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
 import { runDealWorkflow, SEARCH_REVIEW_WORKERS, type WorkflowServices } from "./deal-workflow.ts";
 
@@ -62,7 +61,7 @@ export interface SearchRunDependencies {
     refresh: typeof refreshListingOffer;
     compare: typeof evaluateCurrentDeals;
     graded: typeof selectGradedOffers;
-    inventory: typeof loadGradedInventory;
+    inventory: typeof loadSearchInventory;
     workers?: number;
     /** Development recordings; null turns recording and replay sources off. */
     recordings?: SearchRecordings | null;
@@ -71,7 +70,7 @@ export interface SearchRunDependencies {
     speed?: () => number;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadGradedInventory, workers: SEARCH_REVIEW_WORKERS,
+    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** The user-facing reason a review stopped, and whether it stops only that listing or the whole search. */
@@ -157,10 +156,11 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             for (const batch of batches) {
                 signal?.throwIfAborted();
                 await saveSearchWorkPlan(batch, request, true);
+                await saveSearchInventory(batch);
                 await onBatch?.(batch);
             }
             await saveSearchWorkPlan(result, request, Boolean(onBatch));
-            await saveGradedInventory(result, request);
+            await saveSearchInventory(result);
             return result;
         };
     }
@@ -220,9 +220,16 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             })();
         } else {
             if (!run.data || !run.criteria) {
-                // Only a graded search keeps its listings on disk; a raw search is held while its run is remembered.
-                const saved = await deps.inventory(run.searchId).catch(() => { throw new SearchInputError("This search has expired. Run it again."); });
+                const saved = await deps.inventory(run.searchId).catch(error => {
+                    if (error instanceof SearchInputError || error instanceof StorageUnavailableError) throw error;
+                    throw new SearchInputError("This search has expired. Run it again.");
+                });
                 run.data = saved.data; run.criteria = saved.criteria;
+                if (saved.criteria.grader === "raw") {
+                    if (!("seed" in saved) || !saved.seed) throw new SearchInputError("This search cannot safely resume without its completed photo checks.");
+                    run.reviews = saved.seed;
+                    run.groups = groupIdentifiedPrintings(run.reviews, run.criteria);
+                }
             }
             // A watcher that reattaches after a refresh starts from these listings.
             emit(run, { type: "batch", data: run.data, criteria: run.criteria });
@@ -237,14 +244,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
             preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
         };
-        const graded = usesGradedQueue(run.criteria!);
-        let outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId), events, signal,
+        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId), events, signal,
             { seed: run.reviews, selected, incoming, workers: deps.workers });
         await retrieval;
-        // Unfinished listing checks are retried once; saved work is reused.
-        if (!graded && outcome.status === "partial" && !outcome.evaluation?.recommendations.length && !signal.aborted)
-            outcome = await runDealWorkflow(run.data!, outcome.criteria, services(run.searchId), events, signal,
-                { seed: outcome.reviews, selected, workers: deps.workers });
         emit(run, { type: "outcome", outcome });
     }
 
@@ -269,9 +271,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     }
 
     return {
-        /** Start a search or continue one. A run already working on this search is stopped first. */
+        /** Start a search or continue one. Duplicate continue requests share the active run. */
         async start(searchId: string, job: SearchRunJob): Promise<void> {
             const previous = runs.get(searchId);
+            if (previous && !previous.done && job.kind === "continue") return;
             if (previous && !previous.done) { previous.controller.abort(); await previous.finished; }
             const controller = new AbortController();
             const stop = () => controller.abort();
@@ -306,7 +309,15 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         watch(searchId: string, listener: (event: SearchRunEvent) => void): { done: Promise<void>; close: () => void } | null {
             const run = runs.get(searchId);
             if (!run) return null;
-            for (const event of run.events) listener(event);
+            // Each batch supersedes the earlier growing inventory. On reattach,
+            // send the latest inventory once before replaying the review events.
+            const latestBatch = run.events.findLast(event => event.type === "batch");
+            let sentBatch = false;
+            for (const event of run.events) {
+                if (event.type === "batch") {
+                    if (!sentBatch && latestBatch) { listener(latestBatch); sentBatch = true; }
+                } else listener(event);
+            }
             if (run.done) return { done: Promise.resolve(), close: () => {} };
             run.listeners.add(listener);
             return { done: run.finished, close: () => run.listeners.delete(listener) };

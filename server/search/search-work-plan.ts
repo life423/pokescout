@@ -7,6 +7,9 @@ import { createKeyedLock } from "../lib/keyed-lock.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { parseCardSearch, searchByCardNumber, SearchInputError } from "./card-search.ts";
 import { readReviewContext, reviewCriteriaCompatible } from "./review-context.ts";
+import type { ReviewEntry } from "../../shared/search-pipeline.ts";
+import { searchSummaryDetails } from "../ebay/listings.ts";
+import { listingSourceFingerprint } from "./listing-source.ts";
 
 interface SearchWorkPlan {
     version: 1;
@@ -113,7 +116,11 @@ export function createSearchWorkPlans(store: Store = {
                 await store.write(key(searchId), { ...plan, identityAdmittedIds: admitted, gradedRetryIds: [...(plan.gradedRetryIds ?? []), ...changed] });
         });
     }
-    return { save, admit, graded, schedule };
+    async function lookup(searchId: string) {
+        if (!validSearchId(searchId)) throw new SearchInputError("Choose a current search.");
+        return checked(await store.read(key(searchId)), searchId);
+    }
+    return { save, admit, graded, schedule, lookup };
 }
 
 const plans = createSearchWorkPlans();
@@ -123,8 +130,38 @@ export const scheduleGradedBatch = plans.schedule;
 
 // Keep the immutable Browse snapshot separate from the small admission log.
 // The browser submits only a search ID, never prices, filters or candidate IDs.
-export async function saveGradedInventory(result: CardSearchResponse, criteria: CardSearchRequest) {
-    if (usesGradedQueue(criteria)) await writeCache(key(result.searchId) + ":inventory", result);
+export async function saveSearchInventory(result: CardSearchResponse) {
+    await writeCache(key(result.searchId) + ":inventory", result);
+}
+/** A raw continuation reloads only the inventory admitted by its saved plan. */
+export async function loadSearchInventory(searchId: string) {
+    const plan = await plans.lookup(searchId);
+    if (usesGradedQueue(plan.criteria)) return loadGradedInventory(searchId);
+    const data = await readCache<CardSearchResponse>(key(searchId) + ":inventory", 12);
+    if (!data || data.searchId !== searchId || !Array.isArray(data.candidates) || !Array.isArray(data.verified) ||
+        JSON.stringify(data.identityCandidateIds) !== JSON.stringify(plan.identityCandidateIds))
+        throw new SearchInputError("These listings have expired. Run the search again.");
+    return { data, criteria: plan.criteria, seed: await restoreRawReviews(plan, data) };
+}
+
+/** Only resume when every admitted paid stage has a durable, matching receipt.
+ * An interrupted request may have been billed without saving its answer. */
+export async function restoreRawReviews(plan: SearchWorkPlan, data: CardSearchResponse,
+    read: typeof readReviewContext = readReviewContext, summary: typeof searchSummaryDetails = searchSummaryDetails): Promise<Record<string, ReviewEntry>> {
+    const listings = new Map([...data.verified, ...data.candidates].map(row => [row.id, row]));
+    const seed: Record<string, ReviewEntry> = {};
+    for (const id of plan.identityAdmittedIds) {
+        const listing = listings.get(id), saved = await read(plan.searchId, id), review = saved?.review;
+        const held = listing && !listing.sourceFingerprint ? await summary(id) : null;
+        const fingerprint = listing?.sourceFingerprint ?? (held ? listingSourceFingerprint(held) : undefined);
+        if (!listing || !saved || !review || JSON.stringify(parseCardSearch(saved.criteria)) !== JSON.stringify(plan.criteria) ||
+            review.listingId !== id || review.analysisOutcome !== "assessed" || !fingerprint || review.sourceFingerprint !== fingerprint ||
+            plan.conditionAdmittedIds.includes(id) && (review.mode !== "deep" || review.reviewStatus !== "complete" ||
+                review.identityAnalysis !== "full-photo-assessment"))
+            throw new SearchInputError("This search cannot safely resume an interrupted photo check. Completed evidence is retained.");
+        seed[id] = { result: review };
+    }
+    return seed;
 }
 export async function loadGradedInventory(searchId: string) {
     const plan = await plans.graded(searchId);

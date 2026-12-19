@@ -10,6 +10,7 @@ import { setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { identityEvidenceStrength } from "./identity-receipt.ts";
+import { validateConditionAssessment } from "./listing-condition.ts";
 
 /** Private proof of downloaded bytes, separate from the AI's inspected sample. */
 export interface ReviewPhotoEvidence { version: 1; photos: { url: string; hash: string }[] }
@@ -117,5 +118,17 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
         (saved.photoEvidence.version !== 1 || !Array.isArray(saved.photoEvidence.photos) || !saved.photoEvidence.photos.length ||
             saved.photoEvidence.photos.some(photo => typeof photo.url !== "string" || !/^[a-f0-9]{64}$/.test(photo.hash))))
         throw new StorageUnavailableError("Saved listing analysis is invalid. Its evidence was retained.");
-    return { criteria: saved.criteria, review: saved.review, ...(saved.photoEvidence && { photoEvidence: saved.photoEvidence }) };
+    return { criteria: saved.criteria, review: normalizeSavedCondition(saved.criteria, saved.review), ...(saved.photoEvidence && { photoEvidence: saved.photoEvidence }) };
+}
+
+/** Apply today's consistency safeguards to retained photo findings without
+ * buying a new reading or allowing an old condition filter to remain eligible. */
+export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
+    const parsed = parseCardSearch(criteria);
+    if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
+    const conditionAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length);
+    const condition = conditionAssessment.condition;
+    const matches = parsed.condition === "any" || parsed.condition === "near-mint" && (condition === "mint" || condition === "near-mint") ||
+        parsed.condition === "lightly-played" && condition === "lightly-played";
+    return { ...review, conditionAssessment, eligibleForComparison: review.eligibleForComparison && Boolean(condition) && matches };
 }

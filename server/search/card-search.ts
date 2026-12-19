@@ -17,7 +17,7 @@ import { createLimiter } from "../lib/concurrency.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { identityCandidateIds, meetsSellerFeedbackFloor, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { usesGradedQueue } from "../../shared/graded-queue.ts";
-import { saveGradedInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
+import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 
@@ -25,8 +25,6 @@ import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
 export const SEARCH_PAGE_SIZE = 200;
 export const SEARCH_QUERY_LIMIT = 3;
-/** Graded searches are price-sorted, so three pages reach past the picks. */
-export const GRADED_QUERY_LIMIT = 3;
 export const DETAIL_CONCURRENCY = 60;
 export const limitSearchDetails = createLimiter(DETAIL_CONCURRENCY);
 
@@ -50,12 +48,6 @@ export interface SearchDependencies {
 export class SearchInputError extends Error {}
 
 /** Seller condition claims are context. Only photographic condition applies the filter. */
-// Every remaining reason is a card-identity or offer question that blocks a pick.
-// Condition comes only from the phase 2 photo assessment, never from seller wording.
-export function blocksOfferComparison(_reason: string, _request: Required<CardSearchRequest>): boolean {
-    return true;
-}
-
 const phrase = (haystack: string, needle: string) => (` ${plainText(haystack)} `).includes(` ${plainText(needle)} `);
 const validId = (id: string) => /^v1\|\d{9,15}\|0$/.test(id);
 const amount = (value: Amount | undefined) => value?.currency === "USD" && typeof value.value === "string" && value.value.trim() && Number.isFinite(Number(value.value)) && Number(value.value) >= 0 ? money(Number(value.value)) : null;
@@ -320,7 +312,7 @@ function fromSummary(item: SearchItem, checkedAt: string, quoteShipping: SearchD
         seller: item.seller ? { username: item.seller.username ?? null, feedbackPercentage: item.seller.feedbackPercentage?.trim() && Number.isFinite(Number(item.seller.feedbackPercentage)) ? Number(item.seller.feedbackPercentage) : null, feedbackScore: item.seller.feedbackScore ?? null } : null,
         checkedAt, detailStatus: "summary", detailsCheckedAt: null, match: "candidate", reasons: ["Listing details have not been refreshed."] };
 }
-export function searchListingFromDetails(details: ListingDetails, checkedAt: string, reasons: string[], request: Required<CardSearchRequest>): SearchListing {
+export function searchListingFromDetails(details: ListingDetails, checkedAt: string, reasons: string[]): SearchListing {
     const price = safePrice(details.price), shipping = safePrice(details.shipping);
     if (price === null || price <= 0) reasons.push("A usable Buy It Now price is missing.");
     if (shipping === null) reasons.push("Delivery cost is not confirmed for your destination.");
@@ -328,7 +320,7 @@ export function searchListingFromDetails(details: ListingDetails, checkedAt: str
     return { id: details.id, title: details.title, url: `https://www.ebay.com/itm/${details.id.split("|")[1]}`, image: images[0] ?? null, images, price, shipping,
         total: price !== null && shipping !== null ? money(price + shipping) : null, condition: details.cardCondition ?? details.condition,
         seller: details.seller, checkedAt: detailsCheckedAt, detailsCheckedAt, detailStatus: "refreshed", sourceFingerprint: listingSourceFingerprint(details),
-        match: reasons.some(reason => blocksOfferComparison(reason, request)) ? "candidate" : "verified", reasons };
+        match: reasons.length ? "candidate" : "verified", reasons };
 }
 
 export async function runCardSearch(request: Required<CardSearchRequest>, dependencies: SearchDependencies, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>, byCardNumber = false): Promise<CardSearchResponse> {
@@ -367,6 +359,9 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Browse orders by item + shipping with the destination header. Finish
     // the full comparison because quotes and photographed grades can differ.
     const lowestFirst = request.grader !== "raw" && !discovery;
+    // Keep broad relevance coverage while spending the third raw Browse call
+    // on the cheapest delivered offers that relevance may otherwise miss.
+    const mixedRaw = request.grader === "raw" && !byCardNumber;
     if (lowestFirst) parameters.set("sort", "price");
     // Discovery must also admit omitted or incorrectly entered Language.
     // The photo identity stage establishes language before recommendation.
@@ -387,12 +382,11 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);
     const admitted = new Set(ids);
     const candidates = summaries.filter(item => admitted.has(item.id));
-    // Return discovery immediately. The existing four-worker review coordinator
-    // obtains authoritative details, preflights them and only then calls AI.
+    // Return discovery immediately so review can overlap later pages.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
-        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${(graded ? GRADED_QUERY_LIMIT : SEARCH_QUERY_LIMIT) * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
-        request.grader === "raw" ? "Automatic review checks each eligible listing's current details, seller photos and condition before comparing deals."
+        `Searched ${pages} eBay ${lowestFirst ? "price-sorted" : mixedRaw && pages >= 3 ? "relevance and price-sorted" : "relevance"} page${pages === 1 ? "" : "s"} and found ${all.length} unique listings (up to ${SEARCH_QUERY_LIMIT * SEARCH_PAGE_SIZE}). Results cover a sample of eBay.`,
+        request.grader === "raw" ? "Automatic review checks seller photos and condition; final picks receive a current offer check."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
         "Summary prices are preliminary; recommendations require a current delivery quote and photo assessment.",
@@ -409,10 +403,12 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     };
     // Graded searches are price-sorted: later pages only matter when the cheaper ones hold
     // too few genuine copies, and the queue never checks a listing priced above the picks.
-    for (let page = 0; page < (byCardNumber ? 1 : graded ? GRADED_QUERY_LIMIT : SEARCH_QUERY_LIMIT); page++) {
+    for (let page = 0; page < (byCardNumber ? 1 : SEARCH_QUERY_LIMIT); page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
-        pageParameters.set("offset", String(page * SEARCH_PAGE_SIZE));
+        const pricePage = mixedRaw && page === SEARCH_QUERY_LIMIT - 1;
+        if (pricePage) pageParameters.set("sort", "price");
+        pageParameters.set("offset", String(pricePage ? 0 : page * SEARCH_PAGE_SIZE));
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;
         try { response = await dependencies.search(pageParameters, signal); }
@@ -445,13 +441,13 @@ export function ebayReuseHours(): number {
 }
 async function browsePage(parameters: URLSearchParams, signal?: AbortSignal): Promise<BrowsePage> {
     const reuse = ebayReuseHours(), path = `/buy/browse/v1/item_summary/search?${parameters}`;
-    if (!reuse) { const page = await ebayGet<BrowsePage>(path, { signal }); rememberSearchSummaries(page.itemSummaries); return page; }
+    if (!reuse) { const page = await ebayGet<BrowsePage>(path, { signal }); await rememberSearchSummaries(page.itemSummaries); return page; }
     const key = `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}`;
     const saved = await readCache<BrowsePage>(key, reuse);
-    if (saved) { rememberSearchSummaries(saved.itemSummaries); return saved; }
+    if (saved) { await rememberSearchSummaries(saved.itemSummaries); return saved; }
     const page = await ebayGet<BrowsePage>(path, { signal });
     await writeCache(key, page).catch(() => {});
-    rememberSearchSummaries(page.itemSummaries);
+    await rememberSearchSummaries(page.itemSummaries);
     return page;
 }
 type BrowsePage = Awaited<ReturnType<SearchDependencies["search"]>>;
@@ -476,12 +472,13 @@ export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (bat
     return withShippingDestination(() => withProviderContext({ searchId }, async () => {
         const result = await runCardSearch(request, liveBrowse(searchId), signal, onBatch ? async batch => {
             await saveSearchWorkPlan(batch, request, true);
+            await saveSearchInventory(batch);
             signal?.throwIfAborted();
             await onBatch(batch);
         } : undefined);
         signal?.throwIfAborted();
         await saveSearchWorkPlan(result, request, Boolean(onBatch));
-        await saveGradedInventory(result, request);
+        await saveSearchInventory(result);
         return result;
     }));
 }
@@ -491,7 +488,7 @@ export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (bat
 export function gradedQuote(details: ListingDetails, criteria: Required<CardSearchRequest>, destination: string | null, now: Date): SearchListing {
     const checked = inspectListingPreflight(details, criteria, now.getTime());
     const scoped = details.shippingDestination === destination ? details : { ...details, shipping: null };
-    const listing = searchListingFromDetails(scoped, now.toISOString(), checked.reasons, criteria);
+    const listing = searchListingFromDetails(scoped, now.toISOString(), checked.reasons);
     // An unavailable quote carries its reason first, so the copy is never dropped silently.
     const problem = details.availability !== "ACTIVE" ? "This listing is no longer available."
         : !meetsSellerFeedbackFloor(listing) ? "The seller's feedback is below 95% positive."
@@ -519,14 +516,14 @@ export async function getSearchListingDetails(input: unknown, signal?: AbortSign
         signal?.throwIfAborted();
         // Opening a raw row shows the gallery this search already holds: no getItem call.
         const details = body.quoteOnly ? await getCurrentOfferDetails(listingId, signal)
-            : (criteria.grader === "raw" ? searchSummaryDetails(listingId) : null) ?? await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
+            : (criteria.grader === "raw" ? await searchSummaryDetails(listingId) : null) ?? await getListingDetails(listingId, { maxAgeHours: 5 / 60, signal });
         signal?.throwIfAborted();
         if (details.id !== listingId) throw new SearchInputError("The returned listing did not match this offer.");
         if (body.quoteOnly) return gradedQuote(details, criteria, configuredShippingZip(), new Date());
         const at = new Date(), inspected = inspectListingPreflight(details, criteria, at.getTime());
         const scoped = details.shippingDestination === configuredShippingZip() ? details : { ...details, shipping: null };
         const reasons = inspected.excluded ? ["This listing no longer matches the selected card or current offer requirements.", ...inspected.reasons] : inspected.reasons;
-        const listing = searchListingFromDetails(scoped, at.toISOString(), reasons, criteria);
+        const listing = searchListingFromDetails(scoped, at.toISOString(), reasons);
         if (listing.images?.length) {
             // Only an opened gallery resolves all its image renditions. Retrieval
             // never downloads every photo from every discovered listing.

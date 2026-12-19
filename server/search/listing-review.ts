@@ -13,7 +13,7 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
-import { blocksOfferComparison, ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
+import { ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
 import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
@@ -106,7 +106,7 @@ const SLAB_SCHEMA = { ...LISTING_IDENTITY_SCHEMA, required: ["labelViews", "slab
     ...LISTING_IDENTITY_SCHEMA.properties,
     observations: { ...LISTING_IDENTITY_SCHEMA.properties.observations, maxItems: 16 },
 } };
-const FULL_ASSESSMENT_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS.replace("This stage identifies the card and printing only. Do not assess condition or produce an estimated grade. Output only the identity schema.", "Put the independent identity reading in identityReading, separate from the condition assessment.")}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}
+export const FULL_ASSESSMENT_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS.replace("This stage identifies the card and printing only. Do not assess condition or produce an estimated grade. Output only the identity schema.", "Put the independent identity reading in identityReading, separate from the condition assessment.")}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}
 This is the authoritative full-gallery assessment. Examine every supplied distinct seller view. Independently identify the actual photographed card; no requested target or earlier AI conclusion is supplied. Read clearer full-resolution views to correct incomplete or mistaken first impressions. Do not merge uncertain guesses into clear photographic evidence. Retain seller identity mistakes as separate seller observations. Report identityConcerns only for concrete contradictory photos of different cards/releases or copies, or a substitute stock image; cite actual photoIndices and short evidence. Otherwise use an empty array.
 In conditionAssessment inspect the actual front, back, corners, edges, surface and centering. Distinguish scratches and card wear from glare, sleeves, holders and blur. Use six concise findings when these areas are assessable (maximum eighteen), each with actual photoIndices, severity and detail at most 220 characters. Include front and back findings explicitly. Coverage is true only for a useful view of that area. Seller adjectives and asking price are not condition evidence. ${DUAL_GRADE_CONDITION_INSTRUCTIONS}
 Always inspect and report the photographed holder status in identityReading.observations as field grader, source photo, with a real photoIndex and visible evidence. A loose raw card or a raw card in a sleeve or ordinary top loader has value raw; explicitly describe which holder is visible. Sleeves and top loaders are not certified slabs. For a certified slab use the readable grading company as the grader value and describe the slab. If a slab is clearly visible but its company is unreadable, use value certified slab, never raw. Only when no supplied view establishes holder status put grader in unreadableFields; never invent a photo observation. Photographic holder evidence overrides contradictory seller grading metadata, which remains a separate seller observation. This holder observation is required for raw cards as well as slabs and supersedes the general label-only instruction for raw status.
@@ -505,7 +505,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         !resolvedIdentity.some(item => item.field === field && same(item.field, item.value, requested[item.field]!)));
     if (missing.length) warnings.push(`Still unclear: ${missing.join(", ")}.`);
     const photoIdentity = ["name", "number"].every(field => observations.some(item => item.field === field && item.source === "photo" && item.relation === "supports"));
-    const blocked = printing && !printing.supported || effectiveIssues.some(issue => issue !== "stock-photo" && !(issue === "unclear-photos" && photoIdentity && !missing.length)) || inspected.reasons.some(reason => blocksOfferComparison(reason, criteria) && /special printing|disagree|below 95|qualifier|premium grading|availability/i.test(reason));
+    const blocked = printing && !printing.supported || effectiveIssues.some(issue => issue !== "stock-photo" && !(issue === "unclear-photos" && photoIdentity && !missing.length)) || inspected.reasons.some(reason => /special printing|disagree|below 95|qualifier|premium grading|availability/i.test(reason));
     const verdict = conflict ? "conflicting-evidence" : !blocked && criteria.set && criteria.number && !missing.length && photoIdentity ? "likely-match" : "unclear";
     const refreshedTerms = currentTerms(details, at, destination);
     if (refreshedTerms.price === null) warnings.push("A usable Buy It Now price is missing.");
@@ -515,7 +515,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const remainingQuestions = [...new Set(warnings)];
     // A disclosed stock photo can identify a seller-stated offer. It cannot
     // authenticate the pictured copy; that caveat stays visible in the result.
-    const comparisonBlockers = remainingQuestions.filter(question => question !== issueText["stock-photo"] && !(question === issueText["unclear-photos"] && photoIdentity && !missing.length) && blocksOfferComparison(question, criteria));
+    const comparisonBlockers = remainingQuestions.filter(question => question !== issueText["stock-photo"] && !(question === issueText["unclear-photos"] && photoIdentity && !missing.length));
     const eligibleForComparison = verdict === "likely-match" && comparisonBlockers.length === 0 && refreshedTerms.availability === "ACTIVE" && refreshedTerms.total !== null;
     return { listingId: details.id, checkedAt: at, verdict,
         summary: verdict === "likely-match" ? eligibleForComparison ? "The seller photos support the selected card and its current offer."
@@ -571,16 +571,15 @@ function reviewInput(input: unknown, allowMode = true) {
     return { criteria: parseCardSearch(input.criteria), listingId: input.listingId, searchId: input.searchId, mode: (input.mode ?? "initial") as ListingReviewMode };
 }
 
-/** A raw copy's offer check reads this search's own result page (its price, shipping and
- * availability are from this run) instead of one getItem per copy; graded copies and
- * copies without a held result still read the listing. */
+/** A raw copy's intermediate terms come from the held search page; the final
+ * deal comparison checks each selected finalist with getItem before showing it. */
 export function createOfferRefresher({ details: readDetails = getCurrentOfferDetails, summary = searchSummaryDetails, now = () => new Date(),
     readSaved = readReviewContext, save = saveReviewContext } = {}) {
     return async (input: unknown, signal?: AbortSignal): Promise<ListingOfferRefresh> => {
         const { listingId, searchId, criteria } = reviewInput(input, false);
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, async () => {
             signal?.throwIfAborted();
-            const details = (criteria.grader === "raw" ? summary(listingId) : null) ?? await readDetails(listingId, signal);
+            const details = (criteria.grader === "raw" ? await summary(listingId) : null) ?? await readDetails(listingId, signal);
             signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
             const sourceFingerprint = listingSourceFingerprint(details);
@@ -591,7 +590,7 @@ export function createOfferRefresher({ details: readDetails = getCurrentOfferDet
             const terms = currentTerms(details, now().toISOString(), configuredShippingZip());
             const inRange = terms.total !== null && (criteria.minPrice === null || terms.total >= criteria.minPrice) && (criteria.maxPrice === null || terms.total <= criteria.maxPrice);
             const reasons = [...inspected.reasons];
-            const blocked = inspected.reasons.some(reason => blocksOfferComparison(reason, criteria) && /below 95|disagree|special printing|qualifier|premium grading/i.test(reason));
+            const blocked = inspected.reasons.some(reason => /below 95|disagree|special printing|qualifier|premium grading/i.test(reason));
             if (inspected.excluded) reasons.push("The current listing no longer meets the selected card requirements.");
             if (!inRange) reasons.push("The current total is unknown or outside your price range.");
             if (terms.availability !== "ACTIVE") reasons.push("Current availability is not confirmed.");
@@ -606,7 +605,7 @@ export function createOfferRefresher({ details: readDetails = getCurrentOfferDet
                     ...(!unchanged ? ["The listing evidence changed; review the updated photos before comparing this offer."] : [])])];
                 await save(searchId, criteria, { ...saved.review, refreshedTerms: terms, remainingQuestions, warnings: remainingQuestions,
                     eligibleForComparison: Boolean(unchanged && saved.review.eligibleForComparison && offerAvailable &&
-                        currentReasons.every(reason => !blocksOfferComparison(reason, criteria))) });
+                        currentReasons.length === 0) });
             }
             return { listingId, sourceFingerprint, refreshedTerms: terms, offerAvailable, reasons: currentReasons };
         }));
@@ -622,8 +621,9 @@ export const refreshListingOffer = createOfferRefresher();
  * listing; those reuse saved details (up to the seven-day cache) when this search's
  * result shows the same title, photos, price and shipping. */
 async function searchDetails(id: string, signal?: AbortSignal, fromSearch?: boolean): Promise<ListingDetails> {
-    const summary = searchSummaryDetails(id);
+    const summary = await searchSummaryDetails(id);
     if (fromSearch && summary) return summary;
+    if (fromSearch) throw new ListingReviewError("This listing's saved search evidence is unavailable.");
     return limitSearchDetails(async () => {
         signal?.throwIfAborted();
         if (summary) {
@@ -658,7 +658,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, uncapped: criteria.grader === "raw" }, async () => {
+        return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
             const details = await dependencies.details(listingId, signal, mode !== "verify" && criteria.grader === "raw"); signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
@@ -676,7 +676,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (usableTotal && !withinPriceRange) preflightReasons.push("The refreshed total is outside your selected price range.");
             const preflightExcluded = preflight.excluded || !meetsSellerFeedbackFloor(details) ||
                 freshTerms.availability === "UNAVAILABLE" || !withinPriceRange;
-            const listingSnapshot = searchListingFromDetails({ ...details, price: freshTerms.price, shipping: freshTerms.shipping }, at, [...preflightReasons], criteria);
+            const listingSnapshot = searchListingFromDetails({ ...details, price: freshTerms.price, shipping: freshTerms.shipping }, at, [...preflightReasons]);
             if (preflightExcluded) listingSnapshot.match = "candidate";
             const graded = criteria.grader !== "raw";
             const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -798,12 +798,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const verifySavedCondition = savedContext?.review.sourceFingerprint === sourceFingerprint &&
                 savedContext.review.reviewStage === "condition" && savedContext.review.reviewStatus === "complete";
             let selected = !graded && mode === "initial" && !verifySavedCondition ? receipt ? receipt.photos.map(photo => photo.url) : selectDistinctPhotos(details.images, 1) : selectReviewPhotos(details.images, "deep");
-            // The first full condition check of a raw copy reads 1000px renditions: in a fresh 40-copy test they
-            // agreed with full size as closely as full size agreed with itself (December 18 decision). Slab
-            // labels and the finalist re-grade keep full size. The first look at a raw copy reads a 500px rendition:
-            // on 60 copies its outcome matched full size as often as full size matched itself, at 40% fewer tokens.
+            // Condition checks use the largest available seller images. The
+            // identity-only triage keeps its smaller rendition. Existing saved
+            // condition evidence is checked against its original rendition so
+            // this upgrade does not itself buy a repeat review.
+            const savedPhotoUrls = savedContext?.photoEvidence?.photos.map(photo => photo.url) ?? [];
+            const savedAtReviewSize = !savedPhotoUrls.length || savedPhotoUrls.some(url => /\/s-l1000\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(url));
             const rendition = graded || mode === "verify" || fullSizePhotos.getStore() || (mode === "initial" && replaySavedAiOnly()) ? undefined
-                : mode === "deep" || verifySavedCondition ? REVIEW_PHOTO_RENDITION : TRIAGE_PHOTO_RENDITION;
+                : verifySavedCondition ? savedAtReviewSize ? REVIEW_PHOTO_RENDITION : undefined : mode === "deep" ? undefined : TRIAGE_PHOTO_RENDITION;
             let images = selected.length ? await dependencies.images(selected, signal, { maxImages: graded || mode !== "initial" || selected.length > 6 ? FULL_LISTING_PHOTO_LIMIT : 6, tolerateFailures: true,
                 maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && { rendition }) }) : []; signal?.throwIfAborted();
             let audit = "audit" in images ? images.audit : undefined;

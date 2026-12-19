@@ -12,6 +12,10 @@ import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
+import { createSearchBrowseBudget } from "../../server/ebay/search-budget.ts";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 const at = "2026-11-27T19:00:00.000Z", searchId = "a23e726a-0323-442a-bd36-e57d5bed6015";
 const criteria = parseCardSearch({ name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, edition: "unlimited", finish: "holo", condition: "any" });
@@ -84,6 +88,108 @@ test("an unavailable final detail lookup retains other supported deals", async (
     assert.deepEqual(result.evaluatedListingIds, [id(2)]);
     assert.deepEqual(result.excludedListingIds, [id(1)]);
     assert.equal(result.recommendations.length, 1);
+});
+
+test("an older held raw search page can rank candidates, but only a freshly checked finalist becomes a pick", async () => {
+    const row = listing();
+    const held = { ...row, retrievedAt: new Date(Date.parse(at) - 12 * 60_000).toISOString(), fromSearchSummary: true };
+    let checks = 0, regrades = 0;
+    const f = fixture([row], [8], { summary: () => held,
+        finalist: async () => { checks++; return { ...row, retrievedAt: at }; },
+        verify: async () => { regrades++; throw new Error("same-model second look must not run"); },
+        select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+    f.reviews.get(row.id)!.refreshedTerms!.checkedAt = held.retrievedAt;
+    const result = await f.evaluate(request([row.id]));
+    assert.equal(result.recommendations.length, 1);
+    assert.equal(checks, 1);
+    assert.equal(regrades, 0);
+});
+
+test("a sold, changed or uncheckable finalist is never recommended", async () => {
+    for (const kind of ["sold", "price", "error"] as const) {
+        const row = listing();
+        const held = { ...row, retrievedAt: new Date(Date.parse(at) - 12 * 60_000).toISOString(), fromSearchSummary: true };
+        const f = fixture([row], [8], { summary: () => held,
+            finalist: async () => { if (kind === "error") throw new Error("unavailable"); return { ...row, retrievedAt: at,
+                availability: kind === "sold" ? "UNAVAILABLE" : "ACTIVE", price: kind === "price" ? 110 : row.price }; },
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        f.reviews.get(row.id)!.refreshedTerms!.checkedAt = held.retrievedAt;
+        const result = await f.evaluate(request([row.id]));
+        assert.equal(result.recommendations.length, 0, kind);
+        assert.equal(result.status, "insufficient-evidence");
+    }
+});
+
+test("a seller-disclosed crease cannot pass a contradictory optimistic photo grade", async () => {
+    const row = listing();
+    const f = fixture([row], [8], { finalist: async () => ({ ...row, retrievedAt: at,
+        conditionNotes: ["Seller description: Card Notes: There is a crease that you can feel and see from the back top, but less noticeable from the front"] }),
+        select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+    const result = await f.evaluate(request([row.id]));
+    assert.equal(result.recommendations.length, 0);
+    assert.equal(result.status, "insufficient-evidence");
+});
+
+test("a disclosed crease needs a positive photo finding, not a negated mention", async () => {
+    const row = listing();
+    for (const [detail, expected] of [["No crease is visible; there is heavy wear.", 0], ["A crease crosses the back.", 1]] as const) {
+        const f = fixture([row], [3], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }),
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        f.reviews.get(row.id)!.conditionAssessment!.findings = [{ area: "back", detail, severity: "major", photoIndices: [2] },
+            { area: "edges", detail: "Edge wear is visible.", severity: "moderate", photoIndices: [2] }];
+        const result = await f.evaluate(request([row.id]));
+        assert.equal(result.recommendations.length, expected, detail);
+    }
+});
+
+test("a finalist accounting failure stops comparison instead of being treated as a missing listing", async () => {
+    const row = listing();
+    const f = fixture([row], [8], { finalist: async () => { throw new EbayBudgetError("Accounting unavailable", "ACCOUNTING"); },
+        select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+    await assert.rejects(f.evaluate(request([row.id])), { code: "EBAY_BUDGET_ACCOUNTING" });
+});
+
+test("final price checks are limited to the five selected candidates", async () => {
+    const rows = Array.from({ length: 8 }, (_, index) => listing(index + 1, 100 + index * 20));
+    let checks = 0;
+    const f = fixture(rows, rows.map(() => 8), {
+        summary: (listingId: string) => ({ ...rows.find(row => row.id === listingId)!, retrievedAt: at, fromSearchSummary: true }),
+        finalist: async (listingId: string) => { checks++; return { ...rows.find(row => row.id === listingId)!, retrievedAt: at }; },
+        select: async () => ({ picks: rows.slice(0, 5).map((row, index) => pick(row.id, "quality-for-price", rows[(index + 1) % 5]!.id)) }),
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(checks, 5);
+    assert.equal(result.recommendations.length, 5);
+});
+
+test("a buying explanation never cites an unchecked comparison offer", async () => {
+    const rows = Array.from({ length: 6 }, (_, index) => listing(index + 1, 100 + index * 50));
+    const checked: string[] = [];
+    const f = fixture(rows, [10, 9, 9, 9, 9, 6], {
+        finalist: async (listingId: string) => { checked.push(listingId); return rows.find(row => row.id === listingId)!; },
+        select: async () => ({ picks: [pick(rows[0]!.id, "quality-for-price", rows[5]!.id)] }),
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(checked.includes(rows[5]!.id), false);
+    assert.doesNotMatch(result.recommendations[0]!.reason, /another reviewed copy|\$350\.00/);
+});
+
+test("final checks stop at the same 30-call search cap", async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "finalist-budget-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const budget = createSearchBrowseBudget({ directory });
+    for (let i = 0; i < 27; i++) await budget.reserve(searchId, async () => {});
+    const rows = Array.from({ length: 5 }, (_, index) => listing(index + 1, 100 + index * 20));
+    let dispatched = 0;
+    const f = fixture(rows, rows.map(() => 8), {
+        summary: (listingId: string) => ({ ...rows.find(row => row.id === listingId)!, retrievedAt: at, fromSearchSummary: true }),
+        finalist: async (listingId: string) => { await budget.reserve(searchId, async () => {}); dispatched++; return { ...rows.find(row => row.id === listingId)!, retrievedAt: at }; },
+        select: async () => ({ picks: rows.map((row, index) => pick(row.id, "quality-for-price", rows[(index + 1) % rows.length]!.id)) }),
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(dispatched, 3);
+    assert.equal((await budget.status(searchId))?.used, 30);
+    assert.equal(result.recommendations.length, 3, "only actually checked finalists remain");
 });
 
 test("AI can choose the cleaner more expensive offer and gives an auditable condition/price reason", async () => {
@@ -610,6 +716,7 @@ test("a stricter second-opinion grade on a top pick replaces the first grade and
     const rows = [listing(1, 100), listing(2, 180)];
     let selects = 0, corrected: ListingReview | undefined;
     const f = fixture(rows, [6, 8], {
+        verifyEnabled: true,
         select: async () => { selects++; return { picks: [pick(id(2), "quality-for-price", id(1)), pick(id(1), "lower-total", id(2))] }; },
         verify: async (input: { listingId: string }) => input.listingId === id(2) ? corrected! : f.reviews.get(input.listingId)! });
     const first = f.reviews.get(id(2))!;
@@ -657,6 +764,7 @@ test("every final pick gets exactly one second opinion, including copies that mo
     const verified: string[] = [];
     let round = 0;
     const f = fixture(rows, [6, 8, 7], {
+        verifyEnabled: true,
         select: async () => (++round === 1 ? { picks: [pick(id(2), "quality-for-price", id(1))] } : { picks: [pick(id(3), "quality-for-price", id(2))] }),
         verify: async (input: { listingId: string }) => {
             verified.push(input.listingId);

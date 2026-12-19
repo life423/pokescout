@@ -2,6 +2,7 @@ import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { jsonStore } from "../lib/json-store.ts";
+import { withFileLease } from "../lib/file-lease.ts";
 
 // The browser holds a random token; only its hash is stored, so a copy of the
 // file cannot sign anyone in. A session lasts 30 days from its last use: using the
@@ -18,8 +19,14 @@ const hash = (token: string) => createHash("sha256").update(token).digest("hex")
 
 export function createSessionStore(file = path.join(DATA_DIR, "accounts", "sessions.json"), now = () => Date.now()) {
     const store = jsonStore<Book>(file, () => ({ version: 1, sessions: {} }), validBook);
+    // The nonce and session book is shared by every app process. A per-instance
+    // queue alone cannot prevent two processes accepting the same nonce or
+    // overwriting one another's sessions.
+    const change = <T>(edit: (book: Book) => T) => withFileLease(file, () => store.change(edit), {
+        timeoutError: () => new Error("The sign-in session store is busy. Try again shortly."),
+    });
     return {
-        start: (accountId: string, version = 0) => store.change(book => {
+        start: (accountId: string, version = 0) => change(book => {
             for (const [key, session] of Object.entries(book.sessions)) if (session.expiresAt <= now()) delete book.sessions[key];
             const token = randomBytes(32).toString("base64url");
             book.sessions[hash(token)] = { accountId, version, expiresAt: now() + LIFETIME_MS };
@@ -30,22 +37,22 @@ export function createSessionStore(file = path.join(DATA_DIR, "accounts", "sessi
             return session && session.expiresAt > now() ? session : null;
         },
         /** Pushes a live session's expiry out to a full lifetime once a day has passed; true when it did. */
-        renew: (token: string) => store.change(book => {
+        renew: (token: string) => change(book => {
             const session = book.sessions[hash(token)];
             if (!session || session.expiresAt <= now() || session.expiresAt - now() > LIFETIME_MS - RENEW_AFTER_MS) return false;
             session.expiresAt = now() + LIFETIME_MS;
             return true;
         }),
-        endAllFor: (id: string) => store.change(book => {
+        endAllFor: (id: string) => change(book => {
             for (const [key, session] of Object.entries(book.sessions)) if (session.accountId === id) delete book.sessions[key];
         }),
         accountId: async (token: string) => {
             const session = (await store.read()).sessions[hash(token)];
             return session && session.expiresAt > now() ? session.accountId : null;
         },
-        end: (token: string) => store.change(book => { delete book.sessions[hash(token)]; }),
+        end: (token: string) => change(book => { delete book.sessions[hash(token)]; }),
         /** Records a nonce until expiresAt; false when it was already used. */
-        claimNonce: (nonce: string, expiresAt: number) => store.change(book => {
+        claimNonce: (nonce: string, expiresAt: number) => change(book => {
             const nonces = book.nonces ??= {};
             for (const [key, until] of Object.entries(nonces)) if (until <= now()) delete nonces[key];
             if (nonces[hash(nonce)] !== undefined) return false;

@@ -32,7 +32,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -93,9 +92,14 @@ public class GoogleSignIn extends Plugin {
     @Override
     public Boolean shouldOverrideLoad(Uri url) {
         boolean google = "accounts.google.com".equalsIgnoreCase(url.getHost());
-        if (!google && !isGateLogin(url)) return null;
-        signIn();
-        return true;
+        if (google || isGateLogin(url)) {
+            signIn();
+            return true;
+        }
+        // Returning null delegates external links to Capacitor, which launches
+        // ACTION_VIEW in the device browser. Keep secure pages in this WebView
+        // and refuse schemes that would hand control to another app.
+        return NavigationPolicy.block(url.getScheme());
     }
 
     private boolean isGateLogin(Uri url) {
@@ -189,7 +193,7 @@ public class GoogleSignIn extends Plugin {
         if (gateToken != null) connection.setRequestProperty(GateSession.HEADER, gateToken);
         try (OutputStream out = connection.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
         int status = connection.getResponseCode();
-        List<String> setCookies = connection.getHeaderFields().getOrDefault("Set-Cookie", Collections.emptyList());
+        List<String> setCookies = HttpHeaders.values(connection.getHeaderFields(), "Set-Cookie");
         for (String cookie : setCookies) CookieManager.getInstance().setCookie(url, cookie);
         InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
         ByteArrayOutputStream text = new ByteArrayOutputStream();

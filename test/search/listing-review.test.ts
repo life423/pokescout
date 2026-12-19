@@ -150,7 +150,7 @@ test("review refreshes server-selected listing/photos and retains original usage
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at),
         details: async id => { assert.equal(id, details.id); assert.deepEqual(getProviderContext(), { searchId, listingId: id }); return details; },
         images: async urls => { assert.deepEqual(urls, details.images); return [{ url: urls[0]!, dataUrl: "data:image/jpeg;base64,fixture" }]; },
-        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id, uncapped: true });
+        read: async body => { reads++; assert.deepEqual(getAiUsageContext(), { searchId, listingId: details.id, rawSearch: true });
             assert.match(body.instructions, /untrusted data/); assert.doesNotMatch(body.prompt, /criteria|requested/);
             assert.equal(body.images.length, 1); return reading(); },
     });
@@ -646,17 +646,26 @@ test("an ungraded first look and full check read the search result; only the fin
 
 test("search result summaries stand in for listing details for an hour", async () => {
     const { rememberSearchSummaries, searchSummaryDetails } = await import("../../server/ebay/listings.ts");
-    rememberSearchSummaries([{ itemId: "v1|123456789012|0", title: "Venusaur 15/102 Base Set", itemWebUrl: "https://www.ebay.com/itm/123456789012",
+    await rememberSearchSummaries([{ itemId: "v1|123456789012|0", title: "Venusaur 15/102 Base Set", itemWebUrl: "https://www.ebay.com/itm/123456789012",
         image: { imageUrl: "https://i.ebayimg.com/images/g/abc/s-l1600.jpg" }, price: { value: "50.00", currency: "USD" }, buyingOptions: ["FIXED_PRICE"],
         seller: { username: "fixture", feedbackPercentage: "99.0", feedbackScore: 10 } }, { itemId: "v1|1|0" }]);
-    const summary = searchSummaryDetails("v1|123456789012|0");
+    const summary = await searchSummaryDetails("v1|123456789012|0");
     assert.equal(summary?.fromSearchSummary, true);
     assert.equal(summary?.availability, "ACTIVE");
     assert.equal(summary?.images.length, 1);
-    assert.equal(searchSummaryDetails("v1|1|0"), null, "a summary without a photo keeps the getItem path");
+    assert.equal(await searchSummaryDetails("v1|1|0"), null, "a summary without a photo cannot authorize a raw review");
 });
 
-test("a raw copy's first look asks for 500px photos and its full condition check for 1000px", async () => {
+test("a raw review without its held page does not dispatch an eBay read or AI check", async t => {
+    let requests = 0, reads = 0;
+    t.mock.method(globalThis, "fetch", async () => { requests++; throw new Error("unexpected provider request"); });
+    const review = createListingReviewer({ ready: async () => {}, read: async () => { reads++; return reading(); } });
+    await assert.rejects(review({ ...input, listingId: "v1|199999999999|0" }), /saved search evidence is unavailable/);
+    assert.equal(requests, 0);
+    assert.equal(reads, 0);
+});
+
+test("a raw copy's first look uses 500px photos and its full condition check uses the largest available", async () => {
     const renditions: unknown[] = [];
     const review = createListingReviewer({ ready: async () => {}, now: () => new Date(at), details: async () => details,
         images: async (urls, _signal, options) => { renditions.push(options?.rendition); return urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,fixture" })); },
@@ -664,5 +673,5 @@ test("a raw copy's first look asks for 500px photos and its full condition check
     await review(input);
     await review({ ...input, mode: "deep" }).catch(() => {});
     assert.equal(renditions[0], 500);
-    assert.ok(renditions.slice(1).length && renditions.slice(1).every(value => value === 1000));
+    assert.ok(renditions.slice(1).length && renditions.slice(1).every(value => value === undefined));
 });

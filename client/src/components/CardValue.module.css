@@ -89,7 +89,17 @@
 .tabs button { flex: 1; min-height: var(--tap); display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-control); border-radius: var(--radius-pill);
     background: transparent; color: var(--text-soft); font: inherit; font-size: var(--text-sm); font-weight: 700; cursor: pointer; }
 .tabs button[aria-selected="true"] { border-color: var(--link); background: var(--surface-selected); color: var(--text); }
-.source { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); min-width: 0; }
+.tabs button[data-source="ebay"][aria-selected="true"] { border-color: var(--foil-gold); background: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 13%); }
+.source { border: 1px solid; border-radius: var(--radius-card); min-width: 0; overflow: hidden; }
+.source[data-source="tcgplayer"] { background: color-mix(in srgb, var(--surface-selected), var(--foil-cyan) 8%); border-color: color-mix(in srgb, var(--surface-selected), var(--foil-cyan) 40%); }
+.source[data-source="ebay"] { background: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 6%); border-color: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 40%); }
+.sourceHead { padding: var(--space-4) var(--space-5); }
+.source[data-source="tcgplayer"] .sourceHead { background: color-mix(in srgb, var(--surface-selected), var(--foil-cyan) 20%); }
+.source[data-source="ebay"] .sourceHead { background: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 13%); }
+.sourceHead h4 { margin: 0; font-size: var(--text-md); font-weight: 750; color: var(--text); }
+.source[data-source="ebay"] .sourceHead h4 { color: var(--foil-gold); }
+.sourceHead .sourceNote { margin-top: var(--space-1); color: var(--text-soft); }
+.sourceBody { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-5) var(--space-4); }
 .source[hidden] { display: none; }
 .sourceNote { color: var(--text-muted); font-size: var(--text-sm); }
 .tcgTable { border-collapse: collapse; width: 100%; font-size: var(--text-sm); }

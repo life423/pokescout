@@ -36,15 +36,17 @@ function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) 
     return { dependencies, searches: () => searches };
 }
 
-test("ungraded discovery reads at most three relevance pages (600 listings, 3 eBay calls), without detail work or choosing a winner", async () => {
+test("ungraded discovery mixes relevance and price in at most three Browse calls", async () => {
     assert.equal(SEARCH_PAGE_SIZE, 200);
-    const offsets: string[] = [];
-    const f = deps([], { search: async parameters => { offsets.push(parameters.get("offset")!);
-        return { total: 5000, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(Number(parameters.get("offset")) + n, n + 1)) }; } });
+    const offsets: string[] = [], sorts: (string | null)[] = [];
+    const f = deps([], { search: async parameters => { offsets.push(parameters.get("offset")!); sorts.push(parameters.get("sort"));
+        const start = parameters.get("sort") === "price" ? 400 : Number(parameters.get("offset"));
+        return { total: 5000, itemSummaries: Array.from({ length: 200 }, (_, n) => summary(start + n, n + 1)) }; } });
     Object.defineProperty(f.dependencies, "details", { get() { throw new Error("Discovery must not access the former eager-detail dependency"); } });
     const result = await runCardSearch(request, f.dependencies);
     // 5,000 matches: still only three pages.
-    assert.deepEqual(offsets, ["0", "200", "400"]);
+    assert.deepEqual(offsets, ["0", "200", "0"]);
+    assert.deepEqual(sorts, [null, null, "price"]);
     assert.equal(result.searchesCompleted, 3);
     assert.equal(result.searched, 600);
     assert.equal(result.totalFound, 5000);
@@ -304,7 +306,7 @@ test("retrieval provider or accounting failures do not trigger replacement queri
 
 test("authoritative detail snapshots carry the complete supplied gallery, current quote and evidence version", () => {
     const images = ["https://i.ebayimg.com/images/g/front/s-l225.jpg", "https://i.ebayimg.com/images/g/back/s-l1600.jpg", "https://i.ebayimg.com/images/g/front/s-l1600.jpg", "https://i.ebayimg.com/images/g/corner/s-l500.jpg"];
-    const row = searchListingFromDetails(details(0, { images, price: 11, shipping: 3, cardCondition: "Lightly played" }), at.toISOString(), [], request);
+    const row = searchListingFromDetails(details(0, { images, price: 11, shipping: 3, cardCondition: "Lightly played" }), at.toISOString(), []);
     assert.deepEqual(row.images, [images[2], images[1], images[3]]);
     assert.equal(row.image, images[2]);
     assert.equal(row.total, 14);
@@ -312,7 +314,7 @@ test("authoritative detail snapshots carry the complete supplied gallery, curren
     assert.equal(row.detailStatus, "refreshed");
     assert.equal(row.detailsCheckedAt, at.toISOString());
     assert.match(row.sourceFingerprint!, /^[a-f0-9]{64}$/);
-    const unknown = searchListingFromDetails(details(0, { shipping: null }), at.toISOString(), [], request);
+    const unknown = searchListingFromDetails(details(0, { shipping: null }), at.toISOString(), []);
     assert.equal(unknown.total, null);
     assert.match(unknown.reasons.join(" "), /Delivery cost is not confirmed/);
 });

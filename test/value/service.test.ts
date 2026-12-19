@@ -37,6 +37,20 @@ test("a card value from recorded responses, graded: no title reads are asked", a
     assert.deepEqual(value.notes, []);
 });
 
+test("an incomplete saved sales sample is identified without buying another page", async () => {
+    const detail = fixture("charizard-base-detail.json"), page = fixture("charizard-base-psa8.json");
+    const sales = page.data.map(parseSale).filter(Boolean);
+    let providerReads = 0;
+    const value = await valueCard({ catalogId: "pkmnprices-12927", target: { kind: "graded", grader: "PSA", grade: "8", qualifier: null }, today: "2026-12-18" }, undefined, {
+        get: async () => { providerReads++; return detail; },
+        sales: { load: async () => ({ sales, complete: false }) } as any,
+        read: async () => ({ reads: new Map(), failed: false }),
+    });
+    assert.deepEqual(value.salesCoverage, { sampled: sales.length, complete: false });
+    assert.match(value.estimate.basis, /limited saved sample/);
+    assert.equal(providerReads, 1, "only the supplied cached card metadata was requested");
+});
+
 test("targets: conditions, graders, half grades and qualifier tiers", () => {
     assert.deepEqual(parseTarget({ kind: "raw", condition: "LP" }), { kind: "raw", condition: "LP" });
     assert.deepEqual(parseTarget({ kind: "raw", condition: "any" }), { kind: "raw", condition: "any" });

@@ -9,7 +9,7 @@ import { createDailyBrowseBudget } from '../../server/ebay/daily-budget.ts';
 import { randomUUID } from 'node:crypto';
 import { DATA_DIR } from '../../server/lib/paths.ts';
 import { getSqlExecutor, closeDatabase } from '../../server/storage/client.ts';
-import { digest, ensureDocumentSchema, writeDocument, readDocument, deleteDocument, withDocumentLock, documentPath } from '../../server/storage/documents.ts';
+import { digest, ensureDocumentSchema, writeDocument, readDocument, deleteDocument, withDocumentLock, withIndependentDocumentLock, documentPath } from '../../server/storage/documents.ts';
 import { createShippingDestination, withShippingDestination, shippingDestination, configuredShippingZip } from '../../server/ebay/shipping-destination.ts';
 import { createSniperScheduler } from '../../server/sniper/scheduler.ts';
 import { jsonStore } from '../../server/lib/json-store.ts';
@@ -18,6 +18,11 @@ import { createPriceResearchBudget } from '../../server/pricing/research-budget.
 
 // Opt-in integration test. A unique owner namespace cannot read or mutate user ledgers.
 test('SQL documents deduplicate, serialize accounting, roll back, and preserve shipping snapshots', { skip: process.env.POKEMON_FLIPPER_SQL_TEST !== '1' }, async () => {
+    // Ordinary tests clear local credentials and configuration. The opt-in
+    // integration test receives its nonsecret connection settings separately.
+    process.env.AZURE_SQL_SERVER = process.env.POKEMON_FLIPPER_SQL_TEST_SERVER;
+    process.env.AZURE_SQL_DATABASE = process.env.POKEMON_FLIPPER_SQL_TEST_DATABASE;
+    process.env.AZURE_SQL_AUTH = process.env.POKEMON_FLIPPER_SQL_TEST_AUTH || 'azure-cli';
     const owner = 'storage-test-' + randomUUID();
     const previous = process.env.AZURE_SQL_OWNER_ID;
     process.env.AZURE_SQL_OWNER_ID = owner;
@@ -33,6 +38,12 @@ test('SQL documents deduplicate, serialize accounting, roll back, and preserve s
         assert.equal(documentPath(path.resolve(DATA_DIR, '..', 'outside.json')), null);
         await writeDocument(file, body); await writeDocument(file, body); await writeDocument(second, body);
         assert.deepEqual(await readDocument(file), body);
+        const lease = path.join(DATA_DIR, 'sql-coordination-test.json');
+        await assert.rejects(withIndependentDocumentLock(lease, async () => {
+            await writeDocument(second, Buffer.from('committed paid reservation'));
+            throw Error('later provider failure');
+        }), /later provider failure/);
+        assert.equal((await readDocument(second)).toString(), 'committed paid reservation');
         const [counts] = await db.query(`SELECT (SELECT COUNT(*) FROM dbo.AppBlobs WHERE content_hash=CONVERT(char(64),@hash)) AS blobs,(SELECT COUNT(*) FROM dbo.AppDocuments WHERE owner_id=@owner) AS docs`, { hash: digest(body), owner });
         assert.deepEqual(counts, { blobs: 1, docs: 2 });
         await assert.rejects(withDocumentLock(file, async () => { await writeDocument(file, Buffer.from('rolled back')); throw Error('rollback'); }), /rollback/);

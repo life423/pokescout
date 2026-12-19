@@ -34,7 +34,7 @@ const retakeAnswer = () => answer({ photoCheck: { usable: false, problems: ["gla
 
 test("the in-person grader reuses the listing condition rubric, and its instructions are registered", () => {
     assert.ok(PHOTO_GRADE_INSTRUCTIONS.includes(DUAL_GRADE_CONDITION_INSTRUCTIONS));
-    assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@1`,
+    assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@2`,
         "add the new hash to grade-rubrics.ts: the current rubric if grades should not change, a new one if they should");
 });
 
@@ -59,9 +59,9 @@ test("the grader is told what each photo shows", () => {
 test("a usable photo becomes grades, a condition class and notes for each area", () => {
     const result = photoGradeResult("id", answer(), ["front"]);
     assert.equal(result.status, "graded");
-    assert.equal(result.condition, "NM");
-    assert.equal(result.psa, 7);
-    assert.equal(result.cgc, 7.5);
+    assert.equal(result.condition, "MP");
+    assert.equal(result.psa, 5);
+    assert.equal(result.cgc, 5.5);
     assert.deepEqual(result.card, { name: "Charizard", number: "4/102", set: "Base Set" });
     assert.deepEqual(result.areas.map(area => [area.area, area.severity]), [["corners", "minor"], ["edges", "none-visible"], ["surface", "minor"], ["centering", "minor"]]);
     assert.deepEqual(result.areas.find(area => area.area === "surface")?.notes, ["Front: A faint holo scratch across the artwork."]);
@@ -69,9 +69,9 @@ test("a usable photo becomes grades, a condition class and notes for each area",
 
 test("grades never exceed what the reported wear allows", () => {
     const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ grade: 10, cgcGrade: 10, condition: "mint" }) }), ["front"]);
-    assert.equal(result.psa, 8, "slight corner wear caps PSA at 8");
-    assert.equal(result.cgc, 8.5);
-    assert.equal(result.condition, "NM");
+    assert.equal(result.psa, 5, "holo scratching, corner wear and centering limit the estimate");
+    assert.equal(result.cgc, 5.5);
+    assert.equal(result.condition, "MP");
 });
 
 test("an unusable photo asks for a retake and shows no grade", () => {
@@ -197,7 +197,7 @@ test("every grade's photos are saved with the result and an index line; the owne
         assert.equal(saved.accountId, "user-1");
         assert.equal(saved.output.conditionAssessment.grade, 7);
         const line = JSON.parse(fs.readFileSync(path.join(app.directory, "training", "index.ndjson"), "utf8").trim());
-        assert.deepEqual([line.id, line.psa, line.condition, line.photos], [graded.body.id, 7, "NM", ["front", "back", "close-up", "close-up"]]);
+        assert.deepEqual([line.id, line.psa, line.condition, line.photos], [graded.body.id, 5, "MP", ["front", "back", "close-up", "close-up"]]);
 
         const correction = { psa: 9, cgc: 9, condition: "NM", note: "Came back a PSA 9" };
         const send = () => app.call(`/${graded.body.id}/correction`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(correction) });

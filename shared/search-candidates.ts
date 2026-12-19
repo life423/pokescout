@@ -1,8 +1,8 @@
 import type { CardSearchRequest, SearchListing } from "./card-search.ts";
 import { usesGradedQueue } from "./graded-queue.ts";
 
-/** Ten Browse pages: an ungraded search reads every match up to this many
- * listings (December 18 decision). Not an independent AI-stage quota. */
+/** Historical admission ceiling, retained so older saved plans remain readable.
+ * Current discovery retrieves at most three 200-listing Browse pages. */
 export const SEARCH_POOL_SIZE = 2000;
 export const MIN_SELLER_FEEDBACK = 95;
 

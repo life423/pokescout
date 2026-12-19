@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
 import { mixedPrice, targetLabel, type CheckedSale } from "../../../shared/market-value.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
@@ -145,7 +145,7 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
     }
     const estimate = current?.estimate;
     const sample = estimate && estimate.price !== null
-        ? `${estimate.salesUsed.toLocaleString("en-US")} ${estimate.salesUsed === 1 ? "sale" : "sales"}${estimate.windowDays ? ` · last ${estimate.windowDays} days` : ""}` : "";
+        ? `${estimate.salesUsed.toLocaleString("en-US")} ${estimate.salesUsed === 1 ? "sale" : "sales"}${current?.salesCoverage?.complete === false ? " · limited sample" : estimate.windowDays ? ` · last ${estimate.windowDays} days` : ""}` : "";
     return <div className={styles.estimates} aria-live="polite">
         <div className={styles.estimate} data-source="tcgplayer">
             <p className={styles.from}><i className={styles.keyLine} />TCGplayer <span className={styles.what}>{label}</span></p>
@@ -194,8 +194,8 @@ const RANGES = [30, 90, 180, 365] as const;
  * window. TCGplayer's history needs only the range itself. */
 const READ_DAYS: Record<typeof RANGES[number], 90 | 180 | 365> = { 30: 90, 90: 180, 180: 365, 365: 365 };
 /** The selection over time: one solid line for what it sold for on eBay and one for TCGplayer's daily price, over the
- * same days, with each day's sales as bars. A raw card's eBay line comes from PKMNPrices' daily medians of every raw
- * sale, adjusted to the chosen condition by the same factor as the value; a slab's from that grade's own sales.
+ * same days, with each day's sales as bars. A specific condition or grade uses its own matching sales;
+ * Any condition uses PKMNPrices' daily medians of raw sales in every condition.
  * Neither line breaks: a day without a price keeps the last one. */
 function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardValue["mix"] | null; firstEdition: boolean }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
@@ -203,6 +203,7 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
     const graded = value.target.kind === "graded";
     const condition = value.target.kind === "raw" ? value.target.condition : null;
+    const specific = graded || condition !== "any";
     // The TCGplayer line: the chosen condition's price, or for "any condition" the main conditions of the eBay sales' mix
     // (each at least 15% of it), weighted by their shares. Each condition's history costs credits, so the small ones are left out.
     const shares = useMemo<Partial<Record<ConditionCode, number>>>(() => condition === "any" ? mainConditions(mix ?? {}) : condition ? { [condition]: 1 } : {}, [condition, mix && JSON.stringify(mix)]);
@@ -218,22 +219,22 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
     }, [value.printing.catalogId, value.printing.finish, firstEdition, shares, range]);
     useEffect(() => {
         // Raw cards use PKMNPrices' own daily counts. Their graded counts mix every grade, so a slab's graph counts its own sales.
-        if (graded) { setVolume(null); return; }
+        if (specific) { setVolume(null); return; }
         const controller = new AbortController();
         fetchSaleVolume(value.printing.catalogId, value.printing.finish, false, READ_DAYS[range], controller.signal, firstEdition).then(body => setVolume(body.days), () => { if (!controller.signal.aborted) setVolume("failed"); });
         return () => controller.abort();
-    }, [value.printing.catalogId, value.printing.finish, firstEdition, graded, range]);
+    }, [value.printing.catalogId, value.printing.finish, firstEdition, specific, range]);
 
     const today = value.checkedAt.slice(0, 10);
     const rangeStart = isoDay(Date.parse(today) - range * DAY_MS);
-    const slabSales = graded ? value.sales.filter(sale => sale.counted) : [];
+    const slabSales = specific ? value.sales.filter(sale => sale.counted) : [];
     // Every day with sales, before the range too (for the median window); bars show the range only.
     const allDays = useMemo(() => {
-        if (!graded) return Array.isArray(volume) ? volume.filter(day => day.sales > 0) : [];
+        if (!specific) return Array.isArray(volume) ? volume.filter(day => day.sales > 0) : [];
         const counts = new Map<string, number>();
         for (const sale of slabSales) counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
         return [...counts.entries()].map(([date, sales]) => ({ date, sales, median: null })).sort((a, b) => a.date.localeCompare(b.date));
-    }, [volume, graded, value]);
+    }, [volume, specific, value]);
     // Both lines run over the same days, and only over days with real data: from the range's first day, or later when the
     // history starts later. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
     // that many, a day's median would rest on one or two; a slab with fewer in all starts on its first sale), and the
@@ -242,9 +243,8 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
     const firstSales = allDays.find(day => (running += day.sales) >= WINDOW_SALES)?.date ?? allDays[0]?.date;
     const tcgFirst = histories && histories !== "failed" ? (Object.keys(shares) as ConditionCode[]).map(code => histories[code]?.map(day => day.date).sort()[0]).filter((day): day is string => !!day).sort().at(-1) : undefined;
     const earliest = [rangeStart, firstSales, tcgFirst].filter((day): day is string => !!day).sort().at(-1)!;
-    const scale = value.estimate.scale ?? 1;
-    const { line: fullEbay } = rollingMedian(graded ? slabSales.map(sale => ({ date: sale.soldOn, price: sale.price, count: 1 }))
-        : allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median * scale, count: day.sales }] : []), earliest, today);
+    const { line: fullEbay } = rollingMedian(specific ? slabSales.map(sale => ({ date: sale.soldOn, price: sale.price, count: 1 }))
+        : allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today);
     // While PKMNPrices was still starting to collect a card's sales, it caught only a few a day and their medians swing: the
     // chart starts on the first day whose last two weeks hold at least half the card's usual two weeks of sales (the
     // median over its last 30 days). A card that is always quiet keeps its whole history.
@@ -260,13 +260,12 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
     const [graphRef, width] = useWidth();
     const [hover, setHover] = useState<string | null>(null);
     const what = targetLabel(value.target);
-    const adjusted = !graded && condition !== "any";
     const tcgName = condition === "any" ? `TCGplayer, ${Object.keys(shares).join(" + ") || "condition"} mix` : `TCGplayer ${what}`;
     const head = <div className={styles.graphHead}>
         <figcaption>Price over time · {what}</figcaption>
         <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>
     </div>;
-    const waiting = (volume === null && !graded) || histories === null;
+    const waiting = (volume === null && !specific) || histories === null;
     if (waiting || !prices.length) return <figure className={styles.graph}>{head}
         {waiting ? <div className={styles.graphWait} aria-hidden="true" /> : null}
         <p className={styles.graphNote}>{waiting ? "Loading the price history…"
@@ -281,7 +280,7 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
     const [yMin, yMax, ticks] = niceScale(Math.max(0, low * 0.9), high * 1.1 || 1);
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
     const maxCount = Math.max(1, ...dataDays.map(day => day.sales));
-    const barW = Math.max(1.5, plotW / spanDays - 1);
+    const barW = Math.min(24, Math.max(1.5, plotW / spanDays - 1));
     const path = (piece: DailyPrice[]) => piece.map(point => `${x(point.date)},${y(point.price)}`).join(" ");
     const dates = dateTicks(start, today, plotW);
 
@@ -314,7 +313,7 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
                 {ticks.map(tick => <g key={tick}><line className={styles.grid} x1={pad.left} x2={W - pad.right} y1={y(tick)} y2={y(tick)} />
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
                 <line className={styles.baseline} x1={pad.left} x2={W - pad.right} y1={barsTop + barsH} y2={barsTop + barsH} />
-                {dataDays.map(day => { const h = Math.max(1.5, day.sales / maxCount * barsH); return <rect key={day.date} className={styles.bar} data-on={day.date === hover || undefined} x={x(day.date) - barW / 2} y={barsTop + barsH - h} width={barW} height={h} />; })}
+                {dataDays.map(day => { const h = Math.max(1.5, day.sales / maxCount * barsH); const left = Math.max(pad.left, x(day.date) - barW / 2); return <rect key={day.date} className={styles.bar} data-on={day.date === hover || undefined} x={left} y={barsTop + barsH - h} width={Math.min(barW, pad.left + plotW - left)} height={h} />; })}
                 {tcgLine.length > 1 && <polyline className={styles.line} points={path(tcgLine)} />}
                 {ebayLine.length > 1 && <polyline className={styles.ebayLine} points={path(ebayLine)} />}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={barsTop + barsH} />}
@@ -324,17 +323,18 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
             {hover && <div className={styles.tip} style={{ left: `${tipLeft}%` }} role="status">
                 <strong>{dayLabel(hover)}</strong>
                 {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
-                {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{graded
+                {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{specific
                     ? `median of ${windowSales} ${what} ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`
-                    : `middle of the daily prices of ${windowSales} raw ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days${adjusted ? `, adjusted to ${what}` : ""}`}</small></span>}
-                <span><i className={styles.keyBar} />{soldOn} sold {graded ? `as ${what}` : "raw, every condition"}</span>
+                    : `middle of the daily prices of ${windowSales} raw ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`}</small></span>}
+                <span><i className={styles.keyBar} />{soldOn} sold {specific ? `as ${what}` : "raw, every condition"}</span>
             </div>}
         </div>
         <p className={styles.legend}>
             {tcgLine.length > 1 && <span><span className={styles.keyLine} />{tcgName}, daily</span>}
-            {ebayLine.length > 1 && <span><span className={styles.keyEbay} />eBay sold, {graded ? what : adjusted ? `adjusted to ${what}` : "every condition"}, running median</span>}
-            <span><span className={styles.keyBar} />{graded ? `${what} sales per day` : "eBay raw sales per day, every condition"}</span>
+            {ebayLine.length > 1 && <span><span className={styles.keyEbay} />eBay sold, {specific ? what : "every condition"}, running median</span>}
+            <span><span className={styles.keyBar} />{specific ? `${what} sales per day` : "eBay raw sales per day, every condition"}</span>
         </p>
+        {specific && <p className={styles.graphNote}>The eBay chart uses matching sales available in this lookup.</p>}
         {start > rangeStart && <p className={styles.graphNote}>Price history for this {graded ? "grade" : "card"} starts {dayLabel(start)}, so the chart starts there.</p>}
         {histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
     </figure>;
@@ -441,6 +441,7 @@ const FIRST_SALES = 8;
 /** The two sources, TCGplayer then eBay sales, as two tabs. */
 function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) {
     const [showAll, setShowAll] = useState(false);
+    const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">(graded ? "ebay" : "tcgplayer");
     const counted = value.sales.filter(sale => sale.counted);
@@ -448,22 +449,31 @@ function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) 
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
     return <section className={styles.sources} aria-label="Sources">
         <h3 className={styles.sourcesTitle}>Sources</h3>
-        <div className={styles.tabs} role="tablist" aria-label="Source">
-            <button type="button" role="tab" aria-selected={tab === "tcgplayer"} onClick={() => setTab("tcgplayer")}><i className={styles.keyLine} />TCGplayer</button>
-            <button type="button" role="tab" aria-selected={tab === "ebay"} onClick={() => setTab("ebay")}><i className={styles.keyEbay} />eBay sales</button>
+        <div className={styles.tabs} role="tablist" aria-label="Source" onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === "Home" ? "tcgplayer" : event.key === "End" ? "ebay" : tab === "tcgplayer" ? "ebay" : "tcgplayer";
+            setTab(next);
+            event.currentTarget.querySelector<HTMLButtonElement>(`[data-source="${next}"]`)?.focus();
+        }}>
+            <button id={`${id}-tcg-tab`} data-source="tcgplayer" type="button" role="tab" tabIndex={tab === "tcgplayer" ? 0 : -1} aria-controls={`${id}-tcg-panel`} aria-selected={tab === "tcgplayer"} onClick={() => setTab("tcgplayer")}><i className={styles.keyLine} />TCGplayer</button>
+            <button id={`${id}-ebay-tab`} data-source="ebay" type="button" role="tab" tabIndex={tab === "ebay" ? 0 : -1} aria-controls={`${id}-ebay-panel`} aria-selected={tab === "ebay"} onClick={() => setTab("ebay")}><i className={styles.keyEbay} />eBay sales</button>
         </div>
-        <section className={styles.source} hidden={tab !== "tcgplayer"} role="tabpanel" aria-label="TCGplayer">
-            {graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
-                <p className={styles.sourceNote}>Market price by condition{asOf ? `, as of ${dayLabel(asOf.slice(0, 10))}` : ""}. Through PKMNPrices.</p>
+        <section id={`${id}-tcg-panel`} className={styles.source} data-source="tcgplayer" hidden={tab !== "tcgplayer"} role="tabpanel" aria-labelledby={`${id}-tcg-tab`}>
+            <div className={styles.sourceHead}><h4>TCGplayer market prices</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices</p></div>
+            <div className={styles.sourceBody}>{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
                 {tcgplayer.length ? <table className={styles.tcgTable}><tbody>{tcgplayer.map(row => <tr key={row.condition} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>
                     <th scope="row">{CONDITION_NAMES[row.condition]}</th><td>{money(row.price)}</td></tr>)}</tbody></table>
                     : <p className={styles.sourceNote}>TCGplayer has no prices for this printing.</p>}
-            </>}
+            </>}</div>
         </section>
-        <section className={styles.source} hidden={tab !== "ebay"} role="tabpanel" aria-label="eBay sales">
-            <p className={styles.sourceNote}>{counted.length.toLocaleString("en-US")} {graded ? `${what} ` : ""}{counted.length === 1 ? "sale" : "sales"} used, newest first. Sold prices through PKMNPrices; shipping isn't included.</p>
+        <section id={`${id}-ebay-panel`} className={styles.source} data-source="ebay" hidden={tab !== "ebay"} role="tabpanel" aria-labelledby={`${id}-ebay-tab`}>
+            <div className={styles.sourceHead}><h4>eBay sold listings</h4><p className={styles.sourceNote}>{what} · {counted.length.toLocaleString("en-US")} {counted.length === 1 ? "sale" : "sales"} used · via PKMNPrices</p></div>
+            <div className={styles.sourceBody}><p className={styles.sourceNote}>Newest first. Shipping isn't included.</p>
+            {value.salesCoverage?.complete === false && <p className={styles.sourceNote}>Based on a sample of {value.salesCoverage.sampled.toLocaleString("en-US")} saved {value.salesCoverage.sampled === 1 ? "sale" : "sales"}{graded ? "" : " across all conditions"}. Older sales may be missing.</p>}
             {counted.length > 0 && <ul className={styles.sales}>{(showAll ? counted : counted.slice(0, FIRST_SALES)).map(sale => <Sale key={sale.id} sale={sale} />)}</ul>}
             {!showAll && counted.length > FIRST_SALES && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show all {counted.length.toLocaleString("en-US")}</button>}
+            </div>
         </section>
     </section>;
 }

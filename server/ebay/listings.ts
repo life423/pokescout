@@ -12,6 +12,10 @@ import { money } from "../../shared/money.ts";
 import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
 import { sellerImageUrls } from "./image-urls.ts";
 import { sellerHolderIssue } from "./holder.ts";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { DATA_DIR } from "../lib/paths.ts";
+import { withFileLease } from "../lib/file-lease.ts";
 
 // Preserve the existing cache lifetime and destination-specific keys.
 export const DETAILS_MAX_AGE_HOURS = 24 * 7;
@@ -184,7 +188,7 @@ function priceDetails(item: EbayItem) {
 
 // Only retain short condition statements. Seller HTML also contains policies,
 // shipping instructions, templates and sometimes an entire grading guide.
-function sellerDescriptionNotes(item: EbayItem): string[] {
+export function sellerDescriptionNotes(item: EbayItem): string[] {
     const notes = new Set<string>();
     for (const [source, conditionField] of [[item.conditionDescription, true], [item.description, false]] as const) {
         if (!source) continue;
@@ -233,7 +237,8 @@ export async function getCurrentOfferDetails(id: string, signal?: AbortSignal): 
     if (age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS || replayIgnoresCacheAge()) return details;
     // A search result from the last five minutes showing the same price and
     // shipping is itself a current eBay quote, so the saved details still hold.
-    const entry = searchSummaries.get(id), quoted = entry?.details;
+    const quoted = await searchSummaryDetails(id);
+    const entry = quoted ? { at: Date.parse(quoted.retrievedAt ?? ""), details: quoted } : null;
     if (entry && Date.now() - entry.at <= OFFER_QUOTE_MAX_AGE_MS && quoted!.title.trim() === details.title.trim() &&
         quoted!.price === details.price && quoted!.shipping !== null && quoted!.shipping === details.shipping && details.availability === "ACTIVE") return details;
     return getListingDetails(id, { maxAgeHours: 0, signal });
@@ -372,21 +377,52 @@ function anyLeft(waiters: Waiter[]): AbortSignal {
  * the listing. A result is held for an hour, long enough for one search to finish. */
 export const SUMMARY_MAX_AGE_MS = 60 * 60_000;
 const searchSummaries = new Map<string, { details: ListingDetails; at: number }>();
-export function rememberSearchSummaries(items: readonly unknown[] | undefined) {
+const summaryScope = () => getProviderContext().searchId ?? "";
+const summaryKey = (scope: string, id: string) => `${scope}\0${id}`;
+const summaryCacheKey = (scope: string) => `raw-search-summaries:v1:${scope}`;
+const summaryLease = (scope: string) => path.join(DATA_DIR, "summary-leases", `${createHash("sha256").update(scope).digest("hex")}.json`);
+const restoring = new Map<string, Promise<void>>();
+export async function rememberSearchSummaries(items: readonly unknown[] | undefined) {
     const at = Date.now();
+    const scope = summaryScope(), added: Record<string, { details: ListingDetails; at: number }> = {};
     for (const [id, entry] of searchSummaries) if (at - entry.at > SUMMARY_MAX_AGE_MS) searchSummaries.delete(id);
     for (const item of items ?? []) {
         const value = item as EbayItem;
-        if (typeof value?.itemId !== "string" || !value.title || !value.image?.imageUrl) continue;
+        if (typeof value?.itemId !== "string" || !/^v1\|\d{9,15}\|0$/.test(value.itemId) || !value.title || !value.image?.imageUrl) continue;
         // Browse search returns live listings only; getItem confirms availability before any pick.
         try {
             const details = toListingDetails(value);
-            searchSummaries.set(value.itemId, { details: { ...details, availability: details.availability === "UNAVAILABLE" ? "UNAVAILABLE" : "ACTIVE", fromSearchSummary: true }, at });
+            const entry = { details: { ...details, availability: details.availability === "UNAVAILABLE" ? "UNAVAILABLE" as const : "ACTIVE" as const, fromSearchSummary: true }, at };
+            searchSummaries.set(summaryKey(scope, value.itemId), entry);
+            added[value.itemId] = entry;
         } catch { /* a malformed summary keeps the getItem path */ }
     }
+    if (!scope || !Object.keys(added).length) return;
+    await withFileLease(summaryLease(scope), async () => {
+        const held = await readCache<Record<string, { details: ListingDetails; at: number }>>(summaryCacheKey(scope), 1) ?? {};
+        await writeCache(summaryCacheKey(scope), { ...held, ...added });
+    }, { independentWork: true, timeoutError: () => new Error("The search's saved listing summaries are busy.") });
 }
-export function searchSummaryDetails(itemId: string): ListingDetails | null {
-    const entry = searchSummaries.get(itemId);
+export async function searchSummaryDetails(itemId: string): Promise<ListingDetails | null> {
+    const scope = summaryScope(), key = summaryKey(scope, itemId);
+    let entry = searchSummaries.get(key);
+    if (!entry && scope) {
+        let load = restoring.get(scope);
+        if (!load) {
+            load = (async () => {
+                const held = await readCache<Record<string, { details: ListingDetails; at: number }>>(summaryCacheKey(scope), 1);
+                if (held) for (const [id, value] of Object.entries(held)) {
+                    const existing = searchSummaries.get(summaryKey(scope, id));
+                    if (value?.details?.id === id && Number.isFinite(value.at) && value.at <= Date.now()
+                        && Date.now() - value.at <= SUMMARY_MAX_AGE_MS && (!existing || value.at > existing.at))
+                        searchSummaries.set(summaryKey(scope, id), value);
+                }
+            })().finally(() => restoring.delete(scope));
+            restoring.set(scope, load);
+        }
+        await load;
+        entry = searchSummaries.get(key);
+    }
     return entry && Date.now() - entry.at <= SUMMARY_MAX_AGE_MS ? entry.details : null;
 }
 

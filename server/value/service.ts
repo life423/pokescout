@@ -106,7 +106,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
         const unfiltered = hasFirstEdition(detail, finish);
-        const { sales } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
+        const { sales, complete } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
         signal?.throwIfAborted();
         const asked = needsRead(sales, printing, request.target);
         const { reads } = await read(asked, signal);
@@ -124,7 +124,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed };
         }) : [];
         const estimate = estimateValue(checked, request.target, today, reads);
-        return { printing, target: request.target, estimate, sales: checked, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+        if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
+        return { printing, target: request.target, estimate, sales: checked, salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
     });
 }
 

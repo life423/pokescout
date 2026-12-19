@@ -35,12 +35,12 @@ test("a run admits each review before paying for it and streams the listings, ph
     await runs.start(searchId, { kind: "new", criteria: { name: "Lugia", grader: "raw" } });
     const events: SearchRunEvent[] = [];
     await runs.watch(searchId, event => events.push(event))!.done;
-    // A partial run retries its unfinished checks once.
-    assert.deepEqual(order, ["admit a", "review a", "admit b", "admit a", "review a", "admit b"]);
+    // A partial run does not silently repeat paid work.
+    assert.deepEqual(order, ["admit a", "review a", "admit b"]);
     assert.equal(events[0]!.type, "batch");
     assert.ok(events.some(event => event.type === "phase" && event.phase === "reviewing"));
     const reviewed = events.filter(event => event.type === "reviewed") as Extract<SearchRunEvent, { type: "reviewed" }>[];
-    assert.deepEqual(reviewed.map(event => event.listingId).sort(), ["a", "a", "b", "b"]);
+    assert.deepEqual(reviewed.map(event => event.listingId).sort(), ["a", "b"]);
     assert.equal(reviewed.find(event => event.listingId === "b")!.entry.error, "Choose a planned listing.");
     assert.equal(events.at(-1)!.type, "outcome");
     assert.equal(runs.replayable(searchId), false, "a search that ended partial continues as a fresh run");
@@ -61,4 +61,54 @@ test("stopping a run ends it with a stopped event; a later watcher replays what 
     await runs.watch(searchId, event => events.push(event))!.done;
     assert.equal(events.at(-1)!.type, "stopped");
     assert.equal(runs.replayable(searchId), false, "a stopped search continues as a fresh run");
+});
+
+test("repeated continue requests do not abort an active run or buy the same review twice", async () => {
+    let started!: () => void, activeSignal: AbortSignal | undefined, calls = 0;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const runs = createSearchRuns({
+        search: (async () => data(["a"])) as any,
+        admit: async () => {}, workers: 1,
+        review: (async (_body: unknown, signal: AbortSignal) => { calls++; activeSignal = signal; started(); await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))); }) as any,
+    });
+    await runs.start(searchId, { kind: "new", criteria: { name: "Lugia", grader: "raw" } });
+    await ready;
+    await Promise.all([runs.start(searchId, { kind: "continue" }), runs.start(searchId, { kind: "continue" })]);
+    assert.equal(activeSignal?.aborted, false);
+    assert.equal(calls, 1);
+    const done = runs.watch(searchId, () => {})!.done;
+    runs.stop(searchId);
+    await done;
+});
+
+test("raw inventory alone cannot restart paid work without restored review evidence", async () => {
+    let calls = 0;
+    const runs = createSearchRuns({
+        inventory: (async () => ({ data: data(["a"]), criteria: { name: "Lugia", grader: "raw" } })) as any,
+        admit: async () => { calls++; }, review: async () => { calls++; throw new Error("unexpected"); },
+    });
+    await runs.start(searchId, { kind: "continue" });
+    const events: SearchRunEvent[] = [];
+    await runs.watch(searchId, event => events.push(event))!.done;
+    assert.equal(calls, 0);
+    assert.ok(events.some(event => event.type === "error" && /cannot safely resume/i.test(event.message)));
+});
+
+test("reattaching sends only the latest growing inventory and retains review events", async () => {
+    const runs = createSearchRuns({
+        search: (async (_body: unknown, _signal: AbortSignal, onBatch: (batch: unknown) => Promise<void>) => {
+            await onBatch(data(["a"])); await onBatch(data(["a", "b"])); await onBatch(data(["a", "b", "c"]));
+            return data(["a", "b", "c"]);
+        }) as any,
+        admit: async () => {}, workers: 1,
+        review: async () => { throw new Error("offline fixture"); },
+    });
+    await runs.start(searchId, { kind: "new", criteria: { name: "Lugia", grader: "raw" } });
+    await runs.watch(searchId, () => {})!.done;
+    const events: SearchRunEvent[] = [];
+    await runs.watch(searchId, event => events.push(event))!.done;
+    const batches = events.filter(event => event.type === "batch");
+    assert.equal(batches.length, 1);
+    assert.deepEqual(batches[0]!.data.identityCandidateIds, ["a", "b", "c"]);
+    assert.deepEqual(events.filter(event => event.type === "reviewed").map(event => event.listingId).sort(), ["a", "b", "c"]);
 });

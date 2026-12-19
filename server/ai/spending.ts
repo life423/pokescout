@@ -63,6 +63,10 @@ export function aiSpendingFailure(error: unknown): AiSpendingError | null {
 
 /** A configured limit can further restrict the built-in search allowances. */
 export const AI_SEARCH_HARD_CAP_USD = 5;
+/** All ungraded searches, including administrators, stop at this amount. */
+export const RAW_SEARCH_HARD_CAP_USD = 3;
+/** Leave room for the final comparison after photo reviews stop. */
+export const RAW_REVIEW_CAP_USD = 2.75;
 // USD per million tokens for the models this app calls.
 const RATES: Record<string, { input: number; cached: number; write: number; output: number }> = {
     "gpt-5.4-mini": { input: 0.75, cached: 0.075, write: 0.75, output: 4.5 },
@@ -79,16 +83,16 @@ const TOKENS_PER_IMAGE = 3000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
-interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number> }
+interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean }
 interface DailyBudget { day: string; committedUsd: number }
 interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
-export interface AiReservation { searchId: string; attemptId: string; model: string; budgetDay?: string }
+export interface AiReservation { searchId: string; attemptId: string; model: string; budgetDay?: string; bounded?: boolean }
 
 const accounting = (message: string, cause?: unknown): never => { throw new AiSpendingError("AI_ACCOUNTING", message, { cause, scope: "search" }); };
 const money = (value: number) => Math.round(value * 1e9) / 1e9;
 
 function longContext(model: string, inputTokens: number) {
-    return model === "gpt-6-luna" && inputTokens > 272_000;
+    return model !== "gpt-5.4-mini" && inputTokens > 272_000;
 }
 
 /** OpenAI processing tier for paid calls: fast (Fast mode, formerly Priority,
@@ -119,6 +123,28 @@ export function estimateRequestUsd(body: any): number {
     const tier = aiTier() === "fast" ? TIER_PRICE.fast! : 1;
     return money(tier * (inputTokens * Math.max(rates.input, rates.write) * (long ? 2 : 1) + output * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
+/** Upper bound for a raw request. Reserve the whole published input context
+ * for images because their tokenization varies by model; text-only requests
+ * use a byte-per-token bound plus framing. The configured tier and the
+ * highest cache-write rate apply; Flex reserves at standard rates. */
+export function reserveRawRequestUsd(body: any): number {
+    const ordinary = estimateRequestUsd(body);
+    let hasImage = false, unsupportedInput = false;
+    const text = JSON.stringify(body, (_key, value) => {
+        if (typeof value === "string" && value.startsWith("data:image/")) { hasImage = true; return ""; }
+        if (value && typeof value === "object" && value.type === "input_image") hasImage = true;
+        if (value && typeof value === "object" && ["input_audio", "input_video", "input_file"].includes(value.type)) unsupportedInput = true;
+        return value;
+    });
+    if (unsupportedInput || body.tools?.length || body.prompt_cache_options?.ttl === "12h" || ![undefined, "default", "priority", "flex"].includes(body.service_tier))
+        throw new AiSpendingError("AI_INPUT_PREFLIGHT", "This AI request has costs outside the raw search budget. No paid request was sent.", { scope: "search" });
+    const rates = RATES[body.model]!;
+    const input = hasImage ? 1_050_000 : Math.min(1_050_000, Buffer.byteLength(text, "utf8") + 4096);
+    const long = longContext(body.model, input);
+    const tier = body.service_tier === "priority" || aiTier() === "fast" ? 2 : 1;
+    const bound = tier * (input * Math.max(rates.input, rates.write * 2) * (long ? 2 : 1) + body.max_output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6;
+    return Math.max(ordinary, Math.ceil(bound * 1e9) / 1e9);
+}
 /** Actual cost from OpenAI's reported usage, or null when the receipt is incomplete. */
 export function reportedUsd(model: string, result: any): number | null {
     const rates = RATES[model], usage = result?.usage;
@@ -132,6 +158,24 @@ export function reportedUsd(model: string, result: any): number | null {
     const long = longContext(model, usage.input_tokens);
     const input = (usage.input_tokens - cached - writes) * rates.input + cached * rates.cached + writes * rates.write;
     return money(tier * (input * (long ? 2 : 1) + usage.output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6);
+}
+
+/** For bounded searches, missing cache-write information cannot mean zero.
+ * Use exact 30m/12h counts when present, otherwise book the upper input rate. */
+function boundedReportedUsd(model: string, result: any): number | null {
+    const rates = RATES[model], usage = result?.usage;
+    if (!rates || !Number.isSafeInteger(usage?.input_tokens) || usage.input_tokens < 0 ||
+        !Number.isSafeInteger(usage?.output_tokens) || usage.output_tokens < 0) return null;
+    const detail = usage.input_tokens_details ?? {}, cached = detail.cached_tokens, writes = detail.cache_write_tokens;
+    const breakdown = detail.cache_write_tokens_details;
+    const valid = Number.isSafeInteger(cached) && cached >= 0 && Number.isSafeInteger(writes) && writes >= 0 && cached + writes <= usage.input_tokens;
+    const separated = writes === 0 || Number.isSafeInteger(breakdown?.ttl_30m_tokens) && breakdown.ttl_30m_tokens >= 0 &&
+        Number.isSafeInteger(breakdown?.ttl_12h_tokens) && breakdown.ttl_12h_tokens >= 0 && breakdown.ttl_30m_tokens + breakdown.ttl_12h_tokens === writes;
+    const inputCost = valid && separated ? (usage.input_tokens - cached - writes) * rates.input + cached * rates.cached +
+        (breakdown?.ttl_30m_tokens ?? 0) * rates.write + (breakdown?.ttl_12h_tokens ?? 0) * rates.write * 2
+        : usage.input_tokens * Math.max(rates.input, rates.write * 2);
+    const long = longContext(model, usage.input_tokens), tier = TIER_PRICE[result.service_tier] ?? 1;
+    return money(tier * (inputCost * (long ? 2 : 1) + usage.output_tokens * rates.output * (long ? 1.5 : 1)) / 1e6);
 }
 
 /** Other requests' holds only reserve room until they settle. A request that
@@ -180,7 +224,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
     function updateLedger<T>(run: () => Promise<T>) {
         return serial(() => withFileLease(bookFile, run, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }));
     }
-    function reserveOnce(body: unknown, context: AiUsageContext, estimate: number, stage: SearchSpendStage | undefined, wait: boolean): Promise<AiReservation> {
+    function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean): Promise<AiReservation> {
         return updateLedger(async () => {
             const settings = await control();
             if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
@@ -188,13 +232,35 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             if (!context.searchId || !UUID.test(context.searchId))
                 throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
             const records = await book(), current = account(records, context.searchId);
-            const projected = money(current.spentUsd + current.heldUsd + estimate);
+            const holds = current.open && typeof current.open === "object" && !Array.isArray(current.open) ? Object.values(current.open) : null;
+            if (!Number.isFinite(current.spentUsd) || current.spentUsd < 0 || !Number.isFinite(current.heldUsd) || current.heldUsd < 0 ||
+                !Number.isSafeInteger(current.attempts) || current.attempts < 0 || !holds || holds.some(value => !Number.isFinite(value) || value < 0) ||
+                Math.abs(holds.reduce((sum, value) => sum + value, 0) - current.heldUsd) > 0.000001)
+                return accounting("The search's AI spending records are invalid. No paid request was sent.");
+            if (current.rawSearch !== undefined && typeof current.rawSearch !== "boolean") return accounting("The search's AI spending scope is invalid.");
+            if (context.rawSearch && !current.rawSearch) {
+                // Persist the classification even if the next reservation is
+                // refused, so later chat or another process cannot bypass it.
+                current.rawSearch = true;
+                await writeJsonAtomic(bookFile, records);
+            }
             const limited = !aiLimitsOff();
-            if (limited && stage && !context.uncapped && projected > STAGE_CEILINGS[stage]) {
+            const raw = current.rawSearch === true;
+            // Preparation shares the later search ID before its grader is
+            // known, so even exempt administrators cannot overspend before
+            // the raw classification is saved.
+            const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body) : baseEstimate;
+            const projected = money(current.spentUsd + current.heldUsd + estimate);
+            const rawCap = stage === "review" || stage === "verify" ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+            if ((raw || stage === "prepare") && projected > rawCap) {
+                if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
+                throw new SearchCostLimitError();
+            }
+            if (limited && stage && !raw && projected > STAGE_CEILINGS[stage]) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= STAGE_CEILINGS[stage]) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }
-            if (limited && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
+            if ((limited || raw) && settings.perSearchCapUsd !== null && projected > settings.perSearchCapUsd)
                 throw new AiSearchAllowanceError("This search has reached its AI spending cap. No paid request was sent.");
             // Check the shared budget inside the same queue that persists the hold.
             const daily = await dailyBudget(records);
@@ -208,7 +274,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const attemptId = randomUUID();
             current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
             await writeJsonAtomic(bookFile, records);
-            return { searchId: context.searchId, attemptId, budgetDay, model: (body as { model: string }).model };
+            return { searchId: context.searchId, attemptId, budgetDay, model: (body as { model: string }).model, ...(raw || stage === "prepare" ? { bounded: true } : {}) };
         });
     }
     return {
@@ -228,7 +294,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const settings = await control(), records = await book();
             const accounts = searchId ? records.searches[searchId] ? [records.searches[searchId]] : [] : Object.values(records.searches);
             const spent = accounts.reduce((sum, item) => sum + item.spentUsd, 0), held = accounts.reduce((sum, item) => sum + item.heldUsd, 0);
-            const cap = settings?.perSearchCapUsd ?? null;
+            const configuredCap = settings?.perSearchCapUsd ?? null;
+            const cap = searchId && records.searches[searchId]?.rawSearch ? Math.min(configuredCap ?? RAW_SEARCH_HARD_CAP_USD, RAW_SEARCH_HARD_CAP_USD) : configuredCap;
             return { configured: Boolean(settings), paused: settings?.paused ?? true, searchId: searchId ?? null, capUsd: cap,
                 committedUsd: money(spent + held), settledUsd: money(spent), heldUsd: money(held),
                 remainingUsd: searchId && cap !== null ? money(Math.max(0, cap - spent - held)) : null,
@@ -263,14 +330,16 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 const held = current?.open[reservation.attemptId];
                 if (!current || held === undefined) return;
                 // An incomplete receipt keeps the cautious estimate as the cost.
-                const actual = reportedUsd(reservation.model, result) ?? held;
+                const knownTier = ["default", "standard", "priority", "fast", "flex", "batch"].includes(result?.service_tier);
+                const bounded = current.rawSearch || reservation.bounded;
+                const actual = bounded ? knownTier ? boundedReportedUsd(reservation.model, result) ?? held : held : reportedUsd(reservation.model, result) ?? held;
                 if (records.daily && records.daily.day === reservation.budgetDay)
                     records.daily.committedUsd = money(Math.max(0, records.daily.committedUsd - held + actual));
                 delete current.open[reservation.attemptId];
                 current.heldUsd = money(Math.max(0, current.heldUsd - held));
                 current.spentUsd = money(current.spentUsd + actual);
                 await writeJsonAtomic(bookFile, records);
-                if (actual > held * 1.5) {
+                if (actual > held * (bounded ? 1 : 1.5)) {
                     const settings = await control();
                     if (settings) await writeJsonAtomic(controlFile, { ...settings, paused: true,
                         pauseReason: "Paid AI paused itself: a request cost well over its estimate. Check the costs before turning it back on." });

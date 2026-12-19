@@ -27,9 +27,11 @@ function requestExecutor(request: () => sql.Request, transaction: SqlExecutor["t
 }
 
 let poolPromise: Promise<sql.ConnectionPool> | undefined;
-async function pool() {
-    if (!poolPromise) {
-        poolPromise = (async () => {
+let leasePoolPromise: Promise<sql.ConnectionPool> | undefined;
+async function pool(leases = false) {
+    let current = leases ? leasePoolPromise : poolPromise;
+    if (!current) {
+        current = (async () => {
             const settings = sqlSettings();
             const credential = settings.auth === "azure-cli" ? new AzureCliCredential() : new DefaultAzureCredential();
             const connection = new sql.ConnectionPool({ server: settings.server, database: settings.database,
@@ -39,13 +41,14 @@ async function pool() {
             connection.on("error", () => { /* requests surface sanitized failures; never log credentials */ });
             try { return await connection.connect(); }
             catch (cause) { await connection.close().catch(() => {}); throw new StorageUnavailableError(undefined, { cause }); }
-        })().catch(error => { poolPromise = undefined; throw error; });
+        })().catch(error => { if (leases) leasePoolPromise = undefined; else poolPromise = undefined; throw error; });
+        if (leases) leasePoolPromise = current; else poolPromise = current;
     }
-    return poolPromise;
+    return current;
 }
 
-export async function getSqlExecutor(): Promise<SqlExecutor> {
-    const connection = await pool();
+async function createSqlExecutor(leases: boolean): Promise<SqlExecutor> {
+    const connection = await pool(leases);
     const transact: SqlExecutor["transaction"] = async run => {
         const transaction = new sql.Transaction(connection);
         let started = false;
@@ -63,8 +66,12 @@ export async function getSqlExecutor(): Promise<SqlExecutor> {
     };
     return requestExecutor(() => connection.request(), transact);
 }
+export const getSqlExecutor = () => createSqlExecutor(false);
+// Long-running coordination locks have their own pool: they must never occupy
+// every connection needed to commit the paid-request ledger they protect.
+export const getSqlLeaseExecutor = () => createSqlExecutor(true);
 
 export async function closeDatabase() {
-    const current = poolPromise; poolPromise = undefined;
-    if (current) await (await current).close();
+    const current = [poolPromise, leasePoolPromise]; poolPromise = undefined; leasePoolPromise = undefined;
+    await Promise.all(current.map(async item => { if (item) await (await item).close(); }));
 }

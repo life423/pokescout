@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { sellerDisclosesCardCrease } from "../../server/ebay/card-damage.ts";
+import { sellerDescriptionNotes } from "../../server/ebay/listings.ts";
+
+test("only an affirmative card crease disclosure triggers the safeguard", () => {
+    assert.equal(sellerDisclosesCardCrease(["Seller description: Card Notes: There is a crease that you can feel and see from the back top, but less noticeable from the front"]), true);
+    for (const note of ["No creases", "There is no crease on the card", "The card is crease-free", "The sleeve has a crease", "Some cards may have a crease", "If there is a crease, check the photos"]) {
+        assert.equal(sellerDisclosesCardCrease([note]), false, note);
+    }
+});
+
+test("the final item response retains the Ninetales-style seller disclosure", () => {
+    const notes = sellerDescriptionNotes({ itemId: "v1|198708380375|0", description:
+        "<p>Card Notes: There is a crease that you can feel and see from the back top, but less noticeable from the front.</p>" } as any);
+    assert.equal(sellerDisclosesCardCrease(notes), true);
+});

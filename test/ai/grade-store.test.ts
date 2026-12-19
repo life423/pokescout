@@ -15,6 +15,7 @@ const { createGradeStore, gradeAnswers, gradeRequestFor, rubricFor } = await imp
 const { GRADE_RUBRICS } = await import("../../server/ai/grade-rubrics.ts");
 const { publicListingAnalysisBody, runPublicListingAnalysis, setBatchCollector, saveBatchAnswer, DeferredForBatch } = await import("../../server/ai/text.ts");
 const { aiSpending } = await import("../../server/ai/spending.ts");
+const { FULL_ASSESSMENT_INSTRUCTIONS } = await import("../../server/search/listing-review.ts");
 const { writeCache } = await import("../../server/lib/cache.ts");
 test.after(() => {
     const target = fs.realpathSync(temporary), parent = fs.realpathSync(os.tmpdir());
@@ -29,6 +30,10 @@ const request = (overrides: Record<string, unknown> = {}) => ({
     model: "gpt-6-luna", instructionsHash: sha("words A"), schemaHash: "s", textHash: "t", photoHashes: ["p1", "p2"], ...overrides,
 }) as Parameters<ReturnType<typeof createGradeStore>["find"]>[0];
 const store = (name: string) => createGradeStore({ directory: path.join(temporary, name), rubrics });
+
+test("the changed listing grading rubric has its own registered version", () => {
+    assert.equal(rubricFor("listing_full_assessment_v2", sha(FULL_ASSESSMENT_INSTRUCTIONS)), "listing_full_assessment_v2@2");
+});
 
 test("a saved grade answers the same listing, photos, text and question", async () => {
     const grades = store("roundtrip");

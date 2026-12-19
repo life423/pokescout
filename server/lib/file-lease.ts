@@ -1,4 +1,4 @@
-import { sqlDocument, withDocumentLock } from "../storage/documents.ts";
+import { sqlDocument, withDocumentLock, withIndependentDocumentLock } from "../storage/documents.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -65,8 +65,10 @@ export async function recoverStaleLock(lock: string): Promise<boolean> {
 export async function withFileLease<T>(file: string, run: () => Promise<T>, options: {
     timeoutError: () => Error;
     signal?: AbortSignal;
+    /** The protected work commits independent transactions while this lock is held. */
+    independentWork?: boolean;
 }): Promise<T> {
-    if (sqlDocument(file)) return withDocumentLock(file, run, options.signal);
+    if (sqlDocument(file)) return (options.independentWork ? withIndependentDocumentLock : withDocumentLock)(file, run, options.signal);
     await fs.mkdir(path.dirname(file), { recursive: true });
     const lock = `${file}.lock`, deadline = Date.now() + 10_000;
     const owner = JSON.stringify({ nonce: randomUUID(), pid: process.pid, host: os.hostname(), at: Date.now() });

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { DATA_DIR } from "../lib/paths.ts";
-import { getSqlExecutor, type SqlExecutor } from "./client.ts";
+import { getSqlExecutor, getSqlLeaseExecutor, type SqlExecutor } from "./client.ts";
 import { localOwner, storageBackend, StorageUnavailableError } from "./config.ts";
 
 export const digest = (body: string | Buffer) => createHash("sha256").update(body).digest("hex");
@@ -35,6 +35,23 @@ IF @result<0 THROW 51002,'Data document is busy.',1;`, { resource: "pokemon-docu
     const current = transaction.getStore();
     try { return await (current ? locked(current) : (await getSqlExecutor()).transaction(locked)); }
     catch (error) {
+        if (operationError && error instanceof Error && error.cause === operationError) throw operationError;
+        throw error;
+    }
+}
+/** Hold a coordination lock while work commits its own transactions. Use for
+ * provider calls: rolling back the lock must never erase a paid reservation. */
+export async function withIndependentDocumentLock<T>(file: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const { id } = identity(file);
+    signal?.throwIfAborted();
+    let operationError: unknown;
+    try { return await (await getSqlLeaseExecutor()).transaction(async tx => {
+        await tx.query(`DECLARE @result int; EXEC @result=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
+IF @result<0 THROW 51002,'Data document is busy.',1;`, { resource: "pokemon-document:" + id });
+        signal?.throwIfAborted();
+        try { return await transaction.exit(run); }
+        catch (error) { operationError = error; throw error; }
+    }); } catch (error) {
         if (operationError && error instanceof Error && error.cause === operationError) throw operationError;
         throw error;
     }

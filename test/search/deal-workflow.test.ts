@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
-import { runDealWorkflow, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
+import { runDealWorkflow, rawPriceCeilingReached, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
 import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
@@ -14,6 +14,10 @@ import { rankSlabs } from "../../server/search/graded/rank.ts";
 import { parseCardSearch, runCardSearch, searchByCardNumber, type SearchItem } from "../../server/search/card-search.ts";
 import { runGradedSelection } from "../../server/search/graded/run.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
+import { createAiSpendingGuard, SearchCostLimitError } from "../../server/ai/spending.ts";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 const at = "2026-11-27T18:00:00.000Z", zip = "60601";
 const card = (changes: Partial<CatalogChoice> = {}): CatalogChoice => ({ catalogId: "neo3-66", name: "Shining Magikarp", number: "66/64",
@@ -585,6 +589,77 @@ function belowCeiling(f: ReturnType<typeof harness>) {
     };
 }
 
+test("raw price ceiling keeps the 20% band and requires five cheaper supported copies", () => {
+    const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card());
+    const rows = f.rows.map((row, index) => ({ ...row, price: 100 + index, total: 100 + index }));
+    const reviews = Object.fromEntries(rows.slice(0, 5).map(row => [row.id, { result: identity(row, card(), criteria, true) }]));
+    const candidate = { ...rows[5]!, price: 120, total: 120 };
+    assert.equal(rawPriceCeilingReached(candidate, rows, reviews, criteria), false, "the 20% boundary is included");
+    assert.equal(rawPriceCeilingReached({ ...candidate, price: 120.01, total: 120.01 }, rows, reviews, criteria), true);
+    reviews[rows[0]!.id]!.result!.conditionAssessment!.condition = "lightly-played";
+    assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, criteria), false, "a generous grade on a played copy cannot establish the ceiling");
+    reviews[rows[0]!.id]!.result!.conditionAssessment!.condition = "near-mint";
+    delete reviews[rows[4]!.id];
+    assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, criteria), false, "four supported copies cannot form a ceiling");
+});
+
+test("the workflow keeps the 20% band while skipping an offer beyond it after five good copies", async () => {
+    const f = harness(Array.from({ length: 7 }, () => card()));
+    f.rows[5]!.price = f.rows[5]!.total = 120;
+    f.rows[6]!.price = f.rows[6]!.total = 150;
+    await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal, { workers: 1 });
+    const reads = f.calls.filter(call => call.stage === "deep").map(call => call.id);
+    assert.ok(reads.includes(f.rows[5]!.id), "a near-priced copy receives the full check");
+    assert.ok(!reads.includes(f.rows[6]!.id), "an offer beyond the band is skipped after five supported cheaper copies");
+});
+
+test("a raw review budget stop finishes with the copies already checked", async () => {
+    const f = harness([card(), card(), card()]), original = f.services.review;
+    f.services.review = async (...args) => {
+        if (args[0].id === f.rows[2]!.id) throw new SearchRequestFailure("Review budget reached", "limit");
+        return original(...args);
+    };
+    const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.equal(outcome.status, "limited");
+    assert.ok(outcome.evaluation?.recommendations.length, "completed copies still reach comparison");
+    assert.ok(!outcome.evaluation?.evaluatedListingIds.includes(f.rows[2]!.id));
+});
+
+test("a search reaching its real raw budget still compares completed copies", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "raw-workflow-budget-"));
+    const previous = process.env.POKESCOUT_AI_TIER;
+    process.env.POKESCOUT_AI_TIER = "fast";
+    try {
+        const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+        await guard.configure({ paused: false, perSearchCapUsd: null });
+        const f = harness(Array.from({ length: 20 }, () => card()));
+        f.rows.forEach(row => { row.price = row.total = 100; });
+        const context = { searchId: f.data.searchId, rawSearch: true }, originalReview = f.services.review, originalCompare = f.services.compare;
+        f.services.review = async (...args) => {
+            try {
+                const held = await guard.reserve({ model: "gpt-6-luna", max_output_tokens: 100_000 }, context, "review");
+                await guard.settle(held, { service_tier: "priority", usage: { input_tokens: 0, output_tokens: 100_000 } });
+                return await originalReview(...args);
+            } catch (error) {
+                if (error instanceof SearchCostLimitError) throw new SearchRequestFailure("Review budget reached", "limit");
+                throw error;
+            }
+        };
+        f.services.compare = async (...args) => {
+            const held = await guard.reserve({ model: "gpt-6-luna", max_output_tokens: 1000 }, context, "compare");
+            await guard.settle(held, { service_tier: "priority", usage: { input_tokens: 0, output_tokens: 1000 } });
+            return originalCompare(...args);
+        };
+        const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal, { workers: 1 });
+        assert.equal(outcome.status, "limited");
+        assert.ok(outcome.evaluation?.recommendations.length, "already completed reviews become picks");
+        assert.ok((await guard.summary(context.searchId)).committedUsd <= 3);
+    } finally {
+        if (previous === undefined) delete process.env.POKESCOUT_AI_TIER; else process.env.POKESCOUT_AI_TIER = previous;
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+});
+
 test("all 200 eligible identities reach condition and comparison without stage quotas", async () => {
     const f = harness(Array.from({ length: 200 }, () => card()));
     belowCeiling(f);
@@ -991,15 +1066,15 @@ test("Expedition Charizard BGS 8 finds the $2170.53 copy by the set name sellers
     assert.equal(screened.length, new Set(screened).size, "overlapping listings get one photo check");
 });
 
-test("once five cheaper copies hold the top grade, pricier copies skip their first look and full check", async () => {
+test("five cheaper good copies do not exclude offers within the 20% band", async () => {
     const f = harness(Array.from({ length: 20 }, () => card()));
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");
     const deep = f.calls.filter(call => call.stage === "deep").map(call => call.id);
     const totals = [...f.rows].sort((a, b) => a.total! - b.total!).map(row => row.id);
     const initial = f.calls.filter(call => call.stage === "initial").map(call => call.id);
-    assert.ok(initial.length < 20, `first looks: ${initial.length}`);
+    assert.equal(initial.length, 20);
     assert.deepEqual(initial.slice(0, 5), totals.slice(0, 5), "the cheapest copies get the first looks");
-    assert.ok(deep.length >= 5 && deep.length < 20, `full checks: ${deep.length}`);
+    assert.equal(deep.length, 20);
     assert.deepEqual(totals.slice(0, 5).filter(id => deep.includes(id)).length, 5, "the cheapest copies are checked first");
 });

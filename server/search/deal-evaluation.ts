@@ -10,13 +10,16 @@ import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { getCurrentOfferDetails, OFFER_QUOTE_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { sellerDisclosesCardCrease } from "../ebay/card-damage.ts";
+import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { searchCapReached } from "../ebay/search-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { createLimiter } from "../lib/concurrency.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { readReviewContext, type ReviewContext } from "./review-context.ts";
 import { rankSlabs } from "./graded/rank.ts";
@@ -40,8 +43,11 @@ interface Dependencies {
     ready(): Promise<void>;
     context(searchId: string, listingId: string): Promise<ReviewContext | null>;
     details(listingId: string, signal?: AbortSignal): Promise<ListingDetails>;
+    /** A finalist must be checked with getItem, not the held search page. */
+    finalist(listingId: string, signal?: AbortSignal): Promise<ListingDetails>;
+    verifyEnabled: boolean;
     /** This search's own result for a raw copy, read instead of one getItem per compared copy. */
-    summary(listingId: string): ListingDetails | null;
+    summary(listingId: string): ListingDetails | null | Promise<ListingDetails | null>;
     select(request: SelectionRequest, signal?: AbortSignal): Promise<unknown>;
     market(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[], signal?: AbortSignal): Promise<MarketComparison[]>;
     marketDeadline(milliseconds: number): AbortSignal;
@@ -103,7 +109,7 @@ export function recommendable(review: ListingReview): boolean {
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
-function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number): boolean {
+function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number, allowHeldSummary = false): boolean {
     const { details, review } = candidate, terms = review.refreshedTerms;
     const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
     // Development replay judges each saved quote at the moment eBay gave it.
@@ -112,7 +118,7 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
-        !Number.isFinite(quoteTime) || now - quoteTime > OFFER_QUOTE_MAX_AGE_MS || quoteTime > now + 30_000 ||
+        !Number.isFinite(quoteTime) || now - quoteTime > (allowHeldSummary && details.fromSearchSummary ? SUMMARY_MAX_AGE_MS : OFFER_QUOTE_MAX_AGE_MS) || quoteTime > now + 30_000 ||
         details.price !== terms.price || details.shipping !== terms.shipping || terms.price === null || terms.shipping === null || terms.total === null ||
         !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || !Number.isFinite(terms.total) || terms.price <= 0 || terms.shipping < 0 ||
         Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total * 100) ||
@@ -202,10 +208,10 @@ function citedCondition(candidate: Candidate, index: unknown): { text: string; i
     return { text: selected?.text ?? usableConditionText(assessment.summary) ?? `Assessed condition: ${assessment.condition!.replace(/-/g, " ")}`,
         index: selected?.index ?? null };
 }
-function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number } {
+function recommendations(value: unknown, candidates: Candidate[], criteria: Required<CardSearchRequest>): { picks: DealRecommendation[]; omittedAlternatives: number; comparisons: Record<string, string> } {
     if (!object(value) || Object.keys(value).some(key => key !== "picks") || !Array.isArray(value.picks) || value.picks.length < 1 || value.picks.length > 5)
         throw new DealEvaluationError("The offer comparison could not support a final choice. Its saved response was retained.");
-    const seen = new Set<string>(), picks: DealRecommendation[] = [];
+    const seen = new Set<string>(), picks: DealRecommendation[] = [], comparisons: Record<string, string> = {};
     let lastFailure: DealEvaluationError | undefined;
     for (const pick of value.picks) {
         try {
@@ -219,7 +225,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             if (candidates.length === 1) reason += " The only fully reviewed option in this search.";
             const comparison = candidates.find(row => row.details.id === pick.comparisonListingId && row.details.id !== candidate.details.id);
             if (comparison && (!picks.length || pick.reasonCode !== "quality-for-price")) {
-                try { reason = `${buyingAdvantage(candidate, comparison, visible.index)} ${visible.text}.`; }
+                try { reason = `${buyingAdvantage(candidate, comparison, visible.index)} ${visible.text}.`; comparisons[candidate.details.id] = comparison.details.id; }
                 catch (error) { if (!(error instanceof DealEvaluationError)) throw error; /* Unsupported explanation is not an invalid card. */ }
             }
             const assessment = candidate.review.conditionAssessment;
@@ -252,7 +258,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             sourceFingerprint: candidate.review.sourceFingerprint!, total });
     };
     for (const candidate of [...picks.map(pick => candidates.find(row => row.details.id === pick.listingId)!), ...remaining]) place(candidate);
-    return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives };
+    return { picks: ordered.slice(0, 5).map((pick, index) => ({ ...pick, label: index === 0 ? "best-overall" : "good-deal" })), omittedAlternatives, comparisons };
 }
 
 let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
@@ -273,13 +279,13 @@ const replaySelect: Dependencies["select"] = async (request, signal) => {
 };
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: getCurrentOfferDetails, summary: searchSummaryDetails, select: replaySelect,
+        details: getCurrentOfferDetails, finalist: overrides.details ?? ((id, signal) => getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal })), verifyEnabled: STRONGER_VERIFY, summary: searchSummaryDetails, select: replaySelect,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId }, () => withAiUsageContext({ searchId, uncapped: criteria.grader === "raw" }, async () => {
+        return withShippingDestination(() => withProviderContext({ searchId }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" }, async () => {
             await deps.ready(); signal?.throwIfAborted();
             const destination = deps.destination(), now = deps.now();
             let cursor = 0, failure: unknown;
@@ -295,7 +301,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         signal?.throwIfAborted();
                         if (failure || !saved || dealCriteriaKey(saved.criteria) !== dealCriteriaKey(criteria) || !supportedReview(saved.review, criteria, true)) continue;
                         let details: ListingDetails;
-                        try { details = (criteria.grader === "raw" ? deps.summary(id) : null) ?? await deps.details(id, signal); }
+                        try { details = (criteria.grader === "raw" ? await deps.summary(id) : null) ?? await deps.details(id, signal); }
                         catch (error) {
                             signal?.throwIfAborted();
                             // At the search's eBay call cap, a copy without a held result is left out of the comparison.
@@ -321,7 +327,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                                 reasons: offerAvailable ? [] : [changed ? "The price changed and the new offer could not be verified within your search limits."
                                     : "This offer could not be confirmed at the final price check."] });
                             if (offerAvailable) accepted.push(candidate);
-                        } else if (current(candidate, criteria, destination, now.getTime())) accepted.push(candidate);
+                        } else if (current(candidate, criteria, destination, now.getTime(), true)) accepted.push(candidate);
                     } catch (error) { failure ??= error; }
                 }
             }
@@ -418,12 +424,12 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total!)
                 .slice(0, frontCount).map(({ candidate }) => candidate.details.id);
             let selected: Awaited<ReturnType<typeof choose>> | null = null;
-            for (let round = 0; round < VERIFY_ROUNDS && !budget.aborted && checked.size < maxCopies; round++) {
+            for (let round = 0; deps.verifyEnabled && round < VERIFY_ROUNDS && !budget.aborted && checked.size < maxCopies; round++) {
                 const fresh = (selected ? selected.picks.map(pick => pick.listingId) : front()).filter(id => !checked.has(id))
                     .slice(0, maxCopies - checked.size);
                 if (!fresh.length) {
                     if (selected) break;
-                    selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
+                    selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
                     continue;
                 }
                 fresh.forEach(id => checked.add(id));
@@ -441,21 +447,66 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (corrected.length) {
                     verifiedReviews.push(...corrected);
                     pool = pool.map(row => ({ ...row, review: corrected.find(review => review.listingId === row.details.id) ?? row.review }))
-                        .filter(row => current(row, criteria, destination, now.getTime()));
+                        .filter(row => current(row, criteria, destination, now.getTime(), true));
                 }
-                if (selected && (corrected.length || budget.aborted)) selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
+                if (selected && (corrected.length || budget.aborted)) selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
             }
-            selected ??= pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0 };
+            selected ??= pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
             if (verifiedReviews.length) {
                 result.verifiedReviews = verifiedReviews;
                 result.evaluatedListingIds = pool.map(row => row.details.id);
                 result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
                 result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
             }
-            result.recommendations = selected.picks;
+            // At most five getItem calls, all under this search's original 30-call
+            // budget. Never present a search-page snapshot as a current offer.
+            const finalAt = deps.now();
+            const limitFinalists = createLimiter(4);
+            const checkedPicks = await Promise.all(selected.picks.map(pick => limitFinalists(async () => {
+                const prior = pool.find(row => row.details.id === pick.listingId);
+                if (!prior) return null;
+                try {
+                    const details = await deps.finalist(pick.listingId, signal);
+                    signal?.throwIfAborted();
+                    if (details.fromSearchSummary) return null;
+                    // Browse summaries omit seller descriptions. A disclosed
+                    // crease contradicts an optimistic photo grade; never turn
+                    // seller prose into a grade, or recommend the unresolved copy.
+                    if (sellerDisclosesCardCrease(details.conditionNotes) &&
+                        ((prior.review.conditionAssessment?.grade ?? 10) > 3 || (prior.review.conditionAssessment?.cgcGrade ?? 10) > 3 ||
+                            !prior.review.conditionAssessment?.findings.some(observedCrease))) return null;
+                    const terms = currentTerms(details, finalAt.toISOString(), destination);
+                    // A price change needs a new comparison, not an old reason
+                    // attached to new terms. Changed photos also need review.
+                    if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) return null;
+                    const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };
+                    return current(candidate, criteria, destination, finalAt.getTime()) ? pick : null;
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
+                    return null;
+                }
+            })));
+            const lostFinalist = checkedPicks.some(pick => pick === null);
+            const confirmedIds = new Set(checkedPicks.flatMap(pick => pick ? [pick.listingId] : []));
+            result.recommendations = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null)
+                .map((pick, index) => {
+                    const comparedId = selected.comparisons[pick.listingId];
+                    if (!lostFinalist && (!comparedId || confirmedIds.has(comparedId))) return { ...pick, label: index === 0 ? "best-overall" : "good-deal" };
+                    // A reason comparing against a removed finalist no longer
+                    // establishes a current tradeoff. Keep only this copy's
+                    // supported condition and checked delivered total.
+                    const candidate = pool.find(row => row.details.id === pick.listingId)!;
+                    return { listingId: pick.listingId, sourceFingerprint: pick.sourceFingerprint, total: pick.total,
+                        label: index === 0 ? "best-overall" : "good-deal",
+                        reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
+                });
+            result.checkedAt = finalAt.toISOString();
             result.omittedAlternativeCount = selected.omittedAlternatives;
-            result.status = "complete";
-            result.notice = "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation.";
+            result.status = result.recommendations.length ? "complete" : "insufficient-evidence";
+            result.notice = result.recommendations.length ? "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation."
+                : "No matching offers passed the final price and availability check.";
+            if (lostFinalist && result.recommendations.length) result.notice += " Some selected offers were left out after the final check.";
             if (marketUnavailable) result.notice += " Some matched recorded-sale context is unavailable for this search.";
             signal?.throwIfAborted();
             return result;

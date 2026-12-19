@@ -24,6 +24,7 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         1: ["038af804b434b5d54c98a845c9b2a228a6c86bddda6f5e821bfca65dea8e3c95",
             // December 19: shorter identity evidence (grades within run-to-run noise on 40 copies)
             "56a3d1ed627ff3a0f4b239d5ee58da41e0f16cb989c26b458680c9591df685de"],
+        2: ["6b68c10312cbca10d7ea813f9b58a6e9bea7898fb9ccac2ef4bf52aee0e7df59"],
     },
     // Graded slabs: label read.
     listing_slab_label_v3: {
@@ -36,5 +37,6 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     // Front, back and up to ten close-ups, with a numbered photo to retake.
     user_photo_grade_v2: {
         1: ["dc581168532d5e38d4366026172af2a3dd1385ba85cfa8a2119d830856035374"],
+        2: ["30f559c5cd8360f31b1f89b62b8c52403fe0f470bfa27ce6c73aaca43b52e152"],
     },
 };

@@ -11,13 +11,15 @@ export const spends = (pathname: string) => pathname === "/api/value" || pathnam
 
 export function createReplay({ dir, live, max }: { dir: string; live: boolean; max: number }) {
     mkdirSync(dir, { recursive: true });
+    // A caller can lower the allowance but cannot raise it or disable it with NaN.
+    const limit = Number.isSafeInteger(max) && max >= 0 ? Math.min(max, 20) : 0;
     let liveAnswers = 0;
     return async function recorded<T>(key: string, work: () => Promise<T>): Promise<T> {
         const file = path.join(dir, `${createHash("sha256").update(key).digest("hex").slice(0, 24)}.json`);
         if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as T;
         const what = key.length > 160 ? `${key.slice(0, 160)}…` : key;
         if (!live) throw new Error(`Not recorded, and UI_LIVE isn't 1, so nothing was spent: ${what}`);
-        if (++liveAnswers > max) throw new Error(`More than ${max} live answers in one run; stopped to save credits: ${what}`);
+        if (++liveAnswers > limit) throw new Error(`More than ${limit} live answers in one run; stopped to save credits: ${what}`);
         const answer = await work();
         writeFileSync(file, JSON.stringify(answer));
         return answer;

@@ -36,7 +36,7 @@ export function safeListingImageUrl(value: string): string | null {
     } catch { return null; }
 }
 
-/** eBay's width for the first full condition check of a raw copy. */
+/** Previous raw review size, retained only to validate already saved photo evidence. */
 export const REVIEW_PHOTO_RENDITION = 1000;
 /** eBay's width for the first look (identity triage) at a raw copy. */
 export const TRIAGE_PHOTO_RENDITION = 500;

@@ -70,7 +70,7 @@ export function createDailyBrowseBudget({ file, now = Date.now }: { file: string
                 const used = Math.max(current?.used ?? 0, observed ? Math.max(observed.used, observed.limit - observed.remaining) : 0);
                 const resetAt = observed ? remoteReset : assumed ? nextEbayReset(at) : current!.resetAt;
                 const reserve = dailyBrowseReserve(limit);
-                // The last 10% stays free for auction bids and price checks.
+                // Every Browse request, including auction checks, stops at the last 10%.
                 const resumes = new Date(resetAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
                 if (consume && limit - used <= reserve) throw new EbayBudgetError(
                     `Today's eBay search limit is used up. New searches can start again around ${resumes}.`, "QUOTA");
