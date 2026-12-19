@@ -9,7 +9,9 @@ import { jsonStore } from "../lib/json-store.ts";
 const LIFETIME_MS = 30 * 24 * 60 * 60_000;
 const RENEW_AFTER_MS = 24 * 60 * 60_000;
 interface Session { version?: number; accountId: string; expiresAt: number }
-interface Book { version: 1; sessions: Record<string, Session> }
+// The Android app's sign-in nonces, hashed, each kept until its ID token expires, so a token signs in only once,
+// across restarts and on any server sharing this file.
+interface Book { version: 1; sessions: Record<string, Session>; nonces?: Record<string, number> }
 const validBook = (value: unknown): value is Book => !!value && typeof value === "object" && (value as Book).version === 1 &&
     !!(value as Book).sessions && typeof (value as Book).sessions === "object";
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -42,6 +44,14 @@ export function createSessionStore(file = path.join(DATA_DIR, "accounts", "sessi
             return session && session.expiresAt > now() ? session.accountId : null;
         },
         end: (token: string) => store.change(book => { delete book.sessions[hash(token)]; }),
+        /** Records a nonce until expiresAt; false when it was already used. */
+        claimNonce: (nonce: string, expiresAt: number) => store.change(book => {
+            const nonces = book.nonces ??= {};
+            for (const [key, until] of Object.entries(nonces)) if (until <= now()) delete nonces[key];
+            if (nonces[hash(nonce)] !== undefined) return false;
+            nonces[hash(nonce)] = expiresAt;
+            return true;
+        }),
     };
 }
 export type SessionStore = ReturnType<typeof createSessionStore>;

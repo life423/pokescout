@@ -45,8 +45,6 @@ const redirectUri = (req: Request) => process.env.GOOGLE_REDIRECT_URI?.trim() ||
 export function accountRoutes(deps: AccountDependencies = defaultAccountDependencies()) {
     const api = Router(), callback = Router();
     const attempts = new Map<string, { browser: string; nonce: string; verifier: string; redirectUri: string; expires: number }>();
-    // The Android app's nonces, each good for one sign-in until its token expires.
-    const appNonces = new Map<string, number>();
 
     /** Starts a Google sign-in for this browser and returns Google's address for it. */
     function beginAttempt(req: Request, res: Response, settings: GoogleSettings): string {
@@ -157,11 +155,9 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         const idToken = (req.body as { idToken?: unknown } | undefined)?.idToken;
         if (!settings) { res.status(409).json({ error: "Sign-in is temporarily unavailable." }); return; }
         if (typeof idToken !== "string" || idToken.length > 8192) { res.status(400).json({ error: "Sign-in didn't finish." }); return; }
-        for (const [nonce, expires] of appNonces) if (expires <= deps.now()) appNonces.delete(nonce);
         try {
             const { identity, nonce, expires } = await verifiedAppIdentity(idToken, settings, deps.keys, deps.now());
-            if (appNonces.has(nonce)) { res.status(401).json({ error: "Sign-in didn't finish." }); return; }
-            appNonces.set(nonce, expires);
+            if (!await deps.sessions.claimNonce(nonce, expires)) { res.status(401).json({ error: "Sign-in didn't finish." }); return; }
             const account = deps.owner(identity) ? await deps.accounts.signIn(identity) : null;
             if (!account) { res.status(403).json({ error: "Pokescout is private. That Google account can't sign in.", code: "PRIVATE" }); return; }
             if (account.status !== "active") { res.status(403).json({ error: "This account can't sign in." }); return; }

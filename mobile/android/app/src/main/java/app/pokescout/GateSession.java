@@ -6,26 +6,36 @@ import android.net.Uri;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONObject;
 
 /**
  * The hosted Pokescout sits behind Azure's sign-in gate. A browser passes it with a cookie, but the gate
  * only gives an app a token (Easy Auth's X-ZUMO-AUTH), which must ride on every request. The WebView can't
- * add a header itself, so this fetches the page and its files for it, with the token (page scripts add it to
- * their own requests: see GateScript). Without a token the WebView loads as usual and the gate sends it to
- * sign in, which GoogleSignIn catches.
+ * add a header itself, so this fetches the page and its files for it, with the token. Each page also gets a
+ * script (served from here, so the site's content policy allows it) that adds the token to the page's own
+ * fetch and XMLHttpRequest calls and starts a new sign-in when the gate turns the token down. Without a
+ * token the WebView loads as usual and the gate sends it to sign in, which GoogleSignIn catches.
  */
 final class GateSession {
     static final String HEADER = "X-ZUMO-AUTH";
     /** The gate's session lasts 8 hours (Easy Auth's default); sign in again a little before that. */
     static final long FRESH_MS = 7 * 60 * 60_000L;
     private static final int MAX_REDIRECTS = 5;
+    /** Answered here, never by the server. */
+    static final String SCRIPT_PATH = "/__pokescout-app/gate.js";
+    private static final Pattern HEAD = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
 
     private final SharedPreferences store;
     private final Uri server;
@@ -36,7 +46,9 @@ final class GateSession {
     }
 
     String token() { return store.getString("token", null); }
-    boolean fresh() { return token() != null && System.currentTimeMillis() - store.getLong("since", 0) < FRESH_MS; }
+    boolean fresh() { return freshFor() > 0; }
+    /** How long until the token should be renewed; 0 without one. */
+    long freshFor() { return token() == null ? 0 : Math.max(0, store.getLong("since", 0) + FRESH_MS - System.currentTimeMillis()); }
     void save(String token) { store.edit().putString("token", token).putLong("since", System.currentTimeMillis()).apply(); }
     void clear() { store.edit().clear().apply(); }
 
@@ -52,6 +64,7 @@ final class GateSession {
         String token = token();
         String method = request.getMethod();
         if (token == null || !isServer(request.getUrl()) || !("GET".equals(method) || "HEAD".equals(method))) return null;
+        if (SCRIPT_PATH.equals(request.getUrl().getPath())) return script(token);
         try {
             String url = request.getUrl().toString();
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -89,6 +102,46 @@ final class GateSession {
         return null;
     }
 
+    /**
+     * Adds the token to the page's own requests to the server. A 401 from the gate (not Pokescout's own JSON
+     * 401, which its sign-in page handles) means the token expired: heading for the gate's sign-in makes
+     * GoogleSignIn sign in again, inside the app.
+     */
+    static String scriptSource(String token) {
+        return "(() => {\n"
+            + "  const token = " + JSONObject.quote(token) + ", header = " + JSONObject.quote(HEADER) + ";\n"
+            + "  const ours = url => { try { return new URL(url, location.href).origin === location.origin; } catch { return false; } };\n"
+            + "  let renewing = false;\n"
+            + "  const expired = (status, type) => { if (status === 401 && !/json/.test(type || \"\") && !renewing) { renewing = true; location.assign(\"/.auth/login/google\"); } };\n"
+            + "  const fetch = window.fetch;\n"
+            + "  window.fetch = function (input, init) {\n"
+            + "    if (!ours(input instanceof Request ? input.url : String(input))) return fetch.call(this, input, init);\n"
+            + "    const request = new Request(input, init); request.headers.set(header, token);\n"
+            + "    return fetch.call(this, request).then(response => { expired(response.status, response.headers.get(\"content-type\")); return response; });\n"
+            + "  };\n"
+            + "  const open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;\n"
+            + "  XMLHttpRequest.prototype.open = function (method, url, ...rest) { this.toServer = ours(url); return open.call(this, method, url, ...rest); };\n"
+            + "  XMLHttpRequest.prototype.send = function (body) {\n"
+            + "    if (this.toServer) { this.setRequestHeader(header, token); this.addEventListener(\"loadend\", () => expired(this.status, this.getResponseHeader(\"content-type\"))); }\n"
+            + "    return send.call(this, body);\n"
+            + "  };\n"
+            + "})();\n";
+    }
+
+    private static WebResourceResponse script(String token) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-store");
+        return new WebResourceResponse("text/javascript", "utf-8", 200, "OK", headers,
+            new ByteArrayInputStream(scriptSource(token).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** The script goes first in the page's head, so it runs before the page's own scripts. */
+    static String withScript(String html) {
+        String tag = "<script src=\"" + SCRIPT_PATH + "\"></script>";
+        Matcher head = HEAD.matcher(html);
+        return head.find() ? html.substring(0, head.end()) + tag + html.substring(head.end()) : tag + html;
+    }
+
     private static WebResourceResponse response(HttpURLConnection connection, int status) throws IOException {
         String type = connection.getContentType();
         String mime = type == null ? null : type.split(";")[0].trim();
@@ -106,7 +159,17 @@ final class GateSession {
             headers.put(name, String.join(", ", header.getValue()));
         }
         InputStream body = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-        if (body == null) body = new java.io.ByteArrayInputStream(new byte[0]);
+        if (body == null) body = new ByteArrayInputStream(new byte[0]);
+        if (status == 200 && "text/html".equalsIgnoreCase(mime)) {
+            ByteArrayOutputStream page = new ByteArrayOutputStream();
+            try (InputStream in = body) {
+                byte[] buffer = new byte[8192];
+                for (int read; (read = in.read(buffer)) > 0; ) page.write(buffer, 0, read);
+            }
+            String html = withScript(page.toString(charset == null ? "UTF-8" : charset));
+            charset = "UTF-8";
+            body = new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8));
+        }
         String reason = connection.getResponseMessage();
         return new WebResourceResponse(mime, charset, status, reason == null || reason.isEmpty() ? "OK" : reason, headers, body);
     }

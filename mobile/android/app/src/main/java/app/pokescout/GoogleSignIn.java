@@ -2,6 +2,8 @@ package app.pokescout;
 
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
@@ -16,9 +18,7 @@ import androidx.credentials.GetCredentialRequest;
 import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialException;
-import androidx.webkit.ScriptHandler;
-import androidx.webkit.WebViewCompat;
-import androidx.webkit.WebViewFeature;
+import androidx.credentials.exceptions.NoCredentialException;
 import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.annotation.CapacitorPlugin;
@@ -53,7 +53,9 @@ public class GoogleSignIn extends Plugin {
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private Uri server;
     private GateSession gate;
-    private ScriptHandler script;
+    /** Signs in again before the gate's token runs out while the app stays open. */
+    private final Handler clock = new Handler(Looper.getMainLooper());
+    private final Runnable renew = this::signIn;
     private boolean busy;
     /** After a refused account, show the account list instead of picking the last one again. */
     private boolean chooseAccount;
@@ -69,12 +71,23 @@ public class GoogleSignIn extends Plugin {
                 return response != null ? response : super.shouldInterceptRequest(view, request);
             }
         });
-        installScript();
     }
 
     @Override
     protected void handleOnResume() {
         if (gate.token() != null && !gate.fresh()) signIn();
+        else scheduleRenewal();
+    }
+
+    @Override
+    protected void handleOnPause() {
+        clock.removeCallbacks(renew);
+    }
+
+    private void scheduleRenewal() {
+        clock.removeCallbacks(renew);
+        long left = gate.freshFor();
+        if (left > 0) clock.postDelayed(renew, left);
     }
 
     @Override
@@ -92,12 +105,18 @@ public class GoogleSignIn extends Plugin {
     private void signIn() {
         if (busy) return;
         busy = true;
+        // The account that signed in before is picked without asking (a renewal shows no list);
+        // with none yet, or after a refused account, Google's list of the phone's accounts opens.
+        ask(!chooseAccount);
+    }
+
+    private void ask(boolean returning) {
         byte[] random = new byte[32];
         new SecureRandom().nextBytes(random);
         GetGoogleIdOption option = new GetGoogleIdOption.Builder()
             .setServerClientId(getConfig().getString("serverClientId"))
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(!chooseAccount)
+            .setFilterByAuthorizedAccounts(returning)
+            .setAutoSelectEnabled(returning)
             .setNonce(Base64.encodeToString(random, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING))
             .build();
         GetCredentialRequest request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
@@ -113,6 +132,7 @@ public class GoogleSignIn extends Plugin {
 
                 @Override
                 public void onError(@NonNull GetCredentialException error) {
+                    if (returning && error instanceof NoCredentialException) { getActivity().runOnUiThread(() -> ask(false)); return; }
                     failed(error instanceof GetCredentialCancellationException ? "cancelled" : "failed");
                 }
             });
@@ -133,7 +153,7 @@ public class GoogleSignIn extends Plugin {
             CookieManager.getInstance().flush();
             getActivity().runOnUiThread(() -> {
                 busy = false;
-                installScript();
+                scheduleRenewal();
                 getBridge().getWebView().loadUrl(server.buildUpon().path("/").clearQuery().build().toString());
             });
         } catch (IOException | JSONException error) {
@@ -178,30 +198,5 @@ public class GoogleSignIn extends Plugin {
             for (int read; (read = in.read(buffer)) > 0; ) text.write(buffer, 0, read);
         }
         return new Reply(status, text.toString("UTF-8"));
-    }
-
-    /**
-     * The page's own requests (fetch and XMLHttpRequest, POSTs included) carry the gate's token too.
-     * Only on the server's pages, and only to the server.
-     */
-    private void installScript() {
-        if (script != null) { script.remove(); script = null; }
-        String token = gate.token();
-        if (token == null || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
-        String origin = server.getScheme() + "://" + server.getEncodedAuthority();
-        String code = "(() => {\n"
-            + "  const token = " + JSONObject.quote(token) + ", header = " + JSONObject.quote(GateSession.HEADER) + ";\n"
-            + "  const ours = url => { try { return new URL(url, location.href).origin === location.origin; } catch { return false; } };\n"
-            + "  const fetch = window.fetch;\n"
-            + "  window.fetch = function (input, init) {\n"
-            + "    if (!ours(input instanceof Request ? input.url : String(input))) return fetch.call(this, input, init);\n"
-            + "    const request = new Request(input, init); request.headers.set(header, token);\n"
-            + "    return fetch.call(this, request);\n"
-            + "  };\n"
-            + "  const open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;\n"
-            + "  XMLHttpRequest.prototype.open = function (method, url, ...rest) { this.toServer = ours(url); return open.call(this, method, url, ...rest); };\n"
-            + "  XMLHttpRequest.prototype.send = function (body) { if (this.toServer) this.setRequestHeader(header, token); return send.call(this, body); };\n"
-            + "})();";
-        script = WebViewCompat.addDocumentStartJavaScript(getBridge().getWebView(), code, Collections.singleton(origin));
     }
 }

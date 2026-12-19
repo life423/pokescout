@@ -135,8 +135,9 @@ test("the Android app signs in with a Google-signed ID token from the phone's si
         const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
         return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), key).toString("base64url")}`;
     };
-    const { call, base, accounts } = await serve(t, { keys: async () => [jwk] });
-    const send = (token: unknown) => fetch(`${base}/account/google/app-sign-in`, { method: "POST",
+    const sessionFile = path.join(isolatedDataDir, `sessions-app-${Math.random()}.json`);
+    const { call, base, accounts } = await serve(t, { keys: async () => [jwk], sessions: createSessionStore(sessionFile) });
+    const send = (token: unknown, to = base) => fetch(`${to}/account/google/app-sign-in`, { method: "POST",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken: token }) });
     const nonce = "phone-nonce-0123456789";
 
@@ -148,6 +149,10 @@ test("the Android app signs in with a Google-signed ID token from the phone's si
     assert.deepEqual(await (await call("/api/ping", { cookie: sessionHeader.split(";")[0] })).json(), { account: "andrew@example.com" });
 
     assert.equal((await send(signed(good(nonce)))).status, 401, "a token's nonce signs in once");
+    // A restarted server (or another one on the same data) remembers it too.
+    const restarted = await serve(t, { keys: async () => [jwk], sessions: createSessionStore(sessionFile) });
+    assert.equal((await send(signed(good(nonce)), restarted.base)).status, 401, "the nonce is remembered across a restart");
+    assert.equal((await send(signed(good("fresh-nonce-0123456789")), restarted.base)).status, 200);
     const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
     for (const [token, why] of [
         [signed(good("another-nonce-0123456789"), other), "signed by someone other than Google"],
