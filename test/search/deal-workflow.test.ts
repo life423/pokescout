@@ -818,13 +818,14 @@ test("condition assessment overlaps identification while raw workers remain boun
     assert.equal(result.evaluation?.evaluatedListingIds.length, count);
 });
 
-test("a raw review deadline compares completed assessments and starts no new reviews", async () => {
+test("a raw review deadline compares completed assessments and starts no new reviews", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const f = harness(Array.from({ length: 8 }, () => card()));
     belowCeiling(f);
     const original = f.services.review;
     let calls = 0;
     f.services.review = async (...args) => {
-        if (++calls > 2) await new Promise(resolve => setTimeout(resolve, 60));
+        if (++calls === 3) t.mock.timers.tick(25);
         return original(...args);
     };
     const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, AbortSignal.timeout(5000),
@@ -836,10 +837,11 @@ test("a raw review deadline compares completed assessments and starts no new rev
     assert.equal(calls, 3, "no new review starts once the window closes");
 });
 
-test("a raw deadline never turns an initial-only photo check into a pick", async () => {
+test("a raw deadline never turns an initial-only photo check into a pick", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const f = harness([card(), card()]);
     const original = f.services.review;
-    f.services.review = async (...args) => { await new Promise(resolve => setTimeout(resolve, 50)); return original(...args); };
+    f.services.review = async (...args) => { t.mock.timers.tick(10); return original(...args); };
     const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, AbortSignal.timeout(5000),
         { workers: 1, reviewTimeMs: 10 });
     assert.equal(result.status, "partial");
@@ -914,18 +916,20 @@ test("the lead-photo check screens wrong copies before any quote or label read",
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [110, 130, 140]);
 });
 
-test("photo checks wait for slow label reads instead of racing to copies priced above the picks", async () => {
+test("immediate photo results wait for slow label reads instead of racing above the picks", async () => {
     const f = gradedFixture(Array.from({ length: 30 }, (_, i) => 100 + i * 10));
     // Free shipping: each summary price is the delivered total.
     f.data.candidates.forEach((row, i) => { row.price = 100 + i * 10; });
     const checked: string[] = [];
-    f.hooks.check = async row => { checked.push(row.id); await new Promise(resolve => setTimeout(resolve, 1)); return { plausible: true }; };
+    f.hooks.check = async row => { checked.push(row.id); return { plausible: true }; };
     const read = f.services.review;
-    f.services.review = async (...args) => { await new Promise(resolve => setTimeout(resolve, 20)); return read(...args); };
+    f.services.review = async (...args) => { await new Promise<void>(resolve => setImmediate(resolve)); return read(...args); };
     const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
     assert.equal(result.status, "complete", result.note);
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [100, 110, 120]);
-    assert.ok(checked.length <= 12, `photo checks stop near the picks (${checked.length} of 30 checked)`);
+    assert.deepEqual(f.visited.slice().sort(), f.ids.slice(0, 3).sort());
+    assert.ok(f.visited.every(id => checked.includes(id)), "the queue still checks every finalist");
+    assert.ok(checked.length <= 9, `photo checks stop near the picks (${checked.length} of 30 checked)`);
 });
 
 test("a copy with no usable delivery quote is ruled out with its reason, never dropped silently", async () => {
@@ -971,7 +975,7 @@ test("label reads run side by side up to the open pick places, with quotes along
     let inFlight = 0, most = 0;
     f.services.review = async (...args) => {
         inFlight++; most = Math.max(most, inFlight);
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await new Promise<void>(resolve => setImmediate(resolve));
         try { return await read(...args); } finally { inFlight--; }
     };
     const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
@@ -988,7 +992,7 @@ test("after two matches, wrong copies widen the label reads back to three at onc
     f.services.review = async (row, ...rest) => {
         inFlight++;
         if (matched >= 2) most = Math.max(most, inFlight);
-        await new Promise(resolve => setTimeout(resolve, 5));
+        await new Promise<void>(resolve => setImmediate(resolve));
         try {
             const review = await read(row, ...rest);
             if (!wrong.has(row.id)) { matched++; return review; }

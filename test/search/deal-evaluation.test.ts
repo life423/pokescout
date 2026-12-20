@@ -453,7 +453,7 @@ test("optional market timeout awaits provider settlement and then compares witho
             marketCalls++; assert.notEqual(signal, parent.signal); assert.equal(signal.aborted, false);
             deadline.abort(new DOMException("Optional market context timed out", "TimeoutError"));
             assert.equal(signal.reason, deadline.signal.reason);
-            await new Promise(resolve => setTimeout(resolve, 5)); settled = true;
+            await new Promise<void>(resolve => setImmediate(resolve)); settled = true;
             throw signal.reason;
         },
     });
@@ -484,7 +484,7 @@ test("detail validation stays at four workers and every eligible listing reaches
     let active = 0, peak = 0, compared = 0;
     const rows = Array.from({ length: 200 }, (_, i) => listing(i + 1, 100 + i * 50));
     const { evaluate } = fixture(rows, rows.map((_, i) => Math.min(10, 4 + Math.floor(i / 3))), {
-        details: async (listingId: string) => { active++; peak = Math.max(peak, active); await new Promise(resolve => setTimeout(resolve, 1)); active--; return rows.find(row => row.id === listingId)!; },
+        details: async (listingId: string) => { active++; peak = Math.max(peak, active); await new Promise<void>(resolve => setImmediate(resolve)); active--; return rows.find(row => row.id === listingId)!; },
         select: async (value: any) => { const c = JSON.parse(value.prompt).candidates; compared = c.length;
             assert(c.some((row: any) => row.total >= 900)); return { picks: [pick(c.at(-1).listingId, "quality-for-price", c[0].listingId)] }; } });
     const result = await evaluate(request(rows.map(row => row.id)));
@@ -496,7 +496,7 @@ test("a detail accounting failure stops scheduling and waits for already-started
     const { evaluate } = fixture(rows, undefined, { details: async (listingId: string) => {
         started.push(listingId);
         if (listingId === id(2)) throw new EbayBudgetError("provider accounting stopped");
-        await new Promise(resolve => setTimeout(resolve, 10)); completed.push(listingId); return rows.find(row => row.id === listingId)!;
+        await new Promise<void>(resolve => setImmediate(resolve)); completed.push(listingId); return rows.find(row => row.id === listingId)!;
     }, select: async () => assert.fail("a provider failure must stop paid selection") });
     await assert.rejects(evaluate(request(rows.map(row => row.id))), /accounting stopped/);
     assert.equal(started.length, 4); assert.equal(completed.length, 3);

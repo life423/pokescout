@@ -192,8 +192,15 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     const lined = () => checking.size + quoting.size +
         [...pending.values()].filter(row => !row.gradedQuote || row.gradedQuote === "available").length;
     const fill = () => {
-        // With nothing reading or quoting, checks always continue, so the queue cannot stall.
-        while (checking.size < PHOTO_CHECK_WORKERS && !(reviewing + quoting.size > 0 && lined() >= PHOTO_LOOKAHEAD)) {
+        // Cache hits can complete an entire photo batch between scheduler turns.
+        // Count ready work too, before refilling a second batch. When no label or
+        // quote can progress, allow another check to resolve a lower price floor.
+        while (checking.size < PHOTO_CHECK_WORKERS) {
+            if (lined() >= PHOTO_LOOKAHEAD) {
+                if (checking.size || reviewing || quoting.size) break;
+                const ready = plan(GRADED_WORKERS);
+                if (ready.reviews.length || ready.quotes.length) break;
+            }
             const index = checkable();
             if (index < 0) break;
             const [row] = unchecked.splice(index, 1);
