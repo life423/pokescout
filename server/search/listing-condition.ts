@@ -184,6 +184,13 @@ function withinFindings(reading: ConditionAssessment): ConditionAssessment {
     // Remove only a conflicting conclusion. Retain the actual wear and
     // disclosure wording, including when reopening an already capped record.
     const summary = reading.summary.replace(
+        /(^|[.!?;]\s+)(?:overall wear (?:is consistent with|supports)|the photos support) (?:an? )?(near[ -]mint|(?:lightly|moderately|heavily)[ -]played|mint|damaged) (?:card|condition|assessment)(?:;\s+([a-z])|[.!?]|$)/gi,
+        (phrase, prefix: string, label: string, next?: string) => {
+            if (label.toLowerCase().replace(" ", "-") === condition) return phrase;
+            const boundary = prefix.startsWith(";") ? "." : prefix.trimEnd();
+            return next ? boundary + (boundary ? " " : "") + next.toUpperCase() : boundary;
+        },
+    ).replace(
         /(?:\bThese (?:visible )?(?:defects|issues|findings|signs)\s+|\s+)supports? (?:an? )?(near[ -]mint|(?:lightly|moderately|heavily)[ -]played|mint|damaged) assessment(?: and (?:limit(?:ed)? (?:estimated )?grades))?(?:[.!?]|$)/gi,
         (phrase, label: string) => label.toLowerCase().replace(" ", "-") === condition
             ? phrase : /^\s/.test(phrase) ? "." : "",

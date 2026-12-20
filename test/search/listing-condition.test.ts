@@ -274,3 +274,13 @@ test("Mr. Mime keeps cited wear without advertising a contradictory condition af
     const consistent = evidence.replace("moderately", "heavily");
     assert.equal(validateConditionAssessment({ ...saved, summary: consistent }, 4).summary, consistent);
 });
+
+test("Pinsir retains observations on both sides of a contradictory wear conclusion", () => {
+    const input = assessment();
+    input.condition = "heavily-played"; input.grade = 4; input.cgcGrade = 4.5;
+    for (const [summary, expected] of [
+        ["Holo scratching. Overall wear is consistent with a moderately played card; no clear crease is visible.", "Holo scratching. No clear crease is visible."],
+        ["Thin sleeve is visible; the photos support a moderately played condition.", "Thin sleeve is visible."],
+        ["Seller described a moderately played card. Edge wear is heavy.", "Seller described a moderately played card. Edge wear is heavy."],
+    ]) assert.equal(validateConditionAssessment({ ...input, summary }, 4).summary, expected);
+});
