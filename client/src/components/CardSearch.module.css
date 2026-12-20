@@ -8,7 +8,7 @@
 .description { margin-top: var(--space-4); max-width: 56ch; color: var(--quiet-action); font-size: var(--text-lg); line-height: 1.5; }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .searchForm { display: block; }
-.searchRow { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; border-radius: 18px; background: var(--surface-panel); border: 1px solid var(--border-soft); }
+.searchRow { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
 .searchInput { flex: 1 1 26rem; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: 60px; padding: 0 var(--space-4); border-radius: 12px; background: var(--bg); border: 1px solid var(--border-control); color: var(--text-muted); }
 .searchInput:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .searchInput svg { flex-shrink: 0; }
@@ -59,7 +59,7 @@
 }
 
 /* Your card: the matched catalog printing, compact, above the results. */
-.yourCard { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 36px; align-items: center; padding: 26px 32px; border-radius: 20px; background: var(--surface-panel); border: 1px solid var(--border-soft); }
+.yourCard { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 36px; align-items: center; padding: 26px 32px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
 .referenceArtwork { margin: 0; display: grid; gap: var(--space-2); justify-items: center; }
 .referenceArtwork > div { width: 100%; aspect-ratio: 63 / 88; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); }
 .referenceArtwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -103,7 +103,7 @@
 }
 
 /* Choosing between catalog printings. */
-.interpretation { margin-top: var(--space-5); padding: var(--space-5); border: 1px solid var(--border-soft); border-radius: 20px; background: var(--surface); }
+.interpretation { margin-top: var(--space-5); padding: var(--space-5); border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
 .interpretation h3 { font-size: var(--text-lg); overflow-wrap: anywhere; }
 .interpretation h3:focus { outline: none; }
 .interpretation > p { margin-top: var(--space-2); color: var(--quiet-action); font-size: var(--text-sm); }
@@ -207,4 +207,4 @@
 .balanceHint { align-self: center; color: var(--quiet-action); font-size: var(--text-sm); }
 .limitNote { margin-top: var(--space-5); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-md); }
 /* The finished price rail sits under the completion line, where the best deal gets its crown. */
-.finishedRail { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); }
+.finishedRail { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--layer-1); box-shadow: var(--elev-1); }
