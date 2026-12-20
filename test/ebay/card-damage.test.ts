@@ -54,3 +54,10 @@ test("Hitmonchan 920262723138 distinguishes card ink from print and holder notes
     for (const note of ["No ink on back", "Ink on back of sleeve", "Factory ink on back", "Ink dot printing error", "Possible ink on back", "Ink attack"])
         assert.ok(!sellerDisclosesCardInk([note]));
 });
+
+test("Snorlax return instructions are not card damage evidence", () => {
+    const policy = "<p>Damaged or Incorrect Items</p><p>We will request photos of the damaged or incorrect item to expedite the process.</p>";
+    assert.deepEqual(sellerDescriptionNotes({ description: policy }), []);
+    const notes = sellerDescriptionNotes({ description: policy + "<p>This card has a crease on the back.</p>" });
+    assert.equal(sellerDisclosesCardCrease(notes), true);
+});
