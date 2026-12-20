@@ -30,6 +30,7 @@ ENV POKESCOUT_VERSION=${POKESCOUT_VERSION} \
     PORT=3019 \
     POKESCOUT_LISTEN_HOST=0.0.0.0 \
     POKEMON_FLIPPER_STORAGE=file \
+    POKESCOUT_DURABLE_BROWSE=1 \
     POKEMON_FLIPPER_DATA_DIR=/data
 WORKDIR /app
 # The code belongs to root and is read-only to the app; only /data is writable.

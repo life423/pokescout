@@ -40,7 +40,7 @@ export function nextEbayReset(at: number): number {
 interface ReservationOptions { consume?: boolean; signal?: AbortSignal; bucket?: BrowseBucket }
 
 // Local app instances using the same eBay account share the daily ledger.
-export function createDailyBrowseBudget({ file, now = Date.now }: { file: string; now?: () => number }) {
+export function createDailyBrowseBudget({ file, now = Date.now, requireBaseline = false }: { file: string; now?: () => number; requireBaseline?: boolean }) {
     const serial = createLimiter(1);
     return (snapshot: EbayUsage | null, { consume = true, signal }: ReservationOptions = {}): Promise<EbayUsage> => serial(async () => {
         try {
@@ -61,6 +61,9 @@ export function createDailyBrowseBudget({ file, now = Date.now }: { file: string
                 const remoteReset = Date.parse(snapshot?.resetsAt ?? "");
                 const observed = Number.isFinite(remoteReset) && remoteReset > at ? snapshot : null;
                 const current = previous && previous.resetAt > at ? previous : null;
+                // The first container rollout cannot inherit the previous temporary ledger.
+                if (requireBaseline && !previous && !observed) throw new EbayBudgetError(
+                    "Waiting for the initial quota report from eBay. No request was sent.");
                 // Without a current Analytics report (an outage after the daily
                 // reset, a new ledger, or a legacy rolling deadline), assume eBay's
                 // next 08:00 UTC reset and the last known limit. Counted calls are
@@ -118,7 +121,7 @@ export function dailyAccountKey() {
 }
 
 function quotaFile(account: string, extension: string) {
-    return storageBackend() === "azure-sql" ? path.join(DATA_DIR, "ebay-daily-budget", account + extension)
+    return storageBackend() === "azure-sql" || process.env.POKESCOUT_DURABLE_BROWSE === "1" ? path.join(DATA_DIR, "ebay-daily-budget", account + extension)
         : path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", account + extension);
 }
 
@@ -132,7 +135,7 @@ export function reserveDailyBrowseCall(snapshot: EbayUsage | null, options?: Res
     const extension = options?.bucket === "buy.browse.item.bulk" ? ".bulk.json" : ".json";
     let reserve = accounts.get(account + extension);
     if (!reserve) {
-        reserve = createDailyBrowseBudget({ file: quotaFile(account, extension) });
+        reserve = createDailyBrowseBudget({ file: quotaFile(account, extension), requireBaseline: process.env.POKESCOUT_DURABLE_BROWSE === "1" });
         accounts.set(account + extension, reserve);
     }
     return reserve(snapshot, options);

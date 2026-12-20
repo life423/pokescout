@@ -147,3 +147,22 @@ test("bulk reserve falls back to separately reserved getItem calls without charg
         assert.equal((await browseSearchAllowance())?.used, 2);
     });
 });
+
+test("container restart keeps the daily Browse reserve when Analytics is down", async t => {
+    offlineEbayCredentials(t);
+    const { DATA_DIR } = await import("../../server/lib/paths.ts");
+    const { reserveDailyBrowseCall } = await import("../../server/ebay/daily-budget.ts");
+    const prior = process.env.POKESCOUT_DURABLE_BROWSE;
+    process.env.POKESCOUT_DURABLE_BROWSE = "1";
+    t.after(() => {
+        if (prior === undefined) delete process.env.POKESCOUT_DURABLE_BROWSE;
+        else process.env.POKESCOUT_DURABLE_BROWSE = prior;
+    });
+    const file = path.join(DATA_DIR, "ebay-daily-budget", dailyAccountKey() + ".json");
+    await assert.rejects(reserveDailyBrowseCall(null), /initial quota/i);
+    const resetsAt = new Date(Date.now() + 3600000).toISOString();
+    await reserveDailyBrowseCall({ limit: 5000, used: 4499, remaining: 501, resetsAt, braking: false });
+    const restarted = createDailyBrowseBudget({ file });
+    await assert.rejects(restarted(null), /limit is used up/);
+    assert.equal((await restarted(null, { consume: false })).used, 4500);
+});
