@@ -1,4 +1,5 @@
 import path from "node:path";
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { startSpendingLease, requireSpendingLease } from "../../server/lib/spending-lease.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
@@ -6,7 +7,7 @@ import { createSearchBrowseBudget, EbaySearchCapError } from "../../server/ebay/
 import { reserveDailyBrowseCall } from "../../server/ebay/daily-budget.ts";
 import { createPriceResearchBudget, PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { createAiSpendingGuard, SearchCostLimitError, reserveRawRequestUsd } from "../../server/ai/spending.ts";
-import { requireLiveProvider } from "../../server/lib/saved-provider-evidence.ts";
+import { requireLiveProvider, requireLiveAi } from "../../server/lib/saved-provider-evidence.ts";
 
 globalThis.fetch = async () => { throw new Error("Network forbidden in offline budget tests"); };
 const mode = process.argv[2];
@@ -21,6 +22,7 @@ const ebay = () => browse.reserve(searchId, async () => { await reserveDailyBrow
 
 if (mode === "ephemeral") {
     assert.equal(startSpendingLease(), false);
+    await assert.rejects(requireLiveAi(), /SPENDING DISABLED/);
     assert.throws(() => requireLiveProvider("OPENAI"), /SPENDING DISABLED/);
 } else if (mode === "race") {
     const totals = { ebay: 0, price: 0, ai: 0, usd: reserveRawRequestUsd(body) };
@@ -45,6 +47,11 @@ if (mode === "ephemeral") {
     await assert.rejects(openai(), SearchCostLimitError);
     assert.ok((await ai.summary(searchId)).committedUsd <= 3);
 } else {
+    if (mode === "standby") {
+        const start = once(process, "message");
+        process.send!("ready");
+        assert.equal((await start)[0], "start");
+    }
     const acquired = startSpendingLease();
     if (mode === "standby") {
         assert.equal(acquired, false);
@@ -65,8 +72,9 @@ if (mode === "ephemeral") {
         requireSpendingLease();
         process.send!("acquired");
     }
-    process.on("message", message => {
+    process.on("message", async message => {
         if (message !== "check-loss") return process.exit(0);
+        await Promise.all(Array.from({ length: 22 }, () => assert.rejects(requireLiveAi(), /SPENDING DISABLED/)));
         assert.throws(requireSpendingLease, /SPENDING DISABLED/);
         assert.equal(startSpendingLease(), false);
         process.send!("disabled");

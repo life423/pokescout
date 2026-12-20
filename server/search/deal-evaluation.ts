@@ -11,8 +11,9 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
+import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
+import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -129,6 +130,7 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
         // Check both the held title and the full seller disclosure on refresh.
         // A seller statement can veto an optimistic reading, never set a grade.
         const assessment = review.conditionAssessment;
+        if ((assessment?.condition === "near-mint" || assessment?.condition === "mint") && sellerDisclosesMintConflict(notes)) return false;
         const crease = assessment?.findings.some(observedCrease);
         if ((crease || sellerDisclosesCardCrease(notes)) &&
             (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
@@ -156,14 +158,15 @@ const cgcGradeOf = (candidate: Candidate): number | null => {
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
 };
 const gradeOf = (candidate: Candidate) => candidate.review.conditionAssessment!.grade!;
-function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number): Candidate[] {
+function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number, allowEqualPrice = false): Candidate[] {
     const better: Candidate[] = [];
     const edition = photographedEdition(candidate.review);
     const printing = edition && marketPrinting({ ...criteria, edition }, candidate.review);
     const feedback = candidate.details.seller?.feedbackPercentage;
     if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return better;
     for (const other of candidates) {
-        if (other.review.refreshedTerms!.total! >= candidate.review.refreshedTerms!.total! || gradeOf(other) < gradeOf(candidate)) continue;
+        const gap = other.review.refreshedTerms!.total! - candidate.review.refreshedTerms!.total!;
+        if (gap > 0 || (!allowEqualPrice && gap === 0) || gradeOf(other) < gradeOf(candidate)) continue;
         if (criteria.finish === "holo" && candidate.review.conditionAssessment!.coverage.surface && !other.review.conditionAssessment!.coverage.surface) continue;
         const otherEdition = photographedEdition(other.review);
         const otherPrinting = otherEdition && marketPrinting({ ...criteria, edition: otherEdition }, other.review), otherFeedback = other.details.seller?.feedbackPercentage;
@@ -568,9 +571,18 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // when two live, comparable copies each cost less than half as much.
             // Apply only after verification, never to prune photo reviews.
             const redundant = new Set<string>();
-            const excessivePremium = (pick: DealRecommendation) => {
+            const redundantOffer = (pick: DealRecommendation) => {
                 const candidate = pool.find(row => row.details.id === pick.listingId)!;
                 const assessment = candidate.review.conditionAssessment!;
+                // A verified equivalent without structural damage at the same or lower
+                // price leaves no buying advantage for a creased copy. Preserve the
+                // photo assessment and let the normal final-check budget fill its slot.
+                if (assessment.findings.some(observedCrease)) {
+                    const sound = pool.filter(row => row.review.conditionAssessment!.condition !== "damaged" &&
+                        !row.review.conditionAssessment!.findings.some(observedCrease) &&
+                        checkedPicks.some(other => other?.listingId === row.details.id && other.total <= pick.total));
+                    if (strongerLowerPricedCopies(candidate, sound, criteria, 1, true).length) return true;
+                }
                 const cheaper = pool.filter(row =>
                     checkedPicks.some(other => other?.listingId === row.details.id && other.total * 2 < pick.total) &&
                     (assessment.confidence !== "high" || row.review.conditionAssessment!.confidence === "high"));
@@ -578,7 +590,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             };
             if (criteria.grader === "raw") {
                 for (const [index, pick] of checkedPicks.entries()) {
-                    if (!pick || !excessivePremium(pick)) continue;
+                    if (!pick || !redundantOffer(pick)) continue;
                     redundant.add(pick.listingId);
                     checkedPicks[index] = null;
                 }
@@ -598,7 +610,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
                         sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text });
-                    if (verified && excessivePremium(verified)) redundant.add(verified.listingId);
+                    if (verified && redundantOffer(verified)) redundant.add(verified.listingId);
                     else if (verified) { checkedPicks.push(verified); filled++; }
                 }
                 console.info("raw-finalists", { vacancies, filled });
@@ -624,6 +636,13 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         label: index === 0 ? "best-overall" : "good-deal",
                         reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
                 });
+            // Compare against the actual winner, after withdrawals, verification and backfills.
+            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
+            const winner = result.recommendations[0];
+            if (winner) for (const pick of result.recommendations) {
+                Object.assign(pick, pickWording(assessments.get(pick.listingId)!, dollars(pick.total),
+                    pick === winner ? undefined : assessments.get(winner.listingId)));
+            }
             result.checkedAt = finalAt.toISOString();
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";

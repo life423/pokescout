@@ -63,6 +63,56 @@ test("arbitrary IDs, missing search receipts and changed user filters never auth
     assert.equal(f.writes(), 1);
 });
 
+test("a full worker wave commits together without admitting cancelled, unlisted or changed requests", async () => {
+    const f = fixture(); await f.plans.save(f.result, criteria);
+    const ids = Array.from({ length: 22 }, (_, n) => id(n));
+    const wave = ids.map(listingId => f.plans.admit({ searchId, listingId, criteria }));
+    const abort = new AbortController();
+    const failures = [
+        assert.rejects(f.plans.admit({ searchId, listingId: id(25), criteria }, abort.signal), { name: "AbortError" }),
+        assert.rejects(f.plans.admit({ searchId, listingId: id(6000), criteria }), /outside/),
+        assert.rejects(f.plans.admit({ searchId, listingId: id(27), criteria: narrowed }), /differs/),
+    ];
+    abort.abort();
+    await Promise.all([...wave, ...failures]);
+    assert.deepEqual((await f.plans.lookup(searchId)).identityAdmittedIds, ids);
+    assert.equal(f.writes(), 2, "the initial plan plus one durable allocation for the wave");
+});
+
+test("interleaved reviews share one plan commit and deep checks still require prior identity admission", async () => {
+    const f = fixture(); await f.plans.save(f.result, criteria);
+    const admit = (n: number, mode: "initial" | "deep") => f.plans.admit({ searchId, listingId: id(n), criteria, mode });
+    await Promise.all([admit(1, "initial"), admit(2, "initial")]);
+    f.identity(1);
+    f.identity(4); // a stale receipt alone is insufficient, even alongside a new identity request
+    const before = f.writes();
+    await Promise.all([
+        admit(3, "initial"), admit(1, "deep"), admit(4, "initial"),
+        assert.rejects(admit(4, "deep"), /Identify/), assert.rejects(admit(2, "deep"), /Identify/),
+    ]);
+    const persisted = await f.plans.lookup(searchId);
+    assert.deepEqual(persisted.identityAdmittedIds, [id(1), id(2), id(3), id(4)]);
+    assert.deepEqual(persisted.conditionAdmittedIds, [id(1)]);
+    assert.equal(f.writes() - before, 1);
+});
+
+test("a failed batch authorizes no worker and the next admission rereads durable state", async () => {
+    const f = fixture(); await f.plans.save(f.result, criteria);
+    let offline = true;
+    const plans = createSearchWorkPlans({
+        read: async key => structuredClone(f.cache.get(key)),
+        write: async (key, plan) => {
+            if (offline) throw new StorageUnavailableError("Offline");
+            f.cache.set(key, structuredClone(plan));
+        }, review: async () => null,
+    });
+    const admit = (n: number) => plans.admit({ searchId, listingId: id(n), criteria });
+    await Promise.all([0, 1, 2].map(n => assert.rejects(admit(n), StorageUnavailableError)));
+    offline = false;
+    await admit(1);
+    assert.deepEqual((await plans.lookup(searchId)).identityAdmittedIds, [id(1)]);
+});
+
 test("all retrieved identities can receive screen and condition analysis without forty or twelve quotas", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await Promise.all(Array.from({ length: 8 }, () => f.plans.admit({ searchId, listingId: id(0), criteria })));

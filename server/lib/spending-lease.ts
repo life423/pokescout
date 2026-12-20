@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +13,9 @@ import { DATA_DIR } from "./paths.ts";
 const instance = randomUUID();
 const hosted = Boolean(process.env.CONTAINER_APP_NAME || process.env.POKESCOUT_REQUIRE_SHARED_SPENDING === "1");
 let started = false;
-let owner: (() => void) | undefined;
+type Owner = { check: () => void; checkAsync: () => Promise<void> };
+let owner: Owner | undefined;
+const flush = promisify(fs.fsync);
 let warning = false;
 const disabled = "SPENDING DISABLED: no exclusive lease on the shared data directory. No paid request authorized.";
 
@@ -26,7 +29,7 @@ export function sharedMount(info: string, release: string): boolean {
     });
 }
 
-function acquire(): () => void {
+function acquire(): Owner {
     if (hosted && (DATA_DIR !== "/data" || process.platform !== "linux" || process.env.POKEMON_FLIPPER_STORAGE !== "file" ||
         !sharedMount(fs.readFileSync("/proc/self/mountinfo", "utf8"), os.release())))
         throw new Error("Expected a locking Azure Files SMB mount at /data on Linux 5.5+");
@@ -47,7 +50,8 @@ function acquire(): () => void {
         try {
             db.exec("BEGIN EXCLUSIVE");
             fs.writeFileSync(marker, identity);
-            return () => { db.exec("SELECT 1"); verifyIdentity(); };
+            const check = () => { db.exec("SELECT 1"); verifyIdentity(); };
+            return { check, checkAsync: async () => { check(); } };
         } catch (error) { db.close(); throw error; }
     }
     const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR, 0o600);
@@ -78,7 +82,27 @@ function acquire(): () => void {
         fs.writeFileSync(marker, identity, { flush: true, mode: 0o600 });
         const verify = () => { verifyLock(); verifyIdentity(); };
         verify();
-        return verify;
+        // The same fresh inode, flush, independent handle and marker checks as
+        // above. A slow SMB round trip must not stall every worker's event loop.
+        const checkAsync = async () => {
+            const current = await fs.promises.stat(file, { bigint: true });
+            if (current.dev !== expected.dev || current.ino !== expected.ino) throw new Error("Lease file replaced");
+            if (hosted) {
+                await flush(fd);
+                const probe = await fs.promises.open(file, "r");
+                try {
+                    let blocked = false;
+                    try { await probe.read(Buffer.alloc(1), 0, 1, 0); }
+                    catch (error) {
+                        if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+                        blocked = true;
+                    }
+                    if (!blocked) throw new Error("The SMB mount did not enforce the spending lock");
+                } finally { await probe.close(); }
+            }
+            if (await fs.promises.readFile(marker, "utf8") !== identity) throw new Error("Spending owner changed");
+        };
+        return { check: verify, checkAsync };
     } catch (error) { fs.closeSync(fd); throw error; }
 }
 
@@ -112,11 +136,23 @@ export function requireSpendingLease(): void {
     // Standalone local ledger tools still use the per-document locks.
     if (!started && !hosted) return;
     if (!owner) throw new SpendingLeaseError();
-    try { owner(); }
-    catch {
-        // Do not reacquire after losing ownership while operations may be in flight.
-        owner = undefined;
-        console.error(disabled, "Lease lost. Restart required.");
-        throw new SpendingLeaseError();
-    }
+    try { owner.check(); }
+    catch { loseLease(); }
+}
+
+export async function requireSpendingLeaseAsync(): Promise<void> {
+    if (!started && !hosted) return;
+    const current = owner;
+    if (!current) throw new SpendingLeaseError();
+    try { await current.checkAsync(); }
+    catch { loseLease(); }
+    // A concurrent probe can invalidate this owner while awaiting the share.
+    if (current !== owner) throw new SpendingLeaseError();
+}
+
+function loseLease(): never {
+    // Do not reacquire after losing ownership while operations may be in flight.
+    if (owner) console.error(disabled, "Lease lost. Restart required.");
+    owner = undefined;
+    throw new SpendingLeaseError();
 }

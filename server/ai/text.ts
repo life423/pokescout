@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
-import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { requireLiveAi } from "../lib/saved-provider-evidence.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { aiSpending, requestTier, type SearchSpendStage } from "./spending.ts";
 import { sqlAiDispatch, createSqlAiDispatch } from "./sql-dispatch.ts";
@@ -323,7 +323,8 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             return saved.output;
         }
         active.throwIfAborted();
-        requireLiveProvider("OPENAI");
+        await requireLiveAi();
+        active.throwIfAborted();
         creditGate.check();
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);

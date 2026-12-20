@@ -26,6 +26,7 @@ FROM ${RUNTIME_IMAGE}
 # The commit this image was built from, shown by /healthz so a deploy can tell its build is live.
 ARG POKESCOUT_VERSION=dev
 ENV POKESCOUT_VERSION=${POKESCOUT_VERSION} \
+    UV_THREADPOOL_SIZE=16 \
     NODE_ENV=production \
     PORT=3019 \
     POKESCOUT_LISTEN_HOST=0.0.0.0 \

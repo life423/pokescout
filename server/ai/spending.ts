@@ -1,4 +1,4 @@
-import { requireSpendingLease } from "../lib/spending-lease.ts";
+import { requireSpendingLeaseAsync } from "../lib/spending-lease.ts";
 import { centralDay } from "../accounts/balance.ts";
 import { aiLimitsOff, dailyAiLimit, spendingExempt } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -237,6 +237,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
     // and a failed commit rejects the entire group. Never cache across leases.
     interface Edit {
         records: Book;
+        authorize: () => Promise<void>;
         settings: () => Promise<Control | null>;
         dirty: boolean;
         pause: boolean;
@@ -268,7 +269,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             void serial(() => withFileLease(bookFile, async () => {
                 close();
                 let controlRead: Promise<Control | null> | undefined;
-                const edit: Edit = { records: await book(), settings: () => controlRead ??= control(), dirty: false, pause: false };
+                // Only this sealed transaction can share its probe. Enqueue before
+                // awaiting ownership so pauses retain their exact FIFO boundary.
+                let ownership: Promise<void> | undefined;
+                const edit: Edit = { records: await book(), authorize: () => ownership ??= requireSpendingLeaseAsync(),
+                    settings: () => controlRead ??= control(), dirty: false, pause: false };
                 const notify: (() => void)[] = [];
                 for (const item of group) notify.push(await item.apply(edit));
                 if (edit.dirty) await writeJsonAtomic(bookFile, edit.records);
@@ -289,6 +294,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
         // AsyncLocalStorage belongs to the caller, not the first worker in the group.
         const exempt = spendingExempt();
         return updateLedger(async edit => {
+            await edit.authorize();
             if (edit.pause) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused locally.");
             const settings = await edit.settings();
             if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
@@ -383,7 +389,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             });
         },
         async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null): Promise<AiReservation> {
-            requireSpendingLease();
+            signal?.throwIfAborted();
             const estimate = estimateRequestUsd(body);
             const deadline = Date.now() + holdWaitMs;
             for (;;) {

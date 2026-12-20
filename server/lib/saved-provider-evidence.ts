@@ -1,4 +1,4 @@
-import { requireSpendingLease } from "./spending-lease.ts";
+import { requireSpendingLease, requireSpendingLeaseAsync } from "./spending-lease.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 type Provider = "EBAY" | "PKMNPRICES" | "POKEMON_PRICE_TRACKER" | "OPENAI" | "TCGDEX" | "SILPHCO" | "POKEPRICE" | "PRICECHARTING" | "PSA";
@@ -14,6 +14,15 @@ export function withSavedProviderEvidence<T>(onMissing: OnMissing, work: () => T
 // quota or creating a spending hold; the transport guard is a second barrier.
 export function requireLiveProvider(provider: Provider): void {
     if (provider === "EBAY" || provider === "OPENAI" || provider === "PKMNPRICES") requireSpendingLease();
+    checkReplay(provider);
+}
+
+export async function requireLiveAi(): Promise<void> {
+    await requireSpendingLeaseAsync();
+    checkReplay("OPENAI");
+}
+
+function checkReplay(provider: Provider) {
     const onMissing = savedOnly.getStore();
     if (!onMissing) return;
     if (onMissing(provider) === true) return;

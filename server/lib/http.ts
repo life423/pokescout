@@ -5,6 +5,8 @@ export class ProviderError extends Error {
     constructor(message: string, options?: ErrorOptions & { retryAfterMs?: number }) { super(message, options); this.retryAfterMs = options?.retryAfterMs; }
 }
 
+export class ProviderTimeoutError extends ProviderError {}
+
 // Limit decoded page reads by received bytes, including chunked responses.
 export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
     if (!response.body) throw new ProviderError("The provider returned no response body.");
@@ -41,7 +43,7 @@ export async function fetchJson(
         return { response, body };
     } catch (error) {
         if (deadline.aborted && !init.signal?.aborted) {
-            throw new ProviderError(`${service} timed out after ${Math.round(timeoutMs / 1000)} seconds. Please retry later.`, { cause: error });
+            throw new ProviderTimeoutError(`${service} timed out after ${Math.round(timeoutMs / 1000)} seconds. Please retry later.`, { cause: error });
         }
         throw error;
     }

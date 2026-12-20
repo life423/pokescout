@@ -20,7 +20,14 @@ export function leadingGradedOffers(reviews: ListingReview[]): ListingReview[] {
 }
 
 export interface DealEvaluationRequest { searchId: string; criteria: CardSearchRequest; listingIds: string[] }
-export interface DealRecommendation {
+/** Buyer-facing wording on new raw recommendations. Older saves and slabs omit it. */
+export interface PickWording {
+    headline: string;
+    points: string[];
+    /** Runners-up only. The client adds the price difference separately. */
+    difference?: string;
+}
+export interface DealRecommendation extends Partial<PickWording> {
     /** Fresh seller label for display only, kept out of grading and ranking. */
     sellerCondition?: string;
     listingId: string;
