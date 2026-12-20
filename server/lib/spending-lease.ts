@@ -104,15 +104,19 @@ export function startSpendingLease(): boolean {
     return false;
 }
 
+export class SpendingLeaseError extends Error {
+    constructor() { super(disabled); this.name = "SpendingLeaseError"; }
+}
+
 export function requireSpendingLease(): void {
     // Standalone local ledger tools still use the per-document locks.
     if (!started && !hosted) return;
-    if (!owner) throw new Error(disabled);
+    if (!owner) throw new SpendingLeaseError();
     try { owner(); }
     catch {
         // Do not reacquire after losing ownership while operations may be in flight.
         owner = undefined;
         console.error(disabled, "Lease lost. Restart required.");
-        throw new Error(disabled);
+        throw new SpendingLeaseError();
     }
 }

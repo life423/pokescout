@@ -1,3 +1,4 @@
+import { SpendingLeaseError } from "../../server/lib/spending-lease.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSearchRuns, reviewFailure } from "../../server/search/search-run.ts";
@@ -154,4 +155,17 @@ test("changed destination blocks raw continuation before spending", async () => 
     await runs.watch(searchId, event => events.push(event))!.done;
     assert.equal(calls, 0);
     assert.ok(events.some(event => event.type === "error" && /delivery destination changed/i.test(event.message)));
+});
+
+test("Charizard before discovery distinguishes a spending lock from an empty retry without promising saved checks", async () => {
+    for (const error of [new SpendingLeaseError(), new Error("private provider detail")]) {
+        const events: SearchRunEvent[] = [];
+        const runs = createSearchRuns({ search: async () => { throw error; } });
+        await runs.start(searchId, { kind: "new", criteria: { name: "Charizard", number: "4/102", set: "Base Set",
+            grader: "raw", minPrice: "", maxPrice: "", year: 0, grade: "", finish: "holo", edition: "unlimited" } });
+        await runs.watch(searchId, event => events.push(event))!.done;
+        const failure = events.find(event => event.type === "error");
+        assert.match(failure?.message ?? "", error instanceof SpendingLeaseError ? /spending lock/ : /before any listings/);
+        assert.doesNotMatch(failure!.message, /retained|private provider|shared data directory/);
+    }
 });

@@ -1,3 +1,4 @@
+import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
 import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
@@ -275,7 +276,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         emit(run, { type: "outcome", outcome });
     }
 
-    function failureMessage(error: unknown) {
+    function failureMessage(error: unknown, receivedListings: boolean) {
+        if (error instanceof SpendingLeaseError) return "Live searches are paused because the server could not secure the spending lock. Try again after the server is ready.";
         if (error instanceof SearchInputError || error instanceof SearchRequestFailure) return error.message;
         const budget = ebayBudgetFailure(error);
         return ebayRateLimited(error) ? "eBay is temporarily limiting listing searches. Try again later."
@@ -283,6 +285,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             : error instanceof StorageUnavailableError ? "Saved storage is unavailable. Search has stopped to protect your request history."
             : aiSpendingFailure(error) ? "Photo checks are paused by the app’s spending controls. Your search results are unchanged."
             : error instanceof ReplayBlockedError ? error.message
+            : !receivedListings ? "The search stopped before any listings arrived. Try the search again."
             : "The search could not finish. Completed checks are retained; continue to retry.";
     }
 
@@ -317,7 +320,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     if (controller.signal.aborted) emit(run, { type: "stopped" });
                     else {
                         console.error("Search run failed", { searchId, name: error instanceof Error ? error.name : "UnknownError" });
-                        emit(run, { type: "error", message: failureMessage(error) });
+                        emit(run, { type: "error", message: failureMessage(error, !!run.data) });
                     }
                 }).finally(() => {
                 run.done = true; run.listeners.clear(); workingRuns--;
