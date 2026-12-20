@@ -44,9 +44,11 @@ test("scanner session: a retake from review returns to review and counts the ret
     assert.deepEqual(needsRetake(state), []);
 });
 
-test("scanner session: back goes to review once visited, else to setup", () => {
+test("scanner session: back keeps photos: review when any are taken, setup when none", () => {
+    assert.equal(captureReducer(run(initialCapture("none", false), { type: "start", at: AT }), { type: "back" }).screen, "setup");
     let state = run(initialCapture("none", false), { type: "start", at: AT }, { type: "take", shot: shot("front") });
-    assert.equal(captureReducer(state, { type: "back" }).screen, "setup");
+    assert.equal(captureReducer(state, { type: "back" }).screen, "review");
+    assert.ok(captureReducer(state, { type: "back" }).shots.front);
     state = run(initialCapture("top-loader", false), { type: "start", at: AT }, { type: "take", shot: shot("front") }, { type: "skip" }, { type: "retake", kind: "back" });
     assert.equal(captureReducer(state, { type: "back" }).screen, "review");
 });
@@ -67,4 +69,29 @@ test("scanner session: builds a bundle the server-side check accepts, slab inclu
     assert.deepEqual(built.slab, { certNumber: "48213907", grader: "PSA" });
     assert.equal(built.client.camera, "mixed");
     assert.equal(built.throughHolder, true);
+});
+
+test("scanner session: Done ends early once the front is in, and unreached steps count as skipped", () => {
+    let state = run(initialCapture("none", true), { type: "start", at: AT });
+    assert.equal(captureReducer(state, { type: "finish" }), state, "nothing to send without the front");
+    state = run(state, { type: "take", shot: shot("front") }, { type: "take", shot: shot("back") }, { type: "finish" });
+    assert.equal(state.screen, "review");
+    assert.ok(readyToSend(state));
+    const built = buildBundle(state, { id: "b_abcdefgh14", at: "2026-12-20T22:01:00.000Z", platform: "mobile-web" });
+    assert.equal(built.skipped.length, 5);
+    assert.ok(validateCaptureBundle(built).ok);
+});
+
+test("scanner session: a photo the checks dislike can still be sent", () => {
+    const dark = shot("front", { quality: { ...shot("front").quality, verdict: "retake", issues: ["too-dark"] } });
+    const state = run(initialCapture("top-loader", false), { type: "start", at: AT }, { type: "take", shot: dark }, { type: "finish" });
+    assert.ok(readyToSend(state));
+    assert.ok(validateCaptureBundle(buildBundle(state, { id: "b_abcdefgh15", at: AT, platform: "mobile-web" })).ok);
+});
+
+test("scanner session: a mistyped cert number is dropped rather than blocking the send", () => {
+    const state = run(initialCapture("slab", false), { type: "start", at: AT }, { type: "take", shot: shot("slab-label") }, { type: "finish" }, { type: "cert", text: "12ab" });
+    const built = buildBundle(state, { id: "b_abcdefgh16", at: AT, platform: "mobile-web" });
+    assert.equal(built.slab?.certNumber, null);
+    assert.ok(validateCaptureBundle(built).ok);
 });

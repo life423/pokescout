@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState, type Dispatch } from "react";
+import { imageFiles } from "../../photo-capture.ts";
+import { canFinishEarly, stepIndex, type CaptureAction, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
+import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
+import { assessShot, frameChange, SCAN_ISSUE_TEXT, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
+import type { CameraState } from "./GuidedCapture.tsx";
+import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
+import { BackIcon, CheckIcon, TipIcon } from "./icons.tsx";
+import styles from "./GuidedCapture.module.css";
+
+/** Live checks about six times a second; three passing, still reads in a row (about half a second) take the photo. */
+const TICK_MS = 170, STEADY_TICKS = 3, STILL_LIMIT = 7;
+
+type Chip = { ok: boolean; text: string };
+/** What the chips under the guide say about the live picture. Advice only: the shutter always works. */
+function chipsFor(report: QualityReport | null, kind: string): Chip[] {
+    if (!report) return [];
+    const has = (issue: string) => report.issues.includes(issue as never) || report.warnings.includes(issue as never);
+    const chips: Chip[] = [];
+    if (report.metrics.sidesFound !== null) chips.push(has("off-frame") || has("partly-off-frame") ? { ok: false, text: "Fit it in the guide" } : { ok: true, text: "In the frame" });
+    if (has("too-dark")) chips.push({ ok: false, text: "Too dark" });
+    else chips.push(has("blurry") || has("label-unreadable") ? { ok: false, text: "Hold steady" } : { ok: true, text: kind === "slab-label" ? "Sharp enough to read" : "Sharp" });
+    if (kind === "tilt") chips.push(has("no-shine") || has("shine-unchanged") ? { ok: false, text: "Tilt a little more" } : { ok: true, text: "Light is on the foil" });
+    else chips.push(has("glare") || has("glare-on-holder") ? { ok: false, text: has("glare-on-holder") ? "Glare on the plastic" : "Glare" } : { ok: true, text: "No glare" });
+    return chips;
+}
+
+export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack }: {
+    state: CaptureState; dispatch: Dispatch<CaptureAction>; camera: CameraState; reference: LumaFrame | null;
+    onTake: (shot: CapturedShot, luma: LumaFrame | null) => void; onBack: () => void;
+}) {
+    const index = stepIndex(state), step = state.plan[index]!;
+    const video = useRef<HTMLVideoElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), shutter = useRef<HTMLButtonElement>(null);
+    const [size, setSize] = useState({ width: 0, height: 0 }), [ready, setReady] = useState(false), [flash, setFlash] = useState(false);
+    const [live, setLive] = useState<QualityReport | null>(null), [error, setError] = useState<string | null>(null), [dragging, setDragging] = useState(false);
+    const taken = useRef(false);
+    const live_ = camera.status === "live";
+    const context = { kind: step.kind, holder: state.holder, inset: step.guide === "corner" ? undefined : INSET, reference: step.kind === "tilt" ? reference : null };
+
+    useEffect(() => {
+        const element = video.current;
+        if (!element || camera.status !== "live") return;
+        if (element.srcObject !== camera.stream) element.srcObject = camera.stream;
+        void element.play().catch(() => {});
+    }, [camera]);
+    useEffect(() => {
+        const element = box.current;
+        if (!element) return;
+        const observer = new ResizeObserver(([entry]) => setSize({ width: entry!.contentRect.width, height: entry!.contentRect.height }));
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+    useEffect(() => { if (ready) shutter.current?.focus({ preventScroll: true }); }, [ready]);
+
+    function keep(still: Still, source: CapturedShot["source"]) {
+        if (taken.current) return;
+        taken.current = true;
+        const quality = still.luma ? assessShot(still.luma, { ...context, checkFraming: source !== "file" })
+            : { verdict: "good" as const, issues: [], warnings: [], checkVersion: "unchecked", metrics: { brightness: 0, sharpness: 0, glareShare: 0, glareHotspot: 0, sidesFound: null, shineShare: null, shineChange: null } };
+        onTake({ kind: step.kind, image: still.image, source, capturedAt: new Date().toISOString(), retakes: 0, quality }, still.luma);
+    }
+    function capture(source: "camera" | "camera-auto") {
+        const element = video.current;
+        if (!element?.videoWidth || !size.width || taken.current) return;
+        setFlash(true);
+        window.setTimeout(() => setFlash(false), 220);
+        try { keep(stillFromVideo(element, videoCropFor(element.videoWidth, element.videoHeight, size.width, size.height, step.guide)), source); }
+        catch (reason) { taken.current = false; setError(reason instanceof Error ? reason.message : "That photo couldn't be taken."); }
+    }
+    async function pick(files: File[]) {
+        const chosen = files[0];
+        if (!chosen || taken.current) return;
+        setError(null);
+        try { keep(await stillFromFile(chosen), "file"); }
+        catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be opened."); }
+    }
+
+    // The live checks, and auto-capture for the steps that take themselves.
+    useEffect(() => {
+        if (!live_ || !ready || !size.width) return;
+        const canvas = document.createElement("canvas");
+        let previous: LumaFrame | null = null, streak = 0;
+        const timer = window.setInterval(() => {
+            const element = video.current;
+            if (!element?.videoWidth || taken.current) return;
+            const luma = lumaOf(element, videoCropFor(element.videoWidth, element.videoHeight, size.width, size.height, step.guide), canvas);
+            if (!luma) return;
+            const report = assessShot(luma, context);
+            const change = previous ? frameChange(luma, previous) : null;
+            previous = luma;
+            setLive(report);
+            streak = step.autoCapture && report.verdict !== "retake" && change !== null && change < STILL_LIMIT ? streak + 1 : 0;
+            if (streak >= STEADY_TICKS) { navigator.vibrate?.(30); capture("camera-auto"); }
+        }, TICK_MS);
+        return () => window.clearInterval(timer);
+        // context is rebuilt each render from the same step; the loop restarts only when these change.
+    }, [live_, ready, size.width, size.height, step.kind, reference]);
+
+    const rect = guideRect(size.width, size.height, step.guide);
+    const chips = live_ ? chipsFor(live, step.kind) : [];
+    const firstProblem = live?.issues[0] ?? live?.warnings[0];
+    const tip = error ?? (live_ && firstProblem && step.autoCapture ? SCAN_ISSUE_TEXT[firstProblem] : step.tip);
+    const locked = step.autoCapture && live?.verdict === "good";
+    const unavailable = camera.status === "unavailable";
+    const fileOnly = unavailable && camera.reason === "file";
+
+    return <div className={styles.screen}>
+        <header className={styles.top}>
+            <button type="button" className={styles.round} onClick={onBack} aria-label={state.reviewed ? "Back to your photos" : "Back"}><BackIcon /></button>
+            <p className={styles.title} aria-live="polite">{step.title} · {index + 1} of {state.plan.length}</p>
+            {canFinishEarly(state) ? <button type="button" className={styles.done} onClick={() => dispatch({ type: "finish" })}>Done</button> : <span className={styles.spacer} />}
+        </header>
+        <ol className={styles.rail} aria-label="Progress">
+            {state.plan.map((item, at) => {
+                const status = state.shots[item.kind] ? "done" : state.skipped.includes(item.kind) ? "skipped" : at === index ? "current" : "todo";
+                return <li key={item.kind} data-status={status}><span className={styles.srOnly}>{item.shortLabel}: {status === "todo" ? "not yet" : status}</span></li>;
+            })}
+        </ol>
+        <div className={styles.viewfinder} ref={box} data-dragging={dragging || undefined}
+            onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+            onDrop={event => { event.preventDefault(); setDragging(false); void pick(imageFiles(event.dataTransfer.files)); }}>
+            {live_ && <video ref={video} className={styles.video} playsInline muted autoPlay onLoadedMetadata={() => setReady(true)} aria-hidden="true" />}
+            {live_ && rect && <div className={styles.guide} data-guide={step.guide} data-locked={locked || undefined} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
+                <span data-corner="tl" /><span data-corner="tr" /><span data-corner="bl" /><span data-corner="br" />
+            </div>}
+            {live_ && step.guide === "corner" && <>
+                <div className={styles.bracket} style={{ transform: CORNER_TRANSFORM[step.corner!] }} aria-hidden="true" />
+                <div className={styles.mini} data-corner={step.corner} aria-hidden="true"><i /></div>
+            </>}
+            {flash && <div className={styles.flash} />}
+            {(unavailable || camera.status === "starting") && <div className={styles.fallback}>
+                {camera.status === "starting" ? <p>Starting the camera…</p> : <>
+                    <p className={styles.fallbackTitle}>{fileOnly ? `Add a photo of the ${step.title.toLowerCase()}` : camera.reason === "denied" ? "Camera access is off" : "The camera couldn't start"}</p>
+                    <p className={styles.muted}>{fileOnly ? "Choose one from this device, or drop it here." : camera.reason === "denied" ? "Allow the camera for this app in your phone's settings, or take the photo with your camera app." : "Take the photo with your camera app instead."}</p>
+                    <button type="button" className={styles.primary} onClick={() => file.current?.click()}>{fileOnly ? "Choose a photo" : "Take a photo"}</button>
+                </>}
+            </div>}
+            {chips.length > 0 && <ul className={styles.chips} aria-hidden="true">
+                {chips.map(chip => <li key={chip.text} data-ok={chip.ok || undefined}>{chip.ok ? <CheckIcon /> : <TipIcon />}{chip.text}</li>)}
+            </ul>}
+        </div>
+        <p className={styles.tip} role="status">{unavailable && !error ? "" : tip}</p>
+        {step.kind === "slab-label" && <div className={styles.certRow}>
+            <label htmlFor="scanner-cert">Cert number (optional)</label>
+            <input id="scanner-cert" inputMode="numeric" autoComplete="off" placeholder="Type it, or we read it from the photo" value={state.certText}
+                onChange={event => dispatch({ type: "cert", text: event.target.value })} />
+        </div>}
+        <div className={styles.controls}>
+            <button type="button" className={styles.quiet} onClick={() => file.current?.click()}>Upload</button>
+            {unavailable ? <span className={styles.shutterSpace} /> : <button type="button" ref={shutter} className={styles.shutter} onClick={() => capture("camera")} disabled={!live_ || !ready}
+                aria-label={step.autoCapture ? `Take the ${step.shortLabel.toLowerCase()} photo now` : `Take the ${step.shortLabel.toLowerCase()} photo`}><span /></button>}
+            {step.required ? <span className={styles.spacer} /> : <button type="button" className={styles.quiet} onClick={() => dispatch({ type: "skip" })}>Skip</button>}
+        </div>
+        {/* The fallback camera: the phone's own camera app or library, inside the app. It never opens a browser. */}
+        <input ref={file} type="file" accept="image/*" capture={fileOnly ? undefined : "environment"} className={styles.srOnly} tabIndex={-1} aria-hidden="true"
+            onChange={event => { void pick(imageFiles(event.target.files)); event.target.value = ""; }} />
+    </div>;
+}

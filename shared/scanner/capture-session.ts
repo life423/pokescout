@@ -3,7 +3,7 @@
 // this state and dispatch actions, so every rule here is covered by plain unit tests.
 
 import { canFinish, capturePlan, nextStep, throughHolder, type CaptureStep, type Holder, type ShotKind } from "./capture-plan.ts";
-import { CAPTURE_BUNDLE_VERSION, normalizeCertNumber, type CaptureBundle, type CapturedShot, type Grader } from "./capture-bundle.ts";
+import { CAPTURE_BUNDLE_VERSION, isPlausibleCertNumber, normalizeCertNumber, type CaptureBundle, type CapturedShot, type Grader } from "./capture-bundle.ts";
 import { CHECK_VERSION } from "./quality.ts";
 
 export type Screen = "setup" | "shoot" | "review";
@@ -29,6 +29,8 @@ export type CaptureAction =
     | { type: "start"; at: string }
     | { type: "take"; shot: CapturedShot }
     | { type: "skip" }
+    /** "Done": the steps are a guide, so once the required photos are in, go straight to review. */
+    | { type: "finish" }
     | { type: "retake"; kind: ShotKind }
     | { type: "back" }
     | { type: "cert"; text: string }
@@ -69,13 +71,16 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
             const { [step.kind]: _dropped, ...shots } = state.shots;
             return advance({ ...state, shots, skipped: state.skipped.includes(step.kind) ? state.skipped : [...state.skipped, step.kind] });
         }
+        case "finish":
+            if (state.screen !== "shoot" || !canFinish(state.plan, taken(state))) return state;
+            return { ...state, screen: "review", current: null, reviewed: true };
         case "retake":
             if (state.screen !== "review" || !state.plan.some(step => step.kind === action.kind)) return state;
             return { ...state, screen: "shoot", current: action.kind };
         case "back":
-            // From the viewfinder: back to review once visited, else to setup (keeping nothing, since the plan may change).
-            if (state.screen === "shoot") return state.reviewed ? { ...state, screen: "review", current: null } : { ...initialCapture(state.holder, state.holo) };
-            if (state.screen === "review") return { ...initialCapture(state.holder, state.holo) };
+            // Never throws photos away: with any taken, back goes to review (to send or retake); with none, to setup.
+            if (state.screen === "shoot") return state.reviewed || Object.keys(state.shots).length
+                ? { ...state, screen: "review", current: null, reviewed: true } : { ...initialCapture(state.holder, state.holo) };
             return state;
         case "cert": return { ...state, certText: action.text.slice(0, 24) };
         case "grader": return { ...state, grader: action.grader };
@@ -83,6 +88,8 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
 }
 
 export const stepIndex = (state: CaptureState) => state.plan.findIndex(step => step.kind === state.current);
+/** Whether the viewfinder may offer "Done": every required photo is already in. */
+export const canFinishEarly = (state: CaptureState) => state.screen === "shoot" && canFinish(state.plan, taken(state));
 export const readyToSend = (state: CaptureState) => state.screen === "review" && canFinish(state.plan, taken(state));
 /** Photos the checks wanted retaken, in plan order. */
 export const needsRetake = (state: CaptureState) => state.plan.filter(step => state.shots[step.kind]?.quality.verdict === "retake").map(step => step.kind);
@@ -93,8 +100,15 @@ export function buildBundle(state: CaptureState, details: { id: string; at: stri
     return {
         version: CAPTURE_BUNDLE_VERSION, id: details.id, startedAt: state.startedAt ?? details.at, finishedAt: details.at,
         holder: state.holder, holo: state.holo, throughHolder: throughHolder(state.holder),
-        plan: state.plan.map(step => step.kind), shots, skipped: state.plan.map(step => step.kind).filter(kind => state.skipped.includes(kind)),
-        slab: state.holder === "slab" ? { certNumber: normalizeCertNumber(state.certText), grader: state.grader } : null,
+        plan: state.plan.map(step => step.kind), shots, // Steps never reached (the person tapped Done early) count as skipped: the guide is a recommendation.
+        skipped: state.plan.map(step => step.kind).filter(kind => !state.shots[kind]),
+        slab: state.holder === "slab" ? { certNumber: certToSend(state.certText), grader: state.grader } : null,
         client: { platform: details.platform, camera: sources.size > 1 ? "mixed" : sources.has("file") ? "file" : "live", checkVersion: CHECK_VERSION },
     };
+}
+
+/** A typo'd cert number never blocks sending: the server reads the label photo instead. */
+export function certToSend(text: string): string | null {
+    const digits = normalizeCertNumber(text);
+    return digits && isPlausibleCertNumber(digits) ? digits : null;
 }

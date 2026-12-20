@@ -82,3 +82,9 @@ test("scanner quality: luma and analysis size helpers", () => {
     assert.ok(Math.abs(luma.data[0]! - 255) < 0.01 && luma.data[1] === 0);
     assert.deepEqual(analysisSize(1146, 1600), { width: Math.round(1146 * ANALYSIS_LONG_SIDE / 1600), height: ANALYSIS_LONG_SIDE });
 });
+
+test("scanner quality: an uploaded photo skips the framing check", () => {
+    const report = assessShot(frame({ card: { left: 45, top: 60, right: 95, bottom: 130 } }), { kind: "front", holder: "none", checkFraming: false });
+    assert.equal(report.metrics.sidesFound, null);
+    assert.ok(!report.issues.includes("off-frame"));
+});

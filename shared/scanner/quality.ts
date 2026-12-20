@@ -25,7 +25,7 @@ export type Verdict = "good" | "warn" | "retake";
 export const SCAN_ISSUE_TEXT: Record<ScanIssue, string> = {
     "too-dark": "Too dark. Move to brighter, even light.",
     "too-bright": "Too bright. Move out of direct light.",
-    blurry: "Blurry. Hold steady and tap the screen to focus.",
+    blurry: "Blurry. Hold steady, or move back a little so it can focus.",
     glare: "Glare on the card. Tilt it away from the light.",
     "glare-on-holder": "Glare on the plastic. Tilt the phone a little so the light slides off.",
     "off-frame": "The card isn't in the guide. Fill the guide with the card.",
@@ -60,6 +60,8 @@ export interface ShotContext {
     inset?: number;
     /** Tilt only: the front photo, drawn at the same size, to see that the light moved. */
     reference?: LumaFrame | null;
+    /** False for a photo picked from the library, where nothing says where the guide was. Defaults to true. */
+    checkFraming?: boolean;
 }
 
 /** The crop's padding around the guide, matching photo-capture's videoCrop (6% on each side). */
@@ -192,7 +194,7 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
         else if (metrics.glareShare > LIMITS.glareWarn || metrics.glareHotspot > LIMITS.hotspotRetake / 2) warn.push(glareIssue);
     }
 
-    if (!isCorner(kind)) {
+    if (!isCorner(kind) && context.checkFraming !== false) {
         // A hard holder's own edge sits just outside the card, so look a little wider for the card's.
         metrics.sidesFound = sidesOnGuide(frame, inset, isHardHolder(holder) || holder === "slab" ? 0.13 : 0.09);
         const framingMatters = kind !== "tilt";
