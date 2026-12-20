@@ -9,7 +9,8 @@ import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
-import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
+import { EbayError, EbayAuthenticationError, ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
+import { ProviderError, ProviderTimeoutError } from "../lib/http.ts";
 import { getCurrentOfferDetails, getListingDetails, quotedShipping, shippingQuote, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -435,8 +436,14 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         catch (error) {
             signal?.throwIfAborted();
             if (!pages) throw error;
-            console.error("Listing page failed", { name: error instanceof Error ? error.name : "UnknownError",
-                timeout: false });
+            // Do not log arbitrary error names, messages, request URLs or response bodies.
+            const kind = error instanceof StorageUnavailableError ? "storage" : ebayBudgetFailure(error) ? "budget" :
+                error instanceof EbayAuthenticationError ? "authentication" : error instanceof EbayError ? "http" :
+                error instanceof ProviderTimeoutError || (error instanceof DOMException && error.name === "TimeoutError") ? "timeout" :
+                error instanceof ProviderError ? "response" : "unknown";
+            const status = error instanceof EbayError && Number.isInteger(error.status) &&
+                error.status >= 400 && error.status <= 599 ? error.status : null;
+            console.error("Listing page failed", { page: page + 1, sort: pageParameters.get("sort") === "price" ? "price" : "default", kind, status });
             partial = true;
             partialReason = error instanceof StorageUnavailableError ? "storage" : ebayRateLimited(error) ? "ebay-rate-limited" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
             break;

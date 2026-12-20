@@ -4,6 +4,7 @@ import { gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPre
 import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
 import { EbayError } from "../../server/ebay/api.ts";
+import { ProviderTimeoutError } from "../../server/lib/http.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { StorageUnavailableError } from "../../server/storage/config.ts";
 
@@ -98,6 +99,28 @@ test("a failed later page retains earlier listings and reports actual attempted 
     assert.equal(result.searchesAttempted, 2); assert.equal(result.searchesCompleted, 1);
     assert.equal(result.partialReason, "ebay-page-failed");
     assert.match(result.notice, /earlier listings were retained/);
+});
+
+test("hosted Golbat preserves two pages and records the failed price page without leaking request data", async t => {
+    const log = t.mock.method(console, "error", () => {});
+    for (const [error, kind, status] of [
+        [new EbayError("private provider response", 503), "http", 503],
+        [new StorageUnavailableError("private cache key"), "storage", null],
+        [new ProviderTimeoutError("private request"), "timeout", null],
+        [Object.assign(new Error("private request"), { name: "private name" }), "unknown", null],
+    ] as const) {
+        let attempts = 0;
+        const f = deps([], { search: async () => {
+            const offset = attempts++ * SEARCH_PAGE_SIZE;
+            if (attempts === 3) throw error;
+            return { total: 700, itemSummaries: Array.from({ length: SEARCH_PAGE_SIZE }, (_, n) => summary(n + offset)) };
+        } });
+        const result = await runCardSearch({ ...request, grader: "raw" }, f.dependencies);
+        assert.equal(result.searched, 400);
+        assert.equal(result.searchesCompleted, 2);
+        assert.equal(attempts, 3);
+        assert.deepEqual(log.mock.calls.at(-1)?.arguments, ["Listing page failed", { page: 3, sort: "price", kind, status }]);
+    }
 });
 
 test("unknown, stale and foreign-currency summary quotes remain in the detail plan under explicit price bounds", async () => {
