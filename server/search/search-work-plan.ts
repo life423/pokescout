@@ -83,15 +83,23 @@ export function createSearchWorkPlans(store: Store = {
         await admissions.enqueue(target, item, take => locked(target, async () => {
             const plan = checked(await store.read(target), searchId);
             const batch = take();
-            // Each review still needs its own receipt. Only the durable plan update is shared.
+            // Validate both stages against the same committed snapshot. A deep
+            // request cannot use an identity first admitted in this batch.
             await Promise.all(batch.map(row => validate(plan, row).catch(error => { row.failure = { error }; })));
-            const admitted = new Set(plan[stage]);
+            const admitted = {
+                identityAdmittedIds: new Set(plan.identityAdmittedIds),
+                conditionAdmittedIds: new Set(plan.conditionAdmittedIds),
+            };
             for (const row of batch) {
                 if (row.signal?.aborted) row.failure = { error: row.signal.reason };
-                if (!row.failure) admitted.add(row.listingId);
+                if (!row.failure) admitted[row.stage].add(row.listingId);
             }
-            if (admitted.size !== plan[stage].length) await store.write(target, { ...plan, [stage]: [...admitted] });
-        }), batch => batch[0]!.stage === stage);
+            if (admitted.identityAdmittedIds.size !== plan.identityAdmittedIds.length ||
+                admitted.conditionAdmittedIds.size !== plan.conditionAdmittedIds.length) {
+                await store.write(target, { ...plan, identityAdmittedIds: [...admitted.identityAdmittedIds],
+                    conditionAdmittedIds: [...admitted.conditionAdmittedIds] });
+            }
+        }));
         if (item.failure) throw item.failure.error;
         signal?.throwIfAborted();
     }

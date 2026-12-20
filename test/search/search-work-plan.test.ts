@@ -79,6 +79,23 @@ test("a full worker wave commits together without admitting cancelled, unlisted 
     assert.equal(f.writes(), 2, "the initial plan plus one durable allocation for the wave");
 });
 
+test("interleaved reviews share one plan commit and deep checks still require prior identity admission", async () => {
+    const f = fixture(); await f.plans.save(f.result, criteria);
+    const admit = (n: number, mode: "initial" | "deep") => f.plans.admit({ searchId, listingId: id(n), criteria, mode });
+    await Promise.all([admit(1, "initial"), admit(2, "initial")]);
+    f.identity(1);
+    f.identity(4); // a stale receipt alone is insufficient, even alongside a new identity request
+    const before = f.writes();
+    await Promise.all([
+        admit(3, "initial"), admit(1, "deep"), admit(4, "initial"),
+        assert.rejects(admit(4, "deep"), /Identify/), assert.rejects(admit(2, "deep"), /Identify/),
+    ]);
+    const persisted = await f.plans.lookup(searchId);
+    assert.deepEqual(persisted.identityAdmittedIds, [id(1), id(2), id(3), id(4)]);
+    assert.deepEqual(persisted.conditionAdmittedIds, [id(1)]);
+    assert.equal(f.writes() - before, 1);
+});
+
 test("a failed batch authorizes no worker and the next admission rereads durable state", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     let offline = true;
