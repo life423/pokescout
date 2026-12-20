@@ -992,6 +992,11 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["Card has a crease, shipped in a sleeve.", 0], ["Sleeve is creased, card is clean", 1],
         ["No returns for cards damaged in transit", 1], ["No returns for creases during shipping", 1],
         ["Visible crease if held to light", 0], ["<p>Small peel on the card edge</p>", 0],
+        // Haunter's lower edge and Dragonite's water damage can be disclosed without a crease.
+        ["Back: paper loss along the bottom edge", 0], ["Visible paper loss on the lower right corner", 0],
+        ["Card has waterlog damage", 0], ["No paper loss on the card", 1],
+        ["Paper loss on the outer packaging", 1], ["Check the edges for paper loss", 1],
+        ["Check for paper loss, small tear on the back", 0], ["No signs of waterlog damage", 1],
         ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
