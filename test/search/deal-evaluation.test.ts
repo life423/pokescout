@@ -200,12 +200,14 @@ test("[critical:damage] a damaged condition in fresh seller notes cannot be hidd
     const row = listing();
     // Moltres 198864371648 used a dash in the seller's explicit condition field.
     for (const note of ["Seller description: Condition - DAMAGED", "Condition – DMG", "This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
-        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte"]) {
+        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte",
+        "Forte sgualcitura", "Leggera sgualcitura", "Pieghe sulla carta"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 0, note);
     }
     for (const note of ["Sleeve condition - DAMAGED", "Condition - not damaged", "The sleeve is in damaged condition", "This is not in damaged condition",
-        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung"]) {
+        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung",
+        "Nessuna sgualcitura", "Senza pieghe", "Forte sgualcitura sulla confezione", "Leggera scoloritura"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 1, note);
     }
