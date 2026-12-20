@@ -33,7 +33,7 @@ const request = (overrides: Record<string, unknown> = {}) => ({
 const store = (name: string) => createGradeStore({ directory: path.join(temporary, name), rubrics });
 
 test("the changed listing grading rubric has its own registered version", () => {
-    assert.equal(rubricFor("listing_full_assessment_v2", sha(FULL_ASSESSMENT_INSTRUCTIONS)), "listing_full_assessment_v2@2");
+    assert.equal(rubricFor("listing_full_assessment_v2", sha(FULL_ASSESSMENT_INSTRUCTIONS)), "listing_full_assessment_v2@3");
 });
 
 test("a saved grade answers the same listing, photos, text and question", async () => {

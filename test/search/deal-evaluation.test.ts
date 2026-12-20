@@ -221,7 +221,7 @@ test("a seller-disclosed crease cannot pass a contradictory optimistic photo gra
 });
 
 test("[critical:ink] Hitmonchan with ink on back cannot pass on an optimistic photo grade", async () => {
-    for (const [suffix, expected] of [["No ink on back", 1], ["MP Ink on back", 0]] as const) {
+    for (const [suffix, expected] of [["No ink on back", 1], ["MP Ink on back", 0], ["Moderately PlayedInk on back", 0], ["Moderately PlayedNo ink on back", 1]] as const) {
         const base = listing(), row = { ...base, title: base.title + " " + suffix };
         const f = fixture([row], [7], { finalist: async () => ({ ...row, retrievedAt: at }),
             select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
@@ -1006,7 +1006,7 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["<p>Damaged</p>", 0], ["DMG", 0], ["This card is damaged", 0],
         ["The packaging is damaged", 1], ["The card is not damaged", 1],
         ["Damaged or incorrect items", 1], ["If this card is damaged, contact us", 1],
-        ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
+        ["Rarity Rare Condition Damaged Set Team Rocket", 0], ["Condition Damaged during shipping", 1], ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
         ["Card shipped in sleeve to prevent bending.", 1], ["Torn sleeve, card is clean", 1],
@@ -1055,15 +1055,16 @@ test("Nidoqueen: unresolved fold risk on one face is distinct from a reflection 
 
 test("[critical:photoCrease] Dark Arbok HP with an unexplained edge mark needs clearer evidence before recommendation", async () => {
     const row = listing(1, 10);
-    for (const [label, detail, expected] of [
-        ["Heavily played (Poor)", "A small light mark is visible near the lower-left edge.", 0],
-        ["Heavily played (Poor)", "A tiny white chip is visible on the edge.", 1],
-        ["Moderately played (Very good)", "A small light mark is visible near the lower-left edge.", 1],
+    for (const [label, area, detail, expected] of [
+        ["Heavily played (Poor)", "back", "A small light mark is visible near the lower-left edge.", 0],
+        ["Heavily played (Poor)", "edges", "Minor edge whitening including a small mark on the back left edge.", 0],
+        ["Heavily played (Poor)", "back", "A tiny white chip is visible on the edge.", 1],
+        ["Moderately played (Very good)", "back", "A small light mark is visible near the lower-left edge.", 1],
     ] as const) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, cardCondition: label }) });
         const assessment = f.reviews.get(row.id)!.conditionAssessment!;
         assessment.confidence = "medium";
-        assessment.findings.push({ area: "back", detail, photoIndices: [2], severity: "minor" });
+        assessment.findings.push({ area, detail, photoIndices: [2], severity: "minor" });
         const result = await f.evaluate(request([row.id]));
         assert.equal(result.recommendations.length, expected, label + detail);
         assert.deepEqual([assessment.condition, assessment.grade], ["lightly-played", 6]);

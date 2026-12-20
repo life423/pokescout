@@ -9,7 +9,7 @@ export function sellerDisclosesCardTape(notes: readonly string[]): boolean {
 }
 
 export function sellerDisclosesCardInk(notes: readonly string[]): boolean {
-    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
+    return notes.some(note => note.replace(/played(?=(?:ink|no\s+ink|pen|marker)\b)/gi, "played ").split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
         !/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|box|packaging|factory|print(?:ing)?|error)\b/i.test(clause) &&
         /\b(?:inked (?:edges?|corners?|borders?)|(?:ink|pen|marker)(?: marks?)? on (?:the )?(?:back|front|card|edge|corner|border))\b/i.test(clause)));
 }
@@ -21,7 +21,7 @@ export function sellerDisclosesDamagedCondition(notes: readonly string[]): boole
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
         !/\b(?:no|not|never|without|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|box|packaging)\b/i.test(clause) &&
         (/^\s*(?:seller description:\s*)?(?:(?:(?:this|the) )?(?:card|copy) is )?(?:damaged|dmg)\s*$/i.test(clause) ||
-        /\b(?:in\s+(?:heavily[ -]played\s*\/\s*)?(?:damaged|dmg)\s+condition|condition\s*[:–—-]\s*(?:damaged|dmg))\b/i.test(clause))));
+        /\b(?:in\s+(?:heavily[ -]played\s*\/\s*)?(?:damaged|dmg)\s+condition|condition(?:\s*[:–—-]\s*|\s+)(?:damaged|dmg)(?!\s+(?:during|in transit)))\b/i.test(clause))));
 }
 
 /** A specific seller disclosure is a reason to resolve a contradiction, not
@@ -60,7 +60,7 @@ export function unresolvedEdgeMark(review: ListingReview, title: string, label?:
     const assessment = review.conditionAssessment;
     if (!assessment || assessment.confidence === "high" || !sellerDamageWarning(title, label) ||
         !["lightly-played", "near-mint", "mint"].includes(assessment.condition ?? "")) return false;
-    return assessment.findings.some(f => f.photoIndices.length > 0 && (f.area === "back" || f.area === "front") &&
+    return assessment.findings.some(f => f.photoIndices.length > 0 && ["front", "back", "edges", "corners"].includes(f.area) &&
         f.severity !== "none-visible" && f.detail.split(/[.!?;]/).some(part =>
             /\b(?:mark|line)s?\b/i.test(part) && /\b(?:edge|border|corner)s?\b/i.test(part) &&
             !/\b(?:no|without|reflection|glare|print line|sleeve)\b/i.test(part)));
