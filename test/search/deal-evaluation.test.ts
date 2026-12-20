@@ -238,6 +238,17 @@ test("[critical:peel] a finalist with a seller-disclosed small peel is withheld 
     }
 });
 
+test("[critical:creaseTitle] a seller title declaring a crease cannot become an optimistic recommendation", async () => {
+    for (const [suffix, expected] of [["Small crease", 0], ["CREASED", 0], ["Crease on back", 0],
+        ["No creases", 1], ["Crease-free", 1], ["Creased sleeve", 1]] as const) {
+        const base = listing(), row = { ...base, title: base.title + " " + suffix };
+        const f = fixture([row], [8], { finalist: async () => ({ ...row, retrievedAt: at }),
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, expected, suffix);
+        assert.equal(f.reviews.get(row.id)!.conditionAssessment!.grade, 8);
+    }
+});
+
 test("[critical:disclosure] a disclosed crease needs a positive photo finding, not a negated mention", async () => {
     const row = listing();
     for (const [detail, expected] of [["No crease is visible; there is heavy wear.", 0], ["A crease crosses the back.", 1]] as const) {

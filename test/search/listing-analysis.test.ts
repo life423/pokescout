@@ -241,8 +241,13 @@ test("byte-identical seller views count once and do not prevent a fully covered 
 });
 
 test("missing centering detail does not erase a supported mint estimate", () => {
-    const mint = { ...assessment(), condition: "mint", grade: 9, cgcGrade: 9.5 };
-    assert.equal(validateConditionAssessment(mint, 3).grade, 9);
+    const mint: ConditionAssessment = { ...assessment(), condition: "mint", grade: 9, cgcGrade: 9.5,
+        summary: "Clear front, back, corners, edges and surface. Centering not measured.",
+        findings: (["front", "back", "surface", "edges", "corners"] as const).map(area => ({
+            area, detail: "Clear view without visible wear.", photoIndices: [area === "back" ? 2 : area === "surface" ? 3 : 1], severity: "none-visible",
+        })) };
+    const result = validateConditionAssessment(mint, 3);
+    assert.deepEqual([result.condition, result.grade, result.cgcGrade], ["mint", 9, 9.5]);
 });
 
 test("final refresh keeps solved metadata gaps solved and saves fresh trusted terms without retaining stale eligibility", async () => {

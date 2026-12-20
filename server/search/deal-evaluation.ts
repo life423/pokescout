@@ -121,6 +121,12 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
         if ((listedAsDamaged(details.title, details.cardCondition) || sellerDisclosesDamagedCondition(details.conditionNotes))
             && review.conditionAssessment?.condition !== "damaged") return false;
         const notes = [details.title, ...details.conditionNotes];
+        // Check both the held title and the full seller disclosure on refresh.
+        // A seller statement can veto an optimistic reading, never set a grade.
+        const assessment = review.conditionAssessment;
+        const crease = assessment?.findings.some(observedCrease);
+        if ((crease || sellerDisclosesCardCrease(notes)) &&
+            (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
         if (sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes)) return false;
     }
     if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
@@ -514,12 +520,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const details = await deps.finalist(pick.listingId, signal);
                     signal?.throwIfAborted();
                     if (details.fromSearchSummary) return null;
-                    // Browse summaries omit seller descriptions. A disclosed
-                    // crease contradicts an optimistic photo grade; never turn
-                    // seller prose into a grade, or recommend the unresolved copy.
-                    if (sellerDisclosesCardCrease(details.conditionNotes) &&
-                        ((prior.review.conditionAssessment?.grade ?? 10) > 3 || (prior.review.conditionAssessment?.cgcGrade ?? 10) > 3 ||
-                            !prior.review.conditionAssessment?.findings.some(observedCrease))) return null;
                     const terms = currentTerms(details, finalAt.toISOString(), destination);
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.

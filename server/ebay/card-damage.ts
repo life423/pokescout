@@ -20,8 +20,8 @@ export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
         const text = clause.toLowerCase();
         if (/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|packaging|box)\b/.test(text) ||
             /\bcrease[- ]free\b/.test(text)) return false;
-        return /\b(?:there (?:is|are)|has|have|with|shows?|contains?|a|an|the|multiple|several)\s+(?:(?:small|minor|light|visible|noticeable|deep|slight|little|major|surface)\s+){0,3}crease(?:s|d)?\b/.test(text) ||
-            /\b(?:card|copy)\s+(?:is\s+)?creased\b/.test(text);
+        if (/\b(?:unclear|unconfirmed|suspected|cannot|can't|some cards|all cards|typical)\b/.test(text)) return false;
+        return /\b(?:creased|creasing|creases?)\b/.test(text);
     }));
 }
 

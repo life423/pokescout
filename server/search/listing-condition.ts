@@ -91,11 +91,11 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     return withinFindings(reading);
 }
 
-/** Only a positive, photo-cited major finding can establish a visible crease. */
+/** A positive, cited card crease matters even when its severity is understated. */
 export function observedCrease(finding: ConditionAssessment["findings"][number]): boolean {
-    return finding.severity === "major" && finding.photoIndices.length > 0 &&
+    return ["minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
         finding.detail.split(/[.!?;]|\b(?:but|however)\b/i).some(part => /\bcreas(?:e|ed|es|ing)\b/i.test(part) &&
-            !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b|\bcrease[- ]free\b/i.test(part));
+            !/\b(?:no|not|without|never|possible|possibly|may|might|could|if|cannot|unclear|uncertain|unconfirmed|suspected|sleeve|holder|slab|case|toploader|packaging)\b|\bcrease[- ]free\b|\bcan't\b/i.test(part));
 }
 const affirmative = (text: string, pattern: RegExp) => text.split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
     !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b/i.test(part));
@@ -140,13 +140,19 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
     return wear.length ? "near-mint" : "mint";
 }
 function withinFindings(reading: ConditionAssessment): ConditionAssessment {
-    if (typeof reading.grade !== "number") return reading;
+    if (typeof reading.grade !== "number" && reading.condition !== "mint" && !reading.findings.some(observedCrease)) return reading;
     const ceiling = findingsCeiling(reading.findings);
-    const grade = Math.min(reading.grade, ceiling);
+    const grade = typeof reading.grade === "number" ? Math.min(reading.grade, ceiling) : null;
     const cgcGrade = typeof reading.cgcGrade === "number" ? Math.min(reading.cgcGrade, ceiling === 3 ? 3 : ceiling + 0.5) : undefined;
     const capped = conditionFromFindings(reading.findings);
     // Keep the assessment's own label when it is already stricter; do not
     // manufacture a raw condition by converting either numerical grade.
     const condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
+    if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
+        !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity === "none-visible")) ||
+        reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {
+        return { ...reading, condition: null, grade: null, confidence: "low",
+            ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
+    }
     return { ...reading, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
 }

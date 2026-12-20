@@ -16,6 +16,32 @@ const assessment = (): ConditionAssessment & { cgcGrade: number | null } => ({
     ],
 });
 
+test("[critical:photoCrease] explicit photographed card creases cap both estimates regardless of severity", () => {
+    for (const severity of ["minor", "moderate", "major"] as const) {
+        const findings = assessment().findings.map(item => item.area === "back"
+            ? { ...item, severity, detail: "A crease crosses the back of the card." } : item);
+        const result = validateConditionAssessment({ ...assessment(), grade: 9, cgcGrade: 9.5, findings }, 4);
+        assert.deepEqual([result.condition, result.grade, result.cgcGrade], ["damaged", 3, 3], severity);
+    }
+    for (const detail of ["No crease is visible", "Possible crease", "A crease on the sleeve", "Unclear if creased",
+        "A crease cannot be confirmed", "The holder is creased", "Crease-free", "A scratch, not a crease"]) {
+        assert.notEqual(findingsCeiling([{ area: "back", severity: "minor", detail, photoIndices: [2] }]), 3, detail);
+    }
+});
+
+test("[critical:mint] mint requires positive coverage of both faces, surface, corners and edges", () => {
+    const clean = assessment().findings.map(item => ({ ...item, severity: "none-visible" as const, detail: "Clear view with no visible wear." }));
+    const input = { ...assessment(), condition: "mint", grade: 9, cgcGrade: 9, findings: clean };
+    assert.equal(validateConditionAssessment(input, 4).condition, "mint");
+    for (const area of ["front", "back", "surface", "edges", "corners"]) {
+        const incomplete = validateConditionAssessment({ ...input, findings: clean.filter(item => item.area !== area) }, 4);
+        assert.deepEqual([incomplete.condition, incomplete.grade, incomplete.cgcGrade], [null, null, null], area);
+    }
+    assert.equal(validateConditionAssessment({ ...input, findings: [] }, 4).condition, null);
+    assert.equal(validateConditionAssessment({ ...input, coverage: { ...input.coverage, surface: false } }, 4).condition, null);
+    assert.equal(validateConditionAssessment({ ...input, condition: "lightly-played" }, 4).condition, "lightly-played");
+});
+
 test("saved raw assessments are rechecked against their findings and selected condition", () => {
     const original = assessment();
     original.condition = "near-mint"; original.grade = 7; original.cgcGrade = 7;

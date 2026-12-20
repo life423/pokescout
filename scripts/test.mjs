@@ -8,11 +8,11 @@ import { spawn } from "node:child_process";
 // Only these tagged behavior checks gate a deploy. Verify actual passes so a
 // renamed, deleted or skipped test cannot silently turn its gate green.
 const critical = process.argv.includes("--critical");
-const gates = ["auth", "session", "allowlist", "denied", "ebay", "credits", "openai", "crease", "ink", "peel", "damage", "disclosure"];
+const gates = ["auth", "session", "allowlist", "denied", "ebay", "credits", "openai", "crease", "photoCrease", "creaseTitle", "mint", "ink", "peel", "damage", "disclosure"];
 const args = critical ? ["--test-reporter=tap", "--test-timeout=30000", "--test-name-pattern=^\\[critical:",
     "test/app.test.ts", "test/accounts/accounts.test.ts", "test/ebay/search-budget.test.ts",
     "test/pricing/research-budget.test.ts", "test/search/interpret.test.ts", "test/search/raw-live-regressions.test.ts",
-    "test/search/deal-evaluation.test.ts"] : [...process.argv.slice(2), "test/**/*.test.*"];
+    "test/search/deal-evaluation.test.ts", "test/search/listing-condition.test.ts"] : [...process.argv.slice(2), "test/**/*.test.*"];
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pokemon-test-suite-"));
 try {
     // Each test file starts a TypeScript worker and several suites spawn more
