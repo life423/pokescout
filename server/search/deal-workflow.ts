@@ -1,4 +1,4 @@
-import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
+import { unresolvedEdgeMark, listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
@@ -24,7 +24,7 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
         // not prevent another copy from receiving its first look.
         if (terms?.availability !== "ACTIVE" || terms.total !== other.total ||
             !review?.conditionAssessment?.coverage.surface || !review.conditionAssessment.coverage.front ||
-            !review.conditionAssessment.coverage.back) continue;
+            !review.conditionAssessment.coverage.back || unresolvedEdgeMark(review, other.title, other.condition)) continue;
         if (review.identityAnalysis === "full-photo-assessment" && review.conditionAssessment.confidence !== "low" &&
             (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
             ["mint", "near-mint"].includes(review.conditionAssessment?.condition ?? "") &&

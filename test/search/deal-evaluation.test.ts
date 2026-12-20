@@ -1052,3 +1052,20 @@ test("Nidoqueen: unresolved fold risk on one face is distinct from a reflection 
         assert.equal(a.condition, "lightly-played");
     }
 });
+
+test("[critical:photoCrease] Dark Arbok HP with an unexplained edge mark needs clearer evidence before recommendation", async () => {
+    const row = listing(1, 10);
+    for (const [label, detail, expected] of [
+        ["Heavily played (Poor)", "A small light mark is visible near the lower-left edge.", 0],
+        ["Heavily played (Poor)", "A tiny white chip is visible on the edge.", 1],
+        ["Moderately played (Very good)", "A small light mark is visible near the lower-left edge.", 1],
+    ] as const) {
+        const f = fixture([row], [6], { finalist: async () => ({ ...row, cardCondition: label }) });
+        const assessment = f.reviews.get(row.id)!.conditionAssessment!;
+        assessment.confidence = "medium";
+        assessment.findings.push({ area: "back", detail, photoIndices: [2], severity: "minor" });
+        const result = await f.evaluate(request([row.id]));
+        assert.equal(result.recommendations.length, expected, label + detail);
+        assert.deepEqual([assessment.condition, assessment.grade], ["lightly-played", 6]);
+    }
+});

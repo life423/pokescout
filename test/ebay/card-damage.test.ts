@@ -86,3 +86,17 @@ test("Dragonite attack damage is not seller condition evidence", () => {
     assert.deepEqual(sellerDescriptionNotes({ description: attack }), []);
     assert.ok(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: attack + "A crease crosses Slam." })));
 });
+
+test("Dark Alakazam attack instructions do not obscure seller damage", () => {
+    const attack = "<p>Teleport Blast \u2014 30 damage</p><p>(Do the damage before switching the Pok\u00e9mon.)</p>";
+    const notes = sellerDescriptionNotes({ description: attack + "<p>Very small crease in bottom left corner.</p>" });
+    assert.deepEqual(notes, ["Seller description: Very small crease in bottom left corner"]);
+    assert.equal(sellerDisclosesCardCrease(notes), true);
+});
+
+test("Kabutops seller grade definitions are separate from actual copy damage", () => {
+    const guide = "<p>MP - Moderate Play cards will have severe whitening, minor creases, surface issues.</p>" +
+        "<p>HP - Heavily Played cards will have very worn edges/corners, severe and prominent creases.</p>";
+    assert.deepEqual(sellerDescriptionNotes({ description: guide }), []);
+    assert.equal(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: guide + "<p>This card has a crease.</p>" })), true);
+});

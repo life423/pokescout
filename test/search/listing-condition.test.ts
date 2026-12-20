@@ -284,3 +284,16 @@ test("Pinsir retains observations on both sides of a contradictory wear conclusi
         ["Seller described a moderately played card. Edge wear is heavy.", "Seller described a moderately played card. Edge wear is heavy."],
     ]) assert.equal(validateConditionAssessment({ ...input, summary }, 4).summary, expected);
 });
+
+test("[critical:photoCrease] Hitmonlee line beyond both edges is inconclusive without independent damage", () => {
+    const input = assessment();
+    const front = input.findings.find(f => f.area === "front")!;
+    front.severity = "major";
+    front.detail = "Horizontal crease crosses the lower attack area and continues past both card edges into the background.";
+    const disputed = validateConditionAssessment(input, 4);
+    assert.deepEqual([disputed.condition, disputed.grade, disputed.cgcGrade, disputed.confidence], [null, null, null, "low"]);
+    const back = input.findings.find(f => f.area === "back")!;
+    back.detail = "A separate crease runs through the back corner.";
+    const confirmed = validateConditionAssessment(input, 4);
+    assert.deepEqual([confirmed.condition, confirmed.grade, confirmed.cgcGrade], ["damaged", 3, 3]);
+});

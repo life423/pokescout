@@ -11,7 +11,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
+import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -120,7 +120,7 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
     // Development replay judges each saved quote at the moment eBay gave it.
     const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
     if (criteria.grader === "raw") {
-        if (!recommendable(review)) return false;
+        if (!recommendable(review) || unresolvedEdgeMark(review, details.title, details.cardCondition)) return false;
         // Check the held title before choosing, and repeat on the fresh
         // finalist details. Seller wording never becomes a photo grade.
         if ((listedAsDamaged(details.title, details.cardCondition) || sellerDisclosesDamagedCondition(details.conditionNotes))

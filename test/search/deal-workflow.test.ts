@@ -1276,3 +1276,17 @@ for (const scenario of ["slow gallery", "late gallery", "rejected gallery"] as c
         assert.equal(f.calls.filter(c => c.stage === "initial" && c.id !== priced.id).length,
             scenario === "rejected gallery" ? 6 : 5, "stop photo checks once all quotes are allocated");
     });
+
+test("an unresolved Dark Arbok edge mark cannot defer another copy", () => {
+    const criteria = exact(card());
+    const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1));
+    const reviews = Object.fromEntries(rows.map(row => [row.id, { result: identity(row, card(), criteria, true) }]));
+    const last = rows[4]!;
+    const reading = reviews[last.id]!.result.conditionAssessment!;
+    reading.confidence = "medium";
+    reading.findings.push({ area: "back", detail: "A light mark is visible near the lower-left edge.", severity: "minor", photoIndices: [2] });
+    const next = { ...listing(6), price: 130, total: 130 };
+    assert.equal(rawPriceCeilingReached(next, rows, reviews, criteria), true);
+    last.condition = "Heavily played (Poor)";
+    assert.equal(rawPriceCeilingReached(next, rows, reviews, criteria), false);
+});

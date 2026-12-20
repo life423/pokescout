@@ -1,3 +1,5 @@
+import type { ListingReview } from "../../shared/listing-review.ts";
+import { sellerDamageWarning } from "../../shared/condition-wording.ts";
 import { structuralDamage } from "../search/structural-damage.ts";
 
 export function sellerDisclosesCardTape(notes: readonly string[]): boolean {
@@ -50,4 +52,16 @@ export function sellerDisclosesSevereDamage(notes: readonly string[]): boolean {
         !/\b(?:no|not|without|never|free of|free from|possible|possibly|may|might|could|if|guide|example|sleeve|holder|case|box|packaging|shipping|transit|policy|prevent|protection|wear and tear)\b/i.test(part) &&
         (/\b(?:paper|surface|ink)[- ]loss\b/i.test(part) && !/\b(?:check|inspect|look)\b[^,;]*\bfor (?:paper|surface|ink)[- ]loss\b/i.test(part) ||
         /\b(?:(?:water(?:log(?:ged)?)?|liquid) damage(?:d)?|(?:small |visible |edge |corner |surface )?(?:tear|rip) (?:in|on|along|at|through) (?:the )?(?:card|front|back|edge|corner)|(?:torn|ripped|trimmed) (?:card|corner|edge)|card (?:is |was |has been )?(?:torn|ripped|trimmed))\b/i.test(part))));
+}
+
+// A strong mismatch plus an unresolved mark needs a closer view. This only
+// affects selection and price deferral. Seller text cannot set a photo grade.
+export function unresolvedEdgeMark(review: ListingReview, title: string, label?: string | null): boolean {
+    const assessment = review.conditionAssessment;
+    if (!assessment || assessment.confidence === "high" || !sellerDamageWarning(title, label) ||
+        !["lightly-played", "near-mint", "mint"].includes(assessment.condition ?? "")) return false;
+    return assessment.findings.some(f => f.photoIndices.length > 0 && (f.area === "back" || f.area === "front") &&
+        f.severity !== "none-visible" && f.detail.split(/[.!?;]/).some(part =>
+            /\b(?:mark|line)s?\b/i.test(part) && /\b(?:edge|border|corner)s?\b/i.test(part) &&
+            !/\b(?:no|without|reflection|glare|print line|sleeve)\b/i.test(part)));
 }
