@@ -59,6 +59,8 @@ test("Value keeps price context through loading and retry, defaults to sales and
         }
     };
     await audit("loading");
+    assert.equal(await page.getByText(/Team Rocket · 1st Edition · 4\/82/).count(), 1);
+    for (const source of ["ebay", "tcgplayer"]) assert.match(await page.locator("div[data-source=" + source + "]").first().innerText(), /1st Edition/);
     release();
     await page.getByRole("button", { name: "Try again" }).tap();
     const tabs = page.getByRole("tab");

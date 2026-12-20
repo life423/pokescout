@@ -107,7 +107,7 @@ test("printing layer: unlabeled sales with a silent title are Unlimited, titles 
     const first = decidePrintings(sales, { ...darkCharizard, edition: "first-edition", variant: "1st Edition Holofoil" });
     assert.deepEqual(first.get(sales[0]!.id), { ok: false, reason: "wrong-card" });
     assert.deepEqual(first.get(sales[2]!.id), { ok: true, from: "title" });
-    assert.deepEqual(first.get(sales[5]!.id), { ok: true, from: "label" });
+    assert.deepEqual(first.get(sales[5]!.id), { ok: false, reason: "wrong-card" });
     // A title read names an edition in wording the rules miss.
     const read = decidePrintings([sales[0]!], darkCharizard, () => "first-edition");
     assert.deepEqual(read.get(sales[0]!.id), { ok: false, reason: "wrong-card" });

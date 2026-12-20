@@ -40,7 +40,7 @@ function nearbyGrades(target: Extract<ValueTarget, { kind: "graded" }>): ValueTa
 const mixText = (mix: CardValue["mix"]) => Object.entries(mix).sort((a, b) => b[1]! - a[1]!).map(([code, share]) => `${percent(share!)} ${code}`).join(", ");
 
 /** What the panel shows of the card before its value arrives. */
-export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; image: string | null }
+export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; edition?: CardValue["printing"]["edition"]; image: string | null }
 
 export function CardValuePanel({ catalogId, finish, firstEdition = false, initialTarget, suggestions = [], card, onChangePrinting }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
@@ -85,6 +85,10 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
     const tcgplayer = prices?.tcgplayer ?? current?.tcgplayer ?? null;
     const known = current?.printing ?? prices?.printing;
     const identity: ValueCard | undefined = card ?? (known && { name: known.name, set: known.set, number: known.number, finish: known.finish, firstEdition: known.edition === "first-edition", image: known.image });
+    const set = identity?.set.replace(/\s*\((?:Shadowless|Unlimited|1st Edition)\)$/i, "");
+    const edition = firstEdition || identity?.firstEdition || known?.edition === "first-edition" ? "1st Edition"
+        : /shadowless/i.test(identity?.set ?? "") || known?.edition === "shadowless" ? "Shadowless"
+        : set === "Base Set" || identity?.edition === "unlimited" || known?.edition === "unlimited" || /^unlimited\b/i.test(known?.variant ?? "") ? "Unlimited" : "";
     const loading = !current && !error;
     return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
         <div className={styles.hero}>
@@ -92,11 +96,11 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
                 {identity.image && <img className={styles.art} src={identity.image} alt={`${identity.name}, ${identity.set}`} />}
                 <div className={styles.named}>
                     <h3>{identity.name}</h3>
-                    <p>{identity.set} · {identity.number} · {FINISH_NAMES[identity.finish]}{identity.firstEdition ? " · 1st Edition" : ""}</p>
+                    <p>{[set, edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>
                     {onChangePrinting && <button type="button" className={styles.change} onClick={onChangePrinting}>Change printing</button>}
                 </div>
             </div>}
-            <Estimates target={target} current={current} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={setTarget} />
+            <Estimates edition={edition} target={target} current={current} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={setTarget} />
         </div>
         {suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
             <span className={styles.fieldLabel}>From your scan</span>
@@ -152,8 +156,8 @@ function SalesLoading() {
         <span className={styles.activity} aria-hidden="true" />
     </div>;
 }
-function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPick }: {
-    target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
+function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRetry, onPick }: {
+    edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
 }) {
     const label = targetLabel(target), key = targetKey(target);
     let tcg: React.ReactNode;
@@ -178,7 +182,7 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
     const sample = current && current.estimate.price !== null ? saleSample(current) : "";
     return <div className={styles.estimates} aria-live="polite">
         <div className={styles.estimate} data-source="ebay" data-estimated={estimate?.estimated || undefined} data-in-condition={estimate?.inCondition}>
-            <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} <span className={styles.what}>{label}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</p>
+            <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} <span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</p>
             {error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
                 : !estimate ? <SalesLoading />
                 : estimate.price === null ? <div className={styles.thin}>
@@ -191,7 +195,7 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
                     <p className={styles.basis} title={current?.salesCoverage?.complete === false ? undefined : estimate.basis}>{sample}{target.kind === "raw" && target.condition !== "any" && estimate.inCondition < estimate.salesUsed ? `, ${estimate.inCondition.toLocaleString("en-US")} listed as ${target.condition}` : ""}</p></>}
         </div>
         <div className={styles.estimate} data-source="tcgplayer">
-            <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer <span className={styles.what}>{label}</span></p>
+            <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer <span className={styles.what}>{[edition, label].filter(Boolean).join(" · ")}</span></p>
             {tcg}
         </div>
     </div>;
