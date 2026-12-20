@@ -56,3 +56,60 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     assert.deepEqual(await readShipping(), [null]);
     assert.deepEqual(calls, [null, firstLocation, secondLocation, extendedLocation].map(location => ["details", location]));
 });
+
+import { getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, searchSummaryDetails } from "../../server/ebay/listings.ts";
+import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
+import { pageQuoteStats } from "../../server/search/card-search.ts";
+
+test("unknown totals recover once across duplicate pages and final validation, but changed evidence fails closed", async t => {
+    offlineEbayCredentials(t);
+    const original = process.env.EBAY_SHIP_TO_ZIP;
+    t.after(() => { if (original == null) delete process.env.EBAY_SHIP_TO_ZIP; else process.env.EBAY_SHIP_TO_ZIP = original; });
+    process.env.EBAY_SHIP_TO_ZIP = "10001";
+    const photo = (key: string) => ({ imageUrl: "https://i.ebayimg.com/images/g/" + key + "/s-l1600.jpg" });
+    const usd = (value: string) => ({ value, currency: "USD" });
+    const base = { title: "Fossil Moltres", itemWebUrl: "https://www.ebay.com/itm/123456789012", buyingOptions: ["FIXED_PRICE"],
+        price: usd("12"), image: photo("front"), additionalImages: [photo("back")] };
+    let calls = 0;
+    let live: unknown;
+    t.mock.method(globalThis, "fetch", async (input: unknown) => {
+        if (String(input).includes("oauth2/token")) return Response.json({ access_token: "offline", expires_in: 3600 });
+        if (String(input).includes("rate_limit")) return offlineBrowseLimits();
+        assert.match(String(input), /browse\/v1\/item\//);
+        calls++;
+        return Response.json(live);
+    });
+    const signal = new AbortController().signal;
+    for (const [index, change] of [{}, { price: usd("13") }, { additionalImages: [photo("back"), photo("extra")] },
+        { shippingOptions: [] }, { estimatedAvailabilities: [{ estimatedAvailabilityStatus: "OUT_OF_STOCK" }] }].entries()) {
+        const id = "v1|12345678901" + index + "|0";
+        const item = { ...base, itemId: id };
+        live = { ...item, shippingOptions: [{ shippingCost: usd("3") }], estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK" }], ...change };
+        await rememberSearchSummaries([item]);
+        const held = (await searchSummaryDetails(id))!;
+        assert.equal(held.shipping, null);
+        const recovered = await recoverFinalistQuote(id, listingSourceFingerprint(held), signal);
+        await rememberSearchSummaries([item]);
+        if (!index) {
+            assert.equal(recovered?.shipping, 3);
+            assert.equal((await searchSummaryDetails(id))?.shipping, 3);
+            assert.equal((await getFinalistDetails(id, signal)).shipping, 3);
+            await rememberSearchSummaries([{ ...item, price: usd("15") }]);
+            assert.equal((await searchSummaryDetails(id))?.shipping, null);
+        } else {
+            assert.equal(recovered, null);
+            assert.equal((await searchSummaryDetails(id))?.shipping, null);
+        }
+        assert.equal(calls, index + 1);
+    }
+});
+
+test("shipping counters distinguish masked, mismatched and unconfirmed calculated estimates without destination data", () => {
+    const items = ["1****", "90001", undefined, "*****", "10001-1234"].map(postalCode => ({
+        itemId: "private", title: "private", price: { value: "10", currency: "USD" },
+        shippingOptions: [{ shippingCostType: "CALCULATED", shippingCost: { value: "0", currency: "USD" },
+            shipToLocationUsedForEstimate: { country: "US", postalCode } }],
+    }));
+    assert.deepEqual(pageQuoteStats(items, "10001"), { summaries: 5, priced: 2, unpriced: 3,
+        dropped: { "postal-mismatch-different-first": 1, "calculated-no-echo": 2 } });
+});

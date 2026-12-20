@@ -208,7 +208,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
             // Reorder only waiting work when another page arrives. Keep both title groups in price order.
-            if (criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
+            if (seen.size > prior && criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
             if (seen.size > prior) {
                 if (services.recover && data.shippingDestination && criteria.set && criteria.number) {
                     const regular = identities.filter(row => row.total != null);

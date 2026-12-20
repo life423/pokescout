@@ -253,6 +253,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     run.groups = groupIdentifiedPrintings(run.reviews, run.criteria);
                 }
             }
+            if (run.criteria.grader === "raw" && (run.data.shippingDestination ?? null) !== configuredShippingZip())
+                throw new SearchInputError("Your delivery destination changed. Search again for current prices.");
             // A watcher that reattaches after a refresh starts from these listings.
             emit(run, { type: "batch", data: run.data, criteria: run.criteria });
             selected = job.selected ? run.groups.find(group => group.key === job.selected) : undefined;

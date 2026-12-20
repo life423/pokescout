@@ -12,7 +12,7 @@ import { dailyAccountKey, EbayBudgetError, ebayBudgetFailure } from "./daily-bud
 const VALID_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 /** One search's eBay call count. Older records (versions 1 and 2) keep their count and are
  * rewritten as version 3 on their next call; their former limits no longer apply. */
-type Ledger = { version: 3; searchId: string; used: number };
+type Ledger = { version: 3; searchId: string; used: number; recoveries?: string[] };
 export class EbaySearchBudgetError extends EbayBudgetError {}
 /** Hard limit on eBay Browse calls for one search, its follow-up work included (December 19
  * decision). A raw search needs about 3 result pages plus finalist re-reads. Nothing exceeds
@@ -45,11 +45,15 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 3, searchId: id, used: 0 };
             throw new EbaySearchBudgetError("The eBay per-search request accounting could not be read. No Browse request was sent.");
         }
-        const ledger = value as { version?: unknown; searchId?: unknown; used?: unknown } | null;
+        const ledger = value as { version?: unknown; searchId?: unknown; used?: unknown; recoveries?: unknown } | null;
         if (!ledger || ![1, 2, 3].includes(ledger.version as number) || ledger.searchId !== id || !Number.isSafeInteger(ledger.used) || (ledger.used as number) < 0) {
             throw new EbaySearchBudgetError("The eBay per-search request accounting is invalid. No Browse request was sent.");
         }
-        return { version: 3, searchId: id, used: ledger.used as number };
+        const attempts = ledger.recoveries;
+        if (attempts !== undefined && (!Array.isArray(attempts) || attempts.length > Math.min(5, Number(ledger.used)) ||
+            attempts.some(key => typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key))))
+            throw new EbaySearchBudgetError("Invalid quote accounting. No request was sent.");
+        return { version: 3, searchId: id, used: ledger.used as number, ...(Array.isArray(attempts) && { recoveries: attempts as string[] }) };
     };
     return {
         async status(searchId?: string): Promise<EbaySearchAllowance | null> {
@@ -57,7 +61,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             const id = requireBrowseSearchId(searchId), ledger = await read(id);
             return { searchId: id, limit: EBAY_SEARCH_CALL_CAP, remaining: Math.max(0, EBAY_SEARCH_CALL_CAP - ledger.used), used: ledger.used };
         },
-        reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true }: { capped?: boolean } = {}): Promise<void> {
+        reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true, recoveryId }: { capped?: boolean; recoveryId?: string } = {}): Promise<void> {
             const id = requireBrowseSearchId(searchId);
             return serial(id, async () => {
                 signal?.throwIfAborted();
@@ -68,6 +72,14 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
                         // The hard cap is checked under the search's lease, so parallel workers,
                         // retries and other processes can never push one search past it.
                         if (capped && ledger.used >= EBAY_SEARCH_CALL_CAP) throw new EbaySearchCapError();
+                        if (recoveryId !== undefined) {
+                            const key = createHash("sha256").update(recoveryId).digest("hex");
+                            const attempts = ledger.recoveries ?? [];
+                            // Keep ten calls available for final checks and replacements.
+                            if (!capped || attempts.includes(key) || attempts.length >= 5 || ledger.used >= EBAY_SEARCH_CALL_CAP - 10)
+                                throw new EbaySearchBudgetError("Optional shipping lookup unavailable.", "QUOTA");
+                            ledger.recoveries = [...attempts, key];
+                        }
                         await reserveDaily();
                         // Persist before dispatch. Failed/uncertain requests are
                         // never refunded: eBay may already have counted them.
@@ -98,6 +110,6 @@ export function browseSearchAllowance() { return currentBudget().status(getBudge
 /** Every eBay Browse call of a search counts toward its 30-call cap, admins included. An
  * auction's price check is not a search: it is counted under the auction, uncapped, and
  * still stops at the app's daily reserve. */
-export function reserveSearchBrowseRequest(reserveDaily: () => Promise<void>, signal?: AbortSignal) {
-    return currentBudget().reserve(getBudgetContext().searchId, reserveDaily, signal, { capped: getProviderContext().auctionCheck !== true });
+export function reserveSearchBrowseRequest(reserveDaily: () => Promise<void>, signal?: AbortSignal, recoveryId?: string) {
+    return currentBudget().reserve(getBudgetContext().searchId, reserveDaily, signal, { recoveryId, capped: getProviderContext().auctionCheck !== true });
 }

@@ -143,3 +143,15 @@ test("reattaching sends only the latest growing inventory and retains review eve
     assert.deepEqual(batches[0]!.data.identityCandidateIds, ["a", "b", "c"]);
     assert.deepEqual(events.filter(event => event.type === "reviewed").map(event => event.listingId).sort(), ["a", "b", "c"]);
 });
+test("changed destination blocks raw continuation before spending", async () => {
+    let calls = 0;
+    const runs = createSearchRuns({
+        inventory: (async () => ({ seed: {}, data: { ...data(["a"]), shippingDestination: "10001-1234" }, criteria: { name: "Lugia", grader: "raw" } })) as any,
+        admit: async () => { calls++; }, review: async () => { calls++; throw new Error("unexpected"); },
+    });
+    await runs.start(searchId, { kind: "continue" });
+    const events: SearchRunEvent[] = [];
+    await runs.watch(searchId, event => events.push(event))!.done;
+    assert.equal(calls, 0);
+    assert.ok(events.some(event => event.type === "error" && /delivery destination changed/i.test(event.message)));
+});

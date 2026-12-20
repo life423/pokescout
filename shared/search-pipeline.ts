@@ -103,7 +103,7 @@ export function plausibleIdentity(review: ListingReview): boolean {
 
 export function rankOffers(result: CardSearchResponse, reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest | null,
     requireFreshOffer = true, evaluation?: DealEvaluation | null) {
-    const bound = (value: unknown) => value == null || value === "" ? null : Number(value);
+    const bound = (value: unknown) => value == null || (typeof value === "string" && !value.trim()) ? null : Number(value);
     const minimum = bound(result.priceRange?.minPrice ?? criteria?.minPrice), maximum = bound(result.priceRange?.maxPrice ?? criteria?.maxPrice);
     const within = (total: number | null) => total !== null && Number.isFinite(total) && total > 0 && (minimum === null || total >= minimum) && (maximum === null || total <= maximum);
     const rows = [...result.verified, ...result.candidates].map(original => {

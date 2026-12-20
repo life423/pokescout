@@ -10,7 +10,7 @@ import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { getCurrentOfferDetails, getListingDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -330,7 +330,7 @@ const replaySelect: Dependencies["select"] = async (request, signal) => {
 };
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
-        details: getCurrentOfferDetails, finalist: overrides.details ?? ((id, signal) => getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal })), verifyEnabled: STRONGER_VERIFY, summary: searchSummaryDetails, select: replaySelect,
+        details: getCurrentOfferDetails, finalist: overrides.details ?? getFinalistDetails, verifyEnabled: STRONGER_VERIFY, summary: searchSummaryDetails, select: replaySelect,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {

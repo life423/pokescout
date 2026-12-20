@@ -26,7 +26,7 @@ export class EbayError extends Error {
     }
 }
 
-export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSignal; keepReserve?: boolean } = {}): Promise<T> {
+export async function ebayGet<T>(path: string, { signal, recoveryId }: { signal?: AbortSignal; keepReserve?: boolean; recoveryId?: string } = {}): Promise<T> {
     signal?.throwIfAborted();
     assertEbayApiAllowed();
     requireLiveProvider("EBAY");
@@ -60,7 +60,7 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
             const pressure = await browsePressure();
             if (pressure) await paceCurrentBrowse(pressure, signal);
         }
-        await reserveSearchBrowseRequest(() => reserveBrowseRequest(signal, bucket), signal);
+        await reserveSearchBrowseRequest(() => reserveBrowseRequest(signal, bucket), signal, recoveryId);
     }
     signal?.throwIfAborted();
     const { response, body: data } = await fetchJson(`${EBAY_API}${path}`, { headers, signal }, { service: "eBay" });

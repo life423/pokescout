@@ -195,3 +195,25 @@ test("two automatic grading-watch scans consume the same persisted Browse allowa
     assert.equal(ownerBudget?.used, 2);
     for (const searchId of ids) assert.equal((await withProviderContext({ searchId }, browseSearchAllowance))?.used, 0);
 });
+
+test("[critical:recovery] parallel quote workers share five durable slots and preserve final checks", async t => {
+    const directory = await temporary(t);
+    const open = () => createSearchBrowseBudget({ directory });
+    const workers = [open(), open()];
+    let calls = 0;
+    const daily = async () => { calls++; };
+    const results = await Promise.allSettled(Array.from({ length: 22 }, (_, n) =>
+        workers[n % 2].reserve("raw", daily, undefined, { recoveryId: String(n) })));
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 5);
+    assert.equal(calls, 5);
+    await assert.rejects(open().reserve("raw", daily, undefined, { recoveryId: "new" }), EbayBudgetError);
+    for (let n = 5; n < 30; n++) await workers[0].reserve("raw", daily);
+    await assert.rejects(open().reserve("raw", daily), EbaySearchCapError);
+    assert.equal(calls, 30);
+    await open().reserve("next", daily, undefined, { recoveryId: "same" });
+    await assert.rejects(open().reserve("next", daily, undefined, { recoveryId: "same" }), EbayBudgetError);
+    assert.equal(calls, 31);
+    for (let n = 1; n < 20; n++) await workers[0].reserve("next", daily);
+    await assert.rejects(open().reserve("next", daily, undefined, { recoveryId: "different" }), EbayBudgetError);
+    assert.deepEqual(await open().status("next"), usage("next", 20));
+});

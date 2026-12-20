@@ -1,5 +1,5 @@
 import { listingSourceFingerprint } from "../search/listing-source.ts";
-import { browseSearchAllowance } from "./search-budget.ts";
+
 import { structuralDamage } from "../search/structural-damage.ts";
 import { sellerDisclosesCardTape, sellerDisclosesCardInk } from "./card-damage.ts";
 import { AsyncResource } from "node:async_hooks";
@@ -144,7 +144,7 @@ function listingDates(item: EbayItem) {
     return { ...(listedAt ? { listedAt } : {}), ...(createdAt ? { createdAt } : {}) };
 }
 
-type ShippingDrop = "none" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
+type ShippingDrop = "none" | "calculated-no-echo" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
 export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: string | null,
     dropped?: (reason: ShippingDrop, firstDigitMatches?: boolean) => void): number | null {
     if (!item.shippingOptions?.length) dropped?.("none");
@@ -153,6 +153,9 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
         const destination = option.shipToLocationUsedForEstimate;
         if (destination?.country && destination.country !== "US") { dropped?.("non-US"); continue; }
         const echoed = destination?.postalCode?.split("-")[0];
+        if (option.shippingCostType === "CALCULATED" && (!echoed || !/\d/.test(echoed))) {
+            dropped?.("calculated-no-echo"); continue;
+        }
         if (echoed && !zip) { dropped?.("postal-no-zip"); continue; }
         if (echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
             dropped?.("postal-mismatch", echoed[0] === "*" ? undefined : echoed[0] === zip[0]);
@@ -407,14 +410,25 @@ export async function rememberSearchSummaries(items: readonly unknown[] | undefi
         try {
             const details = toListingDetails(value);
             const entry = { details: { ...details, availability: details.availability === "UNAVAILABLE" ? "UNAVAILABLE" as const : "ACTIVE" as const, fromSearchSummary: true }, at };
-            searchSummaries.set(summaryKey(scope, value.itemId), entry);
+            if (!scope) searchSummaries.set(summaryKey(scope, value.itemId), entry);
             added[value.itemId] = entry;
         } catch { /* a malformed summary keeps the getItem path */ }
     }
     if (!scope || !Object.keys(added).length) return;
     await withFileLease(summaryLease(scope), async () => {
         const held = await readCache<Record<string, { details: ListingDetails; at: number }>>(summaryCacheKey(scope), 1) ?? {};
+        for (const [id, next] of Object.entries(added)) {
+            const prior = held[id];
+            if (prior && validRecovery(next.details, prior.details, configuredShippingZip()) &&
+                (next.details.shipping == null || next.details.shipping === prior.details.shipping)) added[id] = prior;
+            else if (prior?.details.fromSearchSummary && prior.details.shipping != null && next.details.shipping == null &&
+                prior.details.shippingDestination === next.details.shippingDestination && prior.details.price === next.details.price &&
+                prior.details.availability === next.details.availability && prior.details.buyingOption === next.details.buyingOption &&
+                prior.details.itemGroupType === next.details.itemGroupType && at - prior.at <= SUMMARY_MAX_AGE_MS &&
+                listingSourceFingerprint(prior.details) === listingSourceFingerprint(next.details)) added[id] = prior;
+        }
         await writeCache(summaryCacheKey(scope), { ...held, ...added });
+        for (const [id, entry] of Object.entries(added)) searchSummaries.set(summaryKey(scope, id), entry);
     }, { independentWork: true, timeoutError: () => new Error("The search's saved listing summaries are busy.") });
 }
 export async function searchSummaryDetails(itemId: string): Promise<ListingDetails | null> {
@@ -438,17 +452,17 @@ export async function searchSummaryDetails(itemId: string): Promise<ListingDetai
         entry = searchSummaries.get(key);
     }
     if (!entry || Date.now() - entry.at > SUMMARY_MAX_AGE_MS) return null;
-    const held = entry.details;
-    if (held.shipping != null || !scope) return held;
-    const recovered = await readCache<ListingDetails>(recoveredKey(scope, itemId), OFFER_QUOTE_MAX_AGE_MS / 3_600_000);
-    return recovered && validRecovery(held, recovered, configuredShippingZip()) ? recovered : held;
+    return entry.details;
 }
 
-const recoveredKey = (scope: string, id: string) => `raw-finalist-quote:v1:${scope}:${id}`;
-export const MAX_RAW_RECOVERIES = 5;
+export async function getFinalistDetails(id: string, signal: AbortSignal) {
+    const saved = await searchSummaryDetails(id);
+    if (saved && !saved.fromSearchSummary && validRecovery(saved, saved, configuredShippingZip())) return saved;
+    return getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal });
+}
 function validRecovery(held: ListingDetails, live: ListingDetails, zip: string | null) {
     const age = Date.now() - Date.parse(live.retrievedAt ?? "");
-    return zip && held.shippingDestination === zip && live.shippingDestination === zip && live.id === held.id &&
+    return zip && held.availability === "ACTIVE" && held.buyingOption === "FIXED_PRICE" && !held.itemGroupType && held.shippingDestination === zip && live.shippingDestination === zip && live.id === held.id &&
         live.availability === "ACTIVE" && live.buyingOption === "FIXED_PRICE" && !live.itemGroupType &&
         !live.fromSearchSummary && age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS &&
         live.price === held.price && live.price != null && live.price > 0 && live.shipping != null &&
@@ -464,25 +478,20 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
     if (!held || held.shippingDestination !== zip || held.availability !== "ACTIVE" ||
         held.images.length < 2 || held.buyingOption !== "FIXED_PRICE" || listingSourceFingerprint(held) !== fingerprint) return null;
     if (held.shipping != null) return held;
-    const key = `raw-quote-attempts:v1:${scope}`;
-    const admitted = await withFileLease(summaryLease(scope), async () => {
-        signal.throwIfAborted();
-        const ids = await readCache<string[]>(key, 24) ?? [];
-        const allowance = await browseSearchAllowance();
-        // Leave at least ten calls for discovery, final checks and replacements.
-        if (!allowance || allowance.searchId !== scope || allowance.remaining <= 10 + MAX_RAW_RECOVERIES - ids.length - 1 ||
-            ids.includes(id) || ids.length >= MAX_RAW_RECOVERIES) return false;
-        await writeCache(key, [...ids, id]);
-        return true;
-    }, { signal, independentWork: true, timeoutError: () => new Error("Quote recovery is busy.") });
-    if (!admitted) return null;
-    signal.throwIfAborted();
-    // Single getItem only. The normal search ledger and daily reserve still apply.
-    const live = await getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal });
+    if ((await ebayUsage())?.braking) return null;
+    const live = toListingDetails(await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id }));
     signal.throwIfAborted();
     if (!validRecovery(held, live, zip)) return null;
-    await writeCache(recoveredKey(scope, id), live);
-    return live;
+    return withFileLease(summaryLease(scope), async () => {
+        const rows = await readCache<Record<string, { details: ListingDetails; at: number }>>(summaryCacheKey(scope), 1);
+        const latest = rows?.[id]?.details;
+        if (!rows || !latest || latest.shipping != null || !validRecovery(latest, live, zip)) return null;
+        signal.throwIfAborted();
+        rows[id] = { details: live, at: Date.now() };
+        await writeCache(summaryCacheKey(scope), rows);
+        searchSummaries.set(summaryKey(scope, id), rows[id]);
+        return live;
+    }, { signal, independentWork: true, timeoutError: () => new Error("Quote recovery is busy.") });
 }
 
 function toListingDetails(item: EbayItem): ListingDetails {

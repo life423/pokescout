@@ -1121,3 +1121,22 @@ test("five cheaper good copies do not exclude offers within the 20% band", async
     assert.equal(deep.length, 20);
     assert.deepEqual(totals.slice(0, 5).filter(id => deep.includes(id)).length, 5, "the cheapest copies are checked first");
 });
+
+test("photo-qualified unknown shipping reaches assessment only with a confirmed in-range total", async () => {
+    for (const total of [104, null, 115]) {
+        const f = harness();
+        const row = f.rows[0]!;
+        row.total = row.shipping = null;
+        const review = f.services.review;
+        f.services.review = async (...args) => ({ ...await review(...args), availablePhotoCount: 2 });
+        const probes: string[] = [];
+        f.services.recover = async (id, fingerprint) => {
+            probes.push(fingerprint);
+            return total == null ? null : { price: 101, shipping: total - 101, total, shippingDestination: zip, checkedAt: at, availability: "ACTIVE" };
+        };
+        await runDealWorkflow(f.data, { ...exact(card()), maxPrice: 110 }, f.services, f.events, new AbortController().signal);
+        assert.deepEqual(probes, [row.sourceFingerprint]);
+        assert.equal(f.calls.some(call => call.stage === "deep"), total === 104);
+        assert.equal(f.completed[row.id]?.result?.refreshedTerms?.total, total);
+    }
+});
