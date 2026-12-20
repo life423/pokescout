@@ -1,0 +1,179 @@
+import { useEffect, useState } from "react";
+import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
+import { fetchMovers, type MoversQuery } from "./api.ts";
+import { CHANGE_LABELS, detailText, dollarMoves, dollars, money, percent, ruleText, salesText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import styles from "./MoversPage.module.css";
+
+const WINDOWS: MoverWindow[] = ["24h", "7d", "30d"];
+const FLOORS = [20, 50, 100, 250, 500];
+const UP_ARROW = "M6 2l5 8H1z", DOWN_ARROW = "M6 10L1 2h10z";
+
+type Load = { state: "loading" } | { state: "error" } | { state: "ready"; data: MoversResponse };
+
+function Arrow({ direction, size = 12 }: { direction: MoverDirection; size?: number }) {
+    return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12"><path d={direction === "up" ? UP_ARROW : DOWN_ARROW} fill="currentColor" /></svg>;
+}
+/** A plain card-shaped placeholder until card images are mapped (see docs/claude/movers-wiring.md). */
+function Thumb({ className }: { className: string }) {
+    return <span className={className} aria-hidden="true"><span /></span>;
+}
+function Spark({ values, className }: { values?: number[]; className: string }) {
+    const points = sparkPoints(values);
+    if (!points) return <span className={className} aria-hidden="true" />;
+    return <svg className={className} viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+        <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>;
+}
+
+export function MoversPage({ onOpenCard, load = fetchMovers }: {
+    onOpenCard: (tcgplayerId: string) => void;
+    /** Injectable for tests and screenshots. */
+    load?: (query: MoversQuery, signal?: AbortSignal) => Promise<MoversResponse>;
+}) {
+    const [direction, setDirection] = useState<MoverDirection>("up");
+    const [period, setPeriod] = useState<MoverWindow>("7d");
+    const [minPrice, setMinPrice] = useState(20);
+    const [showAll, setShowAll] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    const [result, setResult] = useState<Load>({ state: "loading" });
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setResult({ state: "loading" });
+        setShowAll(false);
+        load({ window: period, direction, minPrice }, controller.signal).then(
+            data => { if (!controller.signal.aborted) setResult({ state: "ready", data }); },
+            () => { if (!controller.signal.aborted) setResult({ state: "error" }); });
+        return () => controller.abort();
+    }, [period, direction, minPrice, attempt, load]);
+
+    const data = result.state === "ready" ? result.data : null;
+    const rows = data?.rows ?? [];
+    const change = CHANGE_LABELS[period];
+    const open = (row: MoverRow) => onOpenCard(row.tcgplayerId);
+    const label = (row: MoverRow) => `${row.name}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See value`;
+
+    return <div className={styles.page} data-direction={direction}>
+        <section className={styles.intro}>
+            <div className={styles.titles}>
+                <h1 className={styles.title}>Biggest movers</h1>
+                <p className={styles.subtitle}>Near Mint English cards, TCGplayer market price.{data?.generatedAt && <> <span>{updatedText(data.generatedAt)}</span></>}</p>
+            </div>
+            <div className={styles.controls}>
+                <div className={styles.segment} role="group" aria-label="Direction">
+                    {(["up", "down"] as const).map(value => <button key={value} type="button" data-direction={value} aria-pressed={direction === value} onClick={() => setDirection(value)}>
+                        <Arrow direction={value} />{value === "up" ? "Rising" : "Falling"}
+                    </button>)}
+                </div>
+                <div className={styles.segment} role="group" aria-label="Time period">
+                    {WINDOWS.map(value => <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}>{WINDOW_LABELS[value]}</button>)}
+                </div>
+                <label className={styles.floor}>
+                    <span>Price</span>
+                    <select value={minPrice} onChange={event => setMinPrice(Number(event.target.value))}>
+                        {FLOORS.map(floor => <option key={floor} value={floor}>${floor} and up</option>)}
+                    </select>
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="m6 9 6 6 6-6" /></svg>
+                </label>
+            </div>
+        </section>
+
+        {result.state === "loading" && <div className={styles.loading} aria-busy="true" aria-label="Loading movers">
+            <div className={styles.podium}>{[0, 1, 2].map(i => <div key={i} className={styles.skeletonCard} />)}</div>
+            {[0, 1, 2, 3, 4, 5, 6, 7].map(i => <div key={i} className={styles.skeletonRow} />)}
+        </div>}
+
+        {result.state === "error" && <section className={styles.message} role="alert">
+            <svg aria-hidden="true" className={styles.messageIconError} width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+            </svg>
+            <h2>Movers didn't load</h2>
+            <p>Check your connection and try again.</p>
+            <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>
+        </section>}
+
+        {data && !rows.length && <section className={styles.message}>
+            <svg aria-hidden="true" className={styles.messageIcon} width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h4l3-6 4 12 3-6h4" /></svg>
+            {data.status === "pending" ? <>
+                <h2>Movers update every morning</h2>
+                <p>The first list appears after the next daily price update.</p>
+            </> : <>
+                <h2>A quiet day for prices</h2>
+                <p>No Near Mint card at {money(minPrice).replace(".00", "")} and up {direction === "up" ? "rose" : "fell"} enough in the last {WINDOW_LABELS[period]} to make the list.{period !== "7d" && " The 7-day list is ready."}</p>
+                {period !== "7d" && <button type="button" className={styles.primary} onClick={() => setPeriod("7d")}>See 7-day movers</button>}
+            </>}
+        </section>}
+
+        {data && rows.length > 0 && <div className={styles.layout}>
+            <main className={styles.main}>
+                <ol className={styles.podium} aria-label="Top movers">
+                    {rows.slice(0, 5).map((row, i) => <li key={row.tcgplayerId + row.printing} className={i > 2 ? styles.podiumExtra : undefined}>
+                        <button type="button" className={styles.podiumCard} onClick={() => open(row)} aria-label={label(row)}>
+                            <span className={styles.podiumTop}>
+                                <Thumb className={styles.podiumThumb} />
+                                <span className={styles.podiumName}>
+                                    <span className={styles.rankBadge}>No. {i + 1}</span>
+                                    <strong>{row.name}</strong>
+                                    <span className={styles.muted}>{detailText(row)}</span>
+                                </span>
+                            </span>
+                            <span className={styles.podiumMove}>
+                                <span>
+                                    <span className={styles.bigChange}><Arrow direction={direction} size={16} />{percent(row.changePct)}</span>
+                                    <span className={styles.wasNow}>{money(row.previousPrice)} → <strong>{money(row.price)}</strong></span>
+                                </span>
+                                <Spark values={row.spark} className={styles.podiumSpark} />
+                            </span>
+                            <span className={styles.podiumFoot}><span>{salesText(row, period, true)}</span><span className={styles.seeValue}>See value ›</span></span>
+                        </button>
+                    </li>)}
+                </ol>
+
+                <section className={styles.ranked} aria-label="Ranked list" data-spark={rows.some(row => row.spark?.length)}>
+                    <div className={styles.rowHead} aria-hidden="true">
+                        <span>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
+                        <span className={styles.colPrice}>Price</span><span className={styles.colChange}>{change}</span><span className={styles.colSales}>Sales</span><span className={styles.colChevron} />
+                    </div>
+                    <ol className={styles.list} start={4}>
+                        {rows.slice(3, showAll ? 100 : 50).map((row, offset) => <li key={row.tcgplayerId + row.printing} className={offset < 2 ? styles.rowNearTop : undefined}>
+                            <button type="button" className={styles.row} onClick={() => open(row)} aria-label={`No. ${offset + 4}. ${label(row)}`}>
+                                <span className={styles.rank}>{offset + 4}</span>
+                                <Thumb className={styles.thumb} />
+                                <span className={styles.cardText}>
+                                    <strong>{row.name}</strong>
+                                    <span className={styles.muted}>{detailText(row)}<span className={styles.inlineSales}> · {salesText(row, period)}</span></span>
+                                </span>
+                                <Spark values={row.spark} className={styles.colSpark} />
+                                <span className={styles.colPrice}>{money(row.price)}</span>
+                                <span className={styles.colChange}>
+                                    <strong className={styles.change}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
+                                    <span className={styles.muted}>{dollars(row.changeUsd)}</span>
+                                </span>
+                                <span className={styles.colSales}>{salesText(row, period)}</span>
+                                <svg className={styles.colChevron} aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="m9 6 6 6-6 6" /></svg>
+                            </button>
+                        </li>)}
+                    </ol>
+                    {!showAll && rows.length > 50 && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show 51 to {Math.min(100, rows.length)}</button>}
+                </section>
+            </main>
+
+            <aside className={styles.rail} aria-label="Biggest dollar moves">
+                <section className={styles.railPanel}>
+                    <h2>Biggest dollar moves</h2>
+                    <p className={styles.muted}>Same list, ranked by dollars instead of percent.</p>
+                    <ol className={styles.dollarList}>
+                        {dollarMoves(rows, direction).map(row => <li key={row.tcgplayerId + row.printing}>
+                            <button type="button" className={styles.dollarRow} onClick={() => open(row)} aria-label={`${row.name}: ${dollars(row.changeUsd)}, now ${money(row.price)}. See value`}>
+                                <Thumb className={styles.dollarThumb} />
+                                <span className={styles.cardText}><strong>{row.name}</strong><span className={styles.muted}>{money(row.price)}</span></span>
+                                <strong className={styles.change}>{dollars(row.changeUsd)}</strong>
+                            </button>
+                        </li>)}
+                    </ol>
+                </section>
+                <p className={styles.note}>{ruleText(period)} Tap a card to see its full value.</p>
+            </aside>
+        </div>}
+    </div>;
+}
