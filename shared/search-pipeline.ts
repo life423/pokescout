@@ -125,7 +125,14 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
         return true;
     });
     const supported = current.filter(item => supportedReview(reviews[item.id]!.result!, criteria));
-    const initial = current.filter(item => plausibleIdentity(reviews[item.id]!.result!));
+    const initial = current.filter(item => {
+        const review = reviews[item.id]!.result!;
+        // The raw grader needs two distinct views. A complete one-photo gallery
+        // is a normal exclusion. Do not mistake a one-photo preview for the gallery.
+        if (criteria?.grader === "raw" && review.availablePhotoCount === 1 &&
+            review.photoCoverage?.failed === 0 && review.photoCoverage.omitted === 0) return false;
+        return plausibleIdentity(review);
+    });
     const eligibleIds = new Set([...supported, ...initial].map(item => item.id));
     // All eligible inspected identities advance. Price and seller adjectives
     // cannot decide which physical copies get condition evidence.

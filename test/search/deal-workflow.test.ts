@@ -713,6 +713,26 @@ test("a full assessment outside the requested condition is excluded while the ot
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
+test("Dark Gyarados single-photo matches never take a second review slot or turn an otherwise complete search partial", async () => {
+    const f = harness([card(), card()]), review = f.services.review;
+    const single = f.rows[0]!, other = f.rows[1]!;
+    single.images = [single.image!];
+    f.services.review = async (...args) => {
+        const value = await review(...args);
+        if (args[0].id === single.id && args[2] === "deep") return { ...value, analysisOutcome: "no-usable-photos",
+            reviewStatus: "insufficient-evidence", conditionStatus: "failed", eligibleForComparison: false, conditionAssessment: undefined };
+        if (args[2] !== "initial") return value;
+        const availablePhotoCount = args[0].images!.length;
+        return { ...value, availablePhotoCount, reviewedPhotoCount: 1,
+            photoCoverage: { attempted: 1, failed: 0, omitted: availablePhotoCount - 1, duplicates: 0 } };
+    };
+    const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete");
+    assert.deepEqual(f.calls.filter(c => c.id === single.id).map(c => c.stage), ["initial"]);
+    assert.deepEqual(result.evaluation?.evaluatedListingIds, [other.id]);
+    assert.deepEqual(result.evaluation?.recommendations.map(r => r.listingId), [other.id]);
+});
+
 test("an unusable per-card assessment excludes that listing without stopping other cards or buying a repair", async () => {
     for (const failure of ["invalid-response", "no-usable-photos"] as const) {
         const f = harness([card(), card()]), review = f.services.review;

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { startSpendingLease, requireSpendingLease } from "../../server/lib/spending-lease.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
@@ -46,6 +47,11 @@ if (mode === "ephemeral") {
     await assert.rejects(openai(), SearchCostLimitError);
     assert.ok((await ai.summary(searchId)).committedUsd <= 3);
 } else {
+    if (mode === "standby") {
+        const start = once(process, "message");
+        process.send!("ready");
+        assert.equal((await start)[0], "start");
+    }
     const acquired = startSpendingLease();
     if (mode === "standby") {
         assert.equal(acquired, false);
