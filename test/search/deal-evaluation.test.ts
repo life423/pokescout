@@ -6,8 +6,8 @@ import { parseCardSearch } from "../../server/search/card-search.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { dealEvidenceKey, supportedReview } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
-import { sellerDescriptionNotes, type ListingDetails } from "../../server/ebay/listings.ts";
-import { getProviderContext } from "../../server/lib/provider-context.ts";
+import { rememberSearchSummaries, sellerDescriptionNotes, type ListingDetails } from "../../server/ebay/listings.ts";
+import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
@@ -200,12 +200,14 @@ test("[critical:damage] a damaged condition in fresh seller notes cannot be hidd
     const row = listing();
     // Moltres 198864371648 used a dash in the seller's explicit condition field.
     for (const note of ["Seller description: Condition - DAMAGED", "Condition – DMG", "This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
-        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte"]) {
+        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte",
+        "Forte sgualcitura", "Leggera sgualcitura", "Pieghe sulla carta"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 0, note);
     }
     for (const note of ["Sleeve condition - DAMAGED", "Condition - not damaged", "The sleeve is in damaged condition", "This is not in damaged condition",
-        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung"]) {
+        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung",
+        "Nessuna sgualcitura", "Senza pieghe", "Forte sgualcitura sulla confezione", "Leggera scoloritura"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 1, note);
     }
@@ -1121,4 +1123,26 @@ test("Slowking skips a $765 duplicate when two verified LP copies under $82 have
         if (scenario === "backup") assert.equal(totals.length, 4);
         assert.ok(result.evaluatedListingIds.includes(id(5)), "the high price is still a valid comparison");
     }
+});
+
+test("Typhlosion: a second offer with the same full gallery invalidates either pick, even when only one reached review", async () => {
+    const copy = listing(81, 107.69), twin = listing(82, 101.32);
+    const scope = "f9779716-d5bc-40c5-b108-631b969c5521";
+    const add = (row: ListingDetails, images: string[]) => withProviderContext({ searchId: scope }, () =>
+        rememberSearchSummaries([{ itemId: row.id, itemWebUrl: row.url, title: row.title,
+            image: { imageUrl: images[0] }, additionalImages: images.slice(1).map(imageUrl => ({ imageUrl })),
+            price: { value: String(row.price), currency: "USD" }, buyingOptions: ["FIXED_PRICE"] }]));
+    const check = async (row: ListingDetails, search = scope) => {
+        const f = fixture([row], [6], { summary: () => row });
+        return (await f.evaluate({ ...request([row.id]), searchId: search })).recommendations.length;
+    };
+    await add(copy, copy.images);
+    await add(copy, copy.images);
+    assert.equal(await check(copy), 1, "another page of the same listing is harmless");
+    await add(twin, [copy.images[0]!, copy.images[1]!.replace("/back/", "/other-back/")]);
+    assert.equal(await check(copy), 1, "one shared photo is insufficient");
+    await add(twin, [...copy.images].reverse().map(url => url.replace("1600.jpg", "500.webp")));
+    assert.equal(await check(copy), 0);
+    assert.equal(await check(twin), 0);
+    assert.equal(await check(copy, searchId), 1, "another search has its own evidence");
 });

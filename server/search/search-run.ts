@@ -109,7 +109,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     const deps = { ...defaults, ...dependencies };
     const runs = new Map<string, Run>();
 
-    function services(searchId: string): WorkflowServices {
+    function services(searchId: string, admission: number[], review: number[]): WorkflowServices {
         return {
             ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
                 try {
@@ -126,7 +126,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
             review: async (listing, criteria, mode, signal) => {
                 const body = { listingId: listing.id, searchId, criteria, mode };
-                try { await deps.admit(body, signal); return await deps.review(body, signal); }
+                try {
+                    const start = performance.now();
+                    await deps.admit(body, signal);
+                    const admitted = performance.now();
+                    admission.push(admitted - start);
+                    try { return await deps.review(body, signal); }
+                    finally { review.push(performance.now() - admitted); }
+                }
                 catch (error) { signal.throwIfAborted(); throw reviewFailure(error); }
             },
             refresh: (listing, criteria, signal) => deps.refresh({ listingId: listing.id, searchId, criteria }, signal)
@@ -269,9 +276,18 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
             preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
         };
-        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId), events, signal,
+        const admission: number[] = [], review: number[] = [];
+        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
             { seed: run.reviews, selected, incoming, workers: deps.workers });
         await retrieval;
+        if (run.criteria?.grader === "raw" && review.length) {
+            const stats = (times: number[]) => {
+                times.sort((a, b) => a - b);
+                return { count: times.length, p50: Math.round(times[Math.floor(times.length / 2)]!),
+                    p95: Math.round(times[Math.floor(times.length * 0.95)]!) };
+            };
+            console.info("review-timing-ms", JSON.stringify({ admission: stats(admission), review: stats(review) }));
+        }
         if (build) outcome.build = build;
         emit(run, { type: "outcome", outcome });
     }

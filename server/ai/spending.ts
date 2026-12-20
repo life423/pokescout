@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { createLimiter } from "../lib/concurrency.ts";
+import { sqlDocument } from "../storage/documents.ts";
 import { readDataFile } from "../storage/data-file.ts";
 import type { AiUsageContext } from "./usage-context.ts";
 
@@ -231,17 +232,70 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
         }
         return records.daily = { day, committedUsd: money(committedUsd) };
     }
-    function updateLedger<T>(run: () => Promise<T>) {
-        return serial(() => withFileLease(bookFile, run, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }));
+    // Fold only work already queued while waiting for the ledger. Every operation
+    // sees earlier mutations in order. No hold escapes before the atomic commit,
+    // and a failed commit rejects the entire group. Never cache across leases.
+    interface Edit {
+        records: Book;
+        settings: () => Promise<Control | null>;
+        dirty: boolean;
+        pause: boolean;
+    }
+    interface Change {
+        apply: (edit: Edit) => Promise<() => void>;
+        reject: (error: unknown) => void;
+    }
+    let pending: Change[] | undefined;
+    function updateLedger<T>(run: (edit: Edit) => Promise<T>): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            const change: Change = {
+                async apply(edit) {
+                    try {
+                        const result = await run(edit);
+                        return () => resolve(result);
+                    } catch (error) {
+                        // Normal denials affect only their caller. Infrastructure
+                        // failures must never authorize other requests in the group.
+                        if (!(error instanceof WaitForHolds || error instanceof AiSpendingError && error.code !== "AI_ACCOUNTING")) throw error;
+                        return () => reject(error);
+                    }
+                },
+                reject,
+            };
+            if (pending && pending.length < 32 && !sqlDocument(bookFile)) { pending.push(change); return; }
+            const group = pending = [change];
+            const close = () => { if (pending === group) pending = undefined; };
+            void serial(() => withFileLease(bookFile, async () => {
+                close();
+                let controlRead: Promise<Control | null> | undefined;
+                const edit: Edit = { records: await book(), settings: () => controlRead ??= control(), dirty: false, pause: false };
+                const notify: (() => void)[] = [];
+                for (const item of group) notify.push(await item.apply(edit));
+                if (edit.dirty) await writeJsonAtomic(bookFile, edit.records);
+                if (edit.pause) {
+                    const settings = await edit.settings();
+                    if (settings) await writeJsonAtomic(controlFile, { ...settings, paused: true,
+                        pauseReason: "Paid AI paused itself: a request cost well over its estimate. Check the costs before turning it back on." });
+                }
+                return notify;
+            }, { timeoutError: () => new AiSpendingError("AI_ACCOUNTING", "Spending records are busy. Try again shortly.") }))
+                .then(notify => { for (const done of notify) done(); }, error => {
+                    close();
+                    for (const item of group) item.reject(error);
+                });
+        });
     }
     function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean, countedInputTokens?: number | null): Promise<AiReservation> {
-        return updateLedger(async () => {
-            const settings = await control();
+        // AsyncLocalStorage belongs to the caller, not the first worker in the group.
+        const exempt = spendingExempt();
+        return updateLedger(async edit => {
+            if (edit.pause) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused locally.");
+            const settings = await edit.settings();
             if (!settings) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused because its spending control is not set up.");
             if (settings.paused) throw new AiSpendingError("AI_PAUSED", settings.pauseReason ?? "Paid AI is paused locally.");
             if (!context.searchId || !UUID.test(context.searchId))
                 throw new AiSpendingError("AI_INPUT_PREFLIGHT", "Paid AI needs a search ID so its cost is recorded.", { scope: "search" });
-            const records = await book(), current = account(records, context.searchId);
+            const records = edit.records, current = account(records, context.searchId);
             const holds = current.open && typeof current.open === "object" && !Array.isArray(current.open) ? Object.values(current.open) : null;
             if (!Number.isFinite(current.spentUsd) || current.spentUsd < 0 || !Number.isFinite(current.heldUsd) || current.heldUsd < 0 ||
                 !Number.isSafeInteger(current.attempts) || current.attempts < 0 || !holds || holds.some(value => !Number.isFinite(value) || value < 0) ||
@@ -252,7 +306,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 // Persist the classification even if the next reservation is
                 // refused, so later chat or another process cannot bypass it.
                 current.rawSearch = true;
-                await writeJsonAtomic(bookFile, records);
+                edit.dirty = true;
             }
             const limited = !aiLimitsOff();
             const raw = current.rawSearch === true;
@@ -279,7 +333,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             }
             // Check the shared budget inside the same queue that persists the hold.
             const daily = await dailyBudget(records);
-            const budgetDay = spendingExempt() ? undefined : daily.day;
+            const budgetDay = exempt ? undefined : daily.day;
             if (budgetDay) {
                 const committed = money(daily.committedUsd + estimate);
                 if (Number.isFinite(committed) && committed > dailyAiLimit() && wait && current.heldUsd > 0 &&
@@ -290,7 +344,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             }
             const attemptId = randomUUID();
             current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
-            await writeJsonAtomic(bookFile, records);
+            edit.dirty = true;
             return { searchId: context.searchId, attemptId, budgetDay, model: (body as { model: string }).model, ...(raw || stage === "prepare" ? { bounded: true } : {}) };
         });
     }
@@ -321,6 +375,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
         },
         /** Local configuration only; no HTTP route changes it. */
         async configure(update: { paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }) {
+            pending = undefined; // A configuration change is a barrier for new holds.
             return serial(async () => {
                 if (update.perSearchCapUsd !== null && !(update.perSearchCapUsd >= 0 && update.perSearchCapUsd <= AI_SEARCH_HARD_CAP_USD))
                     accounting(`A per-search cap must be between $0 and $${AI_SEARCH_HARD_CAP_USD}.`);
@@ -343,8 +398,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
         },
         async settle(reservation: AiReservation | null, result: any) {
             if (!reservation) return;
-            await updateLedger(async () => {
-                const records = await book(), current = records.searches[reservation.searchId];
+            await updateLedger(async edit => {
+                const records = edit.records, current = records.searches[reservation.searchId];
                 const held = current?.open[reservation.attemptId];
                 if (!current || held === undefined) return;
                 // An incomplete receipt keeps the cautious estimate as the cost.
@@ -356,12 +411,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 delete current.open[reservation.attemptId];
                 current.heldUsd = money(Math.max(0, current.heldUsd - held));
                 current.spentUsd = money(current.spentUsd + actual);
-                await writeJsonAtomic(bookFile, records);
-                if (actual > held * (bounded ? 1 : 1.5)) {
-                    const settings = await control();
-                    if (settings) await writeJsonAtomic(controlFile, { ...settings, paused: true,
-                        pauseReason: "Paid AI paused itself: a request cost well over its estimate. Check the costs before turning it back on." });
-                }
+                edit.dirty = true;
+                if (actual > held * (bounded ? 1 : 1.5)) edit.pause = true;
             });
         },
     };

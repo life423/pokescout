@@ -33,10 +33,11 @@ export function stripInspectionAdvice(text: string): string {
 }
 
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
-    // English cards can carry German condition descriptors. Only accept a
+    // English cards can carry localized condition descriptors. Only accept a
     // standalone crease field or an explicit reference to the card itself.
     const german = /^(?:seller description:\s*)?(?:(?:starke[rn]?|leichte[rn]?|mehrere) )?knicke?(?: (?:in|auf) der karte)?[.!]?$/i;
-    return notes.some(note => german.test(note.trim()) || structuralDamage(stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "")));
+    const italian = /^(?:seller description:\s*)?(?:(?:fort[ei]|legger[ae]|liev[ei]|evident[ei]|più) )?(?:sgualcitur[ae]|piega|pieghe)(?: (?:sulla|della) carta)?[.!]?$/i;
+    return notes.some(note => german.test(note.trim()) || italian.test(note.trim()) || structuralDamage(stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "")));
 }
 
 /** A card peel needs a photographic resolution before it can be recommended.
