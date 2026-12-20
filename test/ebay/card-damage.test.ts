@@ -70,3 +70,13 @@ test("Vileplume inspection advice alone does not confirm a crease", () => {
         assert.ok(sellerDisclosesCardCrease(sellerDescriptionNotes({ description })));
     }
 });
+
+test("Aerodactyl structural integrity heading is not a positive crease disclosure", () => {
+    const heading = "• Creasing &amp; Structural Integrity: ";
+    const flat = "Card lies flat with structural integrity";
+    assert.equal(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: heading + flat })), false);
+    assert.equal(sellerDisclosesCardCrease(["Seller description: • Creasing Structural Integrity: " + flat]), false);
+    for (const disclosure of ["Small crease at the bottom", flat + ", but there is a bend on the back"]) {
+        assert.ok(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: heading + disclosure })));
+    }
+});
