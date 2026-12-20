@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 // Only these tagged behavior checks gate a deploy. Verify actual passes so a
 // renamed, deleted or skipped test cannot silently turn its gate green.
 const critical = process.argv.includes("--critical");
-const gates = ["auth", "session", "allowlist", "denied", "ebay", "recovery", "credits", "openai", "crease", "photoCrease", "structural", "creaseTitle", "mint", "ink", "peel", "damage", "disclosure", "packing", "rawDisclosure"];
+const gates = ["auth", "session", "allowlist", "denied", "ebay", "recovery", "verification", "credits", "openai", "crease", "photoCrease", "structural", "creaseTitle", "mint", "ink", "peel", "damage", "disclosure", "packing", "rawDisclosure"];
 const args = critical ? ["--test-reporter=tap", "--test-timeout=30000", "--test-name-pattern=^\\[critical:",
     "test/app.test.ts", "test/accounts/accounts.test.ts", "test/ebay/search-budget.test.ts",
     "test/pricing/research-budget.test.ts", "test/search/interpret.test.ts", "test/search/raw-live-regressions.test.ts",

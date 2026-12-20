@@ -671,7 +671,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         signal?.throwIfAborted();
         return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
-            const details = await dependencies.details(listingId, signal, mode !== "verify" && criteria.grader === "raw"); signal?.throwIfAborted();
+            const details = mode === "verify" && criteria.grader === "raw"
+                ? await withProviderContext({ rawVerification: true }, () => dependencies.details(listingId, signal, false))
+                : await dependencies.details(listingId, signal, criteria.grader === "raw");
+            signal?.throwIfAborted();
             if (details.id !== listingId) throw new ListingReviewError("The returned listing did not match the selected item.");
             const at = dependencies.now().toISOString();
             const destination = configuredShippingZip();

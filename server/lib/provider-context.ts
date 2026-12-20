@@ -8,6 +8,8 @@ export interface ProviderContext {
     /** Set only by an auction's price check (ebay/sniper.ts): its calls are counted under the
      * auction but are not a search, so the 30-call search cap does not apply. The daily reserve does. */
     auctionCheck?: boolean;
+    /** Optional second opinions may not spend the final price-check reserve. */
+    rawVerification?: boolean;
     /** Most PKMNPrices credits this scope may spend (see pricing/research-budget.ts). */
     creditCap?: number;
 }

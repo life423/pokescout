@@ -1204,3 +1204,23 @@ test("Scyther: a contact graphic cannot disqualify two separately cited card fac
     assert.equal(check(3, graphic, true).assessment.grade, null);
     assert.equal(check(3, "Promotional graphic shows a stock image of the card.").assessment.grade, null);
 });
+
+test("a raw second opinion cannot dispatch a Browse call reserved for final prices", async () => {
+    const { reserveSearchBrowseRequest } = await import("../../server/ebay/search-budget.ts");
+    const { withProviderContext } = await import("../../server/lib/provider-context.ts");
+    const searchId = "44989cf6-6839-485f-8926-930eb3563278";
+    let dispatched = 0;
+    const browse = async () => {
+        await reserveSearchBrowseRequest(async () => {});
+        dispatched++;
+        return details;
+    };
+    await withProviderContext({ searchId }, async () => {
+        for (let i = 0; i < 20; i++) await browse();
+    });
+    const reviewer = createListingReviewer({ ...base, details: browse, read: async () => { throw new Error("unexpected AI call"); } });
+    await assert.rejects(reviewer({ ...input, searchId, mode: "verify" }), /reserved for final price checks/);
+    assert.equal(dispatched, 20);
+    await withProviderContext({ searchId }, browse);
+    assert.equal(dispatched, 21);
+});

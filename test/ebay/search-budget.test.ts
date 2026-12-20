@@ -217,3 +217,18 @@ test("[critical:recovery] parallel quote workers share five durable slots and pr
     await assert.rejects(open().reserve("next", daily, undefined, { recoveryId: "different" }), EbayBudgetError);
     assert.deepEqual(await open().status("next"), usage("next", 20));
 });
+
+test("[critical:verification] parallel optional raw verification leaves ten calls for finalists and replacements", async t => {
+    const directory = await temporary(t);
+    const a = createSearchBrowseBudget({ directory }), b = createSearchBrowseBudget({ directory });
+    let daily = 0;
+    const reserve = async () => { daily++; };
+    for (let n = 0; n < 19; n++) await a.reserve("raw", reserve);
+    const attempts = await Promise.allSettled([a, b, a, b].map(budget =>
+        budget.reserve("raw", reserve, undefined, { rawVerification: true })));
+    assert.equal(attempts.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(daily, 20);
+    for (let n = 0; n < 10; n++) await b.reserve("raw", reserve);
+    await assert.rejects(a.reserve("raw", reserve), EbaySearchCapError);
+    assert.equal(daily, 30);
+});
