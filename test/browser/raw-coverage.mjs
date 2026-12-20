@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
-test("mobile and desktop show seller risk and an opaque status inset", async t => {
+test("responsive raw results show seller risk, readable shipping prices, safe status inset and partial outcomes", async t => {
     const server = await createServer({ configFile: false, optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] }, esbuild: { jsx: "automatic" }, logLevel: "error",
         server: { host: "127.0.0.1", port: 0, hmr: false } });
     await server.listen();
@@ -23,10 +23,11 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345", costUsd: 0 } });
             return route.continue();
         });
+        await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(origin);
         await page.addStyleTag({ content: ":root { --status-inset: 32px; }" });
         await page.evaluate(async () => {
-            const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
+            const { React, createRoot, SearchListingCard, PriceRail } = await import("/test/browser/raw-fixture.jsx");
             const listing = { id: "v1|123456789012|0", title: "Raichu 14/102 Damaged", price: 19.99, total: 19.99,
                 shipping: 0, condition: "Ungraded", images: [], reasons: [], match: "candidate" };
             const result = { listingId: listing.id, photos: [], warnings: [], observations: [], remainingQuestions: [],
@@ -34,10 +35,22 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
                 grade: 5, confidence: "medium", findings: [], coverage: { front: true, back: true } } };
             createRoot(document.getElementById("root")).render(React.createElement(SearchListingCard, {
                 listing, review: { state: { result } }, onShowListing() {} }));
+            const rail = document.body.appendChild(document.createElement("aside"));
+            rail.style.margin = "0 16px";
+            const listings = Array.from({ length: 50 }, (_, n) => ({ id: String(n), price: 13.95 + n / 10, delivered: false }));
+            createRoot(rail).render(React.createElement(PriceRail, { listings, photos: listings.map(row => ({ ...row, verdict: "pass" })),
+                finished: false, remaining: 3 }));
             document.body.style.minHeight = "200vh";
         });
         await page.locator("#root").getByText(/Seller flags damage/).waitFor({ timeout: 5000 });
         assert.deepEqual(errors, []);
+        await page.locator("aside").getByText(/\+ ship/).first().waitFor({ timeout: 3000 });
+        await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+        const boxes = await page.locator("aside").getByText(/\+ ship/).evaluateAll(labels =>
+            labels.map(label => label.getBoundingClientRect().toJSON()));
+        assert.ok(boxes.length > 1);
+        for (const a of boxes) for (const b of boxes) if (a !== b && Math.abs(a.top - b.top) < a.height)
+            assert.ok(a.right <= b.left || b.right <= a.left, "shipping labels overlap at " + width);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-warning-" + width + ".png" });
         await page.evaluate(() => scrollTo(0, 100));
         const layout = await page.evaluate(() => {
@@ -111,7 +124,6 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
             continue;
         }
         await page.locator("main").getByText(/Seller flags damage/).first().waitFor({ timeout: 3000 });
-        await page.emulateMedia({ reducedMotion: "reduce" });
         const jump = page.getByRole("button", { name: "See 1 checked offer" });
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });

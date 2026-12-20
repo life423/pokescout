@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
+import { recoverRawQuotes, gradedQuote, inspectDetails, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, runCardSearch, getSearchListingDetails, SearchInputError, SEARCH_PAGE_SIZE, searchListingFromDetails, type SearchDependencies, type SearchItem } from "../../server/search/card-search.ts";
 import type { ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { planGradedWork } from "../../shared/graded-queue.ts";
 import { EbayError } from "../../server/ebay/api.ts";
@@ -25,6 +25,31 @@ function details(n: number, overrides: Partial<ListingDetails> = {}): ListingDet
         seller: null, condition: "Ungraded", cardCondition: "Near mint or better", conditionNotes: [], availability: "ACTIVE", retrievedAt: at.toISOString(),
         aspects: { "Card Name": "Eevee", "Card Number": "51/64", Set: "Jungle", Finish: "Non-Holo", Language: "English", Features: "Unlimited" }, ...overrides };
 }
+test("Moltres phone run: an unpriced page recovers matching item quotes without guessing shipping", async () => {
+    const items = Array.from({ length: 135 }, (_, i) => ({ ...summary(i), shippingOptions: [] }));
+    const seen = new Set<string>(), calls: string[] = [];
+    const read = async (key: string) => {
+        calls.push(key);
+        const n = items.findIndex(row => row.itemId === key);
+        return details(n, { images: [items[n]!.image!.imageUrl!], shipping: n === 0 ? 0 : 2,
+            ...(n === 2 && { shippingDestination: "12345" }), ...(n === 3 && { images: [] }), ...(n === 4 && { price: 50 }) });
+    };
+    const page = await recoverRawQuotes(items, request, "60601", async () => 29, read, seen);
+    const result = await runCardSearch(request, deps(page).dependencies);
+    assert.equal(calls.length, 5);
+    assert.equal(result.candidates.find(row => row.id === id(0))?.total, 10);
+    assert.equal(result.candidates.find(row => row.id === id(1))?.total, 12);
+    assert.equal(result.candidates.filter(row => row.total !== null).length, 2);
+    assert.equal(items[0]!.shippingOptions.length, 0);
+    await recoverRawQuotes(items, request, "60601", async () => 10, read, seen);
+    await recoverRawQuotes([summary(8)], request, "60601", async () => 29, read, seen);
+    await recoverRawQuotes(items, { ...request, grader: "PSA" }, "60601", async () => 29, read, seen);
+    assert.equal(calls.length, 5);
+    await recoverRawQuotes(items, request, "60601", async () => 11, read, seen);
+    assert.equal(calls.length, 6);
+    assert.equal(new Set(calls).size, 6);
+});
+
 function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) {
     let searches = 0;
     const dependencies: SearchDependencies = {

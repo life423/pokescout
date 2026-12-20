@@ -1,3 +1,4 @@
+export { PriceRail } from "../../client/src/components/PriceRail";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { CardSearch } from "../../client/src/components/CardSearch";

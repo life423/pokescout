@@ -27,8 +27,11 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
     const axis = priceAxis(listings.map(listing => listing.price));
     if (!axis.ticks.length) return null;
     const points = listings.map(listing => ({ listing, photo: byId.get(listing.id), state: railState(byId.get(listing.id)), x: railPosition(listing.price, axis) }));
-    const labelPx = width < 480 ? 52 : LABEL_PX;
     const kept = points.filter(point => point.state === "kept");
+    // Reserve space for the shipping suffix, including on narrow phones.
+    const hasUnquoted = listings.some(listing => !listing.delivered);
+    const wideLabels = kept.some(point => !point.listing.delivered);
+    const labelPx = wideLabels ? 96 : width < 480 ? 52 : LABEL_PX;
     // Copies with room keep a photo and price on a stem; in a crowded stretch the rest are kept points on the axis.
     // Phones get one row of photos: a second row would sit on the labels of the first.
     const rows = width < 480 ? 1 : 2, best = finished ? kept.find(point => point.listing.id === bestId) : undefined;
@@ -38,15 +41,15 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
     const crownPx = width < 480 ? 120 : 140;
     const crownShift = best ? Math.max(0, crownPx / 2 - best.x * width) - Math.max(0, crownPx / 2 - (1 - best.x) * width) : 0;
     const keptPrices = kept.map(point => point.listing.price).sort((a, b) => a - b);
-    const summary = `Price rail: ${listings.length} listings from ${money(axis.min)} to ${money(axis.max)}. ${kept.length} kept${keptPrices.length ? `, ${money(keptPrices[0]!)} to ${money(keptPrices.at(-1)!)}` : ""}.`
+    const summary = `Price rail: ${hasUnquoted ? "Some prices exclude unknown shipping. " : ""} ${listings.length} listings from ${money(axis.min)} to ${money(axis.max)}. ${kept.length} kept${keptPrices.length ? `, ${money(keptPrices[0]!)} to ${money(keptPrices.at(-1)!)}` : ""}.`
         + (best ? ` Best deal ${money(best.listing.price)}.` : "");
     return <section className={styles.section} aria-label="Price rail">
         <div className={styles.head}>
-            <p className={styles.title}>Price rail <span>· delivered price before tax</span></p>
+            <p className={styles.title}>Price rail <span>{hasUnquoted ? "· + ship means shipping is unknown" : "· delivered price before tax"}</span></p>
             {!finished && <p className={styles.status}>{remaining > 0 ? `No deal called yet · ${remaining.toLocaleString("en-US")} ${remaining === 1 ? "listing" : "listings"} still to check` : "No deal called until every listing is checked"}</p>}
             <p className={styles.legend} aria-hidden="true"><span className={styles.ring} /> listed <span className={styles.dot} /> kept <span className={styles.cross}>✕</span> ruled out</p>
         </div>
-        <div ref={rail} className={styles.rail} data-empty={kept.length ? undefined : true} data-crowned={best ? true : undefined} role="img" aria-label={summary}>
+        <div ref={rail} className={styles.rail} style={wideLabels ? { marginInline: "36px" } : undefined} data-empty={kept.length ? undefined : true} data-crowned={best ? true : undefined} role="img" aria-label={summary}>
             <span className={styles.axis} />
             {axis.ticks.map(tick => <span key={tick} className={styles.tick} style={{ left: `${railPosition(tick, axis) * 100}%` }}>{money(tick)}</span>)}
             {points.map(({ listing, state, x }) => state !== "kept" && (state === "ruled-out"

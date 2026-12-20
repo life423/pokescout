@@ -49,11 +49,13 @@ const details: ListingDetails = {
     seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], aspects: {}
 };
-for (const [card, ...quotes] of cards) test("delivered quotes and missing shipping: " + card, () => {
-    const quote = (price: number, shipping: number | null) => searchListingFromDetails(
-        { ...details, title: card, price, shipping }, "2026-12-19T22:00:00Z", []);
-    for (const [price, shipping, total] of quotes) assert.equal(quote(price, shipping).total, total);
-    assert.equal(quote(quotes[0][0], null).total, null);
+test("all 30 printings preserve live delivered totals and never treat unknown shipping as free", () => {
+    for (const [card, ...quotes] of cards) {
+        const quote = (price: number, shipping: number | null) => searchListingFromDetails(
+            { ...details, title: card, price, shipping }, "2026-12-19T22:00:00Z", []);
+        for (const [price, shipping, total] of quotes) assert.equal(quote(price, shipping).total, total, card);
+        assert.equal(quote(quotes[0][0], null).total, null, card);
+    }
 });
 const row = (title: string, total: number) => ({ title, total } as SearchListing);
 for (const [card] of cards) test("raw scheduling keeps mislabeled copies: " + card, () => {
