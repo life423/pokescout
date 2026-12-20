@@ -42,7 +42,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 finished: false, remaining: 3 }));
             document.body.style.minHeight = "200vh";
         });
-        await page.locator("#root").getByText(/Seller flags damage/).waitFor({ timeout: 5000 });
+        await page.locator("#root").getByText(/seller notes damage/i).waitFor({ timeout: 5000 });
         assert.deepEqual(errors, []);
         await page.locator("aside").getByText(/\+ ship/).first().waitFor({ timeout: 3000 });
         await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
@@ -126,7 +126,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.close();
             continue;
         }
-        await page.locator("main").getByText(/Seller flags damage/).first().waitFor({ timeout: 3000 });
+        await page.locator("main").getByText(/seller notes damage/i).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same
             // page color as the far right, including once preview popovers can open.
