@@ -1187,3 +1187,20 @@ for (const [index, kind] of (["stock-photo", "different-card", "no-grade"] as co
         assert.equal(saved.eligibleForComparison, false);
         assert.equal(saved.conditionAssessment?.grade, null);
     });
+
+test("Scyther: a contact graphic cannot disqualify two separately cited card faces", async () => {
+    const { validateConditionReading } = await import("../../server/search/listing-review.ts");
+    const graphic = "Promotional graphic asks viewers to contact seller for additional card photos; not a card view.";
+    const check = (index: number, evidence: string, missingBack = false) => {
+        const assessment = condition();
+        assessment.coverage.back = !missingBack;
+        assessment.findings.find(f => f.area === "surface")!.photoIndices = [1];
+        return validateConditionReading({ conditionAssessment: assessment,
+            identityConcerns: [{ kind: "stock-photo", photoIndices: [index], evidence }] }, 3);
+    };
+    assert.equal(check(3, graphic).assessment.grade, 8);
+    assert.equal(check(3, graphic).concerns.length, 0);
+    assert.equal(check(1, graphic).assessment.grade, null);
+    assert.equal(check(3, graphic, true).assessment.grade, null);
+    assert.equal(check(3, "Promotional graphic shows a stock image of the card.").assessment.grade, null);
+});

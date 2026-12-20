@@ -281,7 +281,18 @@ export function validateConditionReading(value: unknown, photos: number): { asse
             !Array.isArray(concern.photoIndices) || !concern.photoIndices.length || concern.photoIndices.length > photos ||
             new Set(concern.photoIndices).size !== concern.photoIndices.length || concern.photoIndices.some(index => !Number.isInteger(index) || index < 1 || index > photos)) return fail();
     }
-    const concerns = value.identityConcerns as NonNullable<ListingReview["conditionConcerns"]>;
+    const supplied = value.identityConcerns as NonNullable<ListingReview["conditionConcerns"]>;
+    const { coverage, findings } = value.conditionAssessment;
+    const used = new Set(findings.flatMap(f => f.photoIndices));
+    const faces = (area: "front" | "back") => findings.filter(f => f.area === area && f.severity !== "unassessable").flatMap(f => f.photoIndices);
+    const separateViews = coverage.front && coverage.back && faces("front").some(front => faces("back").some(back => back !== front));
+    // A store contact slide explicitly identified as a non-card image is
+    // irrelevant only when none of the assessment relies on that slide.
+    const concerns = supplied.filter(concern => !(concern.kind === "stock-photo" && separateViews &&
+        concern.photoIndices.every(index => !used.has(index)) &&
+        /\b(?:promotional|contact|advertising) (?:graphic|slide|banner)\b/i.test(concern.evidence) &&
+        /\b(?:not a card view|no card (?:is )?shown)\b/i.test(concern.evidence) &&
+        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)));
     const issues = concerns.flatMap(concern => concern.kind === "stock-photo" ? ["stock-photo"] : concern.kind === "multiple-copies" ? ["multiple-cards"] : []);
     return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues), concerns };
 }
