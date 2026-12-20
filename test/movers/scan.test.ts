@@ -52,6 +52,7 @@ test("stops at the request cap and reports the scan incomplete", async () => {
     assert.equal(maxRequestsFromEnv(undefined), 120);
     assert.equal(maxRequestsFromEnv("90"), 90);
     assert.equal(maxRequestsFromEnv("nope"), 120);
+    assert.equal(maxRequestsFromEnv("500"), 120, "never above 120");
 });
 
 test("stops early on 429", async () => {

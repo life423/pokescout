@@ -53,6 +53,15 @@ export function dollarMoves(rows: MoverRow[], direction: MoverDirection, count =
         .sort((a, b) => Math.abs(b.changeUsd) - Math.abs(a.changeUsd)).slice(0, count);
 }
 
+/** What Check value searches for a row: name, set and number the way you'd type them, plus the printing. */
+export function valueQuery(row: MoverRow): string {
+    const name = row.name.replace(/\s*\(\d+[a-z]?\)\s*$/i, "").trim(); // "Lapras (10)" -> "Lapras"
+    // "SWSH09: Brilliant Stars" -> "Brilliant Stars"; catch-all sets add nothing to a search.
+    const set = /^miscellaneous/i.test(row.set) ? "" : row.set.replace(/^[A-Za-z0-9 &.-]+:\s*/, "").trim();
+    const printing = /1st edition/i.test(row.printing) ? "1st edition" : /reverse/i.test(row.printing) ? "reverse holo" : "";
+    return [printing, name, set, row.number].filter(Boolean).join(" ");
+}
+
 /** SVG polyline points for a 100×30 sparkline box. */
 export function sparkPoints(values: number[] | undefined): string | null {
     if (!values || values.length < 2) return null;

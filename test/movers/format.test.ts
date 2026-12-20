@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dollarMoves, dollars, money, percent, salesText, sparkPoints, updatedText } from "../../client/src/components/movers/format.ts";
+import { dollarMoves, dollars, money, percent, salesText, sparkPoints, updatedText, valueQuery } from "../../client/src/components/movers/format.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 
 const row = (changeUsd: number, extra: Partial<MoverRow> = {}): MoverRow => ({ tcgplayerId: String(Math.abs(changeUsd) * 100 + 1), name: "Card", set: "Set", number: "1", printing: "Holofoil",
@@ -46,4 +46,12 @@ test("Movers copy never shows uncertainty wording", () => {
     const dir = path.resolve(import.meta.dirname, "../../client/src/components/movers");
     const text = fs.readdirSync(dir).filter(f => f.endsWith(".tsx") || f.endsWith(".ts")).map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
     assert.doesNotMatch(text, /\b(might|maybe|perhaps|uncertain|approximately|estimated|unverified|may be)\b/i);
+});
+
+test("Check value search text for a row", () => {
+    assert.equal(valueQuery(row(1, { name: "Charizard V (Full Art)", set: "SWSH09: Brilliant Stars", number: "153/172", printing: "Holofoil" })), "Charizard V (Full Art) Brilliant Stars 153/172");
+    assert.equal(valueQuery(row(1, { name: "Lapras (10)", set: "Fossil", number: "10/62", printing: "Unlimited Holofoil" })), "Lapras Fossil 10/62");
+    assert.equal(valueQuery(row(1, { name: "Mew", set: "XY - Fates Collide", number: "29/124", printing: "Reverse Holofoil" })), "reverse holo Mew XY - Fates Collide 29/124");
+    assert.equal(valueQuery(row(1, { name: "Ancient Mew", set: "Miscellaneous Cards & Products", number: "1", printing: "Holofoil" })), "Ancient Mew 1");
+    assert.equal(valueQuery(row(1, { name: "Dragonite (19)", set: "Fossil", number: "19/62", printing: "1st Edition" })), "1st edition Dragonite Fossil 19/62");
 });

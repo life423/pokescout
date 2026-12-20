@@ -45,7 +45,7 @@ export interface MoversSchedule { stop(): void; /** Runs one check now; resolves
 
 /**
  * Once a day at MOVERS_RUN_HOUR_CT (America/Chicago), scan unless today's
- * snapshot exists. One attempt per day: a failed run waits for tomorrow and the
+ * snapshot exists. With no snapshot at all (first boot), scan right away. One attempt per day: a failed run waits for tomorrow and the
  * last good snapshot stays served. A no-op unless MOVERS_ENABLED=true.
  */
 export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedule {
@@ -58,18 +58,24 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
     const run = options.run ?? (() => runMoversScan({ store, now, key: moversKey(env), maxRequests: maxRequestsFromEnv(env.MOVERS_MAX_REQUESTS) }));
     let attemptedDay: string | null = null;
     let running: Promise<void> | null = null;
+    let everSaved = false;
 
     async function check(): Promise<void> {
         if (running) return running;
         const time = now();
         const today = centralDay(time);
-        if (attemptedDay === today || centralHour(time) < hour) return;
+        if (attemptedDay === today) return;
+        // Before the run hour, only a first-ever snapshot is worth a scan.
+        const early = centralHour(time) < hour;
+        if (early && everSaved) return;
         running = (async () => {
             try {
                 const latest = await store.load().catch(() => null);
-                if (latest && centralDay(new Date(latest.generatedAt)) === today) { attemptedDay = today; return; }
+                if (latest) everSaved = true;
+                if (latest && (early || centralDay(new Date(latest.generatedAt)) === today)) { if (!early) attemptedDay = today; return; }
                 attemptedDay = today;
                 const result = await run();
+                if (result.saved) everSaved = true;
                 if (result.saved) log.info(`Movers: saved today's snapshot (${result.cards} cards, ${result.requestsUsed} requests).`);
                 else log.warn(`Movers: scan stopped early (${result.stop}) after ${result.requestsUsed} requests; keeping the last snapshot.`);
             } catch (error) {

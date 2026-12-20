@@ -26,7 +26,8 @@ function Spark({ values, className }: { values?: number[]; className: string }) 
 }
 
 export function MoversPage({ onOpenCard, load = fetchMovers }: {
-    onOpenCard: (tcgplayerId: string) => void;
+    /** Opens Check value for a row: its TCGplayer id, and the row for a typed search. */
+    onOpenCard: (tcgplayerId: string, row: MoverRow) => void;
     /** Injectable for tests and screenshots. */
     load?: (query: MoversQuery, signal?: AbortSignal) => Promise<MoversResponse>;
 }) {
@@ -50,7 +51,7 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
     const data = result.state === "ready" ? result.data : null;
     const rows = data?.rows ?? [];
     const change = CHANGE_LABELS[period];
-    const open = (row: MoverRow) => onOpenCard(row.tcgplayerId);
+    const open = (row: MoverRow) => onOpenCard(row.tcgplayerId, row);
     const label = (row: MoverRow) => `${row.name}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See value`;
 
     return <div className={styles.page} data-direction={direction}>

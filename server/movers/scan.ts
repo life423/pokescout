@@ -53,9 +53,11 @@ export interface ScanOptions {
 export const SCAN_URL = "https://api.justtcg.com/v2/cards";
 const QUERY = "game=pokemon&min_price=20&limit=100&language=English&include=periods.7d,periods.30d";
 
+/** Requests per scan: MOVERS_MAX_REQUESTS, never above 120 (a full scan needs about 84). */
+export const MAX_REQUESTS = 120;
 export function maxRequestsFromEnv(value = process.env.MOVERS_MAX_REQUESTS): number {
     const parsed = Number(value);
-    return Number.isInteger(parsed) && parsed > 0 && parsed <= 1000 ? parsed : 120;
+    return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, MAX_REQUESTS) : MAX_REQUESTS;
 }
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -64,7 +66,7 @@ export async function scanJustTcg(options: ScanOptions): Promise<ScanResult> {
     const { key, signal } = options;
     if (!key) throw new Error("MOVERS_JUSTTCG_API_KEY or JUSTTCG_API_KEY is not set.");
     const get = options.fetch ?? fetch;
-    const cap = options.maxRequests ?? maxRequestsFromEnv();
+    const cap = Math.min(options.maxRequests ?? maxRequestsFromEnv(), MAX_REQUESTS);
     const spacing = options.spacingMs ?? 1250;
     const reserve = options.reserve ?? 50;
     const sleep = options.sleep ?? wait;

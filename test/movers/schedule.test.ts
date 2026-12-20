@@ -40,7 +40,7 @@ test("does nothing unless MOVERS_ENABLED=true", async () => {
 test("waits for the run hour, then runs once a day", async () => {
     let runs = 0;
     let now = new Date("2026-12-20T12:59:00Z"); // 6:59 AM CT
-    const schedule = startMoversSchedule({ env: { MOVERS_ENABLED: "true" }, store: memoryStore(), now: () => now, run: async () => { runs++; return { ...okRun, saved: false, stop: "error" }; }, log: quiet });
+    const schedule = startMoversSchedule({ env: { MOVERS_ENABLED: "true" }, store: memoryStore(snap("2026-12-19T13:02:00Z")), now: () => now, run: async () => { runs++; return { ...okRun, saved: false, stop: "error" }; }, log: quiet });
     try {
         await schedule.check();
         assert.equal(runs, 0, "before 7 AM CT");
@@ -59,10 +59,10 @@ test("waits for the run hour, then runs once a day", async () => {
 test("respects MOVERS_RUN_HOUR_CT", async () => {
     let runs = 0;
     const env = { MOVERS_ENABLED: "true", MOVERS_RUN_HOUR_CT: "9" };
-    const early = startMoversSchedule({ env, store: memoryStore(), now: at("2026-12-20T14:30:00Z"), run: async () => { runs++; return okRun; }, log: quiet });
+    const early = startMoversSchedule({ env, store: memoryStore(snap("2026-12-19T15:02:00Z")), now: at("2026-12-20T14:30:00Z"), run: async () => { runs++; return okRun; }, log: quiet });
     await early.check(); early.stop();
     assert.equal(runs, 0, "8:30 AM CT is before 9");
-    const late = startMoversSchedule({ env, store: memoryStore(), now: at("2026-12-20T15:30:00Z"), run: async () => { runs++; return okRun; }, log: quiet });
+    const late = startMoversSchedule({ env, store: memoryStore(snap("2026-12-19T15:02:00Z")), now: at("2026-12-20T15:30:00Z"), run: async () => { runs++; return okRun; }, log: quiet });
     await late.check(); late.stop();
     assert.equal(runs, 1);
 });
@@ -114,4 +114,25 @@ test("the movers key prefers MOVERS_JUSTTCG_API_KEY and falls back to JUSTTCG_AP
     assert.equal(moversKey({ MOVERS_JUSTTCG_API_KEY: "movers", JUSTTCG_API_KEY: "shared" }), "movers");
     assert.equal(moversKey({ MOVERS_JUSTTCG_API_KEY: " ", JUSTTCG_API_KEY: "shared" }), "shared");
     assert.equal(moversKey({}), undefined);
+});
+
+test("first boot with no snapshot scans right away, even before the run hour, and only once", async () => {
+    let runs = 0;
+    const store = memoryStore();
+    let now = new Date("2026-12-20T09:00:00Z"); // 3 AM CT
+    const schedule = startMoversSchedule({ env: { MOVERS_ENABLED: "true" }, store, now: () => now,
+        run: async () => { runs++; await store.save(snap(now.toISOString())); return okRun; }, log: quiet });
+    try {
+        await schedule.check();
+        assert.equal(runs, 1);
+        now = new Date("2026-12-20T13:30:00Z"); // 7:30 AM CT, today's snapshot exists
+        await schedule.check();
+        assert.equal(runs, 1);
+        now = new Date("2026-12-21T09:00:00Z"); // next day, before 7 AM: wait for the run hour
+        await schedule.check();
+        assert.equal(runs, 1);
+        now = new Date("2026-12-21T13:30:00Z");
+        await schedule.check();
+        assert.equal(runs, 2);
+    } finally { schedule.stop(); }
 });

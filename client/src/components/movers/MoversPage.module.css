@@ -1,11 +1,9 @@
 /* Biggest movers. Warm ember for rising, cool blue for falling; every move also carries
-   ▲/▼ and a +/− sign, so color is never the only cue. The three movers tokens land in
-   tokens.css with the wiring (docs/claude/movers-wiring.md); until then the fallbacks
-   are existing tokens. */
+   ▲/▼ and a +/− sign, so color is never the only cue. */
 .page {
-    --up: var(--move-up, var(--warning));
-    --down: var(--move-down, var(--link));
-    --accent: var(--section-movers, var(--up));
+    --up: var(--move-up);
+    --down: var(--move-down);
+    --accent: var(--section-movers);
     --dir: var(--up);
     container: movers / inline-size;
     display: grid; gap: var(--space-5);
@@ -133,18 +131,22 @@
     .podiumCard:hover { transform: none; }
 }
 
-/* Container widths: 360 / 390 phones, 820 tablet, 1440 desktop, 2560 wide. */
+/* Container widths: 360 / 390 phones, 820 tablet, 1440 desktop, 2560 wide (top 5 from 1,700 px of content). */
 @container movers (min-width: 1180px) {
     .layout { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
     .rail { position: sticky; top: var(--space-4); }
 }
-@container movers (min-width: 1900px) {
+@container movers (min-width: 1700px) {
     .layout { grid-template-columns: minmax(0, 1fr) 380px; }
     .podium { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .podiumExtra { display: flex !important; }
     .rowNearTop { display: none; }
     .list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
     .rowHead { display: none; }
+    /* Two columns of rows: the compact row, with sales beside the set. */
+    .ranked, .ranked[data-spark="true"] { --cols: 32px 40px minmax(0, 1fr) 88px 100px; }
+    .colSpark, .colSales, .colChevron { display: none; }
+    .inlineSales { display: inline; }
 }
 @container movers (max-width: 1000px) {
     .podium { gap: var(--space-3); }

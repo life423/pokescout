@@ -19,8 +19,9 @@ export { canScanCards };
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string };
 
-export function ValueLookup() {
-    const [text, setText] = useState("");
+/** initialQuery opens straight to that search, as when Movers opens a card. */
+export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
+    const [text, setText] = useState(initialQuery ?? "");
     const [typed, setTyped] = useState<Typed | null>(null);
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
@@ -29,6 +30,8 @@ export function ValueLookup() {
     const abort = useRef<AbortController | null>(null);
     const searches = useRef(0);
     useEffect(() => () => abort.current?.abort(), []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once for the query it opened with
+    useEffect(() => { if (initialQuery) void find(initialQuery); }, []);
 
     function restart() {
         abort.current?.abort();
