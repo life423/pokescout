@@ -46,7 +46,7 @@ test("reminder rereads live auction terms on the auction's own uncapped call cou
     assert.equal(await withProviderContext({ searchId: `sniper-${itemId.split("|")[1]}` }, async () => (await browseSearchAllowance())?.used), 35);
     // The same calls made by a search stop at 30.
     const { ebayGet } = await import("../../server/ebay/api.ts");
-    await withProviderContext({ searchId: "capped-search" }, async () => {
+    await withProviderContext({ searchId: "capped-search", browseMode: "interactive-card-search" }, async () => {
         for (let n = 0; n < 30; n++) await ebayGet(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`);
         await assert.rejects(ebayGet(`/buy/browse/v1/item/${encodeURIComponent(itemId)}`), /limit of 30 eBay calls/);
     });
