@@ -59,7 +59,7 @@ jobs:
           client-id: 2871fb3e-51e9-4a82-b413-1a3f2aebb4e8
           tenant-id: 808b31a7-6937-4142-b032-cfec1b35815b
           subscription-id: dc3874fb-3678-492e-92f2-c0f47fafcf79
-      - name: Build the image, scan and start it, then push it
+      - name: Build and push the release image
         if: steps.newest.outputs.skip != 'true'
         run: |
           az acr login --name "${REGISTRY%%.*}"

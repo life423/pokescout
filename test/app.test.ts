@@ -11,23 +11,26 @@ import { createSessionStore } from "../server/accounts/sessions.ts";
 
 const OWNER = { POKESCOUT_OWNER_EMAIL: "owner@example.com", POKESCOUT_OWNER_GOOGLE_SUB: "owner-sub" };
 
-async function boot(t: test.TestContext, env: Record<string, string> = {}) {
+let stopApp: (() => void) | undefined;
+test.after(() => stopApp?.());
+
+async function boot(env: Record<string, string> = {}) {
     const child = spawn(process.execPath, ["--import", "tsx", "scripts/start.mjs"], {
         cwd: ROOT,
         env: { ...process.env, PORT: "0", POKEMON_FLIPPER_STORAGE: "file", DOTENV_CONFIG_PATH: path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, "no-env-file"), ...OWNER, ...env },
         stdio: ["ignore", "pipe", "pipe"],
     });
-    t.after(() => { child.kill(); });
+    stopApp = () => { child.kill(); };
     return new Promise<string>((resolve, reject) => {
         let output = "";
-        const timeout = setTimeout(() => reject(new Error("App startup timed out")), 10_000);
+        child.stderr.pipe(process.stderr, { end: false });
         child.stdout.on("data", chunk => {
             output += String(chunk);
             const match = /Server listening on (http:\/\/localhost:\d+)/.exec(output);
-            if (match) { clearTimeout(timeout); resolve(match[1]); }
+            if (match) { resolve(match[1]); }
         });
-        child.once("error", error => { clearTimeout(timeout); reject(error); });
-        child.once("exit", code => { clearTimeout(timeout); reject(new Error(`App exited with ${code}`)); });
+        child.once("error", error => { reject(error); });
+        child.once("exit", code => { reject(new Error(`App exited with ${code}`)); });
     });
 }
 
@@ -47,8 +50,18 @@ async function routePaths(): Promise<string[]> {
     return [...found].map(route => route.startsWith("/api") ? route : `/api${route}`);
 }
 
-test("[critical:auth] signed out, every API route answers 401 and only sign-in endpoints are open; other hosts are refused", { timeout: 30_000 }, async t => {
-    const base = await boot(t);
+let base: string, token: string;
+// Use the same isolated app for both sides of the access check. The test runner
+// bounds startup, and the child announces readiness on its ephemeral port.
+test.before(async () => {
+    const dir = path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, `owner-${Date.now()}`);
+    const account = await createAccountStore(path.join(dir, "accounts", "accounts.json"))
+        .signIn({ subject: OWNER.POKESCOUT_OWNER_GOOGLE_SUB, email: OWNER.POKESCOUT_OWNER_EMAIL, name: "Owner" });
+    token = await createSessionStore(path.join(dir, "accounts", "sessions.json")).start(account.id);
+    base = await boot({ POKEMON_FLIPPER_DATA_DIR: dir });
+}, { timeout: 60_000 });
+
+test("[critical:auth] signed out, every API route answers 401 and only sign-in endpoints are open; other hosts are refused", { timeout: 30_000 }, async () => {
     const headers = { "X-Pokemon-Flipper": "1", "Content-Type": "application/json" };
     const malformed = await fetch(base + "/api/value/scan", { headers, method: "POST", body: "{" });
     assert.equal(malformed.status, 401, "authentication must precede parsing untrusted JSON");
@@ -84,12 +97,7 @@ test("[critical:auth] signed out, every API route answers 401 and only sign-in e
     }
 });
 
-test("the owner's session opens the API and retired workflows stay gone", { timeout: 20_000 }, async t => {
-    const dir = path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, `owner-${Date.now()}`);
-    const account = await createAccountStore(path.join(dir, "accounts", "accounts.json"))
-        .signIn({ subject: OWNER.POKESCOUT_OWNER_GOOGLE_SUB, email: OWNER.POKESCOUT_OWNER_EMAIL, name: "Owner" });
-    const token = await createSessionStore(path.join(dir, "accounts", "sessions.json")).start(account.id);
-    const base = await boot(t, { POKEMON_FLIPPER_DATA_DIR: dir });
+test("[critical:session] the owner's session opens the API and retired workflows stay gone", async () => {
     const headers = { "X-Pokemon-Flipper": "1", "Content-Type": "application/json", Cookie: `ps_session=${token}` };
     assert.equal((await (await fetch(base + "/api/account", { headers })).json()).account.email, OWNER.POKESCOUT_OWNER_EMAIL);
     for (const route of ["/api/deals", "/api/deals/new", "/api/search-plan", "/api/listings/123/evaluate", "/api/camera/grade", "/api/shortlist", "/api/flip"]) {
