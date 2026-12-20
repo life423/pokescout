@@ -61,3 +61,12 @@ test("Snorlax return instructions are not card damage evidence", () => {
     const notes = sellerDescriptionNotes({ description: policy + "<p>This card has a crease on the back.</p>" });
     assert.equal(sellerDisclosesCardCrease(notes), true);
 });
+
+test("Vileplume inspection advice alone does not confirm a crease", () => {
+    const advice = "Check the back and edges for whitening, and view the surface at an angle for dents or creases";
+    assert.equal(sellerDisclosesCardCrease(["Seller description: " + advice]), false);
+    assert.deepEqual(sellerDescriptionNotes({ description: advice }), []);
+    for (const description of [advice + ". This card has a crease.", "Visible crease, " + advice, advice + ", crease on back"]) {
+        assert.ok(sellerDisclosesCardCrease(sellerDescriptionNotes({ description })));
+    }
+});

@@ -23,8 +23,13 @@ export function sellerDisclosesDamagedCondition(notes: readonly string[]): boole
 
 /** A specific seller disclosure is a reason to resolve a contradiction, not
  * a photograph or a numerical grade. Ignore speculative and negated language. */
+// Also used on saved seller notes from earlier searches.
+export function stripInspectionAdvice(text: string): string {
+    return text.replace(/\b(?:check the back and edges for whitening,? and )?(?:view|inspect|check) the surface (?:at an angle )?for (?:dents? or creases?|creases? or dents?)(?=[,.!;]|$)/gi, "").trim();
+}
+
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
-    return notes.some(note => structuralDamage(note.replace(/\bto prevent bending\b/gi, "")));
+    return notes.some(note => structuralDamage(stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "")));
 }
 
 /** A card peel needs a photographic resolution before it can be recommended.

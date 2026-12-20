@@ -1,7 +1,7 @@
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 
 import { structuralDamage } from "../search/structural-damage.ts";
-import { sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition, sellerDisclosesSevereDamage } from "./card-damage.ts";
+import { stripInspectionAdvice, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition, sellerDisclosesSevereDamage } from "./card-damage.ts";
 import { AsyncResource } from "node:async_hooks";
 import { configuredShippingZip, ebayGet, EbayError } from "./api.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
@@ -214,7 +214,7 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
             .replace(/&(?:nbsp|amp|quot|apos|#39|#160);/gi, " ");
         const includesGuide = /\bflaws may include\b/i.test(plain);
         for (const part of plain.split(/[.!?;\n]+/)) {
-            const note = part.replace(/\s+/g, " ").trim();
+            const note = stripInspectionAdvice(part.replace(/\s+/g, " ").trim());
             if (/^(?:we (?:will )?request photos of (?:the )?)?damaged or incorrect items?(?: to expedite the process)?\s*:?$/i.test(note)) continue;
             // Extract direct disclosures before dropping routine return or shipping
             // text. Keep the note limit but reserve space for buyer protections.
