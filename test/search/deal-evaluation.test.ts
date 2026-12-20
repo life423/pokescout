@@ -1031,6 +1031,7 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["Damaged or incorrect items", 1], ["If this card is damaged, contact us", 1],
         ["Rarity Rare Condition Damaged Set Team Rocket", 0], ["Condition Damaged during shipping", 1], ["Condition: DMG", 0], ["Small tear on the back", 0], ["Tearing on top left corner", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
+        ["Crease across lower text box.", 0], ["Shipping box is creased", 1], ["No crease across the text box", 1],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
         ["Card shipped in sleeve to prevent bending.", 1], ["Torn sleeve, card is clean", 1],
     ] as const;
@@ -1055,6 +1056,47 @@ test("a confirmed crease leads the buyer wording even with other wear and a nois
     const [best] = (await f.evaluate(request([id(1)]))).recommendations;
     assert.equal(best!.headline, "Damaged with a visible crease for $10.91 delivered.");
     assert.deepEqual(best!.points, ["Heavy corner wear", "Worn edges", "Light wear on the back"]);
+});
+
+test("[critical:damage] Dark Golbat and Dark Gyarados seller wear contradicts a near-mint finalist without changing its grade", async () => {
+    for (const [note, reject] of [
+        ["Card shows wear whitening on the back edges (top/bottom) (see pictures 4 5) - overall card is solid", true],
+        ["Light surface/holo wear with minor back-edge whitening", true],
+        ["This card has some edge wear around the back as well as some surface scratching", true],
+        ["Edge wear and surface scratching on the holder, card looks good", false],
+        ["This card has no surface scratching or edge wear", false],
+        ["No whitening on back edges", false], ["Check the back and edges for whitening", false],
+        ["Whitening on the sleeve edges", false], ["May have edge whitening", false],
+        ["LP or MP", false], ["No creases but whitening along the edges", true],
+    ] as const) {
+        const rows = [listing(1, 24.99), listing(2, 23.8)];
+        const f = fixture(rows, [8, 6], {
+            select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+            finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, conditionNotes: ["Seller description: " + note] }),
+        });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(reject ? 2 : 1), note);
+        assert.equal(f.reviews.get(id(1))!.conditionAssessment!.condition, "near-mint");
+        assert.ok(result.recommendations.some(row => row.listingId === id(2)));
+    }
+});
+
+test("[critical:damage] a creased Dark Golbat at the same price as a sound copy yields its slot only after verification", async () => {
+    for (const sold of [false, true]) {
+        const rows = [23.80, 19.99, 19.99, 24.99, 29.99, 30.24].map((price, i) => listing(i + 1, price));
+        const f = fixture(rows, [6, 5, 2, 6, 6, 7], {
+            select: async () => ({ picks: [1,2,3,4,5].map(i => pick(id(i))) }),
+            finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, ...(sold && key === id(2) && { price: 999 }) }),
+        });
+        const a = f.reviews.get(id(3))!.conditionAssessment!;
+        a.condition = "damaged";
+        a.findings.push({ area: "front", severity: "major", photoIndices: [1], detail: "Diagonal crease across the lower text area." });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        const offered = result.recommendations.map(row => row.listingId);
+        assert.equal(offered.includes(id(3)), sold);
+        assert.ok(offered.includes(id(6)));
+        assert.equal(offered.length, 5);
+    }
 });
 
 test("Kangaskhan: a visible surface wins a close price tie without changing either grade", async () => {

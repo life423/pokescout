@@ -16,6 +16,14 @@ export function sellerDisclosesCardInk(notes: readonly string[]): boolean {
 
 export { listedAsDamaged } from "../../shared/condition-wording.ts";
 
+/** A specific defect can contradict near mint. A seller's condition label alone cannot. */
+export function sellerDisclosesMintConflict(notes: readonly string[]): boolean {
+    return notes.some(note => stripInspectionAdvice(note).split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
+        !/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|check|inspect|look for|guide|example|sleeve|holder|case|box|packaging|top[ -]?loader|slab)\b/i.test(part) &&
+        ((/\bwhitening\b/i.test(part) && /\b(?:edges?|corners?|borders?|back|front|card)\b/i.test(part)) ||
+         (/\bedge[ -]wear\b/i.test(part) && /\bsurface scratch(?:es|ing)?\b/i.test(part)))));
+}
+
 /** Only a direct condition statement about this copy qualifies. */
 export function sellerDisclosesDamagedCondition(notes: readonly string[]): boolean {
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
