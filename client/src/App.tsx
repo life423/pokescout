@@ -83,7 +83,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         hint: signedOut ? "One free search every day" : balanceText(account.searches),
     } : undefined;
 
-    return <div className={styles.shell}>
+    return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" {...foilTilt}>
             <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">

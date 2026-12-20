@@ -1,4 +1,5 @@
 .root { max-width: 70rem; margin: 0 auto; }
+@media (min-width: 73.75rem) { .root { max-width: none; } }
 
 /* Search: hero, one search box, option chips and a single sliding panel. */
 /* The heading folds up once a search starts (300 ms), so the search dock and progress take the top. */
@@ -31,7 +32,7 @@
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 @media (max-width: 40rem) {
     /* Phones: the chips scroll sideways in one row instead of stacking five rows deep. */
-    .chipRow { flex-direction: column; align-items: stretch; }
+    .chipRow { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
     .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -14px; padding: 2px 14px; scroll-padding-inline: 14px;
         mask-image: linear-gradient(90deg, transparent, var(--text) 14px, var(--text) calc(100% - 24px), transparent); }
     .chips::-webkit-scrollbar { display: none; }
@@ -180,6 +181,7 @@
 .resultNotice { color: var(--text-muted); margin-bottom: var(--space-5); font-size: var(--text-sm); }
 
 .otherListings { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
+@media (min-width: 118.75rem) { .otherListings:not([data-live]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .otherListings:not([data-live]) > :first-child { grid-column: 1 / -1; } }
 .candidates { margin-top: var(--space-5); }.candidateToggle { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: left; gap: var(--space-3); min-height: 52px; border: 1px solid var(--border); border-radius: var(--radius-control); background: none; padding: var(--space-3) var(--space-4); cursor: pointer; }.candidateToggle:hover { background: var(--surface); }
 .noResults { border: 1px dashed var(--border-control); border-radius: var(--radius-card); padding: var(--space-7); text-align: center; color: var(--text-muted); }.noResults svg { margin-bottom: var(--space-3); }
 
@@ -191,12 +193,6 @@
 .searchCoverage { margin: 0 0 var(--space-4); color: var(--text-muted); font-size: var(--text-xs); }
 .searchCoverage p + p { margin-top: var(--space-2); }
 .autoReviewNote { color: var(--text-muted); font-size: var(--text-sm); margin-bottom: var(--space-3); }
-.completionPanel:not(:empty) { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); margin: var(--space-4) 0; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
-.completionPanel[data-state="complete"] { border-color: color-mix(in oklch, var(--deal) 55%, var(--border)); }
-.completionPanel > span { color: var(--text-muted); font-size: var(--text-lg); }
-.completionPanel[data-state="complete"] > span { color: var(--deal); }
-.completionPanel[data-state="running"] { justify-content: space-between; flex-wrap: wrap; }
-.completionPanel[data-state="running"] button { min-height: var(--tap); }
 
 /* Chips, the search bar and "Not this card?" share the orbit engine (Orbit.module.css, orbit.ts). */
 .chip { composes: orbit halo from "./Orbit.module.css"; }
@@ -243,3 +239,39 @@
 .limitNote { margin-top: var(--space-5); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-md); }
 /* The finished price rail sits under the completion line, where the best deal gets its crown. */
 .finishedRail { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--layer-1); box-shadow: var(--elev-1); }
+
+/* Results layout: the summary rail sits beside the results from 1180 px and stays in view; above them on narrower screens. */
+.lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }
+.lay[data-rail] > .completionPanel { order: 1; }
+.layMain { min-width: 0; }
+.layMain > :first-child { margin-top: var(--space-4); }
+@media (min-width: 73.75rem) {
+    .lay[data-rail] { grid-template-columns: minmax(0, 1fr) 340px; }
+    .lay[data-rail] > .completionPanel { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }
+    .lay[data-rail] > .layMain { grid-column: 1; grid-row: 1; }
+}
+@media (min-width: 118.75rem) { .lay[data-rail] { grid-template-columns: minmax(0, 1fr) 400px; } }
+.completionPanel:not(:empty) { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-4) 0; padding: 20px; border-radius: 18px; background: var(--layer-1); box-shadow: var(--elev-1); }
+.completionPanel[data-state="running"] { flex-direction: row; justify-content: space-between; flex-wrap: wrap; }
+.completionPanel[data-state="running"] button { min-height: var(--tap); }
+.summaryCard { display: flex; align-items: center; gap: var(--space-3); }
+.summaryCard img { width: 44px; height: 60px; flex: none; border-radius: 5px; object-fit: cover; }
+.summaryCard div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.summaryCard strong { font-size: var(--text-md); font-weight: 750; }
+.summaryCard span { color: var(--text-muted); font-size: var(--text-sm); }
+.summaryStages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.summaryStages i { height: 4px; border-radius: 4px; background: var(--border); }
+.summaryStages[data-done] i:nth-child(1) { background: var(--stage-find); }
+.summaryStages[data-done] i:nth-child(2) { background: var(--stage-search); }
+.summaryStages[data-done] i:nth-child(3) { background: var(--stage-confirm); }
+.summaryStages[data-done] i:nth-child(4) { background: var(--stage-condition); }
+.summaryStages[data-done] i:nth-child(5) { background: var(--stage-pick); }
+.summaryText { display: flex; flex-direction: column; gap: 4px; }
+.summaryText strong { font-size: var(--text-md); font-weight: 700; }
+.summaryText p { color: var(--text-soft); font-size: var(--text-sm); line-height: 1.5; }
+.summaryText .summaryBest { color: var(--text); font-weight: 650; }
+.summaryAdmin { padding-top: var(--space-3); border-top: 1px solid var(--border-soft); color: var(--text-muted); font-size: var(--text-xs); }
+.summaryAdmin span { display: flex; justify-content: space-between; color: var(--text-soft); font-weight: 600; }
+.summaryAdmin em { font-style: normal; color: var(--text-muted); font-weight: 500; }
+.summaryAdmin p { margin-top: 2px; }
+.summaryActions { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }

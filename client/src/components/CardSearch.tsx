@@ -552,6 +552,9 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish, set: form.finish !== "any", swatch: form.finish },
         { key: "edition", label: "Edition", value: form.edition === "any" ? "Any" : editionLabel, set: form.edition !== "any" },
     ];
+    const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
+    const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
+    const summaryThumb = selectedCard ? catalogPhotosForEdition(selectedCard, form.edition).map(catalogPhoto).find(Boolean) ?? null : null;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
     const folded = busy || Boolean(result);
     return <section className={styles.root} aria-label="Pokémon card search">
@@ -670,11 +673,31 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         </section>}
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
+        {/* Finished searches get a summary rail: beside the results from 1180 px, above them on narrower screens. */}
+        <div className={styles.lay} data-rail={showSummary || undefined}>
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />
-                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" || displayedCompletion === "partial" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? recommendations.length ? "Search finished" : "No recommendation from this search" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{gate?.admin && searchCost !== null && ` · Search cost ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{gate?.admin && searchBuild && ` · Build ${searchBuild}`}</p></div></> : null}
+                : result && displayedCompletion && freshResults ? <>
+                    <div className={styles.summaryCard}>
+                        {summaryThumb && <img src={summaryThumb} alt="" />}
+                        <div><strong>{selectedCard?.name ?? result.query}</strong>{selectedCard && <span>{[selectedCard.set, selectedCard.number, form.finish !== "any" && finishLabels[form.finish as keyof typeof finishLabels]].filter(Boolean).join(" · ")}</span>}</div>
+                    </div>
+                    <div className={styles.summaryStages} data-done={displayedCompletion === "complete" || displayedCompletion === "partial" || undefined} aria-hidden="true"><i /><i /><i /><i /><i /></div>
+                    <div className={styles.summaryText}>
+                        <strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? recommendations.length ? "Search finished" : "No recommendation from this search" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong>
+                        {displayedCompletion === "complete" && recommendations[0]?.listing.total != null && <p className={styles.summaryBest}>Best deal {money(recommendations[0].listing.total)} with shipping</p>}
+                        <p>{result.searched.toLocaleString("en-US")} listings read. {photoChecked.toLocaleString("en-US")} checked in the seller photos.</p>
+                    </div>
+                    {gate?.admin && <div className={styles.summaryAdmin}><span>Search details <em>Admin only</em></span>
+                        <p>{result.detailChecks} detail checks{searchCost !== null && ` · ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{searchBuild && ` · Build ${searchBuild}`}</p></div>}
+                    <div className={styles.summaryActions}>
+                        <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>
+                        {!gate?.signedOut && <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip} · Change` : "Add shipping ZIP"}</button>}
+                    </div>
+                </> : null}
         </div>
+        <div className={styles.layMain}>
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
             <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
@@ -718,6 +741,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
+        </div></div>
         {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={gate?.signedOut ? undefined : setFavoriteValue} />}
         <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
             {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} />}
