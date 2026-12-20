@@ -18,7 +18,7 @@ import { SlabLabel } from "./SlabLabel";
 import { Drawer } from "./Drawer";
 import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
-import { SearchListingCard as ListingCard, listingDomId, type ReviewState, type ReviewControls } from "./SearchListingCard";
+import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
@@ -474,21 +474,6 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             onStop: cancel,
             onLoadDetails: () => void loadListingDetails(listing), detailsLoading: galleryStates[listing.id]?.loading, detailsError: galleryStates[listing.id]?.error };
     }
-    /** Brings a compared copy into view, opening the other checked copies when it sits there. */
-    function showListing(id: string) {
-        const index = remaining.findIndex(item => item.id === id);
-        if (index >= 0) { setCandidatesOpen(true); setShownCandidates(count => Math.max(count, Math.ceil((index + 1) / 6) * 6)); }
-        let tries = 0;
-        const reveal = () => {
-            const card = document.getElementById(listingDomId(id));
-            if (!card) { if (++tries < 10) requestAnimationFrame(reveal); return; }
-            card.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
-            card.focus({ preventScroll: true });
-            card.dataset.spotlight = "true";
-            window.setTimeout(() => { delete card.dataset.spotlight; }, 1600);
-        };
-        requestAnimationFrame(reveal);
-    }
     function refineSearch(field: "edition" | "finish") {
         focusOption(field);
     }
@@ -699,7 +684,9 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 {!busy && priceOnlyCount > 0 && <p>We checked prices and shipping for {priceOnlyCount} other {priceOnlyCount === 1 ? "listing" : "listings"} without reviewing the photos.</p>}
             </details>
             {!ranked?.recommendations.length && result.mode !== "discovery" && form.finish === "any" && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => focusOption("finish")}>Choose a finish to narrow the comparison</button>}
-            <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing, label, reason, alternative }) => <ListingCard key={listing.id} listing={listing} reveal={revealId === listing.id} provisional={pickProvisional} recommendation={label} alternative={alternative} whyThisPick={reason} explanation={explanations.get(listing.id)} onShowListing={showListing} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || !listingChatReady(listing, reviewStates[listing.id], busy)} chatDisabledReason="Waiting for this listing’s current details." />)}</LiveRanking>
+            <LiveRanking live={busy && graded} className={styles.otherListings} label={busy || completion !== "complete" ? graded ? "Verified copies" : "Copies that passed" : "Your best deals"}>{recommendations.map(({ listing, label, reason, alternative }, index) => <ListingCard key={listing.id} listing={listing}
+                compact={index > 0 && !busy && freshResults && completion === "complete"} rank={index + 1} pickTotal={recommendations[0]?.listing.total ?? null}
+                pickGrade={reviewStates[recommendations[0]?.listing.id ?? ""]?.result?.conditionAssessment?.grade ?? null} reveal={revealId === listing.id} provisional={pickProvisional} recommendation={label} alternative={alternative} whyThisPick={reason} explanation={explanations.get(listing.id)} review={reviewControls(listing)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(listing, question, history)} chatDisabled={!freshResults || !listingChatReady(listing, reviewStates[listing.id], busy)} chatDisabledReason="Waiting for this listing’s current details." />)}</LiveRanking>
             {freshResults && recommendations.length > 0 && !!dealEvaluation?.marketComparisons.length && <details className={styles.searchCoverage}>
                 <summary>Recent sales for this printing</summary>
                 <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Ungraded sales are separate from graded sales. A photo estimate is not a certified grade."}</p>
