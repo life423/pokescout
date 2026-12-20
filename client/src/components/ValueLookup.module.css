@@ -16,6 +16,11 @@
     background: var(--primary); color: var(--on-primary); font: inherit; font-size: var(--text-md); font-weight: 750; cursor: pointer; }
 .submit:hover:not(:disabled) { background: var(--primary-hover); }
 .submit:disabled { opacity: .5; cursor: default; }
+/* While a card is being found the button fills with gold instead of greying out. */
+.submit[aria-busy="true"] { position: relative; isolation: isolate; overflow: hidden; opacity: 1; background: color-mix(in oklch, var(--section-value) 22%, var(--surface)); color: var(--section-value); }
+.submit[aria-busy="true"]::before { content: ""; position: absolute; z-index: -1; inset: 0; width: 100%; background: linear-gradient(90deg, transparent, color-mix(in oklch, var(--section-value) 30%, transparent)); animation: fill 1.6s var(--ease-out) infinite; }
+@keyframes fill { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .submit[aria-busy="true"]::before { animation: none; } }
 
 /* Suggestions as you type: a raised list under the field. */
 .suggestions { position: absolute; z-index: 20; inset: calc(100% + 6px) 0 auto; margin: 0; padding: var(--space-1); list-style: none; display: grid;

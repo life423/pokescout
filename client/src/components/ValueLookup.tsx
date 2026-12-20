@@ -8,6 +8,7 @@ import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
 import type { ValueSuggestion } from "./CardValue";
 import styles from "./ValueLookup.module.css";
+import { ValueLoading } from "./ValueLoading";
 
 // "Check a card's value". Type the card the way you'd say it ("charizard base set holo", "moonbreon",
 // "1st edition blastoise psa 9"): Find a card's own reading turns it into the printings it could be.
@@ -89,7 +90,7 @@ export function ValueLookup() {
                 placeholder={scanner ? "Or type it: moonbreon, charizard base set…" : "Charizard base set holo, moonbreon, 1st edition Blastoise PSA 9…"} />
         </div>
 
-        {typed?.phase === "finding" && <p className={styles.status} aria-live="polite"><span className={styles.spinner} aria-hidden="true" />Finding “{typed.text}”…</p>}
+        {typed?.phase === "finding" && <ValueLoading query={typed.text} />}
         {typed?.phase === "failed" && <p className={styles.problem} role="alert">{typed.error}</p>}
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
@@ -151,6 +152,6 @@ function CardSearchField({ value, onChange, onSearch, busy, placeholder }: { val
                 </li>)}
             </ul>}
         </div>
-        <button type="submit" className={styles.submit} disabled={!value.trim() || busy}>{busy ? "Finding…" : "Check value"}</button>
+        <button type="submit" className={styles.submit} disabled={!value.trim() || busy} aria-busy={busy || undefined}>{busy ? "Finding…" : "Check value"}</button>
     </form>;
 }
