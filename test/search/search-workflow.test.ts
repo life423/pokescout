@@ -182,6 +182,18 @@ test("snapshots must belong to the same assessed listing and cannot replace equa
         assert.equal(mergeListingSnapshot(original, snapshot, review("1").sourceFingerprint), original);
     }
 });
+test("ranking forwards buyer wording only for the verified result", () => {
+    const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" };
+    const final = decision(reports, ["1"], criteria);
+    const words = { headline: "Lightly played with light edge wear for $29.00 delivered.", points: ["Front and back both shown"] };
+    Object.assign(final.recommendations[0]!, words);
+    const rank = () => rankOffers(result([row(1)]), reports, criteria, true, final).recommendations;
+    assert.equal(rank()[0]!.headline, words.headline);
+    assert.deepEqual(rank()[0]!.points, words.points);
+    final.recommendations[0]!.total++;
+    assert.deepEqual(rank(), []);
+});
+
 test("one reviewed current offer qualifies without a below-market valuation", () => {
     const reports = { "1": checked("1", 29) }, criteria = { name: "Mewtwo" };
     assert.equal(rankOffers(result([row(1)]), reports, criteria).best, null, "AI must make the final choice even for one offer.");

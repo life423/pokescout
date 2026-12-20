@@ -13,6 +13,7 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
+import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -624,6 +625,13 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         label: index === 0 ? "best-overall" : "good-deal",
                         reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
                 });
+            // Compare against the actual winner, after withdrawals, verification and backfills.
+            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
+            const winner = result.recommendations[0];
+            if (winner) for (const pick of result.recommendations) {
+                Object.assign(pick, pickWording(assessments.get(pick.listingId)!, dollars(pick.total),
+                    pick === winner ? undefined : assessments.get(winner.listingId)));
+            }
             result.checkedAt = finalAt.toISOString();
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";

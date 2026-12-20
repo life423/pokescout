@@ -671,13 +671,28 @@ test("a $420.63 grade 4 cannot beat the same-printing $406.98 grade 5 because se
     assert.equal(JSON.stringify(accepted), before, "Retain the original model response rather than silently replacing its winner");
 });
 
-test("why this pick starts with the supported buying benefit, includes the comparison context, then explains wear", async () => {
+test("raw picks separate short buyer copy from detailed comparison evidence", async () => {
     const rows = [listing(1, 420.63), listing(2, 406.98)];
     rows[0]!.seller = { username: "totalvirus", feedbackPercentage: 100, feedbackScore: 17 };
     rows[1]!.seller = { username: "relic_auctions", feedbackPercentage: 99.9, feedbackScore: 6016 };
     const f = fixture(rows, [4, 5]);
-    for (const saved of f.reviews.values()) saved.conditionAssessment!.condition = "moderately-played";
+    for (const saved of f.reviews.values()) {
+        const assessment = saved.conditionAssessment!;
+        assessment.condition = "moderately-played";
+        assessment.summary = "AI confidence medium. Reflections might hide scratches. Possibly worth $999.";
+        assessment.findings.push({ area: "surface", severity: "unassessable", photoIndices: [1], detail: "Glare may obscure the surface." });
+    }
+    f.reviews.get(id(1))!.conditionAssessment!.findings[0]!.severity = "major";
     const result = await f.evaluate(request());
+    const [best, second] = result.recommendations;
+    assert.equal(best!.headline, "Moderately played with worn edges for $406.98 delivered.");
+    assert.deepEqual(best!.points, ["Front and back both shown"]);
+    assert.equal(best!.difference, undefined);
+    assert.equal(second!.difference, "More edge wear");
+    for (const row of result.recommendations) {
+        assert.ok(row.headline!.length <= 70 && row.points!.length <= 3 && row.points!.every(point => point.length <= 48));
+        assert.doesNotMatch([row.headline, ...row.points!, row.difference].join(" "), /\b(?:AI|confidence|glare|reflections?|may|might|possibly|cheapest|another|checks)\b|999/i);
+    }
     assert.match(result.recommendations[0]!.reason, /^A higher estimated PSA grade \(5\/10 versus 4\/10\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /worth|profit|resale|guarantee/i);
 });
@@ -950,6 +965,9 @@ test("Zapdos replaces two lost finalists only after verifying backup prices and 
     });
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.deepEqual(result.recommendations.map(p => p.listingId), [2,3,4,6,7].map(i => rows[i]!.id));
+    assert.match(result.recommendations[0]!.headline!, /\$120\.00 delivered/);
+    assert.equal(result.recommendations[0]!.difference, undefined);
+    assert.ok(result.recommendations.slice(1).every(p => p.difference === "Same condition rating"));
     assert.equal(checked.length, new Set(checked).size);
     assert.deepEqual(new Set(result.excludedListingIds), new Set([0,1,5].map(i => rows[i]!.id)));
 });
@@ -1023,6 +1041,20 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         if ((await f.evaluate(request([row.id]))).recommendations.length !== expected) incorrect.push(description);
     }
     assert.deepEqual(incorrect, []);
+});
+
+test("a confirmed crease leads the buyer wording even with other wear and a noisy summary", async () => {
+    const f = fixture([listing(1, 10.91)], [3]);
+    const a = f.reviews.get(id(1))!.conditionAssessment!;
+    a.condition = "damaged";
+    a.summary = "Glare might hide other wear. AI confidence high.";
+    a.findings.push({ area: "front", severity: "minor", detail: "A crease crosses the artwork.", photoIndices: [1] },
+        { area: "surface", severity: "major", detail: "This may be a reflection.", photoIndices: [1] },
+        { area: "corners", severity: "major", detail: "Heavy corner wear", photoIndices: [2] },
+        { area: "back", severity: "minor", detail: "Scuff on back", photoIndices: [2] });
+    const [best] = (await f.evaluate(request([id(1)]))).recommendations;
+    assert.equal(best!.headline, "Damaged with a visible crease for $10.91 delivered.");
+    assert.deepEqual(best!.points, ["Heavy corner wear", "Worn edges", "Light wear on the back"]);
 });
 
 test("Kangaskhan: a visible surface wins a close price tie without changing either grade", async () => {
