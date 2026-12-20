@@ -45,8 +45,8 @@ export function sellerDisclosesCardPeel(notes: readonly string[]): boolean {
 
 /** Explicit physical damage must not be mistaken for delivery instructions. */
 export function sellerDisclosesSevereDamage(notes: readonly string[]): boolean {
-    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
-        !/\b(?:no|not|without|never|possible|may|might|could|if|guide|example|sleeve|holder|case|box|packaging|shipping|transit|policy|prevent|protection|wear and tear)\b/i.test(part) &&
-        (/\bpaper[- ]loss\b/i.test(part) && !/\b(?:check|inspect|look)\b[^,;]*\bfor paper[- ]loss\b/i.test(part) ||
+    return notes.some(note => note.replace(/\b(?:attack|text|ability|weakness|resistance) box\b/gi, "card").split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
+        !/\b(?:no|not|without|never|free of|free from|possible|possibly|may|might|could|if|guide|example|sleeve|holder|case|box|packaging|shipping|transit|policy|prevent|protection|wear and tear)\b/i.test(part) &&
+        (/\b(?:paper|surface|ink)[- ]loss\b/i.test(part) && !/\b(?:check|inspect|look)\b[^,;]*\bfor (?:paper|surface|ink)[- ]loss\b/i.test(part) ||
         /\b(?:(?:water(?:log(?:ged)?)?|liquid) damage(?:d)?|(?:small |visible |edge |corner |surface )?(?:tear|rip) (?:in|on|along|at|through) (?:the )?(?:card|front|back|edge|corner)|(?:torn|ripped|trimmed) (?:card|corner|edge)|card (?:is |was |has been )?(?:torn|ripped|trimmed))\b/i.test(part))));
 }

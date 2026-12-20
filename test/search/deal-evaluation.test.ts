@@ -997,6 +997,11 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["Card has waterlog damage", 0], ["No paper loss on the card", 1],
         ["Paper loss on the outer packaging", 1], ["Check the edges for paper loss", 1],
         ["Check for paper loss, small tear on the back", 0], ["No signs of waterlog damage", 1],
+        // Fossil Hypno: the attack box is part of the card, unlike a shipping box.
+        ["Front: several spots of surface/ink loss on the left side of the attack box, scratches on the holo", 0],
+        ["Visible ink loss along the back edge", 0], ["Surface loss in the text box", 0],
+        ["No ink loss on the back", 1], ["Check the front for surface loss", 1],
+        ["Ink loss on the shipping box", 1], ["Possible surface loss on the sleeve", 1],
         ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
