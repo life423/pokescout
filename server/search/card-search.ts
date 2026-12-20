@@ -421,7 +421,13 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
         const pricePage = mixedRaw && page === SEARCH_QUERY_LIMIT - 1;
-        if (pricePage) pageParameters.set("sort", "price");
+        if (pricePage) {
+            pageParameters.set("sort", "price");
+            // Keep two broad pages for shorthand titles. On a saturated holo
+            // search, cheaper non-holo printings can fill the broad price page.
+            if (request.finish === "holo" && number && request.set && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT)
+                pageParameters.set("q", [request.name, number, sellerSetName(request.set), "holo"].join(" "));
+        }
         pageParameters.set("offset", String(pricePage ? 0 : page * SEARCH_PAGE_SIZE));
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;

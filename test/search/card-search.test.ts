@@ -554,3 +554,21 @@ test("a graded search without the set and card number is refused before eBay is 
     await assert.rejects(runCardSearch(parseCardSearch({ ...input, set: "", grader: "PSA", grade: "9" }), deps([], { search: async () => { asked++; return { itemSummaries: [] }; } }).dependencies), /exact printing/);
     assert.equal(asked, 0);
 });
+
+test("Flareon: keep broad seller wording and reach a $40 holo outside the broad price page", async () => {
+    const bargain = { ...summary(820, 40, 0), title: "Flareon 3/64 Jungle Holo Rare 1999" };
+    const f = deps([], { search: async params => {
+        const broad = params.get("q") === "Flareon (3/64,Jungle)";
+        const price = params.get("sort") === "price";
+        if (price && params.get("q") === "Flareon 3/64 Jungle holo") return { total: 1, itemSummaries: [bargain] };
+        const start = Number(params.get("offset"));
+        return { total: 900, itemSummaries: Array.from({ length: 200 }, (_, n) => ({
+            ...summary(start + n, 5), title: broad && n === 0 ? "Flareon Jungle vintage" : "Flareon Jungle 19/64",
+        })) };
+    } });
+    const result = await runCardSearch(parseCardSearch({ ...input, name: "Flareon", number: "3/64", finish: "holo", condition: "any" }), f.dependencies);
+    assert.equal(result.searchesCompleted, 3);
+    const rows = [...result.verified, ...result.candidates];
+    assert.ok(rows.some(row => row.title === "Flareon Jungle vintage"));
+    assert.ok(rows.some(row => row.id === bargain.itemId && row.total === 40));
+});
