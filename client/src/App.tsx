@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdminPanel } from "./components/AdminPanel";
 import { AuctionSniper } from "./components/AuctionSniper";
 import { Drawer } from "./components/Drawer";
@@ -55,6 +55,21 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const signedOut = account?.signInRequired === true && account.account === null;
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
     const page = signedOut || ((view === "admin" || view === "training") && !account?.isAdmin) ? "search" : view;
+    // The active nav item's pill slides to it and takes its section's color (App.module.css).
+    const navRef = useRef<HTMLElement>(null);
+    useLayoutEffect(() => {
+        const nav = navRef.current;
+        if (!nav) return;
+        const place = () => {
+            const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+            nav.style.setProperty("--nav-x", `${active?.offsetLeft ?? 0}px`);
+            nav.style.setProperty("--nav-w", `${active?.offsetWidth ?? 0}px`);
+        };
+        place();
+        const resized = new ResizeObserver(place);
+        resized.observe(nav);
+        return () => resized.disconnect();
+    }, [page]);
     useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
 
     useEffect(() => { if ((view === "admin" || view === "training") && account && !account.isAdmin) setView("search"); }, [view, account]);
@@ -82,10 +97,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </a>
         {account && !signedOut && <>
             {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
-            <nav className={styles.nav} aria-label="Workspace">
+            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={PAGES.some(item => item.view === page) ? page : undefined}>
+                <span className={styles.navIndicator} aria-hidden="true" />
                 {PAGES.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
                     onClick={() => { setView(item.view); window.scrollTo({ top: 0 }); }}>
-                    <svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
+                    <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
             {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}

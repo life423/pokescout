@@ -81,6 +81,7 @@
     --lift: 0 12px 28px oklch(0% 0 0 / 0.35);
     --lift-strong: 0 24px 60px oklch(0% 0 0 / 0.6);
     --lift-side: -16px 0 40px oklch(0% 0 0 / 0.45);
+    --lift-up: 0 -16px 32px oklch(0% 0 0 / 0.35);
     --scrim: oklch(0% 0 0 / 0.55);
 
     /* Depth: three surface layers, each a step lighter with a stronger edge and shadow.
