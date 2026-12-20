@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildBundle, captureReducer, initialCapture, needsRetake, readyToSend, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
+import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
+import { shot } from "./fixtures.ts";
+
+const run = (state: CaptureState, ...actions: CaptureAction[]) => actions.reduce(captureReducer, state);
+const AT = "2026-12-20T22:00:00.000Z";
+
+test("scanner session: setup picks the plan, start opens the first step", () => {
+    let state = run(initialCapture(), { type: "choose", holder: "top-loader" }, { type: "choose", holo: true });
+    assert.deepEqual(state.plan.map(step => step.kind), ["front", "back"]);
+    state = captureReducer(state, { type: "start", at: AT });
+    assert.equal(state.screen, "shoot");
+    assert.equal(state.current, "front");
+    assert.equal(stepIndex(state), 0);
+    // The holder can't change mid-capture.
+    assert.equal(captureReducer(state, { type: "choose", holder: "slab" }).holder, "top-loader");
+});
+
+test("scanner session: photos advance, the front can't be skipped, others can", () => {
+    let state = run(initialCapture("none", false), { type: "start", at: AT });
+    assert.equal(captureReducer(state, { type: "skip" }), state);
+    state = run(state, { type: "take", shot: shot("front") }, { type: "skip" });
+    assert.equal(state.current, "corner-top-left");
+    assert.deepEqual(state.skipped, ["back"]);
+    // A photo for some other step than the one on screen is ignored.
+    assert.equal(captureReducer(state, { type: "take", shot: shot("tilt") }), state);
+    state = run(state, ...["corner-top-left", "corner-top-right", "corner-bottom-left", "corner-bottom-right"].map(kind => ({ type: "take", shot: shot(kind as never) }) as CaptureAction));
+    assert.equal(state.screen, "review");
+    assert.ok(readyToSend(state));
+});
+
+test("scanner session: a retake from review returns to review and counts the retake", () => {
+    const blurry = shot("back", { quality: { ...shot("back").quality, verdict: "retake", issues: ["blurry"] } });
+    let state = run(initialCapture("top-loader", false), { type: "start", at: AT }, { type: "take", shot: shot("front") }, { type: "take", shot: blurry });
+    assert.equal(state.screen, "review");
+    assert.deepEqual(needsRetake(state), ["back"]);
+    state = run(state, { type: "retake", kind: "back" });
+    assert.equal(state.current, "back");
+    state = run(state, { type: "take", shot: shot("back") });
+    assert.equal(state.screen, "review");
+    assert.equal(state.shots.back!.retakes, 1);
+    assert.deepEqual(needsRetake(state), []);
+});
+
+test("scanner session: back goes to review once visited, else to setup", () => {
+    let state = run(initialCapture("none", false), { type: "start", at: AT }, { type: "take", shot: shot("front") });
+    assert.equal(captureReducer(state, { type: "back" }).screen, "setup");
+    state = run(initialCapture("top-loader", false), { type: "start", at: AT }, { type: "take", shot: shot("front") }, { type: "skip" }, { type: "retake", kind: "back" });
+    assert.equal(captureReducer(state, { type: "back" }).screen, "review");
+});
+
+test("scanner session: builds a bundle the server-side check accepts, slab included", () => {
+    let state = run(initialCapture("none", true), { type: "start", at: AT }, { type: "take", shot: shot("front") });
+    for (let index = 0; index < 6; index++) state = captureReducer(state, { type: "skip" });
+    assert.equal(state.screen, "review");
+    const plain = buildBundle(state, { id: "b_abcdefgh12", at: "2026-12-20T22:01:00.000Z", platform: "mobile-web" });
+    assert.ok(validateCaptureBundle(plain).ok);
+    assert.equal(plain.skipped.length, 6);
+
+    let slab = run(initialCapture("slab", false), { type: "start", at: AT }, { type: "take", shot: shot("slab-label", { source: "file" }) },
+        { type: "take", shot: shot("slab-front") }, { type: "skip" }, { type: "cert", text: "4821 3907" }, { type: "grader", grader: "PSA" });
+    const built = buildBundle(slab, { id: "b_abcdefgh13", at: "2026-12-20T22:01:00.000Z", platform: "android-app" });
+    const check = validateCaptureBundle(built);
+    assert.ok(check.ok, check.ok ? "" : check.errors.join("; "));
+    assert.deepEqual(built.slab, { certNumber: "48213907", grader: "PSA" });
+    assert.equal(built.client.camera, "mixed");
+    assert.equal(built.throughHolder, true);
+});
