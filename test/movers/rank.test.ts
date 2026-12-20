@@ -5,11 +5,13 @@ import path from "node:path";
 import { candidates, displayName, moverFor, rankMovers } from "../../server/movers/rank.ts";
 import type { JustTcgCard, JustTcgVariant } from "../../server/movers/scan.ts";
 
-type Market = { price: number; d24?: number | null; d7?: number; d30?: number; s7?: number; s30?: number };
+type Range = { avg: number; min: number; max: number };
+type Market = { price: number; d24?: number | null; d7?: number; d30?: number; s7?: number; s30?: number; range?: Range };
 function variant(condition: string, printing: string, m: Market, extra: Partial<JustTcgVariant> = {}): JustTcgVariant {
-    const periods: Record<string, { change_pct: number; sales_count: number }> = {};
+    const periods: Record<string, { change_pct: number; sales_count: number } & Partial<Range>> = {};
     if (m.s7 !== undefined) periods["7d"] = { change_pct: m.d7 ?? 0, sales_count: m.s7 };
-    if (m.s30 !== undefined) periods["30d"] = { change_pct: m.d30 ?? 0, sales_count: m.s30 };
+    // By default the 30-day range is wide and averages at today's price.
+    if (m.s30 !== undefined) periods["30d"] = { change_pct: m.d30 ?? 0, sales_count: m.s30, ...(m.range ?? { avg: m.price, min: 0.01, max: 1e6 }) };
     return { condition, type: "raw", printing, language: "English", grading: null,
         markets: [{ price: m.price, change_24h_pct: m.d24 === undefined ? 0 : m.d24, periods }], ...extra };
 }
@@ -44,19 +46,25 @@ test("24h and 7d lists need 3 sales in 7 days and 5 in 30; the 30d list needs 8 
     assert.equal(moverFor(few30!, "7d"), null);
     assert.equal(moverFor(few30!, "30d"), null);
 
-    const [edge] = candidates([card([nm({ price: 50, d24: 5, d7: 5, d30: 5, s7: 3, s30: 7 })])]);
+    const [edge] = candidates([card([nm({ price: 50, d24: 5, d7: 5, d30: 5, s7: 3, s30: 11 })])]);
     assert.ok(moverFor(edge!, "24h"));
     assert.ok(moverFor(edge!, "7d"));
-    assert.equal(moverFor(edge!, "30d"), null, "7 sales in 30 days is short of 8");
+    assert.equal(moverFor(edge!, "30d"), null, "11 sales in 30 days is short of 12");
+    const [quietWeek] = candidates([card([nm({ price: 50, d30: 5, s7: 1, s30: 40 })])]);
+    assert.equal(moverFor(quietWeek!, "30d"), null, "the 30d list needs 2 sales in the last 7 days");
+    const [month] = candidates([card([nm({ price: 50, d30: 5, s7: 2, s30: 12 })])]);
+    assert.ok(moverFor(month!, "30d"));
 
     const [missing] = candidates([card([variant("Near Mint", "Holofoil", { price: 50, d24: 5 })])]);
     assert.equal(missing!.base.sales7d, 0, "a missing window counts as no sales");
     assert.equal(moverFor(missing!, "24h"), null);
 });
 
-test("drops Base Set 1st Edition (Shadowless) records but keeps other 1st Editions", () => {
+test("drops Shadowless sets and Base Set 1st Edition records but keeps other 1st Editions", () => {
     const rows = candidates([
         card([nm({ price: 900, d7: 40 }, "1st Edition")], "Base Set (Shadowless)", "Charizard"),
+        card([nm({ price: 180, d7: -40 }, "Unlimited")], "Base Set (Shadowless)", "Squirtle"),
+        card([nm({ price: 180, d7: -40 }, "Holofoil")], "Shadowless Promos", "Squirtle"),
         card([nm({ price: 900, d7: 40 }, "1st Edition Holofoil")], "Base Set", "Charizard"),
         card([nm({ price: 300, d7: 40 }, "Unlimited Holofoil")], "Base Set", "Charizard"),
         card([nm({ price: 200, d7: 40 }, "1st Edition")], "Fossil", "Gengar"),
@@ -64,15 +72,49 @@ test("drops Base Set 1st Edition (Shadowless) records but keeps other 1st Editio
     assert.deepEqual(rows.map(row => `${row.base.set}|${row.base.printing}`), ["Base Set|Unlimited Holofoil", "Fossil|1st Edition"]);
 });
 
-test("drops outliers: previous price under $5 and rises over 500%", () => {
-    const [cheapStart] = candidates([card([nm({ price: 24, d7: 400 })])]); // previous $4.80
+test("drops outliers: starting prices under the floor and rises over 500%", () => {
+    const wide = { avg: 100, min: 1, max: 1000 };
+    const [cheapStart] = candidates([card([nm({ price: 24, d7: 400, range: wide })])]); // previous $4.80
     assert.equal(moverFor(cheapStart!, "7d"), null);
-    const [huge] = candidates([card([nm({ price: 2000, d7: 41566.67 })])]);
+    const [underTen] = candidates([card([nm({ price: 20.66, d7: 131.3, range: { avg: 14, min: 8, max: 21 } })])]); // Latios: from $8.93
+    assert.equal(moverFor(underTen!, "7d"), null, "starts under $10");
+    const [underFloor] = candidates([card([nm({ price: 29.46, d7: 46.6, range: { avg: 24, min: 19, max: 30 } })])]); // from $20.10 stays
+    assert.ok(moverFor(underFloor!, "7d"));
+    const [justUnder] = candidates([card([nm({ price: 29.46, d7: 48, range: { avg: 24, min: 19, max: 30 } })])]); // from $19.91
+    assert.equal(moverFor(justUnder!, "7d"), null, "both ends must clear $20");
+    const [huge] = candidates([card([nm({ price: 2000, d7: 41566.67, range: wide })])]);
     assert.equal(moverFor(huge!, "7d"), null);
-    const [atCap] = candidates([card([nm({ price: 600, d7: 500 })])]);
-    assert.ok(moverFor(atCap!, "7d"), "exactly +500% stays");
+    const [atCap] = candidates([card([nm({ price: 600, d7: 500, range: { avg: 60, min: 50, max: 600 } })])]);
+    assert.ok(moverFor(atCap!, "7d"), "exactly +500% stays when the range backs it");
     const [flat] = candidates([card([nm({ price: 60, d7: 0 })])]);
     assert.equal(moverFor(flat!, "7d"), null, "no move, no row");
+});
+
+test("moves bigger than 50% either way need 5 sales in 7 days", () => {
+    const range = { avg: 70, min: 30, max: 120 };
+    const [thin] = candidates([card([nm({ price: 100, d7: 60, s7: 4, range })])]);
+    assert.equal(moverFor(thin!, "7d"), null);
+    const [busy5] = candidates([card([nm({ price: 100, d7: 60, s7: 5, range })])]);
+    assert.ok(moverFor(busy5!, "7d"));
+    const [thinDrop] = candidates([card([nm({ price: 40, d30: -60, s7: 3, s30: 20, range: { avg: 70, min: 35, max: 110 } })])]);
+    assert.equal(moverFor(thinDrop!, "30d"), null, "−60% on 3 weekly sales");
+    const [small] = candidates([card([nm({ price: 100, d7: 50, s7: 3, range })])]);
+    assert.ok(moverFor(small!, "7d"), "exactly 50% needs no extra sales");
+});
+
+test("drops a row whose starting price sits outside the 30-day range or over 2x off its average", () => {
+    // M Charizard EX: $17.84 -> $103.49 is out on both counts; use a starting price above the floor.
+    const [outside] = candidates([card([nm({ price: 103.49, d30: 200, range: { avg: 95, min: 60, max: 110 } })])]); // from $34.50
+    assert.equal(moverFor(outside!, "30d"), null, "below the 30-day low");
+    const [farFromAvg] = candidates([card([nm({ price: 120, d7: 300, range: { avg: 100, min: 20, max: 130 } })])]); // from $30, avg $100
+    assert.equal(moverFor(farFromAvg!, "7d"), null, "more than 2x under the average");
+    const [highStart] = candidates([card([nm({ price: 40, d7: -50, range: { avg: 38, min: 30, max: 90 } })])]); // from $80, avg $38
+    assert.equal(moverFor(highStart!, "7d"), null, "more than 2x over the average");
+    const [fits] = candidates([card([nm({ price: 120, d7: 20, range: { avg: 110, min: 95, max: 125 } })])]); // from $100
+    assert.ok(moverFor(fits!, "7d"));
+    const [noRange] = candidates([card([{ ...nm({ price: 120, d7: 20 }), markets: [{ price: 120, change_24h_pct: 0,
+        periods: { "7d": { change_pct: 20, sales_count: 10 }, "30d": { change_pct: 0, sales_count: 30 } } }] }])]);
+    assert.equal(moverFor(noRange!, "7d"), null, "no 30-day range, no row");
 });
 
 test("drops a printing whose Near Mint price is below its Lightly Played price", () => {
@@ -122,7 +164,7 @@ test("ranks real JustTCG v2 records (trimmed probe pages)", () => {
     assert.ok(all.length > 0);
     for (const row of all) {
         assert.match(row.tcgplayerId, /^[1-9]\d*$/);
-        assert.ok(row.price >= 20 && row.previousPrice >= 5 && row.changePct <= 500);
+        assert.ok(row.price >= 20 && row.previousPrice >= 20 && row.changePct <= 500);
     }
     // The +41,566% Friends in Sinnoh record never reaches a list.
     assert.ok(!all.some(row => row.name.startsWith("Friends in Sinnoh")));

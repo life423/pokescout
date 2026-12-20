@@ -2,7 +2,7 @@
 // 100 at a time, following the cursor. The daily job is the only caller; the
 // Movers page never reaches JustTCG.
 
-export interface JustTcgPeriod { change_pct?: number | null; sales_count?: number | null }
+export interface JustTcgPeriod { change_pct?: number | null; sales_count?: number | null; avg?: number | null; min?: number | null; max?: number | null }
 export interface JustTcgMarket {
     price?: number | null;
     change_24h_pct?: number | null;

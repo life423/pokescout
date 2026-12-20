@@ -26,11 +26,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 200,
+          "min": 200,
+          "max": 200
          },
          "30d": {
           "change_pct": 41566.67,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 100.24,
+          "min": 0.48,
+          "max": 200
          }
         }
        }
@@ -63,7 +69,10 @@
         "periods": {
          "30d": {
           "change_pct": -12.66,
-          "sales_count": 50
+          "sales_count": 50,
+          "avg": 35.9,
+          "min": 23.84,
+          "max": 41.95
          }
         }
        }
@@ -110,7 +119,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
          }
         }
        }
@@ -129,7 +141,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 31.5,
+          "min": 31.5,
+          "max": 31.5
          }
         }
        }
@@ -148,7 +163,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 30,
+          "min": 30,
+          "max": 30
          }
         }
        }
@@ -195,11 +213,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
          }
         }
        }
@@ -288,7 +312,10 @@
         "periods": {
          "30d": {
           "change_pct": -7.34,
-          "sales_count": 4
+          "sales_count": 4,
+          "avg": 23.99,
+          "min": 19.99,
+          "max": 26.98
          }
         }
        }
@@ -321,11 +348,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 27,
+          "min": 27,
+          "max": 27
          },
          "30d": {
           "change_pct": 119.51,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 22.1,
+          "min": 12.3,
+          "max": 27
          }
         }
        }
@@ -358,11 +391,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 44.98,
+          "min": 44.98,
+          "max": 44.98
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 44.98,
+          "min": 44.98,
+          "max": 44.98
          }
         }
        }
@@ -409,7 +448,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 195,
+          "min": 195,
+          "max": 195
          }
         }
        }
@@ -442,7 +484,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 119.99,
+          "min": 119.99,
+          "max": 119.99
          }
         }
        }
@@ -461,11 +506,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 121.9,
+          "min": 121.9,
+          "max": 121.9
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 121.9,
+          "min": 121.9,
+          "max": 121.9
          }
         }
        }
@@ -498,7 +549,10 @@
         "periods": {
          "30d": {
           "change_pct": -0.95,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 102.15,
+          "min": 101.66,
+          "max": 102.64
          }
         }
        }
@@ -559,7 +613,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 40.29,
+          "min": 40.29,
+          "max": 40.29
          }
         }
        }
@@ -606,7 +663,10 @@
         "periods": {
          "30d": {
           "change_pct": 27.73,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 58.55,
+          "min": 50.89,
+          "max": 65
          }
         }
        }
@@ -625,7 +685,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 44.99,
+          "min": 44.99,
+          "max": 44.99
          }
         }
        }
@@ -697,11 +760,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
          }
         }
        }
@@ -720,7 +789,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 49.99,
+          "min": 49.99,
+          "max": 49.99
          }
         }
        }
@@ -739,11 +811,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 20.89,
+          "min": 20.89,
+          "max": 20.89
          },
          "30d": {
           "change_pct": -0.29,
-          "sales_count": 5
+          "sales_count": 5,
+          "avg": 20.65,
+          "min": 20,
+          "max": 20.99
          }
         }
        }
@@ -776,11 +854,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 14999.99,
+          "min": 14999.99,
+          "max": 14999.99
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 14999.99,
+          "min": 14999.99,
+          "max": 14999.99
          }
         }
        }
@@ -813,11 +897,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 989.89,
+          "min": 989.89,
+          "max": 989.89
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 989.89,
+          "min": 989.89,
+          "max": 989.89
          }
         }
        }
@@ -836,11 +926,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 499.94,
+          "min": 499.94,
+          "max": 499.94
          },
          "30d": {
           "change_pct": 289.12,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 314.21,
+          "min": 128.48,
+          "max": 499.94
          }
         }
        }
@@ -859,7 +955,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 143.03,
+          "min": 143.03,
+          "max": 143.03
          }
         }
        }
@@ -878,7 +977,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 130,
+          "min": 130,
+          "max": 130
          }
         }
        }
@@ -897,11 +999,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 80,
+          "min": 80,
+          "max": 80
          },
          "30d": {
           "change_pct": -27.27,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 95,
+          "min": 80,
+          "max": 109.99
          }
         }
        }
@@ -1018,11 +1126,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 39.99,
+          "min": 39.99,
+          "max": 39.99
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 39.99,
+          "min": 39.99,
+          "max": 39.99
          }
         }
        }
@@ -1069,7 +1183,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 49.95,
+          "min": 49.95,
+          "max": 49.95
          }
         }
        }
@@ -1172,7 +1289,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 125,
+          "min": 125,
+          "max": 125
          }
         }
        }
@@ -1191,11 +1311,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 189,
+          "min": 189,
+          "max": 189
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 189,
+          "min": 189,
+          "max": 189
          }
         }
        }
@@ -1242,7 +1368,10 @@
         "periods": {
          "30d": {
           "change_pct": 0.35,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 42.79,
+          "min": 42.74,
+          "max": 42.89
          }
         }
        }
@@ -1261,11 +1390,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 82.64,
+          "min": 82.64,
+          "max": 82.64
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 82.64,
+          "min": 82.64,
+          "max": 82.64
          }
         }
        }
@@ -1298,7 +1433,10 @@
         "periods": {
          "30d": {
           "change_pct": -12.85,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 37.67,
+          "min": 35.28,
+          "max": 40.48
          }
         }
        }
@@ -1331,11 +1469,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 30.59,
+          "min": 30.59,
+          "max": 30.59
          },
          "30d": {
           "change_pct": 6.47,
-          "sales_count": 4
+          "sales_count": 4,
+          "avg": 29.83,
+          "min": 28.73,
+          "max": 31.24
          }
         }
        }
@@ -1354,7 +1498,10 @@
         "periods": {
          "30d": {
           "change_pct": 0.12,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 25.99,
+          "min": 25.97,
+          "max": 26
          }
         }
        }
@@ -1373,7 +1520,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 25.35,
+          "min": 25.35,
+          "max": 25.35
          }
         }
        }
@@ -1434,11 +1584,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 130,
+          "min": 130,
+          "max": 130
          },
          "30d": {
           "change_pct": 119.3,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 94.64,
+          "min": 59.28,
+          "max": 130
          }
         }
        }
@@ -1457,7 +1613,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 114.99,
+          "min": 114.99,
+          "max": 114.99
          }
         }
        }
@@ -1476,7 +1635,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 80,
+          "min": 80,
+          "max": 80
          }
         }
        }
@@ -1509,11 +1671,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 48,
+          "min": 48,
+          "max": 48
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 48,
+          "min": 48,
+          "max": 48
          }
         }
        }
@@ -1574,11 +1742,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 199.99,
+          "min": 199.99,
+          "max": 199.99
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 4
+          "sales_count": 4,
+          "avg": 204.59,
+          "min": 199.99,
+          "max": 209.93
          }
         }
        }
@@ -1597,11 +1771,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 150,
+          "min": 150,
+          "max": 150
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 150,
+          "min": 150,
+          "max": 150
          }
         }
        }
@@ -1620,7 +1800,10 @@
         "periods": {
          "30d": {
           "change_pct": 0.55,
-          "sales_count": 4
+          "sales_count": 4,
+          "avg": 81.7,
+          "min": 75.86,
+          "max": 85.47
          }
         }
        }
@@ -1639,7 +1822,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 54.97,
+          "min": 54.97,
+          "max": 54.97
          }
         }
        }
@@ -1658,7 +1844,10 @@
         "periods": {
          "30d": {
           "change_pct": 31.1,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 51.32,
+          "min": 46.5,
+          "max": 60.96
          }
         }
        }
@@ -1677,7 +1866,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 49.99,
+          "min": 49.99,
+          "max": 49.99
          }
         }
        }
@@ -1710,11 +1902,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 28,
+          "min": 28,
+          "max": 28
          },
          "30d": {
           "change_pct": 10.67,
-          "sales_count": 6
+          "sales_count": 6,
+          "avg": 24.58,
+          "min": 23,
+          "max": 28
          }
         }
        }
@@ -1772,7 +1970,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 35.97,
+          "min": 35.97,
+          "max": 35.97
          }
         }
        }
@@ -1791,7 +1992,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 25,
+          "min": 25,
+          "max": 25
          }
         }
        }
@@ -1852,11 +2056,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 40,
+          "min": 40,
+          "max": 40
          },
          "30d": {
           "change_pct": 60,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 32.5,
+          "min": 25,
+          "max": 40
          }
         }
        }
@@ -1903,7 +2113,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 299.98,
+          "min": 299.98,
+          "max": 299.98
          }
         }
        }
@@ -1964,11 +2177,17 @@
         "periods": {
          "7d": {
           "change_pct": 96.33,
-          "sales_count": 10
+          "sales_count": 10,
+          "avg": 66.59,
+          "min": 38.71,
+          "max": 122.05
          },
          "30d": {
           "change_pct": 97.45,
-          "sales_count": 85
+          "sales_count": 85,
+          "avg": 44.63,
+          "min": 38,
+          "max": 122.05
          }
         }
        }
@@ -1987,11 +2206,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 45.5,
+          "min": 45.5,
+          "max": 45.5
          },
          "30d": {
           "change_pct": 22.61,
-          "sales_count": 14
+          "sales_count": 14,
+          "avg": 38.37,
+          "min": 36,
+          "max": 45.5
          }
         }
        }
@@ -2024,11 +2249,17 @@
         "periods": {
          "7d": {
           "change_pct": 7.02,
-          "sales_count": 6
+          "sales_count": 6,
+          "avg": 66.11,
+          "min": 64.98,
+          "max": 69.54
          },
          "30d": {
           "change_pct": 44.91,
-          "sales_count": 126
+          "sales_count": 126,
+          "avg": 66.54,
+          "min": 43.5,
+          "max": 80.73
          }
         }
        }
@@ -2047,7 +2278,10 @@
         "periods": {
          "30d": {
           "change_pct": 1.92,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 65.63,
+          "min": 65,
+          "max": 66.25
          }
         }
        }
@@ -2108,7 +2342,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 74.99,
+          "min": 74.99,
+          "max": 74.99
          }
         }
        }
@@ -2141,7 +2378,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 39.99,
+          "min": 39.99,
+          "max": 39.99
          }
         }
        }
@@ -2174,11 +2414,17 @@
         "periods": {
          "7d": {
           "change_pct": 0.21,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 135.15,
+          "min": 135,
+          "max": 135.29
          },
          "30d": {
           "change_pct": 0.21,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 135.1,
+          "min": 135,
+          "max": 135.29
          }
         }
        }
@@ -2211,7 +2457,10 @@
         "periods": {
          "30d": {
           "change_pct": -1.06,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 30.91,
+          "min": 30.74,
+          "max": 31.07
          }
         }
        }
@@ -2272,7 +2521,10 @@
         "periods": {
          "30d": {
           "change_pct": 2840.44,
-          "sales_count": 3
+          "sales_count": 3,
+          "avg": 14.24,
+          "min": 1.36,
+          "max": 39.99
          }
         }
        }
@@ -2375,7 +2627,10 @@
         "periods": {
          "30d": {
           "change_pct": -48.91,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 37.77,
+          "min": 25.54,
+          "max": 49.99
          }
         }
        }
@@ -2464,11 +2719,17 @@
         "periods": {
          "7d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 420,
+          "min": 420,
+          "max": 420
          },
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 420,
+          "min": 420,
+          "max": 420
          }
         }
        }
@@ -2515,7 +2776,10 @@
         "periods": {
          "30d": {
           "change_pct": -22.53,
-          "sales_count": 2
+          "sales_count": 2,
+          "avg": 88.69,
+          "min": 77.43,
+          "max": 99.95
          }
         }
        }
@@ -2534,7 +2798,10 @@
         "periods": {
          "30d": {
           "change_pct": -80.01,
-          "sales_count": 4
+          "sales_count": 4,
+          "avg": 33.5,
+          "min": 8.5,
+          "max": 42.53
          }
         }
        }
@@ -2553,7 +2820,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 41.24,
+          "min": 41.24,
+          "max": 41.24
          }
         }
        }
@@ -2572,7 +2842,10 @@
         "periods": {
          "30d": {
           "change_pct": 0,
-          "sales_count": 1
+          "sales_count": 1,
+          "avg": 20,
+          "min": 20,
+          "max": 20
          }
         }
        }

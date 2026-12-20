@@ -5,7 +5,12 @@ import type { JustTcgCard, JustTcgMarket, JustTcgVariant } from "./scan.ts";
 // shown as a warning.
 
 export const MIN_PRICE = 20;
-const MIN_PREVIOUS = 5;
+const MIN_PREVIOUS = 10;
+/** Moves bigger than this (either way) need busier cards. */
+const BIG_MOVE_PCT = 50;
+const BIG_MOVE_SALES_7D = 5;
+/** The starting price must sit within 2x of the 30-day average. */
+const AVG_FACTOR = 2;
 const MAX_RISE_PCT = 500;
 /** Rows kept per list. The page shows 100; extra rows keep a higher price floor full. */
 export const KEEP_PER_LIST = 300;
@@ -28,12 +33,27 @@ function changeFor(m: JustTcgMarket, window: MoverWindow): number | null {
 }
 
 function eligibleFor(window: MoverWindow, sales7d: number, sales30d: number): boolean {
-    return window === "30d" ? sales30d >= 8 : sales7d >= 3 && sales30d >= 5;
+    return window === "30d" ? sales7d >= 2 && sales30d >= 12 : sales7d >= 3 && sales30d >= 5;
 }
 
-/** Base Set 1st Edition records (sold as Shadowless) carry bad prices. */
+/** Shadowless sets, and Base Set 1st Edition records (sold as Shadowless), carry bad prices. */
 function shadowlessRecord(setName: string, printing: string): boolean {
-    return /^base set/i.test(setName.trim()) && /1st edition/i.test(printing);
+    return /shadowless/i.test(setName) || (/^base set/i.test(setName.trim()) && /1st edition/i.test(printing));
+}
+
+/** The 30-day average, low and high, when JustTCG sent all three. */
+function range30(m: JustTcgMarket): { avg: number; min: number; max: number } | null {
+    const period = m.periods?.["30d"];
+    const avg = num(period?.avg), min = num(period?.min), max = num(period?.max);
+    return avg !== null && min !== null && max !== null && avg > 0 && min <= max ? { avg, min, max } : null;
+}
+/** A starting price outside the 30-day range, or over 2x off its average, is a broken record. */
+function startFits(previous: number, m: JustTcgMarket): boolean {
+    const range = range30(m);
+    if (!range) return false;
+    const slack = 0.005; // prices are rounded to cents
+    return previous >= range.min - slack && previous <= range.max + slack
+        && previous <= range.avg * AVG_FACTOR && previous >= range.avg / AVG_FACTOR;
 }
 
 /** JustTCG names repeat the number ("Mega Gengar ex - 056/094"); the page shows it separately. */
@@ -85,8 +105,11 @@ export function moverFor(candidate: Candidate, window: MoverWindow): MoverRow | 
     if (!eligibleFor(window, base.sales7d, base.sales30d)) return null;
     const pct = changeFor(m, window);
     if (pct === null || pct === 0 || pct <= -100 || pct > MAX_RISE_PCT) return null;
+    if (Math.abs(pct) > BIG_MOVE_PCT && base.sales7d < BIG_MOVE_SALES_7D) return null;
     const previous = base.price / (1 + pct / 100);
-    if (!Number.isFinite(previous) || previous < MIN_PREVIOUS) return null;
+    // Both ends must clear the price floor; MIN_PREVIOUS is a backstop if the floor ever drops.
+    if (!Number.isFinite(previous) || previous < MIN_PREVIOUS || previous < MIN_PRICE) return null;
+    if (!startFits(previous, m)) return null;
     return { ...base, previousPrice: round2(previous), changePct: round2(pct), changeUsd: round2(base.price - previous) };
 }
 
