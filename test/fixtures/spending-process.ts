@@ -65,5 +65,10 @@ if (mode === "ephemeral") {
         requireSpendingLease();
         process.send!("acquired");
     }
-    process.on("message", () => process.exit(0));
+    process.on("message", message => {
+        if (message !== "check-loss") return process.exit(0);
+        assert.throws(requireSpendingLease, /SPENDING DISABLED/);
+        assert.equal(startSpendingLease(), false);
+        process.send!("disabled");
+    });
 }

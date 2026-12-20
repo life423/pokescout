@@ -33,6 +33,12 @@ function acquire(): () => void {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const file = path.join(DATA_DIR, "spending-owner.lockfile");
     const identity = JSON.stringify({ instance, host: os.hostname(), pid: process.pid, started: new Date().toISOString() });
+    // CIFS may deny even the holder's I/O after a helper takes flock.
+    // Keep the shared lock inode stable and store identity separately.
+    const marker = file + ".json";
+    const verifyIdentity = () => {
+        if (fs.readFileSync(marker, "utf8") !== identity) throw new Error("Spending owner changed");
+    };
     if (process.platform !== "linux") {
         // Local Windows/macOS only. SQLite supplies a crash-released OS lock,
         // never a ledger and never used for the hosted network volume.
@@ -40,8 +46,8 @@ function acquire(): () => void {
         const db = new DatabaseSync(file + ".sqlite");
         try {
             db.exec("BEGIN EXCLUSIVE");
-            fs.writeFileSync(file, identity);
-            return () => { db.exec("SELECT 1"); };
+            fs.writeFileSync(marker, identity);
+            return () => { db.exec("SELECT 1"); verifyIdentity(); };
         } catch (error) { db.close(); throw error; }
     }
     const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR, 0o600);
@@ -50,29 +56,29 @@ function acquire(): () => void {
         // Linux 5.5+ maps flock on CIFS to an SMB whole-file byte-range lock.
         const lock = spawnSync("/usr/bin/flock", ["-xn", "3"], { stdio: ["ignore", "ignore", "ignore", fd], timeout: 5000 });
         if (lock.status !== 0) throw new Error(lock.status === 1 ? "Another process owns spending" : "Cannot establish OS lock");
-        const bytes = Buffer.from(identity);
-        if (fs.writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) throw new Error("Incomplete lease write");
-        fs.ftruncateSync(fd, bytes.length);
-        fs.fsyncSync(fd);
-        // A real SMB byte-range lock denies I/O through a separately opened
-        // descriptor. Reject mounts silently treating flock as advisory/local.
-        if (hosted) {
-            let denied = false;
-            try { fs.readFileSync(file); }
-            catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
-                denied = true;
-            }
-            if (!denied) throw new Error("The SMB mount did not enforce the spending lock");
-        }
         const expected = fs.fstatSync(fd, { bigint: true });
-        return () => {
+        const verifyLock = () => {
             const current = fs.statSync(file, { bigint: true });
             if (current.dev !== expected.dev || current.ino !== expected.ino) throw new Error("Lease file replaced");
-            // A stale network handle must not authorize traffic after reconnect.
-            if (fs.writeSync(fd, bytes, 0, 1, 0) !== 1) throw new Error("Lease probe failed");
-            if (hosted) fs.fsyncSync(fd);
+            if (!hosted) return;
+            fs.fsyncSync(fd);
+            // Require an actual byte-range conflict on an independently opened
+            // handle. Permission errors opening the path are not proof of a lock.
+            const probe = fs.openSync(file, "r");
+            try {
+                try { fs.readSync(probe, Buffer.alloc(1), 0, 1, 0); }
+                catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === "EACCES") return;
+                    throw error;
+                }
+                throw new Error("The SMB mount did not enforce the spending lock");
+            } finally { fs.closeSync(probe); }
         };
+        verifyLock();
+        fs.writeFileSync(marker, identity, { flush: true, mode: 0o600 });
+        const verify = () => { verifyLock(); verifyIdentity(); };
+        verify();
+        return verify;
     } catch (error) { fs.closeSync(fd); throw error; }
 }
 

@@ -39,15 +39,19 @@ test("[critical:lease] an overlapping revision cannot spend and takes over after
     let next: ReturnType<typeof start> | undefined;
     try {
         assert.deepEqual((await once(old, "message"))[0], "acquired");
-        const before = JSON.parse(await fs.readFile(path.join(dir, "spending-owner.lockfile"), "utf8"));
+        const before = JSON.parse(await fs.readFile(path.join(dir, "spending-owner.lockfile.json"), "utf8"));
         next = start("standby");
         assert.deepEqual((await once(next, "message"))[0], { calls: 0 });
         const takeover = once(next, "message");
         old.kill("SIGKILL");
         assert.deepEqual((await takeover)[0], "acquired");
-        const after = JSON.parse(await fs.readFile(path.join(dir, "spending-owner.lockfile"), "utf8"));
+        const after = JSON.parse(await fs.readFile(path.join(dir, "spending-owner.lockfile.json"), "utf8"));
         assert.notEqual(after.instance, before.instance);
         assert.equal(after.pid, next.pid);
+        await fs.writeFile(path.join(dir, "spending-owner.lockfile.json"), JSON.stringify(before));
+        const lost = once(next, "message");
+        next.send("check-loss");
+        assert.equal((await lost)[0], "disabled");
     } finally {
         for (const child of [old, next]) if (child && child.exitCode === null && child.signalCode === null) {
             const exit = once(child, "exit");
