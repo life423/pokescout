@@ -10,7 +10,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { ebayUsage, EbayBudgetError } from "./usage.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
-import { photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
+import { normalizedPhoto, photoEvidenceKey, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
 import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
 import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
@@ -470,6 +470,26 @@ export async function searchSummaryDetails(itemId: string): Promise<ListingDetai
     }
     if (!entry || Date.now() - entry.at > SUMMARY_MAX_AGE_MS) return null;
     return entry.details;
+}
+
+/** Search summaries include copies that never reached condition review.
+ * A whole gallery reused for different offers cannot identify the physical
+ * copy. Neither price nor a more favorable grade can resolve that ambiguity. */
+export function ambiguousGalleryIds(): Set<string> {
+    const scope = summaryScope(), excluded = new Set<string>();
+    if (!scope) return excluded;
+    const prefix = summaryKey(scope, ""), now = Date.now();
+    const first = new Map<string, string>();
+    for (const [key, { at, details }] of searchSummaries) {
+        if (!key.startsWith(prefix) || now - at > SUMMARY_MAX_AGE_MS || details.availability === "UNAVAILABLE") continue;
+        const photos = [...new Set(details.images.map(normalizedPhoto))];
+        if (photos.length < 2) continue;
+        const gallery = JSON.stringify(photos.sort());
+        const previous = first.get(gallery);
+        if (previous) { excluded.add(previous); excluded.add(details.id); }
+        else first.set(gallery, details.id);
+    }
+    return excluded;
 }
 
 export async function getFinalistDetails(id: string, signal: AbortSignal) {

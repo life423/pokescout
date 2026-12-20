@@ -10,7 +10,7 @@ import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -407,7 +407,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             await Promise.all(Array.from({ length: Math.min(4, listingIds.length) }, worker));
             if (failure) throw failure;
             signal?.throwIfAborted();
-            const candidates = accepted.sort((a, b) => a.details.id.localeCompare(b.details.id));
+            const ambiguous = criteria.grader === "raw" ? ambiguousGalleryIds() : null;
+            const candidates = accepted.filter(row => !ambiguous?.has(row.details.id)).sort((a, b) => a.details.id.localeCompare(b.details.id));
             const result: DealEvaluation = { status: "insufficient-evidence", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: destination,
                 checkedAt: now.toISOString(), basis: "current-offer-comparison", recommendations: [],
                 ...(gradedOffers.length && { gradedOffers }),
