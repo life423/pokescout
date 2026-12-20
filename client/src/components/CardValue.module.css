@@ -88,16 +88,24 @@
 .tabs { display: flex; gap: var(--space-2); max-width: 30rem; }
 .tabs button { flex: 1; min-height: var(--tap); display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-control); border-radius: var(--radius-pill);
     background: transparent; color: var(--text-soft); font: inherit; font-size: var(--text-sm); font-weight: 700; cursor: pointer; }
-.tabs button[aria-selected="true"] { border-color: var(--link); background: var(--surface-selected); color: var(--text); }
-.tabs button[data-source="ebay"][aria-selected="true"] { border-color: var(--foil-gold); background: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 13%); }
-.source { border: 1px solid; border-radius: var(--radius-card); min-width: 0; overflow: hidden; }
-.source[data-source="tcgplayer"] { background: color-mix(in srgb, var(--surface-selected), var(--foil-cyan) 8%); border-color: color-mix(in srgb, var(--surface-selected), var(--foil-cyan) 40%); }
-.source[data-source="ebay"] { background: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 6%); border-color: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 40%); }
-.sourceHead { padding: var(--space-4) var(--space-5); }
-.source[data-source="tcgplayer"] .sourceHead { background: color-mix(in srgb, var(--surface-selected), var(--foil-cyan) 20%); }
-.source[data-source="ebay"] .sourceHead { background: color-mix(in srgb, var(--surface-panel), var(--foil-gold) 13%); }
-.sourceHead h4 { margin: 0; font-size: var(--text-md); font-weight: 750; color: var(--text); }
-.source[data-source="ebay"] .sourceHead h4 { color: var(--foil-gold); }
+.panel [data-source="ebay"] { --source-accent: var(--foil-gold); }
+.panel [data-source="tcgplayer"] { --source-accent: var(--foil-cyan); }
+.sourceIcon { color: var(--source-accent); flex: none; width: 1.125rem; height: 1.125rem; }
+.salesLoading { display: grid; gap: var(--space-3); padding-block: var(--space-2); font-weight: 600; font-size: var(--text-sm); color: var(--text-soft); }
+.activity { height: 4px; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, var(--source-accent) 15%, transparent); }
+.activity::after { display: block; content: ""; height: 100%; width: 40%; border-radius: inherit; background: var(--source-accent); animation: scanSales 1.35s ease-in-out infinite alternate; }
+@keyframes scanSales { to { transform: translateX(150%); } }
+@media (prefers-reduced-motion: reduce) { .activity::after { animation: none; width: 100%; background: repeating-linear-gradient(90deg, var(--source-accent) 0 5px, transparent 5px 9px); } }
+@media (max-width: 37rem) { .estimates { grid-template-columns: minmax(0, 1fr); } }
+.tabs button { gap: var(--space-2); min-height: max(var(--tap), 44px); }
+.tabs button:hover { border-color: var(--source-accent); }
+.tabs button[aria-selected="true"] { border-color: var(--source-accent); background: color-mix(in srgb, var(--surface-panel), var(--source-accent) 10%); color: var(--text); }
+.source { border: 1px solid var(--border-control); border-radius: var(--radius-card); min-width: 0; overflow: hidden; background: var(--surface-panel); }
+.sourceHead { padding: var(--space-4) var(--space-5); background: color-mix(in srgb, var(--surface-panel), var(--source-accent) 6%); }
+.sourceHead h4 { margin: 0; font-size: var(--text-md); font-weight: 750; color: var(--source-accent); }
+.source, .tabs button { --focus: var(--source-accent); --link: var(--source-accent); }
+.source .saleLink { color: var(--text-soft); text-decoration-color: color-mix(in srgb, var(--text-soft) 45%, transparent); text-underline-offset: .22em; }
+.source .saleLink:hover { color: var(--source-accent); text-decoration-color: currentColor; }
 .sourceHead .sourceNote { margin-top: var(--space-1); color: var(--text-soft); }
 .sourceBody { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-5) var(--space-4); }
 .source[hidden] { display: none; }
@@ -114,7 +122,7 @@
 .relatedSales summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .relatedSales[open] summary { margin-bottom: var(--space-2); }
 .relatedSales p { margin: 0 0 var(--space-3); }
-.sale { display: grid; grid-template-columns: 4rem 5.5rem minmax(0, 1fr) auto; align-items: center; gap: 2px var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--border-soft); font-size: var(--text-sm); }
+.sale { display: grid; grid-template-columns: 4rem 5.5rem minmax(0, 1fr) auto; align-items: center; gap: 2px var(--space-3); padding: var(--space-2) 0; border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent); font-size: var(--text-sm); }
 .saleDate { color: var(--text-muted); white-space: nowrap; }
 .salePrice { font-weight: 700; font-variant-numeric: tabular-nums; }
 .saleTitle { color: var(--text-soft); min-width: 0; overflow-wrap: anywhere; }

@@ -11,7 +11,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
-    for (const [width, timedOut] of [[360, false], [820, false], [1440, false], [360, true]]) {
+    for (const [width, timedOut] of [[360, false], [820, false], [1440, false], [2560, false], [360, true]]) {
         const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 1000 });
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -72,7 +72,8 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 detailChecks: 158, verified: [], candidates: [listing], checkedAt };
             const review = { listingId: id, checkedAt, sourceFingerprint: "fixture", mode: "deep",
                 verdict: "likely-match", analysisOutcome: "assessed", reviewStatus: "complete", identityStatus: "confirmed",
-                eligibleForComparison: true, printingStatus: "supported", unresolvedFields: [], observations: [],
+                eligibleForComparison: true, printingAssessment: { release: "original-base-set", edition: "unlimited", confidence: "high",
+                    observations: [{ feature: "variant-stamp", value: "absent", evidence: "Clear view", photoIndices: [1] }] }, printingStatus: "supported", unresolvedFields: [], observations: [],
                 warnings: [], remainingQuestions: [], reviewStage: "condition", conditionStatus: "complete",
                 photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }],
                 reviewedPhotoCount: 1, availablePhotoCount: 1, photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 },
@@ -107,7 +108,9 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 } })));
             sessionStorage.setItem("pokescout.pendingSearch", "offline");
             const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
-            createRoot(document.body.appendChild(document.createElement("main"))).render(
+            const main = document.body.appendChild(document.createElement("main"));
+            main.style.cssText = "max-width: 1080px; margin-inline: auto";
+            createRoot(main).render(
                 React.createElement(CardSearch, { onShippingSettings() {} }));
         }, timedOut);
         await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
@@ -124,6 +127,17 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             continue;
         }
         await page.locator("main").getByText(/Seller flags damage/).first().waitFor({ timeout: 3000 });
+        if (width === 2560) {
+            // The area far to the left of the actual article must stay the same
+            // page color as the far right, including once preview popovers can open.
+            const pick = page.locator("main article[data-why]").first();
+            await pick.scrollIntoViewIfNeeded({ timeout: 4000 });
+            const box = await pick.boundingBox();
+            assert.ok(box.x > 500);
+            const y = Math.round(box.y + box.height / 2);
+            const margin = x => page.screenshot({ clip: { x, y, width: 220, height: 8 }, animations: "disabled" });
+            assert.ok((await margin(4)).equals(await margin(width - 240)), "a result painted a stripe in the left margin");
+        }
         const jump = page.getByRole("button", { name: "See 1 checked offer" });
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });

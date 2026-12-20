@@ -5,13 +5,13 @@ import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../s
 import styles from "./CardValue.module.css";
 
 // One card's value, laid out by Andrew's rules for this page (test/client/check-value-rules.test.ts checks them):
-// - Two estimates, each labeled with its source, never blended: TCGplayer's first, then ours from eBay sales.
+// - Two estimates, each labeled with its source, never blended: sold listings first, then TCGplayer.
 //   A graded card has only ours; the TCGplayer side says plainly that TCGplayer doesn't price graded cards.
 // - Condition chips (Any, NM, LP, MP, HP, DMG) and graded chips with a grade menu sit together under the prices.
 // - The chart has one TCGplayer line (cyan) and one eBay line (gold), both solid and unbroken, over the same stretch of
 //   days, with dates along the bottom and a readout that follows the pointer. No dots, no dashes. Only real data is drawn:
 //   when a card's history starts later than the range, the chart starts there and says so.
-// - Sources come in two tabs, TCGplayer and eBay sales. No lists of left-out sales, no shares, no process notes,
+// - Sources come in two tabs, eBay sales and TCGplayer. No lists of left-out sales, no shares, no process notes,
 //   no confidence label. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
@@ -59,7 +59,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
     // TCGplayer's side first: one cached catalog read, so it shows while the eBay sales are still being read.
     useEffect(() => {
         const controller = new AbortController();
-        fetchCardPrices({ catalogId, finish, firstEdition }, controller.signal).then(setPrices, () => {});
+        fetchCardPrices({ catalogId, finish, firstEdition }, controller.signal).then(result => { if (!controller.signal.aborted) setPrices(result); }, () => {});
         return () => controller.abort();
     }, [catalogId, finish, firstEdition]);
     // The chosen selection, and the raw prices behind the table whatever is chosen.
@@ -71,6 +71,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
             const key = targetKey(item);
             if (answers.current.has(key)) continue;
             fetchCardValue({ catalogId, finish, firstEdition, target: item }, controller.signal).then(result => {
+                if (controller.signal.aborted) return;
                 answers.current.set(key, result);
                 setVersion(n => n + 1);
             }, reason => { if (!controller.signal.aborted && sameTarget(item, target)) setError(reason instanceof Error ? reason.message : "The value couldn't be loaded."); });
@@ -122,7 +123,21 @@ export function AnyCardValue({ catalogId, finishes, finish, target }: { catalogI
 }
 
 type Prices = CardPrices["tcgplayer"];
-/** The two estimates: TCGplayer's, then ours from eBay sales. */
+function SourceIcon({ source }: { source: "ebay" | "tcgplayer" }) {
+    return <svg className={styles.sourceIcon} viewBox="0 0 24 24" aria-hidden="true" fill="none"
+        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        {source === "ebay"
+            ? <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 7h6m-6 5 2 2 4-4" />
+            : <path d="M3 3v17h18M7 14l4-5 4 3 6-7m-5 0h5v5" />}
+    </svg>;
+}
+
+function SalesLoading() {
+    return <div className={styles.salesLoading} role="status">
+        <span>Checking recent sales…</span>
+        <span className={styles.activity} aria-hidden="true" />
+    </div>;
+}
 function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPick }: {
     target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void; onPick: (target: ValueTarget) => void;
 }) {
@@ -134,7 +149,9 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
         const mixed = rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
         const sorted = tcgplayer.map(row => row.price).sort((a, b) => a - b);
         tcg = mixed !== null ? <><p className={styles.price} key={"t" + key} data-reveal>{money(mixed)}</p>
-                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>Market price, same condition mix as the eBay sales</p></>
+                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>Market price for the same condition mix</p></>
+            : sorted.length && sorted[0] === sorted.at(-1) ? <><p className={styles.price}>{money(sorted[0]!)}</p>
+                <p className={styles.basis}>Market price · {tcgplayer.length === 1 ? CONDITION_NAMES[tcgplayer[0]!.condition] : "All listed conditions"}</p></>
             : sorted.length ? <><p className={styles.price} key="t-range">{money(sorted[0]!)} – {money(sorted.at(-1)!)}</p>
                 <p className={styles.basis}>Market price, Damaged to Near Mint</p></>
             : <p className={styles.none}>TCGplayer has no prices for this printing.</p>;
@@ -147,14 +164,10 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
     const sample = estimate && estimate.price !== null
         ? `${estimate.salesUsed.toLocaleString("en-US")} ${estimate.salesUsed === 1 ? "sale" : "sales"}${current?.salesCoverage?.complete === false ? " · limited sample" : estimate.windowDays ? ` · last ${estimate.windowDays} days` : ""}` : "";
     return <div className={styles.estimates} aria-live="polite">
-        <div className={styles.estimate} data-source="tcgplayer">
-            <p className={styles.from}><i className={styles.keyLine} />TCGplayer <span className={styles.what}>{label}</span></p>
-            {tcg}
-        </div>
         <div className={styles.estimate} data-source="ebay" data-estimated={estimate?.estimated || undefined} data-in-condition={estimate?.inCondition}>
-            <p className={styles.from}><i className={styles.keyEbay} />eBay sales <span className={styles.what}>{label}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</p>
+            <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} <span className={styles.what}>{label}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</p>
             {error ? <div className={styles.problem} role="alert"><p>{error}</p><button type="button" className={styles.retry} onClick={onRetry}>Try again</button></div>
-                : !estimate ? <><div className={styles.placeholder} aria-hidden="true" /><p className={styles.basis}>Reading recent eBay sales…</p></>
+                : !estimate ? <SalesLoading />
                 : estimate.price === null ? <div className={styles.thin}>
                     <p className={styles.none}>Not enough {label} sales to price it</p>
                     {target.kind === "graded" && <div className={styles.chips} role="group" aria-label="Nearby grades">
@@ -163,6 +176,10 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
                 </div>
                 : <><p className={styles.price} key={"e" + key + current!.checkedAt} data-reveal>{money(estimate.price)}</p>
                     <p className={styles.basis} title={estimate.basis}>{sample}{target.kind === "raw" && target.condition !== "any" && estimate.inCondition < estimate.salesUsed ? `, ${estimate.inCondition.toLocaleString("en-US")} listed as ${target.condition}` : ""}</p></>}
+        </div>
+        <div className={styles.estimate} data-source="tcgplayer">
+            <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer <span className={styles.what}>{label}</span></p>
+            {tcg}
         </div>
     </div>;
 }
@@ -269,6 +286,8 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
     if (waiting || !prices.length) return <figure className={styles.graph}>{head}
         {waiting ? <div className={styles.graphWait} aria-hidden="true" /> : null}
         <p className={styles.graphNote}>{waiting ? "Loading the price history…"
+            : histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
+            : value.sales.some(sale => sale.counted && sale.soldOn >= rangeStart) ? "Not enough price history to draw a chart."
             : `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.`}</p></figure>;
 
     // Wide screens get a tall chart: about a third as tall as it is wide, between 260 and 420 pixels.
@@ -322,16 +341,16 @@ function TrendGraph({ value, mix, firstEdition }: { value: CardValue; mix: CardV
             </svg>
             {hover && <div className={styles.tip} style={{ left: `${tipLeft}%` }} role="status">
                 <strong>{dayLabel(hover)}</strong>
-                {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
                 {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{specific
                     ? `median of ${windowSales} ${what} ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`
                     : `middle of the daily prices of ${windowSales} raw ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`}</small></span>}
+                {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
                 <span><i className={styles.keyBar} />{soldOn} sold {specific ? `as ${what}` : "raw, every condition"}</span>
             </div>}
         </div>
         <p className={styles.legend}>
-            {tcgLine.length > 1 && <span><span className={styles.keyLine} />{tcgName}, daily</span>}
             {ebayLine.length > 1 && <span><span className={styles.keyEbay} />eBay sold, {specific ? what : "every condition"}, running median</span>}
+            {tcgLine.length > 1 && <span><span className={styles.keyLine} />{tcgName}, daily</span>}
             <span><span className={styles.keyBar} />{specific ? `${what} sales per day` : "eBay raw sales per day, every condition"}</span>
         </p>
         {specific && <p className={styles.graphNote}>The eBay chart uses matching sales available in this lookup.</p>}
@@ -438,11 +457,11 @@ function axisMoney(value: number) {
 }
 
 const FIRST_SALES = 8;
-/** The two sources, TCGplayer then eBay sales, as two tabs. */
+/** The two sources, eBay sales then TCGplayer, as two tabs. */
 function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) {
     const id = useId();
     const graded = value.target.kind === "graded";
-    const [tab, setTab] = useState<"tcgplayer" | "ebay">(graded ? "ebay" : "tcgplayer");
+    const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
     const counted = value.sales.filter(sale => sale.counted);
     const what = targetLabel(value.target);
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
@@ -451,12 +470,12 @@ function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) 
         <div className={styles.tabs} role="tablist" aria-label="Source" onKeyDown={event => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             event.preventDefault();
-            const next = event.key === "Home" ? "tcgplayer" : event.key === "End" ? "ebay" : tab === "tcgplayer" ? "ebay" : "tcgplayer";
+            const next = event.key === "Home" ? "ebay" : event.key === "End" ? "tcgplayer" : tab === "tcgplayer" ? "ebay" : "tcgplayer";
             setTab(next);
             event.currentTarget.querySelector<HTMLButtonElement>(`[data-source="${next}"]`)?.focus();
         }}>
-            <button id={`${id}-tcg-tab`} data-source="tcgplayer" type="button" role="tab" tabIndex={tab === "tcgplayer" ? 0 : -1} aria-controls={`${id}-tcg-panel`} aria-selected={tab === "tcgplayer"} onClick={() => setTab("tcgplayer")}><i className={styles.keyLine} />TCGplayer</button>
-            <button id={`${id}-ebay-tab`} data-source="ebay" type="button" role="tab" tabIndex={tab === "ebay" ? 0 : -1} aria-controls={`${id}-ebay-panel`} aria-selected={tab === "ebay"} onClick={() => setTab("ebay")}><i className={styles.keyEbay} />eBay sales</button>
+            <button id={`${id}-ebay-tab`} data-source="ebay" type="button" role="tab" tabIndex={tab === "ebay" ? 0 : -1} aria-controls={`${id}-ebay-panel`} aria-selected={tab === "ebay"} onClick={() => setTab("ebay")}><SourceIcon source="ebay" />eBay sales</button>
+            <button id={`${id}-tcg-tab`} data-source="tcgplayer" type="button" role="tab" tabIndex={tab === "tcgplayer" ? 0 : -1} aria-controls={`${id}-tcg-panel`} aria-selected={tab === "tcgplayer"} onClick={() => setTab("tcgplayer")}><SourceIcon source="tcgplayer" />TCGplayer</button>
         </div>
         <section id={`${id}-tcg-panel`} className={styles.source} data-source="tcgplayer" hidden={tab !== "tcgplayer"} role="tabpanel" aria-labelledby={`${id}-tcg-tab`}>
             <div className={styles.sourceHead}><h4>TCGplayer market prices</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices</p></div>

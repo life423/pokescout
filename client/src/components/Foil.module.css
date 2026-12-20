@@ -17,19 +17,19 @@
 
 /* One bright pass of light across a surface, played by setting data-play. */
 .sheen { position: relative; isolation: isolate; overflow: hidden; }
-.sheen::after {
+.sheen[data-play]::after {
+    animation: pass 1200ms var(--ease-out) 150ms both;
     content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; transform: translateX(-120%);
     background: linear-gradient(105deg, transparent 30%, color-mix(in oklch, var(--foil-cyan) 40%, transparent) 42%, var(--sheen-strong) 48%,
         color-mix(in oklch, var(--foil-pink) 40%, transparent) 54%, color-mix(in oklch, var(--foil-gold) 35%, transparent) 60%, transparent 72%);
 }
-.sheen[data-play]::after { animation: pass 1200ms var(--ease-out) 150ms both; }
 @keyframes pass { to { transform: translateX(120%); } }
 
 @media (prefers-reduced-motion: reduce) {
     .text { animation: none; transition: none; }
-    .sheen[data-play]::after { animation: none; }
+    .sheen[data-play]::after { content: none; }
 }
 @media (forced-colors: active) {
     .text { background: none; color: CanvasText; }
-    .sheen::after { display: none; }
+    .sheen[data-play]::after { content: none; }
 }

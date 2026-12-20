@@ -18,7 +18,7 @@
     "check:local": "npm run typecheck && npm test -- --test-timeout=120000 && npm run test:gallery && npm run build",
     "hooks:install": "git config --local core.hooksPath .githooks",
     "build": "vite build --config client/vite.config.js",
-    "test:gallery": "node --test --test-concurrency=1 test/browser/gallery-rotation.mjs test/browser/raw-coverage.mjs",
+    "test:gallery": "node --test --test-concurrency=1 test/browser/gallery-rotation.mjs test/browser/raw-coverage.mjs test/browser/value-grade.mjs",
     "typecheck": "tsc -p . && tsc -p client",
     "setup:local": "node --import tsx scripts/init-local-spending.mjs",
     "handoff": "node scripts/handoff.mjs",
