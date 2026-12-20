@@ -44,7 +44,7 @@ export async function ebayGet<T>(path: string, { signal }: { signal?: AbortSigna
 
     // Optional: lets eBay quote CALCULATED shipping to your ZIP.
     const zip = configuredShippingZip();
-    if (zip) headers["X-EBAY-C-ENDUSERCTX"] = `contextualLocation=${encodeURIComponent(`country=US,zip=${zip}`)}`;
+    if (zip) headers["X-EBAY-C-ENDUSERCTX"] = `contextualLocation=${encodeURIComponent(`country=US,zip=${zip.slice(0, 5)}`)}`;
 
     if (browse) {
         const bucket = /^\/buy\/browse\/v1\/item\/?\?/.test(path) ? "buy.browse.item.bulk" : "buy.browse";

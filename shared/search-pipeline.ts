@@ -12,6 +12,7 @@ export type WorkflowPhase = "reviewing" | "assessing" | "refreshing" | "comparin
 export type WorkflowStatus = "complete" | "partial" | "limited" | "needs-selection" | "no-eligible" | "no-listings";
 export interface PrintingGroup { key: string; card: CatalogChoice; criteria: CardSearchRequest; listingIds: string[] }
 export interface WorkflowOutcome {
+    build?: string;
     status: WorkflowStatus; note: string; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry>;
     groups: PrintingGroup[]; evaluation: DealEvaluation | null;
 }
@@ -90,6 +91,16 @@ export function mergeListingSnapshot(original: SearchListing, snapshot: SearchLi
 
 export { applyOfferRefresh } from "./deals.ts";
 export type Recommendation = { listing: SearchListing } & Pick<DealRecommendation, "label" | "reason" | "alternative">;
+export function plausibleIdentity(review: ListingReview): boolean {
+    const identified = review.identityStatus === "confirmed" && review.verdict === "likely-match" && ["supported", "not-required"].includes(review.printingStatus ?? "") &&
+        Array.isArray(review.unresolvedFields) && review.unresolvedFields.length === 0;
+    return !review.preflightExcluded && review.identityTriage !== "rejected" && review.mode !== "deep" && review.analysisOutcome === "assessed" &&
+        (identified || review.identityTriage === "plausible" || review.needsFullReview === true) &&
+        review.verdict !== "conflicting-evidence" && review.identityStatus !== "conflicting" && review.printingStatus !== "conflicting" &&
+        (review.identityTriage === "plausible" ? !review.observations.some(item => item.source === "photo" && item.relation === "conflicts")
+            : !hasUnresolvedIdentityConflict(review));
+}
+
 export function rankOffers(result: CardSearchResponse, reviews: Record<string, ReviewEntry>, criteria: CardSearchRequest | null,
     requireFreshOffer = true, evaluation?: DealEvaluation | null) {
     const bound = (value: unknown) => value == null || value === "" ? null : Number(value);
@@ -114,16 +125,7 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
         return true;
     });
     const supported = current.filter(item => supportedReview(reviews[item.id]!.result!, criteria));
-    const initial = current.filter(item => {
-        const review = reviews[item.id]!.result!;
-        const identified = review.identityStatus === "confirmed" && review.verdict === "likely-match" && ["supported", "not-required"].includes(review.printingStatus ?? "") &&
-            Array.isArray(review.unresolvedFields) && review.unresolvedFields.length === 0;
-        return !review.preflightExcluded && review.identityTriage !== "rejected" && review.mode !== "deep" && review.analysisOutcome === "assessed" &&
-            (identified || review.identityTriage === "plausible" || review.needsFullReview === true) &&
-            review.verdict !== "conflicting-evidence" && review.identityStatus !== "conflicting" && review.printingStatus !== "conflicting" &&
-            (review.identityTriage === "plausible" ? !review.observations.some(item => item.source === "photo" && item.relation === "conflicts")
-                : !hasUnresolvedIdentityConflict(review));
-    });
+    const initial = current.filter(item => plausibleIdentity(reviews[item.id]!.result!));
     const eligibleIds = new Set([...supported, ...initial].map(item => item.id));
     // All eligible inspected identities advance. Price and seller adjectives
     // cannot decide which physical copies get condition evidence.

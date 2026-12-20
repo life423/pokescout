@@ -1,3 +1,5 @@
+import { recoverFinalistQuote } from "../ebay/listings.ts";
+import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
 import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
@@ -13,7 +15,7 @@ import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts
 import { setTimeout as delay } from "node:timers/promises";
 import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type ReplayMode } from "../lib/dev-replay.ts";
 import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
-import { reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
+import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
@@ -108,6 +110,18 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
 
     function services(searchId: string): WorkflowServices {
         return {
+            ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
+                try {
+                    const detail = await recoverFinalistQuote(id, fingerprint, signal);
+                    return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
+                } catch (error) {
+                    signal.throwIfAborted();
+                    if (error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
+                        error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
+                    // Optional quote failure cannot turn missing delivery into zero.
+                    return null;
+                }
+            } }),
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
             review: async (listing, criteria, mode, signal) => {
                 const body = { listingId: listing.id, searchId, criteria, mode };
@@ -192,6 +206,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         let incoming: AsyncIterable<CardSearchResponse> | undefined, retrieval: Promise<void> | undefined;
         let selected: PrintingGroup | undefined;
         const replay = deps.replay!();
+        const version = process.env.POKESCOUT_VERSION;
+        const build = version && /^[a-f0-9]{7,64}$/i.test(version) ? version.slice(0, 7) : undefined;
         if (replay === "events") {
             const recording = job.kind === "new" ? await recordingFor(job.criteria, run.searchId) : run.replaySource;
             if (!recording) throw new SearchInputError("This search has expired. Run it again.");
@@ -210,6 +226,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             // The browser sends blank price fields as strings. Use the same
             // normalized bounds for discovery, scheduling and streamed results.
             const criteria = parseCardSearch(job.criteria);
+            const raw = job.criteria as Record<string, unknown>;
+            console.info("search-start", { build: build ?? "dev", minType: typeof raw.minPrice, maxType: typeof raw.maxPrice,
+                minimum: criteria.minPrice, maximum: criteria.maxPrice, zipSet: !!configuredShippingZip(), zipSource: shippingSource() });
             const source = retrieve(criteria, run.searchId, signal, search);
             retrieval = source.retrieval;
             const first = await source.next();
@@ -250,6 +269,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId), events, signal,
             { seed: run.reviews, selected, incoming, workers: deps.workers });
         await retrieval;
+        if (build) outcome.build = build;
         emit(run, { type: "outcome", outcome });
     }
 

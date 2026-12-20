@@ -8,7 +8,8 @@ import { Router } from "express";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 
-const destinationContext = new AsyncLocalStorage<{ zip: string | null }>();
+type Destination = { zip: string | null; source: "saved" | "environment" | "unset" };
+const destinationContext = new AsyncLocalStorage<Destination>();
 export { validShippingZip };
 
 
@@ -23,17 +24,21 @@ export function createShippingDestination(file = path.join(DATA_DIR, "shipping-d
         const zip = process.env.EBAY_SHIP_TO_ZIP?.trim();
         return { zip: validShippingZip(zip) ? zip : null };
     }
-    async function read(): Promise<{ zip: string | null }> {
-        try { return parse(await readDataFile(file, "utf8")); }
-        catch (error) { return missing(error); }
+    async function readSnapshot(): Promise<Destination> {
+        try { return { ...parse(await readDataFile(file, "utf8")), source: "saved" }; }
+        catch (error) {
+            const { zip } = missing(error);
+            return { zip, source: zip ? "environment" : "unset" };
+        }
     }
+    async function read(): Promise<{ zip: string | null }> { return { zip: (await readSnapshot()).zip }; }
     function readLocal(): { zip: string | null } {
         if (sqlDocument(file)) throw new Error("Shipping destination must be captured before SQL-backed provider work.");
         try { return parse(readFileSync(file, "utf8")); }
         catch (error) { return missing(error); }
     }
     return {
-        read, readLocal,
+        read, readLocal, readSnapshot,
         async save(zip: unknown) {
             if (!validShippingZip(zip)) throw new Error("Enter a US ZIP code, such as 12345 or 12345-6789.");
             await writeJsonAtomic(file, { version: 1, zip });
@@ -51,8 +56,10 @@ export const configuredShippingZip = () => {
 // another browser changes the installation preference during a request.
 export async function withShippingDestination<T>(work: () => T): Promise<Awaited<T>> {
     const snapshot = destinationContext.getStore();
-    return await destinationContext.run(snapshot ?? await shippingDestination.read(), work);
+    return await destinationContext.run(snapshot ?? await shippingDestination.readSnapshot(), work);
 }
+
+export const shippingSource = () => destinationContext.getStore()?.source ?? "unspecified";
 
 export function shippingDestinationRoutes(store = shippingDestination) {
     const api = Router();

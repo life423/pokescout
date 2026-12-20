@@ -10,7 +10,7 @@ import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
-import { getCurrentOfferDetails, getListingDetails, quotedShipping, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { getCurrentOfferDetails, getListingDetails, quotedShipping, shippingQuote, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
@@ -304,6 +304,19 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     return { excluded: false, reasons };
 }
 
+export function pageQuoteStats(items: SearchItem[], zip: string | null) {
+    const dropped: Record<string, number> = {};
+    let priced = 0;
+    for (const item of items) {
+        const shipping = shippingQuote(item, zip, (reason, firstDigit) => {
+            const key = reason === "postal-mismatch" ? reason + (firstDigit == null ? "-masked" : firstDigit ? "-same-first" : "-different-first") : reason;
+            dropped[key] = (dropped[key] ?? 0) + 1;
+        });
+        if (shipping != null && amount(item.price) != null) priced++;
+    }
+    return { summaries: items.length, priced, unpriced: items.length - priced, dropped };
+}
+
 function fromSummary(item: SearchItem, checkedAt: string, quoteShipping: SearchDependencies["quoteShipping"]): SearchListing {
     const price = amount(item.price), shipping = safePrice(quoteShipping(item));
     const images = sellerImages([item.image?.imageUrl, ...(item.additionalImages ?? []).map(image => image.imageUrl)].filter((url): url is string => Boolean(url)));
@@ -389,6 +402,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         request.grader === "raw" ? "Automatic review checks seller photos and condition; final picks receive a current offer check."
             : "We check delivered prices first, then verify grading labels in seller photos for offers that could make the picks.",
         hasPriceRange ? "Your price range applies to the refreshed item price plus quoted destination shipping, before tax." : "",
+        !dependencies.destination() ? "No shipping ZIP is set. Some delivery prices cannot be verified." : "",
         "Summary prices are preliminary; recommendations require a current delivery quote and photo assessment.",
         partial ? "A later eBay page was unavailable; earlier listings were retained." : ""
     ].filter(Boolean).join(" ");
@@ -416,7 +430,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             signal?.throwIfAborted();
             if (!pages) throw error;
             console.error("Listing page failed", { name: error instanceof Error ? error.name : "UnknownError",
-                message: error instanceof Error ? error.message : "Unknown page error", timeout: false });
+                timeout: false });
             partial = true;
             partialReason = error instanceof StorageUnavailableError ? "storage" : ebayRateLimited(error) ? "ebay-rate-limited" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
             break;
@@ -424,6 +438,10 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         signal?.throwIfAborted();
         pages++;
         const items = (response.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE);
+        if (dependencies.quoteShipping === quotedShipping) {
+            const stats = pageQuoteStats(items, dependencies.destination());
+            console.info("browse-quotes", { page: pages, ...stats });
+        }
         for (const item of items) if (!unique.has(item.itemId)) unique.set(item.itemId, item);
         if (Number.isSafeInteger(response.total) && response.total! >= 0) totalFound = Math.max(totalFound, response.total!);
         if (onBatch) await onBatch(snapshot());

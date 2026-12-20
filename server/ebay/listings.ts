@@ -1,3 +1,5 @@
+import { listingSourceFingerprint } from "../search/listing-source.ts";
+import { browseSearchAllowance } from "./search-budget.ts";
 import { structuralDamage } from "../search/structural-damage.ts";
 import { sellerDisclosesCardTape, sellerDisclosesCardInk } from "./card-damage.ts";
 import { AsyncResource } from "node:async_hooks";
@@ -142,19 +144,29 @@ function listingDates(item: EbayItem) {
     return { ...(listedAt ? { listedAt } : {}), ...(createdAt ? { createdAt } : {}) };
 }
 
-export function quotedShipping(item: Pick<EbayItem, "shippingOptions">): number | null {
-    const zip = configuredShippingZip();
+type ShippingDrop = "none" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
+export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: string | null,
+    dropped?: (reason: ShippingDrop, firstDigitMatches?: boolean) => void): number | null {
+    if (!item.shippingOptions?.length) dropped?.("none");
     for (const option of item.shippingOptions ?? []) {
-        if (option.shippingCostType === "CALCULATED" && !zip) continue;
+        if (option.shippingCostType === "CALCULATED" && !zip) { dropped?.("calculated-no-zip"); continue; }
         const destination = option.shipToLocationUsedForEstimate;
-        if (destination?.country && destination.country !== "US") continue;
-        const quotedZip = destination?.postalCode?.split("-")[0];
-        // eBay can mask digits in the echoed postal code.
-        if (quotedZip && (!zip || quotedZip.length !== 5 || ![...quotedZip].every((digit, index) => digit === "*" || digit === zip[index]))) continue;
+        if (destination?.country && destination.country !== "US") { dropped?.("non-US"); continue; }
+        const echoed = destination?.postalCode?.split("-")[0];
+        if (echoed && !zip) { dropped?.("postal-no-zip"); continue; }
+        if (echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
+            dropped?.("postal-mismatch", echoed[0] === "*" ? undefined : echoed[0] === zip[0]);
+            continue;
+        }
+        if (option.shippingCost?.currency && option.shippingCost.currency !== "USD") { dropped?.("non-USD"); continue; }
         const amount = toAmount(option.shippingCost);
         if (amount !== null) return amount;
+        dropped?.("invalid-cost");
     }
     return null;
+}
+export function quotedShipping(item: Pick<EbayItem, "shippingOptions">): number | null {
+    return shippingQuote(item, configuredShippingZip());
 }
 
 // eBay sets the opening minimum even before the first bid. On mixed-format
@@ -425,7 +437,52 @@ export async function searchSummaryDetails(itemId: string): Promise<ListingDetai
         await load;
         entry = searchSummaries.get(key);
     }
-    return entry && Date.now() - entry.at <= SUMMARY_MAX_AGE_MS ? entry.details : null;
+    if (!entry || Date.now() - entry.at > SUMMARY_MAX_AGE_MS) return null;
+    const held = entry.details;
+    if (held.shipping != null || !scope) return held;
+    const recovered = await readCache<ListingDetails>(recoveredKey(scope, itemId), OFFER_QUOTE_MAX_AGE_MS / 3_600_000);
+    return recovered && validRecovery(held, recovered, configuredShippingZip()) ? recovered : held;
+}
+
+const recoveredKey = (scope: string, id: string) => `raw-finalist-quote:v1:${scope}:${id}`;
+export const MAX_RAW_RECOVERIES = 5;
+function validRecovery(held: ListingDetails, live: ListingDetails, zip: string | null) {
+    const age = Date.now() - Date.parse(live.retrievedAt ?? "");
+    return zip && held.shippingDestination === zip && live.shippingDestination === zip && live.id === held.id &&
+        live.availability === "ACTIVE" && live.buyingOption === "FIXED_PRICE" && !live.itemGroupType &&
+        !live.fromSearchSummary && age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS &&
+        live.price === held.price && live.price != null && live.price > 0 && live.shipping != null &&
+        Number.isFinite(live.shipping) && live.shipping >= 0 && listingSourceFingerprint(live) === listingSourceFingerprint(held);
+}
+
+/** Only invoked by the raw workflow after photo triage. Persist attempts before
+ * dispatch so retries, workers and continuations share the same five slots. */
+export async function recoverFinalistQuote(id: string, fingerprint: string, signal: AbortSignal) {
+    const scope = summaryScope(), zip = configuredShippingZip();
+    if (!scope || !zip || replayIgnoresCacheAge()) return null;
+    const held = await searchSummaryDetails(id);
+    if (!held || held.shippingDestination !== zip || held.availability !== "ACTIVE" ||
+        held.images.length < 2 || held.buyingOption !== "FIXED_PRICE" || listingSourceFingerprint(held) !== fingerprint) return null;
+    if (held.shipping != null) return held;
+    const key = `raw-quote-attempts:v1:${scope}`;
+    const admitted = await withFileLease(summaryLease(scope), async () => {
+        signal.throwIfAborted();
+        const ids = await readCache<string[]>(key, 24) ?? [];
+        const allowance = await browseSearchAllowance();
+        // Leave at least ten calls for discovery, final checks and replacements.
+        if (!allowance || allowance.searchId !== scope || allowance.remaining <= 10 + MAX_RAW_RECOVERIES - ids.length - 1 ||
+            ids.includes(id) || ids.length >= MAX_RAW_RECOVERIES) return false;
+        await writeCache(key, [...ids, id]);
+        return true;
+    }, { signal, independentWork: true, timeoutError: () => new Error("Quote recovery is busy.") });
+    if (!admitted) return null;
+    signal.throwIfAborted();
+    // Single getItem only. The normal search ledger and daily reserve still apply.
+    const live = await getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal });
+    signal.throwIfAborted();
+    if (!validRecovery(held, live, zip)) return null;
+    await writeCache(recoveredKey(scope, id), live);
+    return live;
 }
 
 function toListingDetails(item: EbayItem): ListingDetails {

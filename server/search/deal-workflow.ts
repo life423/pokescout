@@ -2,7 +2,7 @@ import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../..
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
-import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, rankOffers, reviewCandidates,
+import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -28,11 +28,12 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
 
 /** Title hints affect scheduling only. Keep one in four opportunities for mislabeled copies. */
 export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
-    if (criteria.minPrice == null && criteria.maxPrice == null) return orderByPrinting(rows, criteria);
+    const bound = (value: unknown) => value == null || typeof value === "string" && !value.trim() ? null : Number(value);
+    const minimum = bound(criteria.minPrice), maximum = bound(criteria.maxPrice);
     // Browse excludes shipping from the item-price filter. A cheaper item can
     // still reach the floor. Recheck every quote, including stale ones, in turn.
-    const lower = Math.round((criteria.minPrice ?? 0) * 100);
-    const upper = Math.round((criteria.maxPrice ?? Infinity) * 100);
+    const lower = Math.round((minimum ?? 0) * 100);
+    const upper = Math.round((maximum ?? Infinity) * 100);
     const within: SearchListing[] = [], unknown: SearchListing[] = [], outside: SearchListing[] = [];
     for (const row of rows) {
         if (row.total === null || !Number.isFinite(row.total)) {
@@ -76,6 +77,7 @@ export const RAW_REVIEW_WORKERS = 22;
  * checks finish and only their supported results can be compared. */
 export const RAW_REVIEW_WINDOW_MS = 75_000;
 export interface WorkflowServices {
+    recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
     review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
@@ -103,6 +105,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const graded = Boolean(criteria.grader && criteria.grader !== "raw");
     const unusableAssessments = new Set<string>();
     const failedListings = new Set<string>();
+    const metrics = { initial: 0, unpriced: 0, recovered: 0, attempted: 0, missing: 0, changedDestination: 0 };
     const attemptedConditions = new Set<string>();
     const ceilingSkipped = new Set<string>(), ceilingSkippedFirstLook = new Set<string>();
     let reviewLimited = false, reviewTimedOut = false;
@@ -127,6 +130,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
+        if (!graded) console.info("raw-review-slots", metrics);
         if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
             console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks beyond the 20% band after five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
         if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
@@ -200,10 +204,27 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
         wakeForTimeLimit = wake;
         const append = (batch: CardSearchResponse) => {
+            const prior = seen.size;
             data = batch; all = [...batch.verified, ...batch.candidates];
             for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
             // Reorder only waiting work when another page arrives. Keep both title groups in price order.
             if (criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
+            if (seen.size > prior) {
+                if (services.recover && data.shippingDestination && criteria.set && criteria.number) {
+                    const regular = identities.filter(row => row.total != null);
+                    const unknown = identities.filter(row => row.total == null && row.price != null && row.price > 0 &&
+                        (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
+                    const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria);
+                    // At most ten identity probes and one in six opening slots.
+                    // Quotes require actual photo evidence, even at a low asking price.
+                    identities.length = 0;
+                    identities.push(...regular);
+                    for (const [n, row] of candidates.slice(0, Math.max(0, 10 - metrics.unpriced)).entries())
+                        identities.splice(Math.min(identities.length, 5 + n * 6), 0, row);
+                }
+                const first = identities.slice(0, 20);
+                console.info("raw-queue", { added: seen.size - prior, first: first.length, priced: first.filter(row => row.total != null).length });
+            }
             events.received?.(batch); wake();
         };
         append(data); events.phase("reviewing", identities.length);
@@ -233,10 +254,35 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         // Defer expensive first looks until the ordinary queue finishes.
                         if (!saved && criteria.set && criteria.number && ceilingReached(listing)) { ceilingSkippedFirstLook.add(listing.id); continue; }
                         events.started(listing.id);
-                        const report = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
-                            ? saved : await services.review(listing, criteria, "initial", signal);
+                        const reuse = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint);
+                        if (!reuse) {
+                            metrics.initial++;
+                            if (listing.total == null) metrics.unpriced++;
+                        }
+                        let report = reuse ? saved : await services.review(listing, criteria, "initial", signal);
                         signal.throwIfAborted();
                         if (report.listingId !== listing.id) throw new Error("The photo check returned a different listing.");
+                        const terms = report.refreshedTerms;
+                        if (terms && terms.shipping == null) {
+                            if (terms.shippingDestination !== data.shippingDestination) metrics.changedDestination++;
+                            else metrics.missing++;
+                            const floor = terms.price;
+                            if (services.recover && !reviewTimedOut && !reviewLimited && metrics.attempted < 5 &&
+                                data.shippingDestination && data.shippingDestination === terms.shippingDestination &&
+                                criteria.set && criteria.number && report.sourceFingerprint && plausibleIdentity(report) &&
+                                (report.availablePhotoCount ?? 0) >= 2 && terms.availability === "ACTIVE" &&
+                                floor != null && floor > 0 && (criteria.maxPrice == null || floor <= criteria.maxPrice) &&
+                                !ceilingReached({ ...listing, total: floor })) {
+                                metrics.attempted++;
+                                const live = await services.recover(listing.id, report.sourceFingerprint, signal);
+                                signal.throwIfAborted();
+                                if (live && live.availability === "ACTIVE" && live.price === floor && live.shippingDestination === data.shippingDestination &&
+                                    live.shipping != null && live.total != null) {
+                                    metrics.recovered++;
+                                    report = { ...report, refreshedTerms: live };
+                                }
+                            }
+                        }
                         trackAssessmentOutcome(report); reviews[listing.id] = { result: report };
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);

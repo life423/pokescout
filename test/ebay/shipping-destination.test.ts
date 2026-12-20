@@ -16,7 +16,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
         buyingOptions: ["FIXED_PRICE"], price: { value: "25", currency: "USD" } };
     const firstLocation = `contextualLocation=${encodeURIComponent("country=US,zip=10001")}`;
     const secondLocation = `contextualLocation=${encodeURIComponent("country=US,zip=90001")}`;
-    const extendedLocation = `contextualLocation=${encodeURIComponent("country=US,zip=10001-1234")}`;
+    const extendedLocation = `contextualLocation=${encodeURIComponent("country=US,zip=10002")}`;
     const calls: ["search" | "details", string | null][] = [];
     t.mock.method(globalThis, "fetch", async (input: unknown, request?: RequestInit) => {
         const address = String(input);
@@ -34,7 +34,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
         if (location === secondLocation) options.push({ shippingCost: quote("0"), shippingCostType: "FIXED",
             shipToLocationUsedForEstimate: { country: "US" } });
         if (location === extendedLocation) options.push({ shippingCost: quote("9.25"), shippingCostType: "CALCULATED",
-            shipToLocationUsedForEstimate: { country: "US", postalCode: "1***1" } });
+            shipToLocationUsedForEstimate: { country: "US", postalCode: "1***2" } });
         const response = { ...item, shippingOptions: options };
         return Response.json(route === "search" ? { total: 1, itemSummaries: [response] } : response);
     });
@@ -48,7 +48,7 @@ test("Browse quotes shipping by destination and separates unknown shipping from 
     assert.deepEqual(await readShipping(), [8.5]);
     process.env.EBAY_SHIP_TO_ZIP = "90001";
     assert.deepEqual(await readShipping(), [0]);
-    process.env.EBAY_SHIP_TO_ZIP = "10001-1234";
+    process.env.EBAY_SHIP_TO_ZIP = "10002-1234";
     assert.deepEqual(await readShipping(), [9.25]);
     process.env.EBAY_SHIP_TO_ZIP = "10001";
     assert.deepEqual(await readShipping(), [8.5]);
