@@ -327,10 +327,14 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         creditGate.check();
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);
+        let reserveMs = 0;
+        const queuedAt = performance.now();
+        let slotMs = 0;
         let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
         let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
+            slotMs = Math.round(performance.now() - queuedAt);
             const context = getBudgetContext();
             const tier = requestTier(context, stage);
             const payload = tier === "fast" && wire.service_tier === "default" ? { ...wire, service_tier: "priority" } : wire;
@@ -340,7 +344,9 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 countedTokens = await countInputTokens(wire, apiKey, active);
                 countElapsedMs = Math.round(performance.now() - countStarted);
             }
+            const reserving = performance.now();
             reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
+            reserveMs = Math.round(performance.now() - reserving);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
@@ -376,9 +382,15 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             }
             return send(JSON.stringify(payload), 70_000);
         }, active, async (reply, result) => {
+            const received = performance.now();
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
-            await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
+            // Response body has been read. Keep the original end-to-end clock for historical comparisons.
+            const settled = performance.now();
+            const processing = reply.headers.get("openai-processing-ms");
+            await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
+                slotMs, reserveMs, responseMs: Math.round(received - sentAt), settlementMs: Math.round(settled - received),
+                ...(processing && /^\d{1,9}$/.test(processing) && { providerMs: Number(processing) }),
                 ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),
                 status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
             onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(performance.now() - sentAt) });
