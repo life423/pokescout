@@ -68,10 +68,24 @@ jobs:
       - name: Deploy, check the new build answers, roll back if it doesn't
         if: steps.newest.outputs.skip != 'true'
         run: |
+          # Fail closed on storage drift. Never deploy onto an ephemeral /data.
+          check_storage() {
+            az containerapp show -g "$RESOURCE_GROUP" -n "$APP" -o json | jq -e '
+              .properties.template as $t |
+              any($t.volumes[]; .name == "data" and .storageType == "AzureFile" and .storageName == "data" and
+                ((.mountOptions // "") | test("nobrl|nolock|cache=loose") | not)) and
+              any($t.containers[0].volumeMounts[]; .volumeName == "data" and .mountPath == "/data")' >/dev/null
+          }
+          check_storage
+          az containerapp revision set-mode -g "$RESOURCE_GROUP" -n "$APP" --mode single --output none
           previous=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.template.containers[0].image" -o tsv)
           host=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.configuration.ingress.fqdn" -o tsv)
           echo "Live now: $previous"
-          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" --image "$IMAGE:$GITHUB_SHA" --revision-suffix "${GITHUB_SHA:0:12}-${GITHUB_RUN_ATTEMPT}" --output none
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" --min-replicas 1 --max-replicas 1 --set-env-vars POKESCOUT_REQUIRE_SHARED_SPENDING=1 --image "$IMAGE:$GITHUB_SHA" --revision-suffix "${GITHUB_SHA:0:12}-${GITHUB_RUN_ATTEMPT}" --output none
+          check_storage
+          az containerapp show -g "$RESOURCE_GROUP" -n "$APP" -o json | jq -e '
+            .properties | .configuration.activeRevisionsMode == "Single" and
+            .template.scale.minReplicas == 1 and .template.scale.maxReplicas == 1' >/dev/null
           # /healthz answers "ok <commit>" (it is the only path outside the sign-in gate). Wait up to 8 minutes.
           for attempt in $(seq 1 48); do
             body=$(curl --silent --max-time 20 "https://$host/healthz" || true)
@@ -79,5 +93,5 @@ jobs:
             sleep 10
           done
           echo "::error::The new build never answered its health check. Rolling back to $previous."
-          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" --image "$previous" --revision-suffix "rollback-${GITHUB_SHA:0:8}-${GITHUB_RUN_ATTEMPT}" --output none
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" --min-replicas 1 --max-replicas 1 --set-env-vars POKESCOUT_REQUIRE_SHARED_SPENDING=1 --image "$previous" --revision-suffix "rollback-${GITHUB_SHA:0:8}-${GITHUB_RUN_ATTEMPT}" --output none
           exit 1

@@ -1,6 +1,8 @@
 import "./fixtures/isolated-data.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import os from "node:os";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -11,8 +13,14 @@ import { createSessionStore } from "../server/accounts/sessions.ts";
 
 const OWNER = { POKESCOUT_OWNER_EMAIL: "owner@example.com", POKESCOUT_OWNER_GOOGLE_SUB: "owner-sub" };
 
-let stopApp: (() => void) | undefined;
-test.after(() => stopApp?.());
+// The process holds the spending lease until exit. On Windows, removing
+// its directory before the child exits fails with a sharing violation.
+let stopApp: (() => Promise<void>) | undefined;
+let appDirectory: string | undefined;
+test.after(async () => {
+    await stopApp?.();
+    if (appDirectory) await fs.rm(appDirectory, { recursive: true, force: true });
+});
 
 async function boot(env: Record<string, string> = {}) {
     const child = spawn(process.execPath, ["--import", "tsx", "scripts/start.mjs"], {
@@ -20,7 +28,12 @@ async function boot(env: Record<string, string> = {}) {
         env: { ...process.env, PORT: "0", POKEMON_FLIPPER_STORAGE: "file", DOTENV_CONFIG_PATH: path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, "no-env-file"), ...OWNER, ...env },
         stdio: ["ignore", "pipe", "pipe"],
     });
-    stopApp = () => { child.kill(); };
+    stopApp = async () => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const exit = once(child, "exit");
+        child.kill();
+        await exit;
+    };
     return new Promise<string>((resolve, reject) => {
         let output = "";
         child.stderr.pipe(process.stderr, { end: false });
@@ -54,7 +67,7 @@ let base: string, token: string;
 // Use the same isolated app for both sides of the access check. The test runner
 // bounds startup, and the child announces readiness on its ephemeral port.
 test.before(async () => {
-    const dir = path.join(process.env.POKEMON_FLIPPER_DATA_DIR!, `owner-${Date.now()}`);
+    const dir = appDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "offline-owner-"));
     const account = await createAccountStore(path.join(dir, "accounts", "accounts.json"))
         .signIn({ subject: OWNER.POKESCOUT_OWNER_GOOGLE_SUB, email: OWNER.POKESCOUT_OWNER_EMAIL, name: "Owner" });
     token = await createSessionStore(path.join(dir, "accounts", "sessions.json")).start(account.id);

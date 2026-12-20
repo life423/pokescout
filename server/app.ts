@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { startSpendingLease } from "./lib/spending-lease.ts";
 import http from "node:http";
 import path from "node:path";
 import express from "express";
@@ -237,6 +238,7 @@ catch (error) {
     console.error("Saved evidence storage could not be initialized.");
     process.exit(1);
 }
+startSpendingLease();
 for (const warning of ownerWarnings()) console.warn(warning);
 server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {

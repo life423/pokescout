@@ -1,3 +1,4 @@
+import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { readDataFile } from "../storage/data-file.ts";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -174,6 +175,7 @@ export function createPriceResearchBudget({ directory, now = Date.now, providerK
             signal?.throwIfAborted();
         },
         async reserve(path: string, context: ProviderContext, signal?: AbortSignal): Promise<PriceRequestReservation> {
+            requireSpendingLease();
             signal?.throwIfAborted(); const id = scope(context.searchId), target = request(path);
             const attempt: Attempt = { ...target, id: randomUUID(), listingId: context.listingId && LISTING.test(context.listingId) ? context.listingId : null,
                 reservedAt: new Date(now()).toISOString(), completedAt: null, state: "PENDING", status: null, headers: {}, rows: null, worstCase: worstCaseCredits(path) };

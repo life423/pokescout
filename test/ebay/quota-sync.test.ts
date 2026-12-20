@@ -1,4 +1,4 @@
-import "../fixtures/isolated-data.ts";
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -42,7 +42,7 @@ test("legacy 08:07 local timer is corrected to 02:00 while keeping all reservati
 
 test("a cold search shares Analytics, selects daily windows and charges getItems independently", async t => {
     offlineEbayCredentials(t);
-    const root = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", dailyAccountKey());
+    const root = path.join(isolatedDataDir, "ebay-daily-budget", dailyAccountKey());
     t.after(() => Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true }))));
     let analytics = 0, browse = 0;
     t.mock.method(globalThis, "fetch", async (url: string) => {
@@ -72,7 +72,7 @@ test("a cold search shares Analytics, selects daily windows and charges getItems
 
 test("an Analytics outage on a cold start assumes the next 08:00 UTC reset and keeps searching", async t => {
     offlineEbayCredentials(t);
-    const root = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", dailyAccountKey());
+    const root = path.join(isolatedDataDir, "ebay-daily-budget", dailyAccountKey());
     await Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true })));
     t.after(() => Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true }))));
     let browse = 0;
@@ -101,7 +101,7 @@ test("next eBay reset is the coming 08:00 UTC", () => {
 test("a getItems allowance missing from Analytics reads details one listing at a time", async t => {
     const { getListingDetails } = await import("../../server/ebay/listings.ts");
     offlineEbayCredentials(t);
-    const root = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", dailyAccountKey());
+    const root = path.join(isolatedDataDir, "ebay-daily-budget", dailyAccountKey());
     t.after(() => Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true }))));
     const reset = new Date(Date.now() + 3600000).toISOString();
     let details = 0;
@@ -125,7 +125,7 @@ test("a getItems allowance missing from Analytics reads details one listing at a
 test("bulk reserve falls back to separately reserved getItem calls without charging a blocked batch", async t => {
     const { getListingDetails } = await import("../../server/ebay/listings.ts");
     offlineEbayCredentials(t);
-    const root = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", dailyAccountKey());
+    const root = path.join(isolatedDataDir, "ebay-daily-budget", dailyAccountKey());
     t.after(() => Promise.all([".json", ".bulk.json"].map(ext => fs.rm(root + ext, { force: true }))));
     const reset = new Date(Date.now() + 3600000).toISOString();
     let details = 0;
@@ -165,4 +165,15 @@ test("container restart keeps the daily Browse reserve when Analytics is down", 
     const restarted = createDailyBrowseBudget({ file });
     await assert.rejects(restarted(null), /limit is used up/);
     assert.equal((await restarted(null, { consume: false })).used, 4500);
+});
+
+test("a local upgrade carries the prior daily count forward exactly once", async () => {
+    const legacyFile = path.join(isolatedDataDir, "legacy.json");
+    const file = path.join(isolatedDataDir, "durable.json");
+    const resetAt = Date.now() + 3_600_000;
+    await fs.writeFile(legacyFile, JSON.stringify({ used: 4498, limit: 5000, resetAt, verified: true }));
+    assert.equal((await createDailyBrowseBudget({ file, legacyFile })(null)).used, 4499);
+    assert.equal(JSON.parse(await fs.readFile(legacyFile, "utf8")).used, 4498);
+    assert.equal((await createDailyBrowseBudget({ file, legacyFile })(null)).used, 4500);
+    await assert.rejects(createDailyBrowseBudget({ file })(null), { code: "EBAY_DAILY_BUDGET" });
 });

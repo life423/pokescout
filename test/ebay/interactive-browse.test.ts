@@ -1,8 +1,7 @@
-import "../fixtures/isolated-data.ts";
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { offlineEbayCredentials } from "../fixtures/ebay-credentials.ts";
@@ -28,7 +27,7 @@ test("interactive Browse bypasses only soft pacing while preserving inherited sc
     await ebayUsage({ fresh: true });
     assert.equal((await browsePressure())?.usedInWindow, 100, "A real soft-pacing condition must exist for the test");
     const account = createHash("sha256").update(process.env.EBAY_CLIENT_ID!).digest("hex");
-    const pace = path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", account + ".pace");
+    const pace = path.join(isolatedDataDir, "ebay-daily-budget", account + ".pace");
     await fs.mkdir(path.dirname(pace), { recursive: true });
     const reservation = JSON.stringify({ reset: Date.parse(reset), last: Date.now() });
     await fs.writeFile(pace, reservation);

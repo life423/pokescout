@@ -1,0 +1,112 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { DATA_DIR } from "./paths.ts";
+
+// A process owns spending for its entire lifetime, including settlement and
+// shutdown. Never unlink or replace the locked inode. A suspended owner must
+// keep its lock, regardless of timestamps. Kernel exit closes the handle.
+const instance = randomUUID();
+const hosted = Boolean(process.env.CONTAINER_APP_NAME || process.env.POKESCOUT_REQUIRE_SHARED_SPENDING === "1");
+let started = false;
+let owner: (() => void) | undefined;
+let warning = false;
+const disabled = "SPENDING DISABLED: no exclusive lease on the shared data directory. No paid request authorized.";
+
+export function sharedMount(info: string, release: string): boolean {
+    const [major, minor] = release.split(".").map(Number);
+    if (!(major > 5 || major === 5 && minor >= 5)) return false;
+    return info.split("\n").some(line => {
+        const [mount, volume] = line.split(" - ");
+        return mount.split(" ")[4] === "/data" && /^(cifs|smb3) /.test(volume ?? "") &&
+            !/\b(nobrl|nolock|local_lock=all|cache=loose)\b/.test(line);
+    });
+}
+
+function acquire(): () => void {
+    if (hosted && (DATA_DIR !== "/data" || process.platform !== "linux" || process.env.POKEMON_FLIPPER_STORAGE !== "file" ||
+        !sharedMount(fs.readFileSync("/proc/self/mountinfo", "utf8"), os.release())))
+        throw new Error("Expected a locking Azure Files SMB mount at /data on Linux 5.5+");
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const file = path.join(DATA_DIR, "spending-owner.lockfile");
+    const identity = JSON.stringify({ instance, host: os.hostname(), pid: process.pid, started: new Date().toISOString() });
+    if (process.platform !== "linux") {
+        // Local Windows/macOS only. SQLite supplies a crash-released OS lock,
+        // never a ledger and never used for the hosted network volume.
+        const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+        const db = new DatabaseSync(file + ".sqlite");
+        try {
+            db.exec("BEGIN EXCLUSIVE");
+            fs.writeFileSync(file, identity);
+            return () => { db.exec("SELECT 1"); };
+        } catch (error) { db.close(); throw error; }
+    }
+    const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR, 0o600);
+    try {
+        // fd 3 in the helper shares the parent's open file description.
+        // Linux 5.5+ maps flock on CIFS to an SMB whole-file byte-range lock.
+        const lock = spawnSync("/usr/bin/flock", ["-xn", "3"], { stdio: ["ignore", "ignore", "ignore", fd], timeout: 5000 });
+        if (lock.status !== 0) throw new Error(lock.status === 1 ? "Another process owns spending" : "Cannot establish OS lock");
+        const bytes = Buffer.from(identity);
+        if (fs.writeSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) throw new Error("Incomplete lease write");
+        fs.ftruncateSync(fd, bytes.length);
+        fs.fsyncSync(fd);
+        // A real SMB byte-range lock denies I/O through a separately opened
+        // descriptor. Reject mounts silently treating flock as advisory/local.
+        if (hosted) {
+            let denied = false;
+            try { fs.readFileSync(file); }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+                denied = true;
+            }
+            if (!denied) throw new Error("The SMB mount did not enforce the spending lock");
+        }
+        const expected = fs.fstatSync(fd, { bigint: true });
+        return () => {
+            const current = fs.statSync(file, { bigint: true });
+            if (current.dev !== expected.dev || current.ino !== expected.ino) throw new Error("Lease file replaced");
+            // A stale network handle must not authorize traffic after reconnect.
+            if (fs.writeSync(fd, bytes, 0, 1, 0) !== 1) throw new Error("Lease probe failed");
+            if (hosted) fs.fsyncSync(fd);
+        };
+    } catch (error) { fs.closeSync(fd); throw error; }
+}
+
+function attempt() {
+    try {
+        owner = acquire();
+        if (warning) console.info("Exclusive spending lease acquired. Provider calls enabled.");
+        return true;
+    } catch (error) {
+        if (!warning) console.error(disabled, (error as NodeJS.ErrnoException).code ?? (error as Error).message);
+        warning = true;
+        return false;
+    }
+}
+
+export function startSpendingLease(): boolean {
+    if (started) return !!owner;
+    started = true;
+    if (attempt()) return true;
+    // Keep health and cached results available during a single-mode rollout.
+    const retry = setInterval(() => { if (attempt()) clearInterval(retry); }, 2000);
+    retry.unref();
+    return false;
+}
+
+export function requireSpendingLease(): void {
+    // Standalone local ledger tools still use the per-document locks.
+    if (!started && !hosted) return;
+    if (!owner) throw new Error(disabled);
+    try { owner(); }
+    catch {
+        // Do not reacquire after losing ownership while operations may be in flight.
+        owner = undefined;
+        console.error(disabled, "Lease lost. Restart required.");
+        throw new Error(disabled);
+    }
+}

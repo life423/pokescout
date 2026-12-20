@@ -1,3 +1,4 @@
+import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { centralDay } from "../accounts/balance.ts";
 import { aiLimitsOff, dailyAiLimit, spendingExempt } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -327,6 +328,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             });
         },
         async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null): Promise<AiReservation> {
+            requireSpendingLease();
             const estimate = estimateRequestUsd(body);
             const deadline = Date.now() + holdWaitMs;
             for (;;) {

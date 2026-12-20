@@ -36,6 +36,8 @@ WORKDIR /app
 # The code belongs to root and is read-only to the app; only /data is writable.
 COPY package.json tsconfig.json ./
 COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /usr/bin/flock /usr/bin/flock
+RUN ["/usr/bin/flock", "--version"]
 COPY server ./server
 COPY shared ./shared
 COPY scripts/start.mjs ./scripts/start.mjs

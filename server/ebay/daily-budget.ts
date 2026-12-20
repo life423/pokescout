@@ -1,5 +1,5 @@
+import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { readDataFile } from "../storage/data-file.ts";
-import { storageBackend } from "../storage/config.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { shouldPaceBrowse, type ProviderUsageSnapshot } from "../../shared/provider-usage.ts";
@@ -40,9 +40,10 @@ export function nextEbayReset(at: number): number {
 interface ReservationOptions { consume?: boolean; signal?: AbortSignal; bucket?: BrowseBucket }
 
 // Local app instances using the same eBay account share the daily ledger.
-export function createDailyBrowseBudget({ file, now = Date.now, requireBaseline = false }: { file: string; now?: () => number; requireBaseline?: boolean }) {
+export function createDailyBrowseBudget({ file, legacyFile, now = Date.now, requireBaseline = false }: { file: string; legacyFile?: string; now?: () => number; requireBaseline?: boolean }) {
     const serial = createLimiter(1);
     return (snapshot: EbayUsage | null, { consume = true, signal }: ReservationOptions = {}): Promise<EbayUsage> => serial(async () => {
+        requireSpendingLease();
         try {
             return await withFileLease(file, async () => {
                 const at = now();
@@ -50,10 +51,14 @@ export function createDailyBrowseBudget({ file, now = Date.now, requireBaseline 
                     !Number.isSafeInteger(snapshot.remaining) || snapshot.remaining < 0 || snapshot.remaining > snapshot.limit)) {
                     throw new EbayBudgetError("eBay's quota response is invalid. No request was sent.");
                 }
-                const previous: Ledger | null | undefined = await readDataFile(file, "utf8").then(JSON.parse).catch(error => {
+                const read = (source: string): Promise<Ledger | null | undefined> => readDataFile(source, "utf8").then(JSON.parse).catch(error => {
                     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
                     throw new EbayBudgetError("eBay quota accounting could not be read. No request was sent.");
                 });
+                // Upgrade a local installation without granting another day's calls.
+                // Only the durable ledger is ever written, under its own lock.
+                const saved = await read(file);
+                const previous = saved === undefined && legacyFile ? await read(legacyFile) : saved;
                 if (previous !== undefined && (!previous || !Number.isSafeInteger(previous.used) || previous.used < 0 || !Number.isSafeInteger(previous.limit) ||
                     previous.limit <= 0 || !Number.isFinite(previous.resetAt))) {
                     throw new EbayBudgetError("eBay quota accounting is invalid. No request was sent.");
@@ -121,8 +126,7 @@ export function dailyAccountKey() {
 }
 
 function quotaFile(account: string, extension: string) {
-    return storageBackend() === "azure-sql" || process.env.POKESCOUT_DURABLE_BROWSE === "1" ? path.join(DATA_DIR, "ebay-daily-budget", account + extension)
-        : path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", account + extension);
+    return path.join(DATA_DIR, "ebay-daily-budget", account + extension);
 }
 
 export function paceCurrentBrowse(usage: ProviderUsageSnapshot, signal?: AbortSignal) {
@@ -135,7 +139,11 @@ export function reserveDailyBrowseCall(snapshot: EbayUsage | null, options?: Res
     const extension = options?.bucket === "buy.browse.item.bulk" ? ".bulk.json" : ".json";
     let reserve = accounts.get(account + extension);
     if (!reserve) {
-        reserve = createDailyBrowseBudget({ file: quotaFile(account, extension), requireBaseline: process.env.POKESCOUT_DURABLE_BROWSE === "1" });
+        const requireBaseline = !!process.env.CONTAINER_APP_NAME || process.env.POKESCOUT_REQUIRE_SHARED_SPENDING === "1" ||
+            process.env.POKESCOUT_DURABLE_BROWSE === "1";
+        reserve = createDailyBrowseBudget({ file: quotaFile(account, extension), requireBaseline,
+            legacyFile: requireBaseline || process.env.POKEMON_FLIPPER_STORAGE === "azure-sql" ? undefined
+                : path.join(os.tmpdir(), "pokemon-flipper-ebay-quota", account + extension) });
         accounts.set(account + extension, reserve);
     }
     return reserve(snapshot, options);
