@@ -3,7 +3,7 @@ import { structuralDamage } from "../search/structural-damage.ts";
 export function sellerDisclosesCardTape(notes: readonly string[]): boolean {
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
         !/\b(?:no|not|without|possible|may|might|could|if|sleeve|holder|toploader|case|packaging|shipping|envelope|box)\b/i.test(part) &&
-        /\b(?:taped|tape (?:repair|on (?:the )?(?:card|front|back|corner|edge))|repaired with tape)\b/i.test(part)));
+        /\b(?:taped|tape (?:repair|on (?:the )?(?:card|front|back|corner|edge))|repaired with tape)\b/i.test(part.replace(/\btaped between (?:two |2 )?(?:pieces of )?cardboard\b/gi, ""))));
 }
 
 export function sellerDisclosesCardInk(notes: readonly string[]): boolean {
@@ -24,7 +24,7 @@ export function sellerDisclosesDamagedCondition(notes: readonly string[]): boole
 /** A specific seller disclosure is a reason to resolve a contradiction, not
  * a photograph or a numerical grade. Ignore speculative and negated language. */
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
-    return notes.some(structuralDamage);
+    return notes.some(note => structuralDamage(note.replace(/\bto prevent bending\b/gi, "")));
 }
 
 /** A card peel needs a photographic resolution before it can be recommended.

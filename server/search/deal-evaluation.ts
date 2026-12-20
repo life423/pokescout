@@ -509,11 +509,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
                 result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
             }
-            // At most five getItem calls, all under this search's original 30-call
+            // Up to five picks and three backups share the original 30-call
             // budget. Never present a search-page snapshot as a current offer.
             const finalAt = deps.now();
             const limitFinalists = createLimiter(4);
-            const checkedPicks = await Promise.all(selected.picks.map(pick => limitFinalists(async () => {
+            const verifyPick = async (pick: DealRecommendation) => {
                 const prior = pool.find(row => row.details.id === pick.listingId);
                 if (!prior) return null;
                 try {
@@ -533,8 +533,28 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
                     return null;
                 }
-            })));
-            const lostFinalist = checkedPicks.some(pick => pick === null);
+            };
+            const checkedPicks = await Promise.all(selected.picks.map(pick => limitFinalists(() => verifyPick(pick))));
+            const vacancies = checkedPicks.filter(pick => pick === null).length;
+            const lostFinalist = vacancies > 0;
+            if (lostFinalist && criteria.grader === "raw") {
+                const tried = new Set(selected.picks.map(pick => pick.listingId));
+                const remaining = pool.filter(row => !tried.has(row.details.id));
+                const backups = remaining.map(row => ({
+                    row, beaten: strongerLowerPricedCopies(row, remaining, criteria, 5).length,
+                })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
+                    a.row.review.refreshedTerms!.total! - b.row.review.refreshedTerms!.total!);
+                let filled = 0;
+                for (const { row } of backups.slice(0, 3)) {
+                    if (filled >= vacancies) break;
+                    signal?.throwIfAborted();
+                    const total = row.review.refreshedTerms!.total!;
+                    const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
+                        sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text });
+                    if (verified) { checkedPicks.push(verified); filled++; }
+                }
+                console.info("raw-finalists", { vacancies, filled });
+            }
             const confirmedIds = new Set(checkedPicks.flatMap(pick => pick ? [pick.listingId] : []));
             result.recommendations = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null)
                 .map((pick, index) => {

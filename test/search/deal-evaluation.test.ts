@@ -917,3 +917,34 @@ test("a search that leaves condition out gets the same comparison key as the par
     // A request that leaves condition out means "any", in the comparison's key as in the search itself.
     assert.equal(dealCriteriaKey({ name: "Mew", grader: "raw" } as never), dealCriteriaKey(parseCardSearch({ name: "Mew" })));
 });
+
+for (const [name, note] of [
+    ["bend prevention", "Safe Delivery: Shipped in a PWE or bubble mailer to prevent bending"],
+    ["cardboard tape", "Ground Advantage Cards: Top-loaded, taped between two pieces of cardboard, sent in bubble mailer"],
+] as const) test("[critical:packing] Zapdos shipping " + name + " cannot veto a good copy or excuse real damage", async () => {
+    const row = listing();
+    for (const suffix of ["", ", card has a crease", ", tape on back of card"]) {
+        const f = fixture([row], [7], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: " + note + suffix] }),
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, suffix ? 0 : 1, note + suffix);
+    }
+});
+
+test("Zapdos replaces two lost finalists only after verifying backup prices and evidence", async () => {
+    const rows = Array.from({length: 8}, (_, i) => listing(i + 1, 100 + i * 10));
+    const checked: string[] = [];
+    const f = fixture(rows, rows.map(() => 8), {
+        finalist: async (id: string) => {
+            checked.push(id);
+            const i = rows.findIndex(row => row.id === id);
+            const row = { ...rows[i]!, retrievedAt: at };
+            if (i === 0 || i === 5) row.conditionNotes = ["Card has a crease"];
+            if (i === 1) row.price = 999;
+            return row;
+        },
+        select: async () => ({ picks: rows.slice(0,5).map((row,i) => pick(row.id, "quality-for-price", rows[(i+1)%5]!.id)) }),
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(p => p.listingId), [2,3,4,6,7].map(i => rows[i]!.id));
+    assert.equal(checked.length, new Set(checked).size);
+});
