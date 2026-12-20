@@ -26,7 +26,9 @@ function details(n: number, overrides: Partial<ListingDetails> = {}): ListingDet
         aspects: { "Card Name": "Eevee", "Card Number": "51/64", Set: "Jungle", Finish: "Non-Holo", Language: "English", Features: "Unlimited" }, ...overrides };
 }
 test("Moltres phone run: an unpriced page recovers matching item quotes without guessing shipping", async () => {
-    const items = Array.from({ length: 135 }, (_, i) => ({ ...summary(i), shippingOptions: [] }));
+    const items: SearchItem[] = Array.from({ length: 135 }, (_, i) => ({ ...summary(i), shippingOptions: [] }));
+    // A quote for a different printing must not disable every matching copy.
+    items.push({ ...summary(136), title: "Pokemon Eevee Jungle Spanish" });
     const seen = new Set<string>(), calls: string[] = [];
     const read = async (key: string) => {
         calls.push(key);
@@ -39,15 +41,21 @@ test("Moltres phone run: an unpriced page recovers matching item quotes without 
     assert.equal(calls.length, 5);
     assert.equal(result.candidates.find(row => row.id === id(0))?.total, 10);
     assert.equal(result.candidates.find(row => row.id === id(1))?.total, 12);
-    assert.equal(result.candidates.filter(row => row.total !== null).length, 2);
-    assert.equal(items[0]!.shippingOptions.length, 0);
+    assert.equal(result.candidates.filter(row => row.total !== null).length, 3);
+    assert.equal(result.candidates.find(row => row.id === id(136))?.total, 12);
+    assert.equal(items[0]!.shippingOptions?.length, 0);
+    const unpriced = await recoverRawQuotes(items.slice(0, 135), request, "60601", async () => 29, read, new Set());
+    assert.equal(unpriced.filter(item => item.shippingOptions?.length).length, 2);
+    calls.length = 0;
+    await recoverRawQuotes([...items.slice(0, 10), ...Array.from({ length: 5 }, (_, i) => summary(200 + i, 3, 2))],
+        request, "60601", async () => 29, read, new Set());
+    assert.equal(calls.length, 0);
     await recoverRawQuotes(items, request, "60601", async () => 10, read, seen);
     await recoverRawQuotes([summary(8)], request, "60601", async () => 29, read, seen);
     await recoverRawQuotes(items, { ...request, grader: "PSA" }, "60601", async () => 29, read, seen);
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 0);
     await recoverRawQuotes(items, request, "60601", async () => 11, read, seen);
-    assert.equal(calls.length, 6);
-    assert.equal(new Set(calls).size, 6);
+    assert.deepEqual(calls, [id(5)]);
 });
 
 function deps(items: SearchItem[], overrides: Partial<SearchDependencies> = {}) {

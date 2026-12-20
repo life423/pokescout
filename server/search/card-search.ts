@@ -460,8 +460,15 @@ export async function recoverRawQuotes(items: SearchItem[], criteria: CardSearch
     remaining: () => Promise<number>, read: (id: string) => Promise<ListingDetails>, seen: Set<string>, signal?: AbortSignal) {
     if (criteria.grader !== "raw" || !zip || !items.length) return items;
     const rows = items.filter(row => summaryEligible(row, Date.now())).map(row => fromSummary(row, "", quotedShipping));
-    if (!rows.length || rows.some(row => row.total != null)) return items;
-    const choices = rows.filter(row => row.image && row.price != null && row.price > 0 && !seen.has(row.id));
+    // One unrelated priced result is no evidence that the other copies have
+    // usable quotes. Give unpriced copies a bounded chance to beat the fifth
+    // delivered price. Their item price is only a lower bound, never a quote.
+    const priced = rows.flatMap(row => row.image && row.total != null && row.total > 0 &&
+        (criteria.minPrice == null || row.total >= criteria.minPrice) &&
+        (criteria.maxPrice == null || row.total <= criteria.maxPrice) ? [row.total] : []).sort((a, b) => a - b);
+    const ceiling = Math.min(priced[4] ?? Infinity, criteria.maxPrice ?? Infinity);
+    const choices = rows.filter(row => row.total == null && row.image && row.price != null && row.price > 0 &&
+        row.price <= ceiling && !seen.has(row.id));
     if (!choices.length) return items;
     // At most five items per page, leaving room for discovery, bulk fallback and finalists.
     const count = Math.max(0, Math.min(5, (await remaining()) - 10));
