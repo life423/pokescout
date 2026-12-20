@@ -106,6 +106,36 @@ test("verified duplicates coalesce, restart drains pending work and stale reads 
         /exampleseller|test-token|test-user-id|unique-test-event/i);
 });
 
+test("overlapping seller saves share the deletion check, keeping notice order and same-file ordering", async t => {
+    const { directory, cache, privacy } = await fixture(t);
+    const seller = { username: "ExampleSeller" };
+    const writes = t.mock.method(fs, "writeFile");
+    const first = cache.write("same", { index: -1, seller });
+    const notice = privacy.accept("erase", { username: seller.username });
+    const batch = Array.from({ length: 12 }, (_, index) => cache.write("row" + index, { index, seller }));
+    await Promise.all([first, notice, ...batch, cache.write("same", { index: 1, seller }), cache.write("same", { index: 2, seller })]);
+    assert.deepEqual(await cache.read("same", 1), { index: 2, seller: null });
+    for (let i = 0; i < batch.length; i++) assert.deepEqual(await cache.read("row" + i, 1), { index: i, seller: null });
+    const files = await fs.readdir(directory);
+    for (const file of files) assert.doesNotMatch(await fs.readFile(path.join(directory, file), "utf8"), /exampleseller/i);
+    assert.ok(writes.mock.calls.filter(c => c.arguments[0] === path.join(directory, ".ebay-deletions.lock")).length <= 5,
+        "distinct files in a burst must not acquire the global file lease once per copy");
+});
+
+test("a corrupt deletion journal blocks the entire burst and one broken destination cannot cancel its siblings", async t => {
+    const { directory, privacy } = await fixture(t);
+    const journal = path.join(directory, ".ebay-deletions");
+    const file = path.join(directory, "saved.json");
+    const write = (target: string) => privacy.write(target, { savedAt: new Date().toISOString(), data: { seller: { username: "keep" } } });
+    await fs.writeFile(journal, "broken");
+    await Promise.all([file, file + ".other"].map(target => assert.rejects(write(target), /Cannot verify/)));
+    assert.deepEqual(await fs.readdir(directory), [".ebay-deletions"]);
+    await fs.writeFile(journal, "[]");
+    await fs.mkdir(file + ".dir");
+    await Promise.all([assert.rejects(write(file + ".dir")), write(file)]);
+    assert.equal(JSON.parse(await fs.readFile(file, "utf8")).data.seller.username, "keep");
+});
+
 test("seven-day cleanup also covers legacy cache entries, expired copies and failed work", async t => {
     const { directory, cache, privacy, advance, post } = await fixture(t);
     const seller = { username: "expires" };

@@ -6,6 +6,7 @@ import { DATA_DIR } from "../lib/paths.ts";
 import { trackSharedWork } from "../lib/shared-work.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
+import { queuedWrites } from "../lib/queued-writes.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 
 const week = 7 * 86400_000;
@@ -14,6 +15,7 @@ type Entry = { savedAt: string; data: unknown; sellerExpiresAt?: number };
 type Receipt = { id: string; identifiers: string[]; received: number; pending: boolean };
 type Fields = Record<string, unknown>;
 const expiry = new WeakMap<object, number>();
+const writes = queuedWrites<{ file: string; entry: Entry; clock: () => number; failure?: { error: unknown } }>(16);
 
 // The same seller can occur in raw Browse pages, details, inventories,
 // refreshedTerms and listingSnapshot. Never match free text or app logins.
@@ -45,9 +47,13 @@ const blockedKeys = (rows: Receipt[]) => new Set(rows.flatMap(row => row.identif
 
 export function sellerPrivacy(directory: string, now = Date.now) {
     const journal = path.join(directory, ".ebay-deletions");
-    const exclusive = <T>(work: () => Promise<T>) => locked(journal, () => withFileLease(journal, work, {
+    const lease = <T>(work: () => Promise<T>) => locked(journal, () => withFileLease(journal, work, {
         timeoutError: () => new StorageUnavailableError("Seller privacy storage is busy."),
     }));
+    function exclusive<T>(work: () => Promise<T>) {
+        writes.seal(journal);
+        return lease(work);
+    }
     async function receipts(): Promise<Receipt[]> {
         try {
             const rows: Receipt[] = JSON.parse(await fs.readFile(journal, "utf8"));
@@ -93,10 +99,19 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             const sellerExpiresAt = parents.reduce((end, parent) =>
                 Math.min(end, expiry.get(parent.seller as object) ?? end), now() + week);
             const copy = { ...entry, sellerExpiresAt, data: structuredClone(entry.data) };
-            await exclusive(async () => {
-                scrub(copy, blockedKeys(await receipts()), now());
-                await writeJsonAtomic(file, copy);
-            });
+            const item = { file, entry: copy, clock: now, failure: undefined as { error: unknown } | undefined };
+            await writes.enqueue(journal, item, take => lease(async () => {
+                const batch = take();
+                const blocked = blockedKeys(await receipts());
+                // Never release the deletion lock while a sibling write is still in flight.
+                await Promise.all(batch.map(async row => {
+                    try {
+                        scrub(row.entry, blocked, row.clock());
+                        await writeJsonAtomic(row.file, row.entry);
+                    } catch (error) { row.failure = { error }; }
+                }));
+            }), batch => !batch.some(row => row.file === file));
+            if (item.failure) throw item.failure.error;
         },
         async sweep(lookAheadMs = 0) {
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
