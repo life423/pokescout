@@ -1,4 +1,7 @@
 import "../fixtures/isolated-data.ts";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { getProviderContext } from "../../server/lib/provider-context.ts";
 import { test } from "../fixtures/search-context.ts";
 import assert from "node:assert/strict";
 import { getListingDetails } from "../../server/ebay/listings.ts";
@@ -94,6 +97,16 @@ test("unknown totals recover once across duplicate pages and final validation, b
             assert.equal(recovered?.shipping, 3);
             assert.equal((await searchSummaryDetails(id))?.shipping, 3);
             assert.equal((await getFinalistDetails(id, signal)).shipping, 3);
+            const script = `
+                import { withProviderContext } from "./server/lib/provider-context.ts";
+                import { searchSummaryDetails } from "./server/ebay/listings.ts";
+                globalThis.fetch = () => { throw Error("restoring a quote cannot contact eBay"); };
+                const row = await withProviderContext({ searchId: process.argv[1] }, () => searchSummaryDetails(process.argv[2]));
+                console.log(JSON.stringify([row?.shipping, row?.price, row?.availability]));
+            `;
+            const restored = await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
+                script, getProviderContext().searchId!, id], { env: { ...process.env, POKEMON_FLIPPER_STORAGE: "file" } });
+            assert.deepEqual(JSON.parse(restored.stdout.trim()), [3, 12, "ACTIVE"]);
             await rememberSearchSummaries([{ ...item, price: usd("15") }]);
             assert.equal((await searchSummaryDetails(id))?.shipping, null);
         } else {
