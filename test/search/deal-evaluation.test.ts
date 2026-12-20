@@ -5,7 +5,7 @@ import { parseCardSearch } from "../../server/search/card-search.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { dealEvidenceKey } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
-import type { ListingDetails } from "../../server/ebay/listings.ts";
+import { sellerDescriptionNotes, type ListingDetails } from "../../server/ebay/listings.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
@@ -848,12 +848,13 @@ test("a stricter second-opinion grade on a top pick replaces the first grade and
     assert.equal(result.evidence.find(row => row.listingId === id(2))!.key, dealEvidenceKey(corrected));
 });
 
-test("a failed or unchanged second-opinion check keeps the first picks", async () => {
+test("a failed enabled second-opinion check retains supported picks and reports the gap", async () => {
     const rows = [listing(1, 100), listing(2, 180)];
-    let selects = 0;
-    const f = fixture(rows, [6, 8], { select: async () => { selects++; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
-        verify: async () => { throw new Error("Provider unavailable"); } });
+    let selects = 0, verified = 0;
+    const f = fixture(rows, [6, 8], { verifyEnabled: true, select: async () => { selects++; return { picks: [pick(id(2), "quality-for-price", id(1))] }; },
+        verify: async () => { verified++; throw new Error("Provider unavailable"); } });
     const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.ok(verified > 0); assert.equal(result.verificationLimited, true);
     assert.equal(selects, 1); assert.equal(result.recommendations[0]!.listingId, id(2)); assert.equal(result.verifiedReviews, undefined);
 });
 
@@ -982,4 +983,25 @@ test("a fourth verified backup fills a vacancy after two sold offers and changed
     assert.equal(checked.length, 9);
     assert.equal(result.recommendations[4]!.total, 28);
     assert.deepEqual(new Set(result.excludedListingIds), new Set([5,6,7,8].map(id)));
+});
+
+test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from packing and policies", async () => {
+    const row = listing();
+    const checks = [
+        ["<p>Card has a crease, no returns.</p>", 0], ["No dents, visible crease on back.", 0], ["No returns, card has a crease.", 0],
+        ["Card has a crease, shipped in a sleeve.", 0], ["Sleeve is creased, card is clean", 1],
+        ["No returns for cards damaged in transit", 1], ["No returns for creases during shipping", 1],
+        ["Visible crease if held to light", 0], ["<p>Small peel on the card edge</p>", 0],
+        ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
+        [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
+        ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
+        ["Card shipped in sleeve to prevent bending.", 1], ["Torn sleeve, card is clean", 1],
+    ] as const;
+    const incorrect: string[] = [];
+    for (const [description, expected] of checks) {
+        const f = fixture([row], [8], { finalist: async () => ({ ...row, retrievedAt: at,
+            conditionNotes: sellerDescriptionNotes({ itemId: row.id, title: row.title, itemWebUrl: row.url, description }) }) });
+        if ((await f.evaluate(request([row.id]))).recommendations.length !== expected) incorrect.push(description);
+    }
+    assert.deepEqual(incorrect, []);
 });

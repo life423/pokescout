@@ -36,3 +36,10 @@ export function sellerDisclosesCardPeel(notes: readonly string[]): boolean {
         return /\b(?:small|minor|light|slight|visible|noticeable|surface|card|corner|edge)\s+peel(?:ing|ed)?\b|\bpeel(?:ing|ed)?\s+(?:on|at|of)\s+(?:the\s+)?(?:card|corner|edge|surface)\b/.test(text);
     }));
 }
+
+/** Explicit physical damage must not be mistaken for delivery instructions. */
+export function sellerDisclosesSevereDamage(notes: readonly string[]): boolean {
+    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
+        !/\b(?:no|not|without|never|possible|may|might|could|if|guide|example|sleeve|holder|case|box|packaging|shipping|transit|policy|prevent|protection|wear and tear)\b/i.test(part) &&
+        /\b(?:(?:water|liquid) damage(?:d)?|(?:small |visible |edge |corner |surface )?(?:tear|rip) (?:in|on|along|at|through) (?:the )?(?:card|front|back|edge|corner)|(?:torn|ripped|trimmed) (?:card|corner|edge)|card (?:is |was |has been )?(?:torn|ripped|trimmed))\b/i.test(part)));
+}

@@ -59,7 +59,7 @@ function receiptStore() {
 }
 
 function fullOutput(reading: ReturnType<typeof identity> = identity(), assessment: ConditionAssessment = condition(), concerns: NonNullable<ListingReview["conditionConcerns"]> = []) {
-    return { identityReading: reading, conditionAssessment: { ...assessment, cgcGrade: 8.5 }, identityConcerns: concerns };
+    return { identityReading: reading, conditionAssessment: { cgcGrade: 8.5, ...assessment }, identityConcerns: concerns };
 }
 function analysisCache(resolve: (request: Parameters<typeof publicListingAnalysisBody>[0]) => unknown = request =>
     request.schemaName === "listing_full_assessment_v2" ? fullOutput() : identity()) {
@@ -633,7 +633,7 @@ test("unknown availability preserves the photographic assessment without inventi
 
 test("verify mode keeps the stricter of two grades and refuses an ungraded copy", async () => {
     const strict = { ...condition(), condition: "lightly-played", grade: 5, cgcGrade: 5 };
-    const kind = { ...condition(), condition: "mint", grade: 10, cgcGrade: 10 };
+    const kind = { ...condition(), grade: 9, cgcGrade: 9 };
     for (const [second, expected, searchId] of [[strict, 5, "b13e726a-0323-442a-bd36-e57d5bed6015"], [kind, 8, "b23e726a-0323-442a-bd36-e57d5bed6015"]] as const) {
         const local = { ...input, searchId };
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
@@ -1163,3 +1163,27 @@ test("a label read the photos leave unsure is marked so, and a second look reads
     assert.equal(reprint.eligibleForComparison, false);
     assert.equal(reprint.labelUnsure, undefined, "a visible reprint mark is proof, not doubt");
 });
+
+for (const [index, kind] of (["stock-photo", "different-card", "no-grade"] as const).entries())
+    test("a second opinion withholding evidence supersedes an optimistic grade: " + kind, async () => {
+        const searchId = "c" + index + "3e726a-0323-442a-bd36-e57d5bed6015";
+        const local = { ...input, searchId };
+        const cache = analysisCache(request => {
+            if (request.schemaName !== "listing_full_assessment_v2") return identity();
+            if (JSON.parse(request.prompt).analysisMode !== "verify") return fullOutput();
+            if (kind === "no-grade") return { ...fullOutput(), conditionAssessment: {
+                ...condition(), condition: null, grade: null, cgcGrade: null, confidence: "low",
+                summary: "Reflections obscure too much of the card to grade." } };
+            return fullOutput(identity(), condition(), [{ kind, photoIndices: [1], evidence: "Photo evidence conflicts with the selected copy." }]);
+        });
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer(local);
+        assert.equal((await reviewer({ ...local, mode: "deep" })).conditionAssessment?.grade, 8);
+        const checked = await reviewer({ ...local, mode: "verify" });
+        assert.equal(checked.eligibleForComparison, false);
+        assert.equal(checked.conditionAssessment?.grade, null);
+        if (kind !== "no-grade") assert.equal(checked.identityTriage, "rejected");
+        const saved = (await readReviewContext(searchId, details.id))!.review;
+        assert.equal(saved.eligibleForComparison, false);
+        assert.equal(saved.conditionAssessment?.grade, null);
+    });

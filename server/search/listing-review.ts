@@ -744,11 +744,21 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     images: images.map(image => image.dataUrl) }, signal);
                 signal?.throwIfAborted();
                 if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) return graded;
-                let fresh: ConditionAssessment;
-                try { fresh = validateConditionAssessment(validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: [] }, images.length).assessment, images.length); }
-                catch (error) { if (error instanceof ListingReviewError) return graded; throw error; }
-                // An unusable re-grade keeps the first check's supported estimates.
-                if (fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") return graded;
+                const { assessment: fresh, concerns } = validateConditionReading({
+                    conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns,
+                }, images.length);
+                // A valid rejection must supersede the optimistic reading, including
+                // in the saved context used by the next comparison.
+                if (concerns.length || fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
+                    const rejected: ListingReview = { ...graded, eligibleForComparison: false,
+                        reviewStatus: "insufficient-evidence", conditionStatus: "insufficient-evidence",
+                        conditionAssessment: { ...fresh, condition: null, grade: null, cgcGrade: null, confidence: "low",
+                            ...(concerns.length && { summary: "The second photo check could not confirm this copy." }) },
+                        ...(concerns.length && { conditionConcerns: concerns, identityTriage: "rejected" as const,
+                            identityStatus: "conflicting" as const, verdict: "conflicting-evidence" as const }),
+                    };
+                    return dependencies.save(searchId, criteria, rejected, savedContext?.photoEvidence ?? photoEvidence);
+                }
                 // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
                 const before = graded.conditionAssessment!;
                 if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;

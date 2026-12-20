@@ -1,7 +1,7 @@
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 
 import { structuralDamage } from "../search/structural-damage.ts";
-import { sellerDisclosesCardTape, sellerDisclosesCardInk } from "./card-damage.ts";
+import { sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition, sellerDisclosesSevereDamage } from "./card-damage.ts";
 import { AsyncResource } from "node:async_hooks";
 import { configuredShippingZip, ebayGet, EbayError } from "./api.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
@@ -206,7 +206,7 @@ function priceDetails(item: EbayItem) {
 // Only retain short condition statements. Seller HTML also contains policies,
 // shipping instructions, templates and sometimes an entire grading guide.
 export function sellerDescriptionNotes(item: EbayItem): string[] {
-    const notes = new Set<string>();
+    const notes = new Set<string>(), priority = new Set<string>();
     for (const [source, conditionField] of [[item.conditionDescription, true], [item.description, false]] as const) {
         if (!source) continue;
         const plain = source.slice(0, 200_000).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
@@ -215,17 +215,29 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
         const includesGuide = /\bflaws may include\b/i.test(plain);
         for (const part of plain.split(/[.!?;\n]+/)) {
             const note = part.replace(/\s+/g, " ").trim();
-            if (!note || note.length > 600 || /\b(?:refund|returns?|policy|during (?:shipping|transit)|in transit|shipping damage|prevent damage|protect(?:ed|ion)? (?:against|from))\b/i.test(note)) continue;
+            // Extract direct disclosures before dropping routine return or shipping
+            // text. Keep the note limit but reserve space for buyer protections.
+            if (note && note.length <= 600 && !includesGuide) {
+                const disclosure = note.replace(/^no returns?\s*[,\-:]\s*/i, "")
+                    .replace(/,\s*(?:no returns?\b|shipped in a sleeve\b).*$/i, "");
+                if (disclosure && !/\b(?:during shipping|in transit|shipping damage|prevent damage|protect(?:ed|ion)? (?:against|from))\b/i.test(disclosure) &&
+                    [sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition,
+                        sellerDisclosesSevereDamage, sellerDisclosesCardTape, sellerDisclosesCardInk].some(check => check([disclosure]))) {
+                    priority.add("Seller description: " + disclosure);
+                    if (priority.size === 8) return [...priority];
+                    continue;
+                }
+            }
+            if (!note || notes.size >= 8 || note.length > 600 || /\b(?:refund|returns?|policy|during (?:shipping|transit)|in transit|shipping damage|prevent damage|protect(?:ed|ion)? (?:against|from))\b/i.test(note)) continue;
             const hasCardSubject = /\b(?:card|copy)\b/i.test(note);
             const holderDisclosure = !includesGuide && (item.conditionId === "2750" || /^graded$/i.test(item.condition ?? "")) && sellerHolderIssue([note]);
             if (!conditionField && !holderDisclosure && (!structuralDamage(note) && !sellerDisclosesCardTape([note]) && !sellerDisclosesCardInk([note]) && !/\b(?:creas\w*|dent(?:ed|s)?|scratch\w*|whiten\w*|(?:corner|edge|surface) wear|chipping|scuff\w*|tear|torn|damag\w*)\b/i.test(note) ||
                 /\b(?:may|might|could|possible|possibly|if|guidelines?|some cards|all cards|cards (?:can|have))\b/i.test(note) ||
                 !hasCardSubject && (includesGuide || /\b(?:sleeve|holder|case|toploader|packaging)\b/i.test(note)))) continue;
             notes.add(`Seller description: ${note}`);
-            if (notes.size === 8) return [...notes];
         }
     }
-    return [...notes];
+    return [...priority, ...notes].slice(0, 8);
 }
 
 function structuredCondition(item: EbayItem) {
