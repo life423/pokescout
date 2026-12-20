@@ -116,7 +116,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
         await page.evaluate(() => window.finishFixture());
-        await page.getByText(/Partial results/).waitFor({ timeout: 3000 });
+        await page.getByText(/^(Search finished|No recommendation from this search)$/).waitFor({ timeout: 3000 });
         if (timedOut) {
             await page.getByRole("heading", { name: "Search incomplete" }).waitFor({ timeout: 3000 });
             await page.getByText("What was checked").click({ timeout: 3000 });
@@ -142,7 +142,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });
         assert.ok(await heading.evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 31));
-        await page.getByText(/Partial results/).evaluate(el => el.scrollIntoView({ block: "center" }));
+        await page.getByText("Search finished", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-partial-" + width + ".png" });
         assert.deepEqual(errors, []);

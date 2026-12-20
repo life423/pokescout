@@ -79,6 +79,8 @@ export interface SearchGate {
     onSignInNeeded: (query: string) => void;
     /** Called once a search has been sent, so the balance can refresh. */
     onSearchSent: () => void;
+    /** Owners and admins also see what each search cost; buyers never do. */
+    admin?: boolean;
     /** A search to run once, after coming back from sign-in. */
     resumeQuery: string | null;
     /** The quiet balance line under the search button. */
@@ -539,29 +541,42 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     const conditionLabel = !slab ? ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any condition" }[form.condition] ?? form.condition) : `${slab.grader} ${slab.grade}`;
     const editionLabel = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[form.edition] ?? form.edition;
     const priceValue = form.minPrice && form.maxPrice ? `$${form.minPrice}–$${form.maxPrice}` : form.minPrice ? `From $${form.minPrice}` : form.maxPrice ? `Up to $${form.maxPrice}` : "Any";
-    const optionChips: { key: OptionKey; label: string; value: string }[] = [
-        { key: "card", label: "Card type", value: !slab ? "Ungraded" : `${slab.grader} ${slab.grade}` },
-        ...(!slab ? [{ key: "condition" as const, label: "Condition", value: ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any" } as Record<string, string>)[form.condition] ?? form.condition }] : []),
-        { key: "price", label: "Price", value: priceValue },
-        { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any" },
-        { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish },
-        { key: "edition", label: "Edition", value: form.edition === "any" ? "Any" : editionLabel },
+    // A chip you have set is filled and carries a small picture; a chip left on Any stays a quiet outline.
+    const optionChips: { key: OptionKey; label: string; value: string; set?: boolean; thumb?: string | null; swatch?: string; meter?: number }[] = [
+        { key: "card", label: "Card type", value: !slab ? "Ungraded" : `${slab.grader} ${slab.grade}`, set: Boolean(slab) },
+        ...(!slab ? [{ key: "condition" as const, label: "Condition", value: ({ "near-mint": "Near mint", "lightly-played": "Lightly played", any: "Any" } as Record<string, string>)[form.condition] ?? form.condition,
+            set: form.condition !== "any", meter: form.condition === "near-mint" ? 4 : 3 }] : []),
+        { key: "price", label: "Price", value: priceValue, set: priceValue !== "Any" },
+        { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any",
+            set: Boolean(selectedCard && !choicesOpen || form.set || form.number), thumb: selectedCard && !choicesOpen ? catalogPhotosForEdition(selectedCard, form.edition).map(catalogPhoto).find(Boolean) ?? null : null },
+        { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish, set: form.finish !== "any", swatch: form.finish },
+        { key: "edition", label: "Edition", value: form.edition === "any" ? "Any" : editionLabel, set: form.edition !== "any" },
     ];
+    // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
+    const folded = busy || Boolean(result);
     return <section className={styles.root} aria-label="Pokémon card search">
-        <div className={styles.intro}>
-            <h2>Find your card. Find the best <span className={styles.heroFoil} {...foilTilt}>deal.</span></h2>
-            <p className={styles.description}>{slab ? `Compare offers for the same printing in ${slab.grader} ${slab.grade}, including shipping.` : "Compare eBay listings by the condition visible in seller photos and the price with shipping."}</p>
-        </div>
+        <div className={styles.introFold} data-folded={folded || undefined} inert={folded}><div className={styles.introInner}><div className={styles.intro}>
+            <div>
+                <h2>Find the best <span className={styles.heroFoil} {...foilTilt}>copy.</span></h2>
+                <p className={styles.description}>{slab ? `Compare offers for the same printing in ${slab.grader} ${slab.grade}, including shipping.` : "Compare seller photos, card condition and the total with shipping."}</p>
+            </div>
+            <div className={styles.fan} aria-hidden="true">
+                <img src="/favorites/swsh7-215.png" alt="" /><img src="/favorites/sv3pt5-199.png" alt="" /><img src="/favorites/base1-4.png" alt="" />
+            </div>
+        </div></div></div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
             <div ref={searchBar} className={styles.searchRow}><span className={orbitStyles.glow} aria-hidden="true" />
                 <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </div>
-            <div className={styles.chips}>
-                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
+            <div className={styles.chipRow}><div className={styles.chips}>
+                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} data-set={chip.set || undefined} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
+                    {chip.set && chip.thumb && <img className={styles.chipThumb} src={chip.thumb} alt="" />}
+                    {chip.set && chip.swatch && <span className={styles.chipSwatch} data-finish={chip.swatch} aria-hidden="true" />}
+                    {chip.set && chip.meter && <span className={styles.chipMeter} aria-hidden="true">{[1, 2, 3, 4].map(step => <i key={step} data-on={step <= chip.meter! || undefined} />)}</span>}
                     <span className={styles.chipLabel}>{chip.label}</span>{chip.value}<svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
-                </button>)}
+                </button>)}</div>
                 <span className={styles.chipsEnd}>
                     {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
@@ -658,7 +673,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />
-                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? "Partial results · some checks were incomplete" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{searchCost !== null && ` · Search cost ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{searchBuild && ` · Build ${searchBuild}`}</p></div></> : null}
+                : result && displayedCompletion && freshResults ? <>{displayedCompletion === "complete" || displayedCompletion === "partial" ? <StatusIcon tone="deal" size={22} /> : <span aria-hidden="true">!</span>}<div><strong>{displayedCompletion === "complete" ? "Deal comparison complete" : displayedCompletion === "limited" ? "Search budget reached" : displayedCompletion === "needs-selection" ? "Choose a version to continue" : displayedCompletion === "partial" ? recommendations.length ? "Search finished" : "No recommendation from this search" : displayedCompletion === "no-listings" ? "No listings found" : "No recommendation from this search"}</strong><p>{displayedCompletion === "complete" && recommendations[0]?.listing.total != null && `Best deal ${money(recommendations[0].listing.total)} with shipping · `}{result.searched} listings scanned · {result.detailChecks} detail checks · {Object.values(reviewStates).filter(entry => entry.result?.photos.length).length} listings photo-checked{gate?.admin && searchCost !== null && ` · Search cost ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{gate?.admin && searchBuild && ` · Build ${searchBuild}`}</p></div></> : null}
         </div>
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&

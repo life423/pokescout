@@ -78,6 +78,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         signedOut,
         onSignInNeeded: query => { try { if (query) sessionStorage.setItem(PENDING_SEARCH, query); } catch { /* the search just won't resume */ } void refreshAccount(); },
         onSearchSent: () => { void refreshAccount(); },
+        admin: Boolean(account.isAdmin),
         resumeQuery,
         hint: signedOut ? "One free search every day" : balanceText(account.searches),
     } : undefined;
