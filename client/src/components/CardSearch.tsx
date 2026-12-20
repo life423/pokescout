@@ -85,7 +85,7 @@ export interface SearchGate {
     hint: string | null;
 }
 
-export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShippingSettings: () => void; gate?: SearchGate; onCheckValue?: () => void }) {
+export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: () => void; gate?: SearchGate }) {
     const [form, setForm] = useState(initial);
     type OptionKey = "card" | "condition" | "price" | "printing" | "finish" | "edition";
     const [openOption, setOpenOption] = useState<OptionKey | null>(null);
@@ -566,7 +566,6 @@ export function CardSearch({ onShippingSettings, gate, onCheckValue }: { onShipp
         <div className={styles.intro}>
             <h2>Find your card. Find the best <span className={styles.heroFoil} {...foilTilt}>deal.</span></h2>
             <p className={styles.description}>{slab ? `Compare offers for the same printing in ${slab.grader} ${slab.grade}, including shipping.` : "Compare eBay listings by the condition visible in seller photos and the price with shipping."}</p>
-            {onCheckValue && !gate?.signedOut && <p className={styles.valueLink}>Just want a price? <button type="button" onClick={onCheckValue}>Look up a card's value</button></p>}
         </div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
             <div ref={searchBar} className={styles.searchRow}><span className={orbitStyles.glow} aria-hidden="true" />

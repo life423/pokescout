@@ -103,7 +103,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} onCheckValue={() => { setView("value"); window.scrollTo({ top: 0 }); }} /></div>
+                <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
                 {page === "value" && <ValueLookup />}
                 {page === "grade" && <PhotoGrader />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
