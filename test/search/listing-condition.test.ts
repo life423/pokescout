@@ -29,6 +29,19 @@ test("[critical:photoCrease] explicit photographed card creases cap both estimat
     }
 });
 
+test("Magneton 198781309643: a line across the front and a reverse mark need resolution before recommending", () => {
+    const original = assessment();
+    const read = (back: string) => validateConditionAssessment({ ...original, confidence: "medium",
+        summary: "Holder reflections obscure some surface detail. No definite crease is visible.",
+        findings: original.findings.map(item => item.area === "front" ? { ...item, severity: "minor",
+            detail: "A bright diagonal line crosses the lower artwork and appears consistent with holder glare, not a definite card crease." }
+            : item.area === "back" ? { ...item, detail: back } : item) }, 4);
+    const suspect = read("A pale scuff-like mark appears near the right edge, though the holder may contribute to the reflection.");
+    assert.equal(suspect.confidence, "low");
+    assert.equal(suspect.grade, null, "ambiguous damage is not a confirmed crease or an ordinary grade");
+    assert.equal(read("No matching line or mark is visible on the back.").confidence, "medium");
+});
+
 test("[critical:structural] structural damage, obscured surfaces and inconsistent summaries are handled separately", () => {
     const original = assessment();
     const check = (detail: string) => validateConditionAssessment({ ...original, findings: original.findings.map(item =>

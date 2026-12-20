@@ -89,6 +89,20 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     const thickHolder = /\b(?:screw[- ]?down|one[- ]?touch|magnetic (?:holder|case)|acrylic (?:holder|case))\b/i;
     if (photoCount <= 2 && [input.summary, ...findings.map(item => item.detail)].some(text => thickHolder.test(text)))
         return { ...reading, ...noGrades, condition: null, confidence: "low" };
+    // A reported cross-card line plus a mark on the opposite face can be a
+    // fold seen from both sides. If reflections prevent a decision, withhold
+    // the grade instead of declaring either a confirmed crease or a safe copy.
+    const sideMark = (area: "front" | "back", pattern: RegExp) => findings.some(item =>
+        item.area === area && item.photoIndices.length && item.detail.split(/[.!?;]/).some(part =>
+            pattern.test(part) && !/\b(?:no|never|without|not a|not an)\s+(?:matching |visible )?(?:line|mark|scuff|scratch|diagonal)\b/i.test(part)));
+    const crossLine = /\b(?:(?:diagonal|long|horizontal|vertical) line|line (?:runs |extends )?(?:across|crosses))\b/i;
+    const mark = /\b(?:line|mark|scuff|scratch)\b/i;
+    const uncertain = [reading.summary, ...findings.map(f => f.detail)].some(text =>
+        /\b(?:glare|reflection|holder|sleeve)\w*\b.*\b(?:obscure\w*|limit\w*|uncertain|may|could|unclear)\b/i.test(text));
+    if (uncertain && !findings.some(observedCrease) &&
+        (sideMark("front", crossLine) && sideMark("back", mark) || sideMark("back", crossLine) && sideMark("front", mark)))
+        return { ...reading, ...noGrades, condition: null, confidence: "low",
+            summary: "A line on one face and a mark on the other may indicate a fold. Reflections prevent confirmation." };
     // Prose without supporting photo evidence is a conflict, not a numeric grade.
     if (structuralDamage(reading.summary) && !findings.some(observedCrease))
         return { ...reading, ...noGrades, condition: null, confidence: "low" };
