@@ -1,5 +1,5 @@
 import { labelGrades, type CardSearchRequest } from "./card-search.ts";
-import type { ListingOfferRefresh, ListingReview } from "./listing-review.ts";
+import { variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
 import { cents } from "./money.ts";
 
 type Slab = NonNullable<ListingReview["slabLabel"]>;
@@ -120,6 +120,7 @@ export function hasUnresolvedIdentityConflict(review: ListingReview): boolean {
 }
 
 export function supportedReview(review: ListingReview, criteria: CardSearchRequest | null, final = false): boolean {
+    if (criteria?.grader === "raw" && variantStampState(review.printingAssessment, review.photos) !== "absent") return false;
     const fullCoverage = review.mode === "deep" && review.reviewStage === "condition" && review.identityStatus === "confirmed" &&
         (criteria?.grader && criteria.grader !== "raw" ? ["complete", "not-required"].includes(review.conditionStatus ?? "") : review.conditionStatus === "complete") &&
         Number.isInteger(review.reviewedPhotoCount) && review.reviewedPhotoCount! > 0 &&

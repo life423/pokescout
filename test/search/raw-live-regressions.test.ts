@@ -41,6 +41,26 @@ const cards = [
     ["Hitmonlee 7/62 Fossil", [7.99, 2, 9.99], [11.32, 1.36, 12.68], [16.99, 0, 16.99]],
     ["Hypno 8/62 Fossil", [9, 0, 9], [9.49, 0, 9.49], [10.99, 0, 10.99]],
     ["Kabutops 9/62 Fossil", [10, 1.5, 11.5], [11.56, 0, 11.56], [13, 2, 15]],
+    ["Dark Alakazam 1/82 Team Rocket", [24, 6.13, 30.13], [24.25, 13.79, 38.04], [60, 0.79, 60.79]],
+    ["Dark Arbok 2/82 Team Rocket", [5, 1.36, 6.36], [9.45, 0.99, 10.44], [12, 0, 12]],
+    ["Dark Dragonite 5/82 Team Rocket", [110, 0, 110], [110.92, 14.05, 124.97], [119.95, 6.99, 126.94]],
+    ["Dark Dugtrio 6/82 Team Rocket", [29.99, 1.5, 31.49], [34.99, 0, 34.99], [49.99, 5.99, 55.98]],
+    ["Dark Golbat 7/82 Team Rocket", [15, 1.36, 16.36], [23.8, 0, 23.8], [34.99, 4.99, 39.98]],
+    ["Dark Gyarados 8/82 Team Rocket", [35.99, 8, 43.99], [29.95, 5.95, 35.9], [48.27, 0.78, 49.05]],
+    ["Dark Hypno 9/82 Team Rocket", [18, 1.36, 19.36], [10, 6.03, 16.03], [36.27, 4.99, 41.26]],
+    ["Dark Machamp 10/82 Team Rocket", [50.43, 0, 50.43], [45.99, 0, 45.99], [32.99, 6.03, 39.02]],
+    ["Dark Slowbro 12/82 Team Rocket", [34.99, 0, 34.99], [35.99, 0, 35.99], [29.99, 0, 29.99]],
+    ["Dark Weezing 14/82 Team Rocket", [7, 0, 7], [4.99, 0, 4.99], [6.99, 0, 6.99]],
+    ["Azumarill 2/111 Neo Genesis", [17.99, 0, 17.99], [11, 1.3, 12.3], [12, 6.13, 18.13]],
+    ["Bellossom 3/111 Neo Genesis", [25, 1.49, 26.49], [19.5, 6.03, 25.53], [11, 1.36, 12.36]],
+    ["Heracross 6/111 Neo Genesis", [35, 3.99, 38.99], [19, 1.36, 20.36], [31, 6, 37]],
+    ["Jumpluff 7/111 Neo Genesis", [9.99, 0, 9.99], [7.99, 0, 7.99], [8, 0, 8]],
+    ["Kingdra 8/111 Neo Genesis", [10.11, 2, 12.11], [7.57, 1.36, 8.93], [4.99, 1.36, 6.35]],
+    ["Meganium 10/111 Neo Genesis", [69.99, 4.99, 74.98], [69.99, 10, 79.99], [40.54, 5.49, 46.03]],
+    ["Pichu 12/111 Neo Genesis", [65, 8.95, 73.95], [112, 5.47, 117.47], [63.86, 16.36, 80.22]],
+    ["Skarmory 13/111 Neo Genesis", [16.99, 1.36, 18.35], [65.83, 15.24, 81.07], [22.5, 0, 22.5]],
+    ["Slowking 14/111 Neo Genesis", [50, 0, 50], [71.53, 0, 71.53], [75, 6, 81]],
+    ["Steelix 15/111 Neo Genesis", [21.24, 8.65, 29.89], [59.99, 0, 59.99], [28.99, 0, 28.99]],
 ] as const;
 const details: ListingDetails = {
     id: "v1|120000000001|0", title: "Example", url: "https://www.ebay.com/itm/120000000001",
@@ -49,7 +69,7 @@ const details: ListingDetails = {
     seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], aspects: {}
 };
-test("all 30 printings preserve live delivered totals and never treat unknown shipping as free", () => {
+test("recorded printings preserve delivered totals and never treat unknown shipping as free", () => {
     for (const [card, ...quotes] of cards) {
         const quote = (price: number, shipping: number | null) => searchListingFromDetails(
             { ...details, title: card, price, shipping }, "2026-12-19T22:00:00Z", []);
@@ -153,4 +173,12 @@ test("verified Raichu scans are edition specific even with a padded catalog numb
     assert.match(catalogPhotosForEdition(card, "unlimited")[0]!, /072b5132f453d89a/);
     assert.match(catalogPhotosForEdition(card, "first-edition")[0]!, /base1\/14/);
     assert.deepEqual(catalogPhotosForEdition(card, "shadowless"), []);
+});
+
+test("Dark Gyarados 8/82 gives Team Rocket priority over its same-number reprint and keeps both", () => {
+    const original = row("Dark Gyarados 8/82 Team Rocket Holo", 16);
+    const reprint = row("Dark Gyarados 8/82 Celebrations 25th Anniversary", 4);
+    const criteria = parseCardSearch({ name: "Dark Gyarados", number: "8/82", set: "Team Rocket", grader: "raw" });
+    assert.deepEqual(prioritizeRawListings([reprint, original], criteria), [original, reprint]);
+    assert.deepEqual(prioritizeRawListings([original, reprint], { ...criteria, set: "Celebrations" }), [reprint, original]);
 });

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
+import { variantStampState } from "../../shared/listing-review.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -19,7 +20,7 @@ import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIE
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, editionStamps } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, editionStamps } from "./listing-printing.ts";
 import { readReviewContext, saveReviewContext, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { cents, money } from "../../shared/money.ts";
@@ -68,7 +69,7 @@ export const LISTING_CONDITION_SCHEMA = { type: "object", additionalProperties: 
 } };
 export const LISTING_FULL_ASSESSMENT_SCHEMA = { type: "object", additionalProperties: false,
     required: ["identityReading", "conditionAssessment", "identityConcerns"], properties: {
-        identityReading: LISTING_IDENTITY_SCHEMA,
+        identityReading: { ...LISTING_IDENTITY_SCHEMA, properties: { ...LISTING_IDENTITY_SCHEMA.properties, printingAssessment: FULL_PRINTING_SCHEMA } },
         conditionAssessment: DUAL_GRADE_CONDITION_SCHEMA,
         identityConcerns: LISTING_CONDITION_SCHEMA.properties.identityConcerns,
     } };
@@ -107,6 +108,7 @@ const SLAB_SCHEMA = { ...LISTING_IDENTITY_SCHEMA, required: ["labelViews", "slab
     observations: { ...LISTING_IDENTITY_SCHEMA.properties.observations, maxItems: 16 },
 } };
 export const FULL_ASSESSMENT_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS.replace("This stage identifies the card and printing only. Do not assess condition or produce an estimated grade. Output only the identity schema.", "Put the independent identity reading in identityReading, separate from the condition assessment.")}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}
+In printingAssessment.features.variant-stamp, inspect the artwork (especially its lower right), borders and text box for extra printed PRERELEASE, STAFF, event or promotional stamps. Look for dark foil lettering on dark art in every angle. Cite the clearest photo and the actual text or region. Report present for a visible special stamp, unreadable if glare, cropping or resolution prevents assessment, absent only with a clear view. Exclude normal set symbols, first-edition stamps, anniversary logos and marks on holders from this field.
 This is the authoritative full-gallery assessment. Examine every supplied distinct seller view. Independently identify the actual photographed card; no requested target or earlier AI conclusion is supplied. Read clearer full-resolution views to correct incomplete or mistaken first impressions. Do not merge uncertain guesses into clear photographic evidence. Retain seller identity mistakes as separate seller observations. Report identityConcerns only for concrete contradictory photos of different cards/releases or copies, or a substitute stock image; cite actual photoIndices and short evidence. Otherwise use an empty array.
 In conditionAssessment inspect the actual front, back, corners, edges, surface and centering. Distinguish scratches and card wear from glare, sleeves, holders and blur. Use six concise findings when these areas are assessable (maximum eighteen), each with actual photoIndices, severity and detail at most 220 characters. Include front and back findings explicitly. Coverage is true only for a useful view of that area. Seller adjectives and asking price are not condition evidence. ${DUAL_GRADE_CONDITION_INSTRUCTIONS}
 Always inspect and report the photographed holder status in identityReading.observations as field grader, source photo, with a real photoIndex and visible evidence. A loose raw card or a raw card in a sleeve or ordinary top loader has value raw; explicitly describe which holder is visible. Sleeves and top loaders are not certified slabs. For a certified slab use the readable grading company as the grader value and describe the slab. If a slab is clearly visible but its company is unreadable, use value certified slab, never raw. Only when no supplied view establishes holder status put grader in unreadableFields; never invent a photo observation. Photographic holder evidence overrides contradictory seller grading metadata, which remains a separate seller observation. This holder observation is required for raw cards as well as slabs and supersedes the general label-only instruction for raw status.
@@ -379,7 +381,11 @@ export function currentTerms(details: ListingDetails, at: string, destination: s
 export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = []): ListingReview {
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
     const slab = requiresBaseSet ? baseSlabEvidence(reading, criteria, photos, views) : null;
-    const printing = printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
+    const stamp = criteria.grader === "raw" && reading.printingAssessment?.observations.some(item => item.feature === "variant-stamp")
+        ? variantStampState(reading.printingAssessment, photos) : "absent";
+    const printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
+        ? "The seller photos show a special printing stamp." : "The photos do not clearly show the special stamp area."] }
+        : printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
         slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false);
     const requested: Partial<Record<IdentityField, string>> = { name: criteria.name, language: "English", ...(criteria.number && { number: criteria.number }),
         // A set and collector number fix the release, so the year is only a requirement without them.
@@ -761,13 +767,18 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const { assessment: fresh, concerns } = validateConditionReading({
                     conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns,
                 }, images.length);
+                const printing = object(output.identityReading)
+                    ? validatePrintingAssessment(output.identityReading.printingAssessment, images.length) : null;
+                const stamp = printing?.observations.find(item => item.feature === "variant-stamp" && item.value === "present");
+                if (stamp) concerns.push({ kind: "different-release", photoIndices: stamp.photoIndices, evidence: stamp.evidence });
+                const stampUnclear = printing?.observations.some(item => item.feature === "variant-stamp" && item.value === "unreadable");
                 // A valid rejection must supersede the optimistic reading, including
                 // in the saved context used by the next comparison.
-                if (concerns.length || fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
+                if (stampUnclear || concerns.length || fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
                     const rejected: ListingReview = { ...graded, eligibleForComparison: false,
                         reviewStatus: "insufficient-evidence", conditionStatus: "insufficient-evidence",
                         conditionAssessment: { ...fresh, condition: null, grade: null, cgcGrade: null, confidence: "low",
-                            ...(concerns.length && { summary: "The second photo check could not confirm this copy." }) },
+                            ...((stampUnclear || concerns.length) && { summary: "The second photo check could not confirm this copy." }) },
                         ...(concerns.length && { conditionConcerns: concerns, identityTriage: "rejected" as const,
                             identityStatus: "conflicting" as const, verdict: "conflicting-evidence" as const }),
                     };
@@ -991,7 +1002,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ["set", "number", "finish"].some(field => savedContext.criteria[field as "set" | "number" | "finish"] !== criteria[field as "set" | "number" | "finish"]);
                 if ((!selectedAfterPlausibleTriage && (identityTriage === "rejected" || prior.identityTriage === "rejected")) || prior.conditionConcerns?.length) return prior;
                 if (prior.identityAnalysis === "full-photo-assessment" && prior.mode === "deep" && prior.reviewStage === "condition" &&
-                    prior.reviewStatus === "complete" && typeof prior.conditionAssessment?.cgcGrade === "number") return prior;
+                    prior.reviewStatus === "complete" && typeof prior.conditionAssessment?.cgcGrade === "number" &&
+                    variantStampState(prior.printingAssessment, prior.photos) === "absent") return prior;
                 // One photo cannot show both sides of the card. A copy whose back is
                 // not shown is never recommended, so the paid condition check is skipped.
                 if (images.length < 2) return finish({ ...priorIdentity, summary: "Only one seller photo is available, so the back of the card is not shown. No condition check was run.",

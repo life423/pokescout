@@ -1,9 +1,10 @@
+import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
-import { dealEvidenceKey } from "../../shared/deals.ts";
+import { dealEvidenceKey, supportedReview } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { sellerDescriptionNotes, type ListingDetails } from "../../server/ebay/listings.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -28,7 +29,7 @@ function listing(index = 1, price = 100): ListingDetails {
         aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999", Language: "English", Finish: "Holo", Edition: "Unlimited", Graded: "No" } };
 }
 function review(details: ListingDetails, grade = 8): ListingReview {
-    return { listingId: details.id, checkedAt: at, mode: "deep", analysisOutcome: "assessed", verdict: "likely-match", summary: "Exact card supported", printingStatus: "supported",
+    return { listingId: details.id, checkedAt: at, mode: "deep", analysisOutcome: "assessed", verdict: "likely-match", summary: "Exact card supported", printingAssessment: clearStampArea(), printingStatus: "supported",
         reviewStatus: "complete", eligibleForComparison: true, unresolvedFields: [], sourceFingerprint: listingSourceFingerprint(details), observations: [], warnings: [], remainingQuestions: [],
         photos: details.images.map((url, index) => ({ index: index + 1, url })), availablePhotoCount: 2, reviewedPhotoCount: 2,
         resolvedIdentity: [{ field: "edition", value: "Unlimited", source: "photo", photoIndices: [1], evidence: "Visible edition region", sellerCorrections: [] }],
@@ -199,12 +200,12 @@ test("[critical:damage] a damaged condition in fresh seller notes cannot be hidd
     const row = listing();
     // Moltres 198864371648 used a dash in the seller's explicit condition field.
     for (const note of ["Seller description: Condition - DAMAGED", "Condition – DMG", "This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
-        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork"]) {
+        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 0, note);
     }
     for (const note of ["Sleeve condition - DAMAGED", "Condition - not damaged", "The sleeve is in damaged condition", "This is not in damaged condition",
-        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage"]) {
+        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 1, note);
     }
@@ -873,7 +874,7 @@ test("outside Base Set, a clearly photographed edition stamp lets equal grades r
             const copy = f.reviews.get(listingId)!;
             copy.printingStatus = "not-required"; copy.resolvedIdentity = [];
             copy.printingAssessment = { release: "other", edition: null, confidence: "medium",
-                observations: [{ feature: "edition-stamp", value: stamp, photoIndices: [1], evidence: `Edition stamp ${stamp}` }] } as any;
+                observations: [...clearStampArea().observations, { feature: "edition-stamp", value: stamp, photoIndices: [1], evidence: `Edition stamp ${stamp}` }] } as any;
         }
         const result = await f.evaluate(request(rows.map(row => row.id)));
         assert.deepEqual(result.recommendations.map(row => row.listingId), expected, pricierStamp);
@@ -992,6 +993,8 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["Card has a crease, shipped in a sleeve.", 0], ["Sleeve is creased, card is clean", 1],
         ["No returns for cards damaged in transit", 1], ["No returns for creases during shipping", 1],
         ["Visible crease if held to light", 0], ["<p>Small peel on the card edge</p>", 0],
+        ["Card is in LP condition with light signs of whitening/wear and light lifting on corners", 0],
+        ["Corner lifting", 0], ["No lifting on corners", 1], ["Sticker lifting on holder", 1],
         // Haunter's lower edge and Dragonite's water damage can be disclosed without a crease.
         ["Back: paper loss along the bottom edge", 0], ["Visible paper loss on the lower right corner", 0],
         ["Card has waterlog damage", 0], ["No paper loss on the card", 1],
@@ -1006,7 +1009,7 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["<p>Damaged</p>", 0], ["DMG", 0], ["This card is damaged", 0],
         ["The packaging is damaged", 1], ["The card is not damaged", 1],
         ["Damaged or incorrect items", 1], ["If this card is damaged, contact us", 1],
-        ["Rarity Rare Condition Damaged Set Team Rocket", 0], ["Condition Damaged during shipping", 1], ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
+        ["Rarity Rare Condition Damaged Set Team Rocket", 0], ["Condition Damaged during shipping", 1], ["Condition: DMG", 0], ["Small tear on the back", 0], ["Tearing on top left corner", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
         ["Card shipped in sleeve to prevent bending.", 1], ["Torn sleeve, card is clean", 1],
@@ -1068,5 +1071,54 @@ test("[critical:photoCrease] Dark Arbok HP with an unexplained edge mark needs c
         const result = await f.evaluate(request([row.id]));
         assert.equal(result.recommendations.length, expected, label + detail);
         assert.deepEqual([assessment.condition, assessment.grade], ["lightly-played", 6]);
+    }
+});
+
+test("[critical:printing] Dark Gyarados 8/82 cannot win on a prerelease, hidden stamp region or obsolete review", () => {
+    const search = parseCardSearch({ name: "Dark Gyarados", number: "8/82", set: "Team Rocket", edition: "unlimited", grader: "raw" });
+    const offer = review(listing(1, 26.99), 5);
+    const clear = { feature: "variant-stamp" as const, value: "absent" as const, photoIndices: [1], evidence: "Clear artwork and stamp area" };
+    const stamped = { ...clear, value: "present" as const, evidence: "Dark PRERELEASE at lower right of holo" };
+    const blocked = { ...clear, value: "unreadable" as const, evidence: "Reflection across lower right" };
+    const eligible = (...observations: NonNullable<ListingReview["printingAssessment"]>["observations"]) =>
+        supportedReview({ ...offer, printingAssessment: { release: "other", edition: "unlimited", confidence: "high", observations } }, search, true);
+    assert.equal(eligible(clear), true);
+    assert.equal(eligible(stamped), false);
+    assert.equal(eligible(blocked), false);
+    assert.equal(eligible(), false);
+    assert.equal(eligible(clear, { ...stamped, photoIndices: [2] }), false);
+    assert.equal(eligible(blocked, { ...clear, photoIndices: [2] }), true);
+    assert.equal(eligible({ ...clear, photoIndices: [3] }), false);
+});
+
+test("[critical:tear] Dark Slowbro corner tear blocks a pick even with a valid price", async () => {
+    for (const [note, expected] of [["Tearing on top left corner", 0], ["Tear along the lower-right edge", 0],
+        ["No tearing on top left corner", 1], ["Torn sleeve", 1], ["Normal wear and tear", 1]] as const) {
+        const row = listing();
+        row.title += " (" + note + ")";
+        const f = fixture([row], [4]);
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, expected, note);
+    }
+});
+
+test("Slowking skips a $765 duplicate when two verified LP copies under $82 have equal grades", async () => {
+    for (const scenario of ["selected", "backup", "better grade", "cheaper offers sold"]) {
+        const rows = [50, 71.53, 81, 81.69, 765, 55].map((price, i) => listing(i + 1, price));
+        const f = fixture(rows, [5, 6, 5, 6, scenario === "better grade" ? 8 : 6, 4], {
+            select: async () => ({ picks: [1, 2, 3, 4, scenario === "backup" ? 6 : 5].map(i => pick(id(i))) }),
+            finalist: async (listingId: string) => {
+                const row = { ...rows.find(item => item.id === listingId)!, retrievedAt: at };
+                if (scenario === "backup" && listingId === id(6) ||
+                    scenario === "cheaper offers sold" && [id(2), id(4)].includes(listingId)) row.availability = "UNAVAILABLE";
+                return row;
+            },
+        });
+        for (const i of [1, 6]) f.reviews.get(id(i))!.conditionAssessment!.condition = "moderately-played";
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        const totals = result.recommendations.map(p => p.total);
+        assert.equal(totals.includes(765), scenario === "better grade" || scenario === "cheaper offers sold", scenario);
+        if (scenario === "selected") assert.ok(totals.includes(55));
+        if (scenario === "backup") assert.equal(totals.length, 4);
+        assert.ok(result.evaluatedListingIds.includes(id(5)), "the high price is still a valid comparison");
     }
 });

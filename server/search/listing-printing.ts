@@ -15,6 +15,12 @@ export const PRINTING_SCHEMA = { type: "object", additionalProperties: false,
         features: { type: "object", additionalProperties: false, required: FEATURES,
             properties: Object.fromEntries(FEATURES.map(feature => [feature, FEATURE_SCHEMA])) },
     } };
+// Only the full raw review needs this extra observation. Keep initial checks and slab receipts stable.
+const FULL_FEATURES = [...FEATURES, "variant-stamp"] as const;
+export const FULL_PRINTING_SCHEMA = { ...PRINTING_SCHEMA, properties: { ...PRINTING_SCHEMA.properties,
+    features: { ...PRINTING_SCHEMA.properties.features, required: FULL_FEATURES,
+        properties: { ...PRINTING_SCHEMA.properties.features.properties, "variant-stamp": FEATURE_SCHEMA } },
+} };
 export const unknownPrinting = (): PrintingAssessment => ({ release: "unknown", edition: null, confidence: "low", observations: [] });
 function featureState(value: PrintingAssessment, feature: PrintingAssessment["observations"][number]["feature"]) {
     // A clear close-up can answer a region that is obscured in another view.
@@ -81,8 +87,9 @@ export function validatePrintingAssessment(input: unknown, photoCount: number): 
         ![null, "first-edition", "shadowless", "unlimited"].includes(input.edition as any) || !["high", "medium", "low"].includes(input.confidence as any)) return null;
     let observations: unknown[];
     if (Object.hasOwn(input, "features")) {
-        if (!object(input.features) || Object.keys(input.features).length !== FEATURES.length || !FEATURES.every(feature => Object.hasOwn(input.features as object, feature))) return null;
-        observations = FEATURES.map(feature => {
+        const features = object(input.features) && Object.hasOwn(input.features, "variant-stamp") ? FULL_FEATURES : FEATURES;
+        if (!object(input.features) || Object.keys(input.features).length !== features.length || !features.every(feature => Object.hasOwn(input.features as object, feature))) return null;
+        observations = features.map(feature => {
             const value = (input.features as Record<string, unknown>)[feature];
             return object(value) && Object.keys(value).length === 3 ? { feature, ...value } : null;
         });
@@ -93,7 +100,7 @@ export function validatePrintingAssessment(input: unknown, photoCount: number): 
         observations = input.observations;
     }
     for (const item of observations) {
-        if (!object(item) || Object.keys(item).length !== 4 || !FEATURES.includes(item.feature as any) || !["present", "absent", "unreadable"].includes(item.value as any) ||
+        if (!object(item) || Object.keys(item).length !== 4 || !FULL_FEATURES.includes(item.feature as any) || !["present", "absent", "unreadable"].includes(item.value as any) ||
             typeof item.evidence !== "string" || !item.evidence.trim() || item.evidence.length > 220 || /[\u0000-\u001f]/.test(item.evidence) ||
             !Array.isArray(item.photoIndices) || !item.photoIndices.length || item.photoIndices.length > photoCount ||
             new Set(item.photoIndices).size !== item.photoIndices.length || item.photoIndices.some(index => !Number.isInteger(index) || index < 1 || index > photoCount)) return null;

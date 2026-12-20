@@ -8,7 +8,7 @@ export interface PrintingAssessment {
     release: "original-base-set" | "celebrations" | "base-set-2" | "evolutions" | "other" | "unknown";
     edition: "first-edition" | "shadowless" | "unlimited" | null;
     confidence: "high" | "medium" | "low";
-    observations: { feature: "anniversary-mark" | "expansion-symbol" | "copyright-line" | "edition-stamp" | "artwork-shadow" | "front-layout";
+    observations: { feature: "anniversary-mark" | "expansion-symbol" | "copyright-line" | "edition-stamp" | "artwork-shadow" | "front-layout" | "variant-stamp";
         value: "present" | "absent" | "unreadable"; photoIndices: number[]; evidence: string }[];
 }
 export interface ListingReviewRequest { listingId: string; searchId: string; criteria: CardSearchRequest; mode?: ListingReviewMode }
@@ -146,4 +146,13 @@ export interface ListingOfferRefresh {
     offerAvailable: boolean;
     refreshedTerms: NonNullable<ListingReview["refreshedTerms"]>;
     reasons: string[];
+}
+
+/** One legible close-up can clear glare in another view. A positive stamp
+ * always wins, including on a resumed or previously ranked review. */
+export function variantStampState(assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) {
+    const marks = assessment?.observations.filter(item => item.feature === "variant-stamp") ?? [];
+    if (marks.some(item => item.value === "present")) return "present";
+    return marks.some(item => item.value === "absent" && item.evidence.trim() && item.photoIndices.length &&
+        item.photoIndices.every(index => photos.some(photo => photo.index === index))) ? "absent" : "unreadable";
 }

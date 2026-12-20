@@ -57,7 +57,9 @@ function matchesPrintingTitle(row: SearchListing, criteria: CardSearchRequest, n
     const title = row.title.toLowerCase();
     const exact = title.includes(criteria.name.trim().toLowerCase()) && [...title.matchAll(/\b0*(\d+)\s*\/\s*0*(\d+)\b/g)]
         .some(match => match[1] === number[1] && match[2] === number[2]);
-    const conflict = /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
+    // The Celebrations reprint reuses the original collector number.
+    const reprint = /\b(?:celebrations|25th anniversary|classic collection)\b/i;
+    const conflict = (!!criteria.set && !reprint.test(criteria.set) && reprint.test(title)) || /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
         || criteria.edition === "unlimited" && /\b(?:1st edition|first edition|shadowless)\b/.test(title);
     return exact && !conflict;
 }

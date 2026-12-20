@@ -1164,13 +1164,18 @@ test("a label read the photos leave unsure is marked so, and a second look reads
     assert.equal(reprint.labelUnsure, undefined, "a visible reprint mark is proof, not doubt");
 });
 
-for (const [index, kind] of (["stock-photo", "different-card", "no-grade"] as const).entries())
+for (const [index, kind] of (["stock-photo", "different-card", "no-grade", "variant-stamp"] as const).entries())
     test("a second opinion withholding evidence supersedes an optimistic grade: " + kind, async () => {
         const searchId = "c" + index + "3e726a-0323-442a-bd36-e57d5bed6015";
         const local = { ...input, searchId };
         const cache = analysisCache(request => {
             if (request.schemaName !== "listing_full_assessment_v2") return identity();
             if (JSON.parse(request.prompt).analysisMode !== "verify") return fullOutput();
+            if (kind === "variant-stamp") {
+                const reading = identity();
+                reading.printingAssessment.observations.push({ feature: "variant-stamp", value: "present", photoIndices: [1], evidence: "PRERELEASE over the artwork" });
+                return fullOutput(reading);
+            }
             if (kind === "no-grade") return { ...fullOutput(), conditionAssessment: {
                 ...condition(), condition: null, grade: null, cgcGrade: null, confidence: "low",
                 summary: "Reflections obscure too much of the card to grade." } };

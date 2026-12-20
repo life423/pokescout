@@ -11,3 +11,9 @@ export function originalPrinting(): PrintingAssessment {
         { feature: "front-layout", value: "present", photoIndices: [1], evidence: "The complete front shows the original English Base Set layout." },
     ] };
 }
+
+export function clearStampArea(): PrintingAssessment {
+    return { release: "other", edition: null, confidence: "high", observations: [
+        { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "Clear art, borders and text box without an extra stamp." },
+    ] };
+}

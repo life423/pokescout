@@ -33,7 +33,10 @@ export function stripInspectionAdvice(text: string): string {
 }
 
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
-    return notes.some(note => structuralDamage(stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "")));
+    // English cards can carry German condition descriptors. Only accept a
+    // standalone crease field or an explicit reference to the card itself.
+    const german = /^(?:seller description:\s*)?(?:(?:starke[rn]?|leichte[rn]?|mehrere) )?knicke?(?: (?:in|auf) der karte)?[.!]?$/i;
+    return notes.some(note => german.test(note.trim()) || structuralDamage(stripInspectionAdvice(note).replace(/\bto prevent bending\b/gi, "")));
 }
 
 /** A card peel needs a photographic resolution before it can be recommended.
@@ -42,6 +45,7 @@ export function sellerDisclosesCardPeel(notes: readonly string[]): boolean {
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause => {
         const text = clause.toLowerCase();
         if (/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|sleeve|holder|case|slab|toploader|sticker)\b/.test(text)) return false;
+        if (/\b(?:corners?|edges?|surface)\s+(?:(?:is|are)\s+)?lifting\b|\blifting\s+(?:on|at|along)\s+(?:the\s+)?(?:corners?|edges?|surface)\b/.test(text)) return true;
         return /\b(?:small|minor|light|slight|visible|noticeable|surface|card|corner|edge)\s+peel(?:ing|ed)?\b|\bpeel(?:ing|ed)?\s+(?:on|at|of)\s+(?:the\s+)?(?:card|corner|edge|surface)\b/.test(text);
     }));
 }
@@ -51,7 +55,7 @@ export function sellerDisclosesSevereDamage(notes: readonly string[]): boolean {
     return notes.some(note => note.replace(/\b(?:attack|text|ability|weakness|resistance) box\b/gi, "card").split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
         !/\b(?:no|not|without|never|free of|free from|possible|possibly|may|might|could|if|guide|example|sleeve|holder|case|box|packaging|shipping|transit|policy|prevent|protection|wear and tear)\b/i.test(part) &&
         (/\b(?:paper|surface|ink)[- ]loss\b/i.test(part) && !/\b(?:check|inspect|look)\b[^,;]*\bfor (?:paper|surface|ink)[- ]loss\b/i.test(part) ||
-        /\b(?:(?:water(?:log(?:ged)?)?|liquid) damage(?:d)?|(?:small |visible |edge |corner |surface )?(?:tear|rip) (?:in|on|along|at|through) (?:the )?(?:card|front|back|edge|corner)|(?:torn|ripped|trimmed) (?:card|corner|edge)|card (?:is |was |has been )?(?:torn|ripped|trimmed))\b/i.test(part))));
+        /\b(?:(?:water(?:log(?:ged)?)?|liquid) damage(?:d)?|(?:small |visible |edge |corner |surface )?(?:tear(?:ing)?|rip(?:ping)?) (?:in|on|along|at|through) (?:the )?(?:(?:upper|lower|top|bottom|left|right)[ -]){0,2}(?:card|front|back|edge|corner)|(?:torn|ripped|trimmed) (?:card|corner|edge)|card (?:is |was |has been )?(?:torn|ripped|trimmed))\b/i.test(part))));
 }
 
 // A strong mismatch plus an unresolved mark needs a closer view. This only

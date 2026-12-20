@@ -563,6 +563,25 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 }
             };
             const checkedPicks = await Promise.all(selected.picks.map(pick => limitFinalists(() => verifyPick(pick))));
+            // Keep an expensive copy in the evidence, but don't promote it as a deal
+            // when two live, comparable copies each cost less than half as much.
+            // Apply only after verification, never to prune photo reviews.
+            const redundant = new Set<string>();
+            const excessivePremium = (pick: DealRecommendation) => {
+                const candidate = pool.find(row => row.details.id === pick.listingId)!;
+                const assessment = candidate.review.conditionAssessment!;
+                const cheaper = pool.filter(row =>
+                    checkedPicks.some(other => other?.listingId === row.details.id && other.total * 2 < pick.total) &&
+                    (assessment.confidence !== "high" || row.review.conditionAssessment!.confidence === "high"));
+                return strongerLowerPricedCopies(candidate, cheaper, criteria, 2).length === 2;
+            };
+            if (criteria.grader === "raw") {
+                for (const [index, pick] of checkedPicks.entries()) {
+                    if (!pick || !excessivePremium(pick)) continue;
+                    redundant.add(pick.listingId);
+                    checkedPicks[index] = null;
+                }
+            }
             const vacancies = checkedPicks.filter(pick => pick === null).length;
             const lostFinalist = vacancies > 0;
             if (lostFinalist && criteria.grader === "raw") {
@@ -578,7 +597,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
                         sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text });
-                    if (verified) { checkedPicks.push(verified); filled++; }
+                    if (verified && excessivePremium(verified)) redundant.add(verified.listingId);
+                    else if (verified) { checkedPicks.push(verified); filled++; }
                 }
                 console.info("raw-finalists", { vacancies, filled });
             }
@@ -586,7 +606,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             if (lostFinalist) {
                 // The client uses the evaluated pool for "Cheapest that passed".
                 // Remove rejected originals and backups from that pool together.
-                const passed = (id: string) => !attemptedFinalists.has(id) || confirmedIds.has(id);
+                const passed = (id: string) => !attemptedFinalists.has(id) || confirmedIds.has(id) || redundant.has(id);
                 result.evaluatedListingIds = result.evaluatedListingIds.filter(passed);
                 result.evidence = result.evidence.filter(item => passed(item.listingId));
                 result.excludedListingIds.push(...[...attemptedFinalists].filter(id => !passed(id)));
@@ -604,7 +624,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
                 });
             result.checkedAt = finalAt.toISOString();
-            result.omittedAlternativeCount = selected.omittedAlternatives;
+            result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";
             result.notice = result.recommendations.length ? "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation."
                 : "No matching offers passed the final price and availability check.";

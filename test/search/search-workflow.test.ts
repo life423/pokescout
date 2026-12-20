@@ -1,3 +1,4 @@
+import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
@@ -34,7 +35,7 @@ const result = (rows = [row(1), row(2)]): CardSearchResponse => ({ searchId: "fi
 const review = (id: string, total: number | null = 10): ListingReview => ({ listingId: id, checkedAt: "2026-11-27T19:00:00Z", verdict: "likely-match", summary: "Fixture", observations: [],
     photos: [{ index: 1, url: "https://i.ebayimg.com/fixture.jpg" }], reviewedPhotoCount: 1, availablePhotoCount: 1,
     photoCoverage: { attempted: 1, failed: 0, omitted: 0, duplicates: 0 }, reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", warnings: [], limitations: "Fixture",
-    eligibleForComparison: true, reviewStatus: "complete", analysisOutcome: "assessed", printingStatus: "supported", mode: "deep", unresolvedFields: [], sourceFingerprint: "same-evidence", conditionAssessment: { condition: "near-mint", grade: 8, summary: "Clean surfaces", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [] }, refreshedTerms: { price: total, shipping: total === null ? null : 0, total, shippingDestination: "76133", checkedAt: "2026-11-27T19:00:00Z", availability: "ACTIVE" } });
+    eligibleForComparison: true, reviewStatus: "complete", analysisOutcome: "assessed", printingAssessment: clearStampArea(), printingStatus: "supported", mode: "deep", unresolvedFields: [], sourceFingerprint: "same-evidence", conditionAssessment: { condition: "near-mint", grade: 8, summary: "Clean surfaces", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [] }, refreshedTerms: { price: total, shipping: total === null ? null : 0, total, shippingDestination: "76133", checkedAt: "2026-11-27T19:00:00Z", availability: "ACTIVE" } });
 
 const referencePlan: SearchPlan = { input: "Mewtwo 10/102 Base Set", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set" },
     year: null, source: "local", requiresReview: false, catalogStatus: "matched", notes: [], choices: [{ catalogId: "pkmnprices-123", name: "Mewtwo",

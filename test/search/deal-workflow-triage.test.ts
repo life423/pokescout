@@ -1,3 +1,4 @@
+import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
@@ -32,7 +33,7 @@ function harness(observed: CatalogChoice[], triaged: (CatalogChoice | undefined)
             identityAnalysis: full ? "full-photo-assessment" : "standard", identityTriage: conflict ? "rejected" : "plausible",
             identityStatus: conflict ? "conflicting" : full && card ? "confirmed" : "unresolved", verdict: conflict ? "conflicting-evidence" : full ? "likely-match" : "unclear",
             analysisOutcome: "assessed", reviewStage: full ? "condition" : "identity", conditionStatus: full ? "complete" : "not-reviewed",
-            reviewStatus: full && !conflict ? "complete" : "insufficient-evidence", printingStatus: conflict ? "conflicting" : full ? "not-required" : "unresolved",
+            reviewStatus: full && !conflict ? "complete" : "insufficient-evidence", printingAssessment: clearStampArea(), printingStatus: conflict ? "conflicting" : full ? "not-required" : "unresolved",
             identifiedCard: card, resolvedCriteria: card ? { ...criteria, name: card.name, set: card.set, number: card.number, finish: "holo" } : undefined,
             unresolvedFields: full && card ? [] : ["set"], needsFullReview: !full, eligibleForComparison: full && !conflict,
             summary: "Synthetic photo assessment", observations: [], warnings: [], remainingQuestions: [], limitations: "Offline fixture",

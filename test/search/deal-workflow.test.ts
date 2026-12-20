@@ -1,3 +1,4 @@
+import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
@@ -34,7 +35,7 @@ function identity(row: SearchListing, identified: CatalogChoice, criteria: CardS
     return { listingId: row.id, checkedAt: at, sourceFingerprint: row.sourceFingerprint, verdict: "likely-match", identityStatus: "confirmed", analysisOutcome: "assessed",
         mode: deep ? "deep" : "initial", reviewStage: deep ? "condition" : "identity", conditionStatus: deep ? "complete" : "not-reviewed",
         identityAnalysis: deep ? "full-photo-assessment" : "standard",
-        reviewStatus: "complete", printingStatus: "not-required", summary: "Synthetic workflow evidence", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
+        reviewStatus: "complete", printingAssessment: clearStampArea(), printingStatus: "not-required", summary: "Synthetic workflow evidence", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [],
         photos: row.images!.map((url, index) => ({ url, index: index + 1 })), limitations: "Offline fixture", reviewedPhotoCount: 2, availablePhotoCount: 2,
         photoCoverage: { attempted: 2, failed: 0, omitted: 0, duplicates: 0 }, identifiedCard: identified,
         resolvedCriteria: { ...criteria, name: identified.name, set: identified.set, number: identified.number, finish: identified.finishes[0] }, eligibleForComparison: deep,

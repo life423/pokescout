@@ -27,6 +27,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         2: ["6b68c10312cbca10d7ea813f9b58a6e9bea7898fb9ccac2ef4bf52aee0e7df59"],
         // Inspect mirrored corners and distinguish scan lines from creases.
         3: ["484e55170f41ab9836d5c958e642154a1edabf99373831bad827471994321b3f"],
+        // Explicit, cited special-stamp evidence in the full photo review.
+        4: ["06da25376442bbad892f283ad96b214aa336f754d6919cd20f1863da98bde3a8"],
     },
     // Graded slabs: label read.
     listing_slab_label_v3: {

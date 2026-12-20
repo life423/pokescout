@@ -128,7 +128,7 @@ function aspect(details: ListingDetails, ...names: string[]): string | null {
 }
 function finishOf(value: string | null): CardSearchRequest["finish"] | null {
     if (!value) return null;
-    const normalized = plainText(value);
+    const normalized = plainText(value).replace(/\b(?:normal|regular) wear(?: and tear)?\b/g, "");
     if (/\breverse\b/.test(normalized) && /\b(?:holo|holofoil|holographic|foil)\b/.test(normalized)) return "reverse-holo";
     if (/\b(?:non holo|non holofoil|nonholo|nonholofoil|non holographic|non foil|regular|normal)\b/.test(normalized)) return "non-holo";
     if (/\b(?:holo|holofoil|holographic|foil)\b/.test(normalized)) return "holo";
