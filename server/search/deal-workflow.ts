@@ -19,7 +19,13 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
     for (const other of all) {
         if (other.id === listing.id || other.total == null || !Number.isFinite(other.total) || !(other.total < listing.total)) continue;
         const review = reviews[other.id]?.result;
-        if (review?.identityAnalysis === "full-photo-assessment" && review.conditionAssessment?.confidence !== "low" &&
+        const terms = review?.refreshedTerms;
+        // A grade may still be useful with incomplete coverage, but it must
+        // not prevent another copy from receiving its first look.
+        if (terms?.availability !== "ACTIVE" || terms.total !== other.total ||
+            !review?.conditionAssessment?.coverage.surface || !review.conditionAssessment.coverage.front ||
+            !review.conditionAssessment.coverage.back) continue;
+        if (review.identityAnalysis === "full-photo-assessment" && review.conditionAssessment.confidence !== "low" &&
             (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
             ["mint", "near-mint"].includes(review.conditionAssessment?.condition ?? "") &&
             supportedReview(review, criteria, true)) { stronger++; cheapest = Math.min(cheapest, other.total); }

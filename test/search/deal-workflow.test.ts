@@ -1183,3 +1183,22 @@ test("wrong-printing probes cannot grow without bound or trigger any shipping re
     assert.equal(new Set(probes.map(call => call.id)).size, 15);
     assert.equal(quotes, 0);
 });
+
+for (const issue of ["surface hidden by holder", "offer sold", "price increased"] as const)
+    test("a cheap assessment cannot suppress a challenger when " + issue, () => {
+        const criteria = exact(card());
+        const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1));
+        const reviews = Object.fromEntries(rows.map(row => [row.id, { result: identity(row, card(), criteria, true) }]));
+        const challenger = { ...listing(6), price: 130, total: 130 };
+        assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), true);
+        const fifth = reviews[rows[4]!.id]!.result;
+        if (issue === "surface hidden by holder") {
+            fifth.conditionAssessment!.coverage.surface = false;
+            fifth.conditionAssessment!.findings = [
+                { area: "surface", severity: "unassessable", detail: "Holder reflections obscure the foil.", photoIndices: [1] },
+                { area: "edges", severity: "minor", detail: "A small edge nick", photoIndices: [2] },
+            ];
+        } else if (issue === "offer sold") fifth.refreshedTerms!.availability = "UNAVAILABLE";
+        else fifth.refreshedTerms!.price = fifth.refreshedTerms!.total = 155;
+        assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), false);
+    });
