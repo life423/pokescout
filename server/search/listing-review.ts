@@ -147,7 +147,12 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     const ignoredFields = new Set<IdentityField>();
     const observations = value.observations.map((entry): Reading | null => {
         if (!object(entry) || Object.keys(entry).length !== 5 || !FIELDS.includes(entry.field as IdentityField) || !SOURCES.includes(entry.source as any) ||
-            !short(entry.value, 100) || !short(entry.evidence, 200)) return fail();
+            !short(entry.evidence, 200)) return fail();
+        // Sometimes an unreadable seller field is also returned as an empty
+        // observation. It supplies no evidence. Never discard a photo claim.
+        if (entry.value === "" && entry.photoIndex === null && (entry.source === "title" || entry.source === "item-specifics") &&
+            (entry.field === "year" || entry.field === "grade") && (value.unreadableFields as IdentityField[]).includes(entry.field)) return null;
+        if (!short(entry.value, 100)) return fail();
         const r = { ...entry } as unknown as Reading;
         // One canonical value for a raw card; the holder description stays in the evidence.
         if (r.field === "grader" && normalizedValue("grader", r.value) === "raw") r.value = "raw";
@@ -796,10 +801,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const qualitySupported = graded ? Boolean(result.slabLabel) : assessment.condition !== null && Number.isInteger(assessment.grade) &&
                     assessment.grade! >= 1 && assessment.grade! <= 10 && typeof assessment.cgcGrade === "number" && assessment.cgcGrade >= 1 && assessment.cgcGrade <= 10 && Number.isInteger(assessment.cgcGrade * 2) && assessment.findings.some(finding => finding.severity !== "unassessable");
                 const reviewedPhotoCount = result.photos.length;
-                const allPhotosReviewed = reviewedPhotoCount === availablePhotoCount && photoCoverage.failed === 0 && photoCoverage.omitted === 0;
                 const identityConfirmed = result.verdict === "likely-match" && ["supported", "not-required"].includes(result.printingStatus ?? "") && !result.unresolvedFields?.length;
                 const complete = analysisOutcome === "assessed" && identityConfirmed && (reviewStage === "identity" || resultMode === "deep" && qualitySupported && reviewedPhotoCount > 0);
-                const partialReason = resultMode === "deep" && analysisOutcome === "assessed" && photoCoverage.attempted > 0 && !allPhotosReviewed
+                // The pre-dispatch identity snapshot may cite no photos even
+                // when the entire gallery loaded. Only the loader knows failures.
+                const partialReason = resultMode === "deep" && analysisOutcome === "assessed" && photoCoverage.failed > 0
                     ? "Some seller photos could not be loaded. The assessment uses the available photos." : null;
                 const remainingQuestions = [...new Set([...(result.remainingQuestions ?? []), ...(partialReason ? [partialReason] : [])])];
                 const review: ListingReview = { ...result, listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,

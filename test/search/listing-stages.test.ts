@@ -445,6 +445,36 @@ test("one-photo galleries skip the paid condition check; two or more use only th
     }
 });
 
+test("Dark Slowbro preserves a full photo reading when absent year and grade are repeated as blank seller fields", async () => {
+    const reading = identity();
+    reading.observations.push(
+        { field: "year", value: "", source: "title", photoIndex: null, evidence: "No year stated" },
+        { field: "grade", value: "", source: "item-specifics", photoIndex: null, evidence: "No grade stated" });
+    const extraction = validateListingReading(reading, details, 3, true);
+    assert.deepEqual(extraction.observations, identity().observations);
+    assert.deepEqual(extraction.unreadableFields, reading.unreadableFields);
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), read: async () => fullOutput(reading) });
+    const result = await reviewer({ ...input, mode: "deep" });
+    assert.equal(result.eligibleForComparison, true);
+    assert.equal(result.conditionAssessment?.grade, 8);
+    assert.equal(result.conditionAssessment?.cgcGrade, 8.5);
+    assert.throws(() => validateListingReading({ ...reading, unreadableFields: ["set", "grader"] }, details, 3, true));
+    reading.observations.at(-1)!.source = "photo";
+    assert.throws(() => validateListingReading(reading, details, 3, true));
+});
+
+test("a failed assessment after all photos load does not report a seller photo download failure", async () => {
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), save: saveReviewContext, readSaved: readReviewContext,
+        read: async () => { throw new Error("Assessment unavailable"); } });
+    const local = { ...input, searchId: "cf003a6a-0323-442a-bd36-e57d5bed6015", mode: "deep" };
+    await assert.rejects(reviewer(local), /Assessment unavailable/);
+    const saved = await readReviewContext(local.searchId, local.listingId);
+    assert.equal(saved?.review.photoCoverage?.failed, 0);
+    assert.equal(saved?.review.photoCoverage?.attempted, 3);
+    assert.equal(saved?.review.eligibleForComparison, false);
+    assert.doesNotMatch(saved!.review.warnings.join(" "), /could not be loaded/i);
+});
+
 test("a failed combined response preserves accepted triage and never dispatches an AI repair", async () => {
     for (const failure of ["transport", "invalid", "cancel"]) {
         const local = { ...input, searchId: failure === "transport" ? "a13e726a-0323-442a-bd36-e57d5bed6015" : failure === "invalid" ? "a23e726a-0323-442a-bd36-e57d5bed6015" : "a33e726a-0323-442a-bd36-e57d5bed6015" };
