@@ -947,4 +947,18 @@ test("Zapdos replaces two lost finalists only after verifying backup prices and 
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.deepEqual(result.recommendations.map(p => p.listingId), [2,3,4,6,7].map(i => rows[i]!.id));
     assert.equal(checked.length, new Set(checked).size);
+    assert.deepEqual(new Set(result.excludedListingIds), new Set([0,1,5].map(i => rows[i]!.id)));
+});
+
+test("a failed cheap finalist cannot reappear as the cheapest passing comparison", async () => {
+    const rows = [listing(1, 9), listing(2, 17)];
+    const f = fixture(rows, [4, 6], { finalist: async (id: string) => {
+        const row = rows.find(item => item.id === id)!;
+        return { ...row, retrievedAt: at, conditionNotes: id === rows[0]!.id ? ["Card has a crease"] : [] };
+    } });
+    const result = await f.evaluate(request());
+    assert.deepEqual(result.recommendations.map(p => p.listingId), [id(2)]);
+    assert.deepEqual(result.evaluatedListingIds, [id(2)]);
+    assert.deepEqual(result.evidence.map(e => e.listingId), [id(2)]);
+    assert.deepEqual(result.excludedListingIds, [id(1)]);
 });

@@ -513,7 +513,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // budget. Never present a search-page snapshot as a current offer.
             const finalAt = deps.now();
             const limitFinalists = createLimiter(4);
+            const attemptedFinalists = new Set<string>();
             const verifyPick = async (pick: DealRecommendation) => {
+                attemptedFinalists.add(pick.listingId);
                 const prior = pool.find(row => row.details.id === pick.listingId);
                 if (!prior) return null;
                 try {
@@ -538,8 +540,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const vacancies = checkedPicks.filter(pick => pick === null).length;
             const lostFinalist = vacancies > 0;
             if (lostFinalist && criteria.grader === "raw") {
-                const tried = new Set(selected.picks.map(pick => pick.listingId));
-                const remaining = pool.filter(row => !tried.has(row.details.id));
+                const remaining = pool.filter(row => !attemptedFinalists.has(row.details.id));
                 const backups = remaining.map(row => ({
                     row, beaten: strongerLowerPricedCopies(row, remaining, criteria, 5).length,
                 })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
@@ -556,6 +557,14 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 console.info("raw-finalists", { vacancies, filled });
             }
             const confirmedIds = new Set(checkedPicks.flatMap(pick => pick ? [pick.listingId] : []));
+            if (lostFinalist) {
+                // The client uses the evaluated pool for "Cheapest that passed".
+                // Remove rejected originals and backups from that pool together.
+                const passed = (id: string) => !attemptedFinalists.has(id) || confirmedIds.has(id);
+                result.evaluatedListingIds = result.evaluatedListingIds.filter(passed);
+                result.evidence = result.evidence.filter(item => passed(item.listingId));
+                result.excludedListingIds.push(...[...attemptedFinalists].filter(id => !passed(id)));
+            }
             result.recommendations = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null)
                 .map((pick, index) => {
                     const comparedId = selected.comparisons[pick.listingId];
