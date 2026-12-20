@@ -15,7 +15,8 @@ import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
-import { readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
+import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
+import { createSnipes } from "./snipes/index.ts";
 import { createSniperScheduler } from "./sniper/scheduler.ts";
 import { keepAwakeWhileArmed } from "./sniper/keep-awake.ts";
 import { sniperRoutes } from "./sniper/routes.ts";
@@ -139,6 +140,8 @@ app.use("/api/sniper", (req, res, next) => {
     next();
 });
 app.use("/api/sniper", sniperRoutes(auctionSniper, sniperCapabilities, readSniperQuote, () => shutdown.signal));
+const snipes = createSnipes({ scheduler: auctionSniper, readBidding: readSandboxBidding });
+app.use("/api/snipes", accounts.requireAdmin, snipes.router);
 const ebayConnection = ebayConnectionRoutes(buyerConnection, () => auctionSniper.reconcileBuyerJobs(),
     req => req.hostname === publicOrigin()?.hostname ? "h" : "l" + PORT);
 app.use("/api/ebay/connection", (req, res, next) => {
@@ -206,6 +209,7 @@ async function stopServer() {
     if (shutdown.signal.aborted) return;
     shutdown.abort();
     auctionSniper.stop();
+    snipes.stop();
     server.close();
     if (secondaryServer?.listening) secondaryServer.close();
     const timeoutMs = 120_000;
@@ -258,5 +262,6 @@ server.listen(PORT, LISTEN_HOST, () => {
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
     // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
     void startDatabase(shutdown.signal);
+    snipes.start();
     keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
 });

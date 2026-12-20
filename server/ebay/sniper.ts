@@ -142,3 +142,16 @@ export function readSniperQuote(...args: Parameters<typeof readSniperQuoteAtDest
 export function submitSandboxBid(...args: Parameters<typeof submitSandboxBidAtDestination>): Promise<string> {
     return withShippingDestination(() => submitSandboxBidAtDestination(...args));
 }
+
+/** After an auction closes, read the sandbox buyer's bidding record to learn whether the bid won. */
+export async function readSandboxBidding(itemId: string, buyerId: string, signal?: AbortSignal): Promise<{ auctionStatus: string; highBidder: boolean | null; currentPrice: number | null }> {
+    singleAuction(itemId);
+    const { response, body } = await sandboxRequest(OFFER + encodeURIComponent(itemId), "offer", { signal }, buyerId);
+    if (!response.ok || body?.itemId !== itemId || typeof body.auctionStatus !== "string") throw new ProviderError(sandboxError(response));
+    const price = Number(body.currentPrice?.value);
+    return {
+        auctionStatus: body.auctionStatus,
+        highBidder: typeof body.highBidder === "boolean" ? body.highBidder : null,
+        currentPrice: body.currentPrice?.currency === "USD" && Number.isFinite(price) && price >= 0 ? money(price) : null,
+    };
+}
