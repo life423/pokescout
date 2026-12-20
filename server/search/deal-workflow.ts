@@ -1,3 +1,4 @@
+import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel } from "../ebay/card-damage.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
@@ -199,6 +200,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     // last page arrives; condition work can overlap triage for a known target.
     const pipeline = async () => {
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
+        const standby: SearchListing[] = [];
+        let rejectedProbes = 0;
+        const disclosed = (row: SearchListing) => listedAsDamaged(row.title) ||
+            [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
+                .some(check => check([row.title]));
         let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
         const waiters = new Set<() => void>();
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
@@ -212,14 +218,17 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             if (seen.size > prior) {
                 if (services.recover && data.shippingDestination && criteria.set && criteria.number) {
                     const regular = identities.filter(row => row.total != null);
-                    const unknown = identities.filter(row => row.total == null && row.price != null && row.price > 0 &&
+                    const unknown = identities.concat(standby.splice(0)).filter(row => row.total == null && row.price != null && row.price > 0 &&
                         (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
-                    const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria);
+                    const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
+                        .sort((a,b) => Number(disclosed(a)) - Number(disclosed(b)));
+                    const opening = candidates.splice(0, Math.max(0, 10 - metrics.unpriced));
+                    standby.push(...candidates.slice(0, 5));
                     // At most ten identity probes and one in six opening slots.
                     // Quotes require actual photo evidence, even at a low asking price.
                     identities.length = 0;
                     identities.push(...regular);
-                    for (const [n, row] of candidates.slice(0, Math.max(0, 10 - metrics.unpriced)).entries())
+                    for (const [n, row] of opening.entries())
                         identities.splice(Math.min(identities.length, 5 + n * 6), 0, row);
                 }
                 const first = identities.slice(0, 20);
@@ -236,6 +245,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         })();
         const worker = async () => {
             while (!signal.aborted && !fatal && !reviewLimited && !reviewTimedOut) {
+                // Only replace rejected probes after ordinary work drains. Limit
+                // replacements even if every photo is the wrong printing.
+                if (producerDone && !active && !conditions.length && !identities.length && standby.length &&
+                    metrics.attempted < 5 && metrics.unpriced < 10 + Math.min(5, rejectedProbes))
+                    identities.push(standby.shift()!);
                 const condition = conditions.length > 0 && (nextCondition || !identities.length);
                 const listing = condition ? conditions.shift() : identities.shift();
                 if (!listing) {
@@ -262,6 +276,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         let report = reuse ? saved : await services.review(listing, criteria, "initial", signal);
                         signal.throwIfAborted();
                         if (report.listingId !== listing.id) throw new Error("The photo check returned a different listing.");
+                        if (!reuse && listing.total == null && !plausibleIdentity(report)) rejectedProbes++;
                         const terms = report.refreshedTerms;
                         if (terms && terms.shipping == null) {
                             if (terms.shippingDestination !== data.shippingDestination) metrics.changedDestination++;

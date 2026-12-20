@@ -1140,3 +1140,46 @@ test("photo-qualified unknown shipping reaches assessment only with a confirmed 
         assert.equal(f.completed[row.id]?.result?.refreshedTerms?.total, total);
     }
 });
+
+test("one cheap outlier cannot suppress a $24.50 floor or its $25.75 delivered offer", () => {
+    const target = exact(card());
+    const rows = [20,26,27,28,29].map((total,i) => ({ ...listing(i+1), price: total, total }));
+    const reviews = Object.fromEntries(rows.map(row => [row.id, { result: identity(row, card(), target, true) }]));
+    for (const total of [24.50,25.75]) assert.equal(rawPriceCeilingReached({ ...listing(6), total }, rows, reviews, target), false);
+    assert.equal(rawPriceCeilingReached({ ...listing(6), total: 31 }, rows, reviews, target), true);
+});
+
+for (const [count, name] of [[6, "prioritize clean titles over disclosed creases"], [11, "replace rejected identities from standby"]] as const)
+    test("unquoted probes " + name, async () => {
+        const f = harness(Array.from({ length: count }, () => card()));
+        const target = f.rows.at(-1)!;
+        for (const row of f.rows) {
+            row.shipping = row.total = null;
+            if (count === 6 && row !== target) row.title += " CREASED";
+        }
+        const read = f.services.review;
+        f.services.review = async (...args) => {
+            const report = await read(...args);
+            if (count === 11 && args[0].id !== target.id) report.identityTriage = "rejected";
+            return { ...report, availablePhotoCount: 2 };
+        };
+        const probes: string[] = [];
+        f.services.recover = async id => { probes.push(id); return null; };
+        await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+        assert.equal(probes[0], target.id);
+        assert.ok(probes.length <= 5);
+    });
+
+test("wrong-printing probes cannot grow without bound or trigger any shipping requests", async () => {
+    const f = harness(Array.from({ length: 30 }, () => card()));
+    for (const row of f.rows) row.shipping = row.total = null;
+    const read = f.services.review;
+    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: 2, identityTriage: "rejected" });
+    let quotes = 0;
+    f.services.recover = async () => { quotes++; return null; };
+    await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    const probes = f.calls.filter(call => call.stage === "initial");
+    assert.equal(probes.length, 15);
+    assert.equal(new Set(probes.map(call => call.id)).size, 15);
+    assert.equal(quotes, 0);
+});
