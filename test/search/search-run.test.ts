@@ -24,6 +24,37 @@ test("review failures keep the listing-or-search scope and never expose provider
     assert.equal(reviewFailure(new SearchInputError("Choose a planned listing.")).message, "Choose a planned listing.");
 });
 
+test("Pixel Magneton: blank price fields prioritize delivered offers and preserve explicit ceilings", async () => {
+    const batch = { ...data(["unknown", "higher", "lower"]), query: "Magneton", candidates: [
+        { ...listing("unknown"), shipping: null, total: null, price: 1 },
+        { ...listing("higher"), price: 12, total: 12 },
+        { ...listing("lower"), price: 8, shipping: 1.25, total: 9.25 },
+    ].map(row => ({ ...row, title: "Magneton 9/102 Base Set Holo" })) };
+    for (const [maxPrice, expected, limit] of [
+        ["", ["lower", "higher", "unknown"], null],
+        ["  ", ["lower", "higher", "unknown"], null],
+        ["10", ["lower", "unknown", "higher"], 10],
+        ["0", ["unknown", "lower", "higher"], 0],
+    ] as const) {
+        const order: string[] = [], events: SearchRunEvent[] = [];
+        const runs = createSearchRuns({
+            search: (async (_body: unknown, _signal: AbortSignal, onBatch: (batch: unknown) => Promise<void>) => {
+                await onBatch(batch); return batch;
+            }) as any,
+            admit: async () => {},
+            review: async body => { order.push((body as { listingId: string }).listingId); throw new Error("offline"); },
+            workers: 1,
+        });
+        await runs.start(searchId, { kind: "new", criteria: { name: "Magneton", number: "009/102", set: "Base Set",
+            grader: "raw", minPrice: "", maxPrice, year: 0, grade: "", finish: "holo", edition: "unlimited" } });
+        await runs.watch(searchId, event => events.push(event))!.done;
+        assert.deepEqual(order, expected, JSON.stringify(maxPrice));
+        const first = events.find(event => event.type === "batch");
+        assert.equal(first?.criteria.minPrice, null);
+        assert.equal(first?.criteria.maxPrice, limit);
+    }
+});
+
 test("a run admits each review before paying for it and streams the listings, phases and every review", async () => {
     const order: string[] = [];
     const runs = createSearchRuns({

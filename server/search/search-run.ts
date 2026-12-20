@@ -9,7 +9,7 @@ import { searchCapReached } from "../ebay/search-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { searchCards, SearchInputError } from "./card-search.ts";
+import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type ReplayMode } from "../lib/dev-replay.ts";
 import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
@@ -207,11 +207,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 search = (criteria, signal, onBatch, options) => deps.search(criteria, signal,
                     async batch => { kept.batches.push(batch); await onBatch?.(batch); }, options).then(result => { kept.result = result; return result; });
             }
-            const source = retrieve(job.criteria, run.searchId, signal, search);
+            // The browser sends blank price fields as strings. Use the same
+            // normalized bounds for discovery, scheduling and streamed results.
+            const criteria = parseCardSearch(job.criteria);
+            const source = retrieve(criteria, run.searchId, signal, search);
             retrieval = source.retrieval;
             const first = await source.next();
             if (!first) throw source.failure() ?? new Error("The search returned no result.");
-            run.criteria = { ...(job.criteria as CardSearchRequest) };
+            run.criteria = criteria;
             emit(run, { type: "batch", data: first, criteria: run.criteria });
             incoming = (async function* () {
                 for (let batch = await source.next(); batch; batch = await source.next()) yield batch;
@@ -267,7 +270,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             events: run.events.map((event, index) => ({ t: run.times[index] ?? 0, event })) };
         if (job.kind === "continue") return recordings.append(run.searchId, segment);
         const result = run.retrieved?.result;
-        if (result && run.criteria) await recordings.save(run.searchId, job.criteria as CardSearchRequest, { batches: run.retrieved!.batches, result }, segment);
+        if (result && run.criteria) await recordings.save(run.searchId, parseCardSearch(job.criteria), { batches: run.retrieved!.batches, result }, segment);
     }
 
     return {

@@ -1,5 +1,3 @@
-import { browseSearchAllowance } from "../ebay/search-budget.ts";
-import { prioritizeRawListings } from "./deal-workflow.ts";
 import { plainText } from "../../shared/text.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readCache, writeCache } from "../lib/cache.ts";
@@ -8,7 +6,7 @@ import type { IdentityField, ResolvedListingIdentity } from "../../shared/listin
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { catalogSetName, sellerSetName, setKey } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
-import { normalizedPhoto, searchPhotosFitDetails } from "../../shared/listing-evidence.ts";
+import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
@@ -443,72 +441,20 @@ export function ebayReuseHours(): number {
 }
 async function browsePage(parameters: URLSearchParams, signal?: AbortSignal): Promise<BrowsePage> {
     const reuse = ebayReuseHours(), path = `/buy/browse/v1/item_summary/search?${parameters}`;
-    if (!reuse) return ebayGet<BrowsePage>(path, { signal });
+    if (!reuse) { const page = await ebayGet<BrowsePage>(path, { signal }); await rememberSearchSummaries(page.itemSummaries); return page; }
     const key = `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}`;
     const saved = await readCache<BrowsePage>(key, reuse);
-    if (saved) return saved;
+    if (saved) { await rememberSearchSummaries(saved.itemSummaries); return saved; }
     const page = await ebayGet<BrowsePage>(path, { signal });
     await writeCache(key, page).catch(() => {});
+    await rememberSearchSummaries(page.itemSummaries);
     return page;
 }
 type BrowsePage = Awaited<ReturnType<SearchDependencies["search"]>>;
 
-// A whole Browse page can arrive without delivery prices. Recover a bounded
-// sample through the normal, metered item reader. Keep the original page cache
-// untouched and never apply a quote to a changed copy or another destination.
-export async function recoverRawQuotes(items: SearchItem[], criteria: CardSearchRequest, zip: string | null,
-    remaining: () => Promise<number>, read: (id: string) => Promise<ListingDetails>, seen: Set<string>, signal?: AbortSignal) {
-    if (criteria.grader !== "raw" || !zip || !items.length) return items;
-    const rows = items.filter(row => summaryEligible(row, Date.now())).map(row => fromSummary(row, "", quotedShipping));
-    // One unrelated priced result is no evidence that the other copies have
-    // usable quotes. Give unpriced copies a bounded chance to beat the fifth
-    // delivered price. Their item price is only a lower bound, never a quote.
-    const priced = rows.flatMap(row => row.image && row.total != null && row.total > 0 &&
-        (criteria.minPrice == null || row.total >= criteria.minPrice) &&
-        (criteria.maxPrice == null || row.total <= criteria.maxPrice) ? [row.total] : []).sort((a, b) => a - b);
-    const ceiling = Math.min(priced[4] ?? Infinity, criteria.maxPrice ?? Infinity);
-    const choices = rows.filter(row => row.total == null && row.image && row.price != null && row.price > 0 &&
-        row.price <= ceiling && !seen.has(row.id));
-    if (!choices.length) return items;
-    // At most five items per page, leaving room for discovery, bulk fallback and finalists.
-    const count = Math.max(0, Math.min(5, (await remaining()) - 10));
-    const selected = prioritizeRawListings(choices.sort((a, b) => a.price! - b.price!), criteria).slice(0, count);
-    const recovered = new Map<string, number>();
-    await Promise.all(selected.map(async row => {
-        signal?.throwIfAborted();
-        seen.add(row.id);
-        try {
-            const d = await read(row.id);
-            if (d.id === row.id && d.title === row.title && d.price === row.price && d.shippingDestination === zip &&
-                d.availability === "ACTIVE" && d.buyingOption === "FIXED_PRICE" && d.shipping !== null && safePrice(d.shipping) !== null &&
-                searchPhotosFitDetails(row.images ?? [row.image!], d.images)) recovered.set(row.id, d.shipping);
-        } catch (error) {
-            signal?.throwIfAborted();
-            if (error instanceof StorageUnavailableError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
-            // An unavailable individual quote stays unknown.
-        }
-    }));
-    signal?.throwIfAborted();
-    return items.map(row => recovered.has(row.itemId) ? { ...row, shippingOptions: [{
-        shippingCost: { value: String(recovered.get(row.itemId)), currency: "USD" },
-        shipToLocationUsedForEstimate: { country: "US", postalCode: zip },
-    }] } : row);
-}
-
-function liveBrowse(searchId: string, criteria?: CardSearchRequest): SearchDependencies {
-    const seen = new Set<string>();
+function liveBrowse(searchId: string): SearchDependencies {
     return {
-        search: async (parameters, signal) => {
-            const page = await browsePage(parameters, signal);
-            const items = page.itemSummaries ?? [];
-            const fresh = items.filter(item => !seen.has(item.itemId));
-            const summaries = criteria ? await recoverRawQuotes(fresh, criteria, configuredShippingZip(),
-                async () => (await browseSearchAllowance())?.remaining ?? 0,
-                id => getListingDetails(id, { maxAgeHours: 0, signal }), seen, signal) : fresh;
-            await rememberSearchSummaries(summaries);
-            const byId = new Map(summaries.map(item => [item.itemId, item]));
-            return { ...page, itemSummaries: items.map(item => byId.get(item.itemId) ?? item) };
-        },
+        search: browsePage,
         destination: configuredShippingZip, now: () => new Date(), searchId: () => searchId, quoteShipping: quotedShipping,
     };
 }
@@ -524,7 +470,7 @@ export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (bat
     { searchId = randomUUID() }: { searchId?: string } = {}): Promise<CardSearchResponse> {
     const request = parseCardSearch(input);
     return withShippingDestination(() => withProviderContext({ searchId }, async () => {
-        const result = await runCardSearch(request, liveBrowse(searchId, request), signal, onBatch ? async batch => {
+        const result = await runCardSearch(request, liveBrowse(searchId), signal, onBatch ? async batch => {
             await saveSearchWorkPlan(batch, request, true);
             await saveSearchInventory(batch);
             signal?.throwIfAborted();
