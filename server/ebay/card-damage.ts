@@ -18,7 +18,8 @@ export { listedAsDamaged } from "../../shared/condition-wording.ts";
 export function sellerDisclosesDamagedCondition(notes: readonly string[]): boolean {
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
         !/\b(?:no|not|never|without|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|box|packaging)\b/i.test(clause) &&
-        /\b(?:in\s+(?:heavily[ -]played\s*\/\s*)?(?:damaged|dmg)\s+condition|condition\s*[:–—-]\s*(?:damaged|dmg))\b/i.test(clause)));
+        (/^\s*(?:seller description:\s*)?(?:(?:(?:this|the) )?(?:card|copy) is )?(?:damaged|dmg)\s*$/i.test(clause) ||
+        /\b(?:in\s+(?:heavily[ -]played\s*\/\s*)?(?:damaged|dmg)\s+condition|condition\s*[:–—-]\s*(?:damaged|dmg))\b/i.test(clause))));
 }
 
 /** A specific seller disclosure is a reason to resolve a contradiction, not

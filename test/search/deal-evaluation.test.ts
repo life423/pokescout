@@ -1002,6 +1002,10 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["Visible ink loss along the back edge", 0], ["Surface loss in the text box", 0],
         ["No ink loss on the back", 1], ["Check the front for surface loss", 1],
         ["Ink loss on the shipping box", 1], ["Possible surface loss on the sleeve", 1],
+        // Kabutops $10.36: "See Description" led to a standalone damage disclosure.
+        ["<p>Damaged</p>", 0], ["DMG", 0], ["This card is damaged", 0],
+        ["The packaging is damaged", 1], ["The card is not damaged", 1],
+        ["Damaged or incorrect items", 1], ["If this card is damaged, contact us", 1],
         ["Condition: DMG", 0], ["Small tear on the back", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
