@@ -138,7 +138,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const jump = page.getByRole("button", { name: "See 1 checked offer" });
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });
-        assert.ok(await heading.evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 31));
+        // The jump focuses the heading below the status inset; give layout a moment to settle before reading it.
+        await heading.evaluate(el => new Promise((resolve, reject) => { const start = performance.now();
+            const check = () => el === document.activeElement && el.getBoundingClientRect().top >= 31 ? resolve() : performance.now() - start > 2000 ? reject(new Error(`heading not focused below the inset: ${innerWidth} focused=${el === document.activeElement} active=${document.activeElement?.tagName}.${document.activeElement?.className} top=${el.getBoundingClientRect().top} scrollY=${scrollY}`)) : requestAnimationFrame(check);
+            check(); }));
         await page.getByText("Search finished", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-partial-" + width + ".png" });

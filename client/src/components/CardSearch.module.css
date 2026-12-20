@@ -242,7 +242,6 @@
 
 /* Results layout: the summary rail sits beside the results from 1180 px and stays in view; above them on narrower screens. */
 .lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }
-.lay[data-rail] > .completionPanel { order: 1; }
 .layMain { min-width: 0; }
 .layMain > :first-child { margin-top: var(--space-4); }
 @media (min-width: 73.75rem) {
