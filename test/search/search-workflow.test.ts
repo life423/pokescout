@@ -109,10 +109,12 @@ test("parallel review never exceeds its worker count and retains out-of-order re
 
 test("failure stops new scheduling while all in-flight successes settle", async () => {
     const started: string[] = [], completed: string[] = [];
+    let release!: () => void;
+    const settled = new Promise<void>(resolve => { release = resolve; });
     await assert.rejects(autoReviewListings(Array.from({ length: 10 }, (_, n) => row(n + 1)), async item => {
         if (item.id === "2") throw new Error("budget stopped");
-        await new Promise(resolve => setTimeout(resolve, 10)); return review(item.id);
-    }, item => completed.push(item.id), item => started.push(item.id), new AbortController().signal), error => {
+        await settled; return review(item.id);
+    }, item => completed.push(item.id), item => started.push(item.id), new AbortController().signal, (_, error) => { release(); throw error; }), error => {
         assert.equal((error as any).listingId, "2"); return /budget stopped/.test(String(error));
     });
     assert.deepEqual(started, ["1", "2", "3", "4"]); assert.deepEqual(completed.sort(), ["1", "3", "4"]);

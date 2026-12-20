@@ -21,8 +21,6 @@ const fileFor = (directory: string, id: string) => path.join(directory, `${creat
 const usage = (searchId: string, used: number) =>
     ({ searchId, used, limit: EBAY_SEARCH_CALL_CAP, remaining: Math.max(0, EBAY_SEARCH_CALL_CAP - used) });
 
-test("the hard cap is 30 eBay calls per search", () => assert.equal(EBAY_SEARCH_CALL_CAP, 30));
-
 test("a slow reservation for one search does not block another search's ledger", async t => {
     const directory = await temporary(t), budget = createSearchBrowseBudget({ directory });
     let entered!: () => void, release!: () => void;
@@ -38,13 +36,13 @@ test("a slow reservation for one search does not block another search's ledger",
     } finally { release(); await Promise.all([first, second]); }
 });
 
-test("parallel instances never let one search exceed 30 eBay calls", async t => {
+test("[critical:ebay] parallel instances never let one search exceed 30 eBay calls", async t => {
     const directory = await temporary(t), a = createSearchBrowseBudget({ directory }), b = createSearchBrowseBudget({ directory });
     const requests = EBAY_SEARCH_CALL_CAP + 14;
     let daily = 0;
     const results = await Promise.allSettled(Array.from({ length: requests }, (_, n) => (n % 2 ? a : b).reserve("search-one", async () => { daily++; })));
     const refused = results.filter(result => result.status === "rejected");
-    assert.equal(daily, EBAY_SEARCH_CALL_CAP, "exactly 30 calls were let through to eBay");
+    assert.equal(daily, 30, "exactly 30 calls were let through to eBay");
     assert.equal(refused.length, requests - EBAY_SEARCH_CALL_CAP);
     for (const result of refused) {
         const error = (result as PromiseRejectedResult).reason;

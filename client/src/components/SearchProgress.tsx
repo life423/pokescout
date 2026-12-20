@@ -130,7 +130,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>
         {found > 0 && <p className={styles.funnel}>
             <Count value={found} label="on eBay" />
-            {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="match your card" /></>}
+            {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="possible matches" /></>}
             {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
             {tray.length > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={tray.length} label="ruled out" /></>}
         </p>}

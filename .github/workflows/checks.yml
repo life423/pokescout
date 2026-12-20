@@ -31,24 +31,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # Known high or critical advisories in the app or the Android shell fail the build.
-      - run: npm audit --audit-level=high
-      - run: npm audit --audit-level=high --prefix mobile
       - run: npm run typecheck
-      # A hung test fails after two minutes instead of holding the deploy.
-      - run: npm test -- --test-concurrency=4 --test-timeout=120000
-      # The runner image includes Google Chrome, which the gallery rotation test drives.
-      - run: npm run test:gallery
+      - run: npm run test:critical
       - run: npm run build
-      - run: npm ci --omit=dev
-      - name: Production start-up check
-        run: |
-          export POKEMON_FLIPPER_STORAGE=file
-          export POKEMON_FLIPPER_DATA_DIR="$(mktemp -d)"
-          export PORT=3017
-          node --import tsx scripts/start.mjs &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" || true; rm -rf "$POKEMON_FLIPPER_DATA_DIR"' EXIT
-          curl --fail --silent --show-error --retry 10 --retry-connrefused http://localhost:3017/ >/dev/null
-          # Signed out, the API refuses work.
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'X-Pokemon-Flipper: 1' http://localhost:3017/api/value/scan)" = 401

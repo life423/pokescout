@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardPeel } from "../../server/ebay/card-damage.ts";
+import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardInk } from "../../server/ebay/card-damage.ts";
 
 test("damage labels concern the card itself", () => {
     for (const title of ["Raichu 14/102 Damaged", "Raichu DMG", "Damaged card in a sleeve"]) assert.ok(listedAsDamaged(title));
@@ -37,4 +37,13 @@ test("the final item response retains the Ninetales-style seller disclosure", ()
     const notes = sellerDescriptionNotes({ itemId: "v1|198708380375|0", description:
         "<p>Card Notes: There is a crease that you can feel and see from the back top, but less noticeable from the front.</p>" } as any);
     assert.equal(sellerDisclosesCardCrease(notes), true);
+});
+
+test("Hitmonchan 920262723138 distinguishes card ink from print and holder notes", () => {
+    for (const note of ["MP Ink on back", "Inked edges", "Pen marks on the card"]) {
+        assert.ok(sellerDisclosesCardInk([note]));
+        assert.ok(sellerDisclosesCardInk(sellerDescriptionNotes({ description: note })));
+    }
+    for (const note of ["No ink on back", "Ink on back of sleeve", "Factory ink on back", "Ink dot printing error", "Possible ink on back", "Ink attack"])
+        assert.ok(!sellerDisclosesCardInk([note]));
 });

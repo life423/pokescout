@@ -11,7 +11,7 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
-    for (const width of [360, 820, 1440]) {
+    for (const [width, timedOut] of [[360, false], [820, false], [1440, false], [360, true]]) {
         const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 1000 });
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -48,7 +48,7 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
         assert.deepEqual(layout, ["fixed", "32px", "none", true, true]);
         // Reattach to a partial run with picks. A populated shortlist must
         // never turn a timed-out review into a complete comparison.
-        await page.evaluate(async () => {
+        await page.evaluate(async timedOut => {
             const { dealCriteriaKey, dealEvidenceKey } = await import("/shared/deals.ts");
             const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
                 finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
@@ -73,6 +73,14 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
                 evidence: [{ listingId: id, key: dealEvidenceKey(review) }], marketComparisons: [], excludedListingIds: [] };
             const outcome = { criteria, evaluation, reviews: { [id]: { result: review, offerChecked: true } },
                 groups: [], status: "partial", note: "Review window ended." };
+            if (timedOut) {
+                delete outcome.evaluation;
+                outcome.reviews = Object.fromEntries(Array.from({ length: 189 }, (_, index) => {
+                    const listingId = String(index);
+                    return [listingId, { result: { ...review, listingId, reviewStage: "identity", identityStatus: "unconfirmed",
+                        analysisOutcome: index ? "invalid-response" : "no-usable-photos" } }];
+                }));
+            }
             const original = window.fetch;
             window.fetch = (url, options) => url !== "/api/card-search/run/continue" ? original(url, options) :
                 Promise.resolve(new Response(new ReadableStream({ start(controller) {
@@ -88,11 +96,20 @@ test("mobile and desktop show seller risk and an opaque status inset", async t =
             const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
             createRoot(document.body.appendChild(document.createElement("main"))).render(
                 React.createElement(CardSearch, { onShippingSettings() {} }));
-        });
+        }, timedOut);
         await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
         await page.evaluate(() => window.finishFixture());
         await page.getByText(/Partial results/).waitFor({ timeout: 3000 });
+        if (timedOut) {
+            await page.getByRole("heading", { name: "Search incomplete" }).waitFor({ timeout: 3000 });
+            await page.getByText("What was checked").click({ timeout: 3000 });
+            await page.getByText(/189 photo checks · 0 possible matches · 0 condition reviews/).waitFor({ timeout: 3000 });
+            assert.equal(await page.getByText(/No matching listing/).count(), 0);
+            assert.deepEqual(errors, []);
+            await page.close();
+            continue;
+        }
         await page.locator("main").getByText(/Seller flags damage/).first().waitFor({ timeout: 3000 });
         await page.emulateMedia({ reducedMotion: "reduce" });
         const jump = page.getByRole("button", { name: "See 1 checked offer" });

@@ -123,7 +123,7 @@ test("Pixel Raichu: slight centering cannot compound an existing five-point wear
     }
 });
 
-test("Clefable crease and Haunter paper loss remain hard limits despite clean borders elsewhere", () => {
+test("[critical:crease] Clefable crease and Haunter paper loss remain hard limits despite clean borders elsewhere", () => {
     assert.equal(findingsCeiling([{ area: "front", severity: "major", detail: "Vertical crease through the artwork.", photoIndices: [1, 7, 14] }]), 3);
     assert.equal(findingsCeiling([{ area: "corners", severity: "major", detail: "Visible paper loss at lower right.", photoIndices: [14] }]), 4);
 });

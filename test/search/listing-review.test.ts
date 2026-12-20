@@ -23,6 +23,19 @@ const reading = () => ({ observations: [photo("name", "Mewtwo"), photo("number",
     unreadableFields: ["set", "year", "grader", "grade"] as IdentityField[], printingAssessment: originalPrinting() });
 const photos = [{ index: 1, url: details.images[0]! }];
 
+test("Clefairy 336871154841 Base Set title cannot override the photographed Base Set 2 symbol", () => {
+    for (const symbol of [false, true]) {
+        const printing = originalPrinting();
+        if (symbol) printing.observations = printing.observations.map(o => o.feature === "expansion-symbol"
+            ? { ...o, value: "present", evidence: "Base Set 2 symbol under artwork." } : o);
+        const result = reconcileListingReading({ ...reading(), observations: [photo("name", "Clefairy"), title("number", "005/102")],
+            printingAssessment: printing }, { ...details, title: "Clefairy Base Set 005/102", aspects: {} },
+            { ...criteria, name: "Clefairy", number: "005/102" }, photos, at);
+        assert.equal(result.printingStatus, symbol ? "conflicting" : "supported");
+        if (symbol) assert.equal(result.eligibleForComparison, false);
+    }
+});
+
 test("unverified seller claims do not erase independent photos or manufacture release years", () => {
     const raw = { ...reading(), observations: [...reading().observations,
         title("grader", "PSA", "No grader listed"), photo("year", "1999")] };

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+head=$(git rev-parse HEAD)
+while read -r local_ref local_oid remote_ref remote_oid; do
+    case "$local_oid" in
+        0000000000000000000000000000000000000000) continue ;;
+    esac
+    if [ "$(git rev-parse "$local_oid^{commit}")" != "$head" ]; then
+        echo "Check out the commit being pushed so the tests cover it." >&2
+        exit 1
+    fi
+done
+if ! git diff --quiet HEAD --; then
+    echo "Commit or set aside tracked changes so the checks cover the pushed commit." >&2
+    exit 1
+fi
+npm run check:local </dev/null
+git diff --quiet HEAD -- && test "$(git rev-parse HEAD)" = "$head" || {
+    echo "Tracked files or HEAD changed during checks. Review before pushing." >&2
+    exit 1
+}

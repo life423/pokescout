@@ -93,12 +93,15 @@ Run the isolated tests with `node --import tsx --test test/ebay/account-deletion
 ## Check the code
 
 ```sh
-npm run typecheck
-npm test -- --test-concurrency=4
-npm run build
+npm run hooks:install  # once per clone
+npm run check:local
 ```
 
-Tests isolate local storage and mock providers. Optional SQL integration checks are skipped by the standard runner. GitHub Actions runs the same checks without production credentials. On every push and pull request it also runs `npm audit` (high and critical fail), a gitleaks secret scan of the full history, a Semgrep code scan, and a Docker image build with a Trivy vulnerability scan and a start-up check. Pull requests are only checked; pushes to `main` deploy (see Hosting). Dependabot proposes weekly dependency and action updates.
+The tracked pre-push hook runs typechecking, the complete offline unit, workflow and regression suite, Chrome browser tests and the production build on this PC. It stops on failure or a mismatch between the checkout and the commit being pushed. Install Chrome and run npm ci first. The optional SQL integration test needs a separate database and stays outside the offline gate. Live provider and Android device checks are separate manual audits.
+
+Add a regression for each distinct failure under test/. Tests are local by default. Only auth, spending limits and buyer protections use [critical:name] tags. Register the tag and file in scripts/test.mjs. Run npm run test:critical to check the deployment subset. A missing or skipped required case fails the gate.
+
+Main deployment requires typechecking, the critical subset, a build and a gitleaks scan. Pull requests and weekly jobs also run dependency audits, Semgrep, Trivy and container smoke checks. Production health checks and rollback stay in the release job.
 
 For the offline browser fixture, build the client and run `node --import tsx test/manual/card-search-preview.ts`, then open [localhost:3020](http://localhost:3020). Fixture prices and condition estimates are invented and prominently labeled; its example images use public seller-image URLs. It makes no AI or listing API calls. The Blastoise fixture with Any condition and no price ceiling exercises three automatic stages, recommendations, galleries and chat. Mewtwo exercises ambiguous catalog selection. Error, Empty, Slow, Search partial and review/gallery error scenarios are also available.
 

@@ -19,9 +19,12 @@ test("a lock left by a stopped process on this machine is recovered", async t =>
     const file = await scratch(t);
     t.mock.method(console, "error", () => {});
     await fs.writeFile(file + ".lock", JSON.stringify({ nonce: "x", pid: deadPid(), host: os.hostname() }));
-    const started = Date.now();
-    assert.equal(await withFileLease(file, async () => "ran", { timeoutError }), "ran");
-    assert.ok(Date.now() - started < 2000);
+    assert.equal(await withFileLease(file, async () => {
+        const owner = JSON.parse(await fs.readFile(file + ".lock", "utf8"));
+        assert.equal(owner.pid, process.pid);
+        assert.notEqual(owner.nonce, "x");
+        return "ran";
+    }, { timeoutError }), "ran");
     await assert.rejects(fs.access(file + ".lock"));
 });
 

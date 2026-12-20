@@ -8,6 +8,10 @@ on:
       - "docs/**"
       - "output/**"
   workflow_call:
+    inputs:
+      deploy:
+        type: boolean
+        default: false
   schedule:
     - cron: "17 9 * * 1" # Mondays, for advisories published since the last push
 
@@ -42,6 +46,7 @@ jobs:
             git /repo --redact --no-banner --exit-code 1 ${range:+--log-opts="$range"}
 
   code:
+    if: ${{ !inputs.deploy }}
     name: Code scan (Semgrep)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -53,8 +58,8 @@ jobs:
 
   image:
     name: Container image (build and Trivy scan)
-    # Deploys scan the image they ship (deploy.yml), so pushes to main don't build it twice.
-    if: github.event_name != 'push'
+    # Full dependency and image scans run on PRs and weekly.
+    if: ${{ !inputs.deploy }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -63,6 +68,11 @@ jobs:
           persist-credentials: false
       # Built only; nothing is published.
       - run: docker build --tag pokescout:ci .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - run: npm audit --audit-level=high
+      - run: npm audit --audit-level=high --prefix mobile
       - name: No secrets or saved data in the image
         run: |
           id=$(docker create pokescout:ci)

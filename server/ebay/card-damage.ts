@@ -1,3 +1,9 @@
+export function sellerDisclosesCardInk(notes: readonly string[]): boolean {
+    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
+        !/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|box|packaging|factory|print(?:ing)?|error)\b/i.test(clause) &&
+        /\b(?:inked (?:edges?|corners?|borders?)|(?:ink|pen|marker)(?: marks?)? on (?:the )?(?:back|front|card|edge|corner|border))\b/i.test(clause)));
+}
+
 export { listedAsDamaged } from "../../shared/condition-wording.ts";
 
 /** Only a direct condition statement about this copy qualifies. */

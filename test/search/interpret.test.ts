@@ -228,7 +228,7 @@ test("ungraded searches bypass the old stage ceiling but retain a stricter confi
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 
-test("the raw $3 cap survives restart and applies even with administrator-style limit exemptions", async () => {
+test("[critical:openai] the raw $3 cap survives restart and applies even with administrator-style limit exemptions", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "raw-cost-"));
     const previous = { limits: process.env.POKESCOUT_AI_LIMITS, daily: process.env.POKESCOUT_DAILY_AI_USD, tier: process.env.POKESCOUT_AI_TIER };
     process.env.POKESCOUT_AI_LIMITS = "off"; process.env.POKESCOUT_DAILY_AI_USD = "100"; process.env.POKESCOUT_AI_TIER = "fast";

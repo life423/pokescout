@@ -33,7 +33,7 @@ test("sales read from PKMNPrices are kept in the database, each once, and a bad 
     const store = createSalesStore({ get: async () => page(ids), store: { read: async key => saved.get(key) as never ?? null, write: async (key, value) => { saved.set(key, value); } },
         now: () => now, keep: async (_card: number, sales: readonly SoldSale[]) => { kept.push(sales.map(item => item.id).sort()); return up; } });
     const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "any" } } as const;
-    const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve));
     await store.load(query); await settle();
     ids = [3];
     now += 13 * 3_600_000;
@@ -55,15 +55,20 @@ test("title reads are kept in the database and found there before the model is a
     const { reads } = await reader([{ id: 5, title: "Charizard LP" }, { id: 6, title: "Charizard" }]);
     assert.deepEqual(asked, ["6"]);
     assert.equal(reads.size, 2);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise<void>(resolve => setImmediate(resolve));
     assert.ok(await db.getSaleCheck(SALE_SOURCE, "6", "condition"));
 });
 
-test("a database that doesn't answer in time leaves the title reads to the model", async () => {
+test("a database that doesn't answer in time leaves the title reads to the model", async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10000 });
     const slow = { ...createMemorySalesRepository(), getSaleCheck: () => new Promise<never>(() => {}) };
-    const started = Date.now();
-    assert.deepEqual(await savedTitleReads([1], () => slow as never), new Map());
-    assert.ok(Date.now() - started < 4000);
+    let done = false;
+    const result = savedTitleReads([1], () => slow as never).then(value => { done = true; return value; });
+    t.mock.timers.tick(2999);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    t.mock.timers.tick(1);
+    assert.deepEqual(await result, new Map());
 });
 
 test("a title read the database hasn't taken is sent again when next used, and marked once it lands", async () => {
@@ -72,7 +77,7 @@ test("a title read the database hasn't taken is sent again when next used, and m
     const sent: number[] = [];
     const reader = createTitleReader({ ask: async () => { throw new Error("not asked"); }, read: async keys => keys.map(key => store.get(key) ?? null) as never,
         write: async (key, value) => { store.set(key, value); }, recall: async () => new Map(), keep: async id => { sent.push(id); return up; } });
-    const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve));
     await reader([{ id: 9, title: "Charizard LP" }]); await settle();
     assert.equal((store.get("value-title-read:v1:9") as { mirrored?: boolean }).mirrored, undefined, "down: still pending");
     up = true;
@@ -97,7 +102,7 @@ test("a database outage followed by a top-up of more than a full read never drop
     const store = createSalesStore({ get: get as never, store: { read: async key => saved.get(key) as never ?? null, write: async (key, value) => { saved.set(key, value); } },
         now: () => now, keep: async (_card: number, sales: readonly SoldSale[]) => { kept.push(sales.map(item => item.id).sort((a, b) => a - b)); return up; } });
     const query = { cardId: 12927, variant: "Holofoil", target: { kind: "raw", condition: "any" } } as const;
-    const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve));
     await store.load(query); await settle();
     ids = Array.from({ length: 100 }, (_, index) => 1000 + index);
     now += 13 * 3_600_000;

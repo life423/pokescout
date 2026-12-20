@@ -1,4 +1,5 @@
 import "../fixtures/isolated-data.ts";
+import { CREDIT_CAPS } from "../../server/value/service.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -19,6 +20,19 @@ async function temporary(t: TestContext) {
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
     return directory;
 }
+test("[critical:credits] PKMNPrices blocks the first excess credit across restarts", async t => {
+    const directory = await temporary(t);
+    for (const [scope, limit] of [["value", 121], ["find", 100], ["prices", 2]] as const) {
+        const context = { searchId: randomUUID(), creditCap: CREDIT_CAPS[scope] };
+        const budget = createPriceResearchBudget({ directory });
+        for (let i = 0; i < Math.floor(limit / 20); i++)
+            await budget.reserve("/cards/1/listings/ebay?limit=20", context);
+        for (let i = 0; i < limit % 20; i++) await budget.reserve("/cards/1", context);
+        await assert.rejects(createPriceResearchBudget({ directory }).reserve("/cards/1", context),
+            (error: unknown) => error instanceof PriceResearchBudgetError && error.reason === "LIMIT", scope);
+    }
+});
+
 test("new searches record requests beyond the old cap across instances and restarts", async t => {
     const directory = await temporary(t), searchId = randomUUID();
     const a = createPriceResearchBudget({ directory }), b = createPriceResearchBudget({ directory });

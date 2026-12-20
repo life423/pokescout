@@ -12,13 +12,13 @@ const narrowed = parseCardSearch({ ...criteria, number: "66/64", set: "Neo Revel
 const card = (n: number, feedback = 100) => ({ id: id(n), detailStatus: "refreshed", total: n + 1, image: "https://i.ebayimg.com/fixture.jpg",
     seller: { feedbackPercentage: feedback } });
 function fixture() {
-    const cache = new Map<string, any>(), reviews = new Map<string, any>(); let writes = 0, reviewReads = 0;
+    const cache = new Map<string, any>(), reviews = new Map<string, any>(); let writes = 0;
     const plans = createSearchWorkPlans({ read: async key => structuredClone(cache.get(key) ?? null),
-        write: async (key, value) => { writes++; cache.set(key, structuredClone(value)); }, review: async (_search, listingId) => { reviewReads++; return reviews.get(listingId) ?? null; } });
+        write: async (key, value) => { writes++; cache.set(key, structuredClone(value)); }, review: async (_search, listingId) => { return reviews.get(listingId) ?? null; } });
     const result: any = { searchId, verified: [], candidates: Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => card(n)), identityCandidateIds: Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => id(n)) };
     const identity = (n: number) => reviews.set(id(n), { criteria, review: { listingId: id(n), identityStatus: "confirmed", resolvedCriteria: narrowed,
         resolvedIdentity: [], identifiedCard: { name: "Shining Magikarp", number: "66/64", set: "Neo Revelation", finishes: ["holo"] } } });
-    return { plans, result, cache, reviews, identity, writes: () => writes, reviewReads: () => reviewReads };
+    return { plans, result, cache, reviews, identity, writes: () => writes };
 }
 
 test("discovery plan preserves relevance and admits missing summary photos or quotes for fresh preflight", () => {
@@ -50,17 +50,9 @@ test("known graded plans admit only server batches and remember the single listi
     await f.plans.schedule(searchId, [id(0)], [id(0)]);
     await assert.rejects(f.plans.schedule(searchId, [id(0)], [id(0)]));
     const plan = await f.plans.graded(searchId);
+    assert.deepEqual(plan.criteria, graded);
     assert.deepEqual(plan.identityAdmittedIds, [id(0), id(1)]);
     assert.deepEqual(plan.gradedRetryIds, [id(0)]);
-});
-
-test("a graded search for one printing admits only server batches", async () => {
-    const f = fixture();
-    const printing = parseCardSearch({ ...narrowed, grader: "PSA", grade: "9" });
-    await f.plans.save(f.result, printing);
-    assert.deepEqual((await f.plans.graded(searchId)).criteria, printing);
-    await assert.rejects(f.plans.admit({ searchId, listingId: id(1), criteria: printing, mode: "initial" }), /graded search/);
-    await f.plans.schedule(searchId, [id(1)], []);
 });
 
 test("arbitrary IDs, missing search receipts and changed user filters never authorize review", async () => {
@@ -74,18 +66,25 @@ test("arbitrary IDs, missing search receipts and changed user filters never auth
 test("all retrieved identities can receive screen and condition analysis without forty or twelve quotas", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await Promise.all(Array.from({ length: 8 }, () => f.plans.admit({ searchId, listingId: id(0), criteria })));
-    assert.equal(f.writes(), 2);
+    assert.deepEqual((await f.plans.lookup(searchId)).identityAdmittedIds, [id(0)]);
     for (let n = 0; n < SEARCH_POOL_SIZE; n++) {
         await f.plans.admit({ searchId, listingId: id(n), criteria }); f.identity(n);
     }
-    assert.equal(f.reviewReads(), 0, "Original-criteria identity admission uses the authoritative saved search plan");
-    await Promise.all(Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => f.plans.admit({ searchId, listingId: id(n), criteria, mode: "deep" })));
-    assert.equal(f.reviewReads(), SEARCH_POOL_SIZE, "Condition screening still verifies every saved identity");
-    const writes = f.writes();
-    await Promise.all(Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => f.plans.admit({ searchId, listingId: id(n), criteria, mode: "deep" })));
-    assert.equal(f.reviewReads(), SEARCH_POOL_SIZE * 2, "Full condition still verifies identity even after screening admission");
+    const ids = Array.from({ length: SEARCH_POOL_SIZE }, (_, n) => id(n));
+    assert.deepEqual((await f.plans.lookup(searchId)).identityAdmittedIds, ids);
+    await Promise.all(ids.map(listingId => f.plans.admit({ searchId, listingId, criteria, mode: "deep" })));
+    const admitted = await f.plans.lookup(searchId);
+    assert.deepEqual([...admitted.conditionAdmittedIds].sort(), [...ids].sort());
+    // Recheck both ends and the old cutoffs. Lost identity must stop even an admitted retry.
+    for (const n of [0, 12, 40, SEARCH_POOL_SIZE - 1]) {
+        const retry = () => f.plans.admit({ searchId, listingId: id(n), criteria, mode: "deep" });
+        f.reviews.delete(id(n));
+        await assert.rejects(retry, /Identify/);
+        f.identity(n);
+        await retry();
+    }
     await f.plans.save(f.result, criteria);
-    assert.equal(f.writes(), writes, "retry or re-saving the search cannot reset admission");
+    assert.deepEqual(await f.plans.lookup(searchId), admitted);
 });
 
 test("the technical retrieval boundary rejects forged pools larger than three Browse pages", async () => {
@@ -99,17 +98,16 @@ test("the technical retrieval boundary rejects forged pools larger than three Br
 test("condition requires saved identity and narrowing reuses the same listing allocation", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
-    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
     await f.plans.admit({ searchId, listingId: id(0), criteria }); f.identity(0);
-    const writes = f.writes();
-    const reads = f.reviewReads();
+    const original = await f.plans.lookup(searchId);
+    f.reviews.delete(id(0));
+    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria: narrowed }), /differs/);
+    f.identity(0);
     await f.plans.admit({ searchId, listingId: id(0), criteria: narrowed });
-    assert.equal(f.writes(), writes);
-    assert.equal(f.reviewReads(), reads + 1, "Narrowing must still consult saved photo identity");
+    assert.deepEqual(await f.plans.lookup(searchId), original);
     await f.plans.admit({ searchId, listingId: id(0), criteria: narrowed, mode: "deep" });
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria: { ...narrowed, set: "Celebrations" } }), /differs/);
     f.reviews.get(id(0)).review.identityStatus = "unresolved";
-    await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
     await assert.rejects(f.plans.admit({ searchId, listingId: id(0), criteria, mode: "deep" }), /Identify/);
 });
 

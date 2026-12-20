@@ -174,7 +174,7 @@ test("the Android app signs in with a Google-signed ID token from the phone's si
     assert.deepEqual((await accounts.snapshot()).accounts, before, "no account record is made for anyone else");
 });
 
-test("only the owner's Google account passes: verified email and, once set, the permanent Google ID", () => {
+test("[critical:allowlist] only the owner's Google account passes: verified email and, once set, the permanent Google ID", () => {
     const env = { POKESCOUT_OWNER_EMAIL: " Andrew@Example.com ", POKESCOUT_OWNER_GOOGLE_SUB: "google-1" };
     assert.equal(isOwner({ subject: "google-1", email: "andrew@example.com" }, env), true);
     assert.equal(isOwner({ googleSubject: "google-1", email: "ANDREW@example.com" }, env), true, "stored accounts carry googleSubject");
@@ -189,7 +189,7 @@ test("only the owner's Google account passes: verified email and, once set, the 
     assert.deepEqual(ownerWarnings(env), []);
 });
 
-test("any other Google account is turned away at the callback and no account record is made for it", async t => {
+test("[critical:denied] any other Google account is turned away at the callback and no account record is made for it", async t => {
     let claims: Record<string, unknown> = {};
     const { call, start, accounts } = await serve(t, { exchange: async () => idToken(claims) });
     for (const stranger of [{ sub: "google-2", email: "someone@example.com" }, { sub: "google-2", email: "andrew@example.com" }]) {

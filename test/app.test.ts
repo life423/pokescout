@@ -47,20 +47,11 @@ async function routePaths(): Promise<string[]> {
     return [...found].map(route => route.startsWith("/api") ? route : `/api${route}`);
 }
 
-test("the account gate is mounted before every router, handler and body parser in app.ts", async () => {
-    const source = await fs.readFile(path.join(ROOT, "server", "app.ts"), "utf8");
-    const gate = source.indexOf('app.use("/api", accounts.gate);');
-    assert.ok(gate > 0, "app.ts mounts accounts.gate on /api");
-    // The one route ahead of it is the health check, which answers "ok <build>" and nothing else.
-    const before = source.slice(0, gate).replace(/^app\.get\("\/healthz", .*$/m, "");
-    assert.doesNotMatch(before, /app\.(get|post|put|delete|patch|all)\(/, "no route handler sits ahead of the gate");
-    for (const line of before.split("\n").filter(line => /^\s*app\.use\(/.test(line)))
-        assert.doesNotMatch(line, /Routes\(|\.api\b|\.callback\b|express\.json\(|express\.static\(|builtClient|vite/, `ahead of the gate: ${line.trim()}`);
-});
-
-test("signed out, every API route answers 401 and only sign-in endpoints are open; other hosts are refused", { timeout: 30_000 }, async t => {
+test("[critical:auth] signed out, every API route answers 401 and only sign-in endpoints are open; other hosts are refused", { timeout: 30_000 }, async t => {
     const base = await boot(t);
     const headers = { "X-Pokemon-Flipper": "1", "Content-Type": "application/json" };
+    const malformed = await fetch(base + "/api/value/scan", { headers, method: "POST", body: "{" });
+    assert.equal(malformed.status, 401, "authentication must precede parsing untrusted JSON");
     const routes = await routePaths();
     assert.ok(routes.length > 20, `found ${routes.length} routes`);
     for (const route of [...routes, "/api/deals", "/api/anything-new", "/api/"]) {

@@ -219,15 +219,25 @@ test("a seller-disclosed crease cannot pass a contradictory optimistic photo gra
     assert.equal(result.status, "insufficient-evidence");
 });
 
-test("a finalist with a seller-disclosed small peel is withheld pending visual resolution", async () => {
-    const row = listing();
-    const f = fixture([row], [7], { finalist: async () => ({ ...row, title: "Pokemon Ho-oh HP (Small Peel)", retrievedAt: at, conditionNotes: [] }),
-        select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
-    const result = await f.evaluate(request([row.id]));
-    assert.equal(result.recommendations.length, 0);
+test("[critical:ink] Hitmonchan with ink on back cannot pass on an optimistic photo grade", async () => {
+    for (const [suffix, expected] of [["No ink on back", 1], ["MP Ink on back", 0]] as const) {
+        const base = listing(), row = { ...base, title: base.title + " " + suffix };
+        const f = fixture([row], [7], { finalist: async () => ({ ...row, retrievedAt: at }),
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, expected, suffix);
+    }
 });
 
-test("a disclosed crease needs a positive photo finding, not a negated mention", async () => {
+test("[critical:peel] a finalist with a seller-disclosed small peel is withheld pending visual resolution", async () => {
+    for (const [suffix, expected] of [["No small peel", 1], ["HP (Small Peel)", 0]] as const) {
+        const base = listing(), row = { ...base, title: base.title + " " + suffix };
+        const f = fixture([row], [7], { finalist: async () => ({ ...row, retrievedAt: at }),
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        assert.equal((await f.evaluate(request([row.id]))).recommendations.length, expected, suffix);
+    }
+});
+
+test("[critical:disclosure] a disclosed crease needs a positive photo finding, not a negated mention", async () => {
     const row = listing();
     for (const [detail, expected] of [["No crease is visible; there is heavy wear.", 0], ["A crease crosses the back.", 1]] as const) {
         const f = fixture([row], [3], { finalist: async () => ({ ...row, retrievedAt: at, conditionNotes: ["Seller description: There is a crease on the card"] }),

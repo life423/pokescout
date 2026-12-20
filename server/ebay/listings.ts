@@ -1,3 +1,4 @@
+import { sellerDisclosesCardInk } from "./card-damage.ts";
 import { AsyncResource } from "node:async_hooks";
 import { configuredShippingZip, ebayGet, EbayError } from "./api.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
@@ -201,7 +202,7 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
             if (!note || note.length > 600 || /\b(?:refund|returns?|policy|during (?:shipping|transit)|in transit|shipping damage|prevent damage|protect(?:ed|ion)? (?:against|from))\b/i.test(note)) continue;
             const hasCardSubject = /\b(?:card|copy)\b/i.test(note);
             const holderDisclosure = !includesGuide && (item.conditionId === "2750" || /^graded$/i.test(item.condition ?? "")) && sellerHolderIssue([note]);
-            if (!conditionField && !holderDisclosure && (!/\b(?:creas\w*|dent(?:ed|s)?|scratch\w*|whiten\w*|(?:corner|edge|surface) wear|chipping|scuff\w*|tear|torn|damag\w*)\b/i.test(note) ||
+            if (!conditionField && !holderDisclosure && (!sellerDisclosesCardInk([note]) && !/\b(?:creas\w*|dent(?:ed|s)?|scratch\w*|whiten\w*|(?:corner|edge|surface) wear|chipping|scuff\w*|tear|torn|damag\w*)\b/i.test(note) ||
                 /\b(?:may|might|could|possible|possibly|if|guidelines?|some cards|all cards|cards (?:can|have))\b/i.test(note) ||
                 !hasCardSubject && (includesGuide || /\b(?:sleeve|holder|case|toploader|packaging)\b/i.test(note)))) continue;
             notes.add(`Seller description: ${note}`);
