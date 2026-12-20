@@ -1239,3 +1239,40 @@ test("Dragonite with 17 photos gets a chance beside the cheapest unknown shippin
     assert.equal(probes.includes(f.rows[0]!.id), true);
     assert.equal(probes.includes(target.id), true);
 });
+
+for (const scenario of ["slow gallery", "late gallery", "rejected gallery"] as const)
+    test("shipping recovery protects queue priority across parallel reviews: " + scenario, async () => {
+        const f = harness(Array.from({ length: 10 }, () => card()));
+        const target = f.rows.at(-1)!;
+        const priced = f.rows[0]!;
+        for (const row of f.rows.slice(1)) {
+            row.shipping = row.total = null;
+            row.title = "Shining Magikarp 66/64 Neo Revelation Holo";
+        }
+        target.images = Array.from({ length: 8 }, (_, i) => target.image + "?n=" + i);
+        const quotes: string[] = [];
+        const read = f.services.review;
+        const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+        f.services.review = async (...args) => {
+            const report = await read(...args);
+            if (args[0].id === target.id) {
+                // Finish after all immediately resolved photo checks, independent of wall clock.
+                await nextTurn();
+                if (scenario === "rejected gallery") report.identityTriage = "rejected";
+            }
+            return { ...report, availablePhotoCount: args[0].images!.length };
+        };
+        f.services.recover = async id => { quotes.push(id); return null; };
+        async function* later() { await nextTurn(); yield f.data; }
+        const late = scenario === "late gallery";
+        const first = late ? { ...f.data, candidates: f.rows.slice(0, -1), identityCandidateIds: f.rows.slice(0, -1).map(row => row.id) } : f.data;
+        await runDealWorkflow(first, exact(card()), f.services, f.events, new AbortController().signal,
+            { workers: 22, incoming: late ? later() : undefined });
+        assert.equal(quotes.length, 5);
+        assert.equal(new Set(quotes).size, 5);
+        assert.equal(quotes.includes(target.id), scenario !== "rejected gallery", scenario);
+        assert.equal(quotes.includes(f.rows[1]!.id), true, "cheapest eligible copy retained");
+        assert.equal(f.calls.some(c => c.id === priced.id && c.stage === "deep"), true, "priced review completed");
+        assert.equal(f.calls.filter(c => c.stage === "initial" && c.id !== priced.id).length,
+            scenario === "rejected gallery" ? 6 : 5, "stop photo checks once all quotes are allocated");
+    });

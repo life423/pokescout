@@ -211,7 +211,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const pipeline = async () => {
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
         const standby: SearchListing[] = [];
-        let rejectedProbes = 0;
+        let rejectedProbes = 0, pendingProbes = 0;
+        let detailedProbeStarted = false;
+        let detailedId: string | undefined;
+        const quoteLimit = 5;
         // A conflicting title is a weaker use of scarce quotes, never proof of the printing.
         const finishConflict = (row: SearchListing) => criteria.finish === "holo" &&
             /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title);
@@ -219,6 +222,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
                 .some(check => check([row.title]));
         let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
+        const quoteAvailable = () => metrics.attempted + pendingProbes < quoteLimit - (producerDone ? 0 : 1);
         const waiters = new Set<() => void>();
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
         wakeForTimeLimit = wake;
@@ -238,12 +242,14 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     // Keep the two cheapest eligible probes. Give one early chance to a
                     // well-photographed match within the first twenty, before quotes run out.
                     const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
-                    if (number && metrics.unpriced < 3 && candidates.length > 5) {
+                    if (number && !detailedProbeStarted && candidates.length > quoteLimit - metrics.attempted - pendingProbes) {
                         const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 &&
                             !disclosed(row) && !finishConflict(row) && matchesPrintingTitle(row, criteria, number))
                             .sort((a,b) => b.images!.length - a.images!.length)[0];
                         const index = rich ? candidates.indexOf(rich) : -1;
-                        if (index > 2) candidates.splice(2, 0, ...candidates.splice(index, 1));
+                        detailedId = rich?.id;
+                        const position = Math.max(0, 2 - metrics.unpriced);
+                        if (index > position) candidates.splice(position, 0, ...candidates.splice(index, 1));
                     }
                     const opening = candidates.splice(0, Math.max(0, 10 - metrics.unpriced));
                     standby.push(...candidates.slice(0, 5));
@@ -271,15 +277,25 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 // Only replace rejected probes after ordinary work drains. Limit
                 // replacements even if every photo is the wrong printing.
                 if (producerDone && !active && !conditions.length && !identities.length && standby.length &&
-                    metrics.attempted < 5 && metrics.unpriced < 10 + Math.min(5, rejectedProbes))
+                    metrics.attempted < quoteLimit && metrics.unpriced < 10 + Math.min(5, rejectedProbes))
                     identities.push(standby.shift()!);
-                const condition = conditions.length > 0 && (nextCondition || !identities.length);
-                const listing = condition ? conditions.shift() : identities.shift();
+                // Reserve before awaiting photo identity. Otherwise a later, faster review
+                // can consume the last quote. Leave one opening for incoming pages.
+                const recoverable = !!(services.recover && data.shippingDestination && criteria.set && criteria.number);
+                const full = recoverable && !quoteAvailable();
+                const index = full ? identities.findIndex(row => row.total != null) : identities.length ? 0 : -1;
+                const condition = conditions.length > 0 && (nextCondition || index < 0);
+                const listing = condition ? conditions.shift() : index < 0 ? undefined : identities.splice(index, 1)[0];
                 if (!listing) {
                     if (producerDone && !active) break;
                     await new Promise<void>(resolve => waiters.add(resolve)); continue;
                 }
                 nextCondition = !condition; active++;
+                let reserved = !condition && recoverable && listing.total == null;
+                if (reserved) {
+                    pendingProbes++;
+                    if (listing.id === detailedId) detailedProbeStarted = true;
+                }
                 try {
                     if (condition) {
                         if ((!criteria.set || !criteria.number) && groupIdentifiedPrintings(reviews, criteria).length > 1) continue;
@@ -305,12 +321,13 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                             if (terms.shippingDestination !== data.shippingDestination) metrics.changedDestination++;
                             else metrics.missing++;
                             const floor = terms.price;
-                            if (services.recover && !reviewTimedOut && !reviewLimited && metrics.attempted < 5 &&
+                            if (services.recover && !reviewTimedOut && !reviewLimited && (reserved || quoteAvailable()) &&
                                 data.shippingDestination && data.shippingDestination === terms.shippingDestination &&
                                 criteria.set && criteria.number && report.sourceFingerprint && plausibleIdentity(report) &&
                                 (report.availablePhotoCount ?? 0) >= 2 && terms.availability === "ACTIVE" &&
                                 floor != null && floor > 0 && (criteria.maxPrice == null || floor <= criteria.maxPrice) &&
                                 !ceilingReached({ ...listing, total: floor })) {
+                                if (reserved) { pendingProbes--; reserved = false; }
                                 metrics.attempted++;
                                 const live = await services.recover(listing.id, report.sourceFingerprint, signal);
                                 signal.throwIfAborted();
@@ -328,7 +345,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byTotal); }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
-                finally { active--; wake(); }
+                finally { if (reserved) pendingProbes--; active--; wake(); }
             }
         };
         try { await Promise.all(Array.from({ length: workers }, worker)); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
