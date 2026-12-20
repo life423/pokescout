@@ -1,10 +1,11 @@
 import path from "node:path";
 import type { SniperJob } from "../../shared/sniper.ts";
+import type { SnipeOutcome } from "../../shared/snipes/view.ts";
 import { jsonStore } from "../lib/json-store.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 
 /** What happened once the auction closed. Only a submitted sandbox bid can be WON or OUTBID. */
-export type SnipeOutcome = "WON" | "OUTBID" | "BID_TOO_LOW" | "ENDED";
+export type { SnipeOutcome };
 export interface OutcomeRecord { jobId: string; outcome: SnipeOutcome; finalPrice: number | null; checkedAt: string }
 type Outcomes = { version: 1; outcomes: OutcomeRecord[] };
 

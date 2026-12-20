@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdminPanel } from "./components/AdminPanel";
-import { AuctionSniper } from "./components/AuctionSniper";
+import { SnipesPage } from "./sniper/SnipesPage";
 import { Drawer } from "./components/Drawer";
 import { ShippingDestination } from "./components/ShippingDestination";
 import { CardSearch, type SearchGate } from "./components/CardSearch";
@@ -125,7 +125,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {page === "grade" && <PhotoGrader />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}
-                {page === "auctions" && <AuctionSniper allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
+                {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}
             </>}
             {/* /terms and /privacy are whole pages the server renders (server/legal), open without sign-in. */}
             {account && <footer className={styles.footer}>
