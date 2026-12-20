@@ -18,7 +18,8 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
     for (const other of all) {
         if (other.id === listing.id || other.total == null || !Number.isFinite(other.total) || !(other.total < listing.total)) continue;
         const review = reviews[other.id]?.result;
-        if (review?.identityAnalysis === "full-photo-assessment" && (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
+        if (review?.identityAnalysis === "full-photo-assessment" && review.conditionAssessment?.confidence !== "low" &&
+            (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
             ["mint", "near-mint"].includes(review.conditionAssessment?.condition ?? "") &&
             supportedReview(review, criteria, true)) { stronger++; cheapest = Math.min(cheapest, other.total); }
     }
@@ -127,7 +128,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
         if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
-            console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks of copies that could not beat five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
+            console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks beyond the 20% band after five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
         if (status !== "needs-selection" && (reviewLimited || evaluation?.verificationLimited)) {
             const message = evaluation?.recommendations.length
                 ? "These picks compare the copies reviewed within the search budget."
@@ -163,9 +164,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     // Five cheaper supported copies establish a ceiling, but the approved 20%
     // band keeps nearby, potentially cleaner copies in the full check.
+    let extraReviewId: string | undefined;
     const ceilingReached = (listing: SearchListing) => {
         // Saved-answer replay asks what the recording asked, before the ceiling existed.
-        return !replaySavedAiOnly() && rawPriceCeilingReached(listing, all, reviews, criteria);
+        return listing.id !== extraReviewId && !replaySavedAiOnly() && rawPriceCeilingReached(listing, all, reviews, criteria);
     };
     const byTotal = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity);
     const assess = async (queue: SearchListing[], quiet = false) => {
@@ -228,7 +230,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     }
                     else {
                         const saved = reviews[listing.id]?.result;
-                        // A copy priced above five cheaper top-grade copies of the known printing cannot win: skip its first look too.
+                        // Defer expensive first looks until the ordinary queue finishes.
                         if (!saved && criteria.set && criteria.number && ceilingReached(listing)) { ceilingSkippedFirstLook.add(listing.id); continue; }
                         events.started(listing.id);
                         const report = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint)
@@ -341,6 +343,23 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             const queue = reviewCandidates(data);
             if (!queue.length && !options.incoming) return outcome("no-eligible", "No listings were ready for photo identification after checking seller feedback, photos and delivered prices.");
             await pipeline();
+            // After all ordinary work, give one deferred copy a chance. Use the
+            // same review timer, authorization, spend guard and final price checks.
+            if (criteria.set && criteria.number && !reviewTimedOut && !reviewLimited &&
+                (ceilingSkipped.size || ceilingSkippedFirstLook.size)) {
+                const next = all.filter(row => (ceilingSkipped.has(row.id) || ceilingSkippedFirstLook.has(row.id)) &&
+                    row.total != null && (criteria.minPrice == null || row.total >= criteria.minPrice) &&
+                    (criteria.maxPrice == null || row.total <= criteria.maxPrice)).sort(byTotal)[0];
+                if (next) {
+                    extraReviewId = next.id;
+                    if (ceilingSkippedFirstLook.delete(next.id)) await identify([next]);
+                    signal.throwIfAborted();
+                    if (!reviewTimedOut && !reviewLimited) {
+                        ceilingSkipped.delete(next.id);
+                        await assess(rankOffers({ ...data, verified: [], candidates: [next] }, reviews, criteria, false).provisional);
+                    }
+                }
+            }
         }
         signal.throwIfAborted();
         if (options.selected || !criteria.set || !criteria.number) {

@@ -596,21 +596,28 @@ test("raw price ceiling keeps the 20% band and requires five cheaper supported c
     const candidate = { ...rows[5]!, price: 120, total: 120 };
     assert.equal(rawPriceCeilingReached(candidate, rows, reviews, criteria), false, "the 20% boundary is included");
     assert.equal(rawPriceCeilingReached({ ...candidate, price: 120.01, total: 120.01 }, rows, reviews, criteria), true);
-    reviews[rows[0]!.id]!.result!.conditionAssessment!.condition = "lightly-played";
+    const first = reviews[rows[0]!.id]!.result!.conditionAssessment!;
+    first.confidence = "low";
+    assert.equal(rawPriceCeilingReached({ ...candidate, total: 130 }, rows, reviews, criteria), false, "uncertain grades cannot hide a better copy");
+    first.confidence = "high";
+    first.condition = "lightly-played";
     assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, criteria), false, "a generous grade on a played copy cannot establish the ceiling");
     reviews[rows[0]!.id]!.result!.conditionAssessment!.condition = "near-mint";
     delete reviews[rows[4]!.id];
     assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, criteria), false, "four supported copies cannot form a ceiling");
 });
 
-test("the workflow keeps the 20% band while skipping an offer beyond it after five good copies", async () => {
-    const f = harness(Array.from({ length: 7 }, () => card()));
+test("after the 20% band, one nearest deferred copy can challenge the five cheaper copies", async () => {
+    const f = harness(Array.from({ length: 8 }, () => card()));
     f.rows[5]!.price = f.rows[5]!.total = 120;
     f.rows[6]!.price = f.rows[6]!.total = 150;
+    f.rows[7]!.price = f.rows[7]!.total = 125;
     await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal, { workers: 1 });
     const reads = f.calls.filter(call => call.stage === "deep").map(call => call.id);
     assert.ok(reads.includes(f.rows[5]!.id), "a near-priced copy receives the full check");
-    assert.ok(!reads.includes(f.rows[6]!.id), "an offer beyond the band is skipped after five supported cheaper copies");
+    assert.equal(reads.at(-1), f.rows[7]!.id, "a slightly pricier copy gets the extra check after regular candidates");
+    assert.equal(reads.filter(id => id === f.rows[7]!.id).length, 1);
+    assert.ok(!reads.includes(f.rows[6]!.id), "only one deferred offer can use the extra check");
 });
 
 test("a raw review budget stop finishes with the copies already checked", async () => {

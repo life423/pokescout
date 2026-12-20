@@ -29,6 +29,31 @@ test("[critical:photoCrease] explicit photographed card creases cap both estimat
     }
 });
 
+test("[critical:structural] structural damage, obscured surfaces and inconsistent summaries are handled separately", () => {
+    const original = assessment();
+    const check = (detail: string) => validateConditionAssessment({ ...original, findings: original.findings.map(item =>
+        item.area === "surface" ? { ...item, detail, severity: "minor" } : item) }, 4);
+    for (const detail of ["Crease visible through the sleeve", "A bend across the corner", "Dent on back", "A pressure mark",
+        "Visible indentation", "Card is folded", "A wrinkle across the front"]) {
+        const value = check(detail);
+        assert.deepEqual([value.condition, value.grade, value.cgcGrade], ["damaged", 3, 3], detail);
+    }
+    for (const detail of ["Sleeve is creased", "No visible bends", "Possible dent", "Toploader has a wrinkle", "A fold in the sleeve",
+        "A reflection, not a pressure mark", "A bend cannot be confirmed", "Light glare at top, surface fully visible"])
+        assert.notEqual(check(detail).grade, 3, detail);
+    assert.equal(check("Extensive whitening along both edges and paper loss").grade, 4);
+    assert.equal(check("Glare prevents judging scratches").confidence, "low");
+    assert.equal(check("Minor glare, details visible").confidence, "high");
+    const conflict = { ...original, summary: "A deep crease runs across the artwork." };
+    const result = validateConditionAssessment(conflict, 4);
+    assert.deepEqual([result.grade, result.cgcGrade, result.condition], [null, null, null]);
+    const saved = normalizeSavedCondition({ name: "Nidoking", grader: "raw", condition: "any" }, {
+        photos: [1, 2, 3, 4].map(index => ({ index, url: "fixture" })), eligibleForComparison: true,
+        conditionAssessment: conflict } as Parameters<typeof normalizeSavedCondition>[1]);
+    assert.equal(saved.eligibleForComparison, false);
+    assert.equal(validateConditionAssessment({ ...original, summary: "No crease or dent visible." }, 4).grade, 8);
+});
+
 test("[critical:mint] mint requires positive coverage of both faces, surface, corners and edges", () => {
     const clean = assessment().findings.map(item => ({ ...item, severity: "none-visible" as const, detail: "Clear view with no visible wear." }));
     const input = { ...assessment(), condition: "mint", grade: 9, cgcGrade: 9, findings: clean };

@@ -39,6 +39,13 @@ test("the final item response retains the Ninetales-style seller disclosure", ()
     assert.equal(sellerDisclosesCardCrease(notes), true);
 });
 
+test("Nidoking seller notes preserve structural damage and card tape without shipping instructions", () => {
+    const notes = sellerDescriptionNotes({ description: "<p>Visible bend on back.</p><p>Card was taped.</p><p>Sleeve taped for shipping.</p>" });
+    assert.equal(sellerDisclosesCardCrease(notes), true);
+    assert.ok(notes.some(note => note.includes("Card was taped")));
+    assert.ok(!notes.some(note => note.includes("Sleeve taped")));
+});
+
 test("Hitmonchan 920262723138 distinguishes card ink from print and holder notes", () => {
     for (const note of ["MP Ink on back", "Inked edges", "Pen marks on the card"]) {
         assert.ok(sellerDisclosesCardInk([note]));

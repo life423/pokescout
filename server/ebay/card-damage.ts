@@ -1,3 +1,11 @@
+import { structuralDamage } from "../search/structural-damage.ts";
+
+export function sellerDisclosesCardTape(notes: readonly string[]): boolean {
+    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(part =>
+        !/\b(?:no|not|without|possible|may|might|could|if|sleeve|holder|toploader|case|packaging|shipping|envelope|box)\b/i.test(part) &&
+        /\b(?:taped|tape (?:repair|on (?:the )?(?:card|front|back|corner|edge))|repaired with tape)\b/i.test(part)));
+}
+
 export function sellerDisclosesCardInk(notes: readonly string[]): boolean {
     return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause =>
         !/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|box|packaging|factory|print(?:ing)?|error)\b/i.test(clause) &&
@@ -16,13 +24,7 @@ export function sellerDisclosesDamagedCondition(notes: readonly string[]): boole
 /** A specific seller disclosure is a reason to resolve a contradiction, not
  * a photograph or a numerical grade. Ignore speculative and negated language. */
 export function sellerDisclosesCardCrease(notes: readonly string[]): boolean {
-    return notes.some(note => note.split(/[.!?;]|\b(?:but|however)\b/i).some(clause => {
-        const text = clause.toLowerCase();
-        if (/\b(?:no|not|never|without|free of|free from|may|might|could|possible|possibly|if|guide|example|sleeve|holder|case|slab|toploader|packaging|box)\b/.test(text) ||
-            /\bcrease[- ]free\b/.test(text)) return false;
-        if (/\b(?:unclear|unconfirmed|suspected|cannot|can't|some cards|all cards|typical)\b/.test(text)) return false;
-        return /\b(?:creased|creasing|creases?)\b/.test(text);
-    }));
+    return notes.some(structuralDamage);
 }
 
 /** A card peel needs a photographic resolution before it can be recommended.

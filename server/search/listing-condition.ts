@@ -1,3 +1,4 @@
+import { structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
 
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
@@ -88,20 +89,32 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     const thickHolder = /\b(?:screw[- ]?down|one[- ]?touch|magnetic (?:holder|case)|acrylic (?:holder|case))\b/i;
     if (photoCount <= 2 && [input.summary, ...findings.map(item => item.detail)].some(text => thickHolder.test(text)))
         return { ...reading, ...noGrades, condition: null, confidence: "low" };
+    // Prose without supporting photo evidence is a conflict, not a numeric grade.
+    if (structuralDamage(reading.summary) && !findings.some(observedCrease))
+        return { ...reading, ...noGrades, condition: null, confidence: "low" };
+    const obscured = findings.some(item => item.area === "surface" &&
+        /\b(?:glare|reflection)\b.*\b(?:prevents?|blocks?|obscures?|hides?)\b.*\b(?:judging|assessing|evaluating|most|entire|whole|all)\b/i.test(item.detail) &&
+        !/\b(?:no|not|without)\b/i.test(item.detail));
+    if (obscured) {
+        reading.confidence = "low";
+        reading.coverage.surface = false;
+    }
     return withinFindings(reading);
 }
 
 /** A positive, cited card crease matters even when its severity is understated. */
 export function observedCrease(finding: ConditionAssessment["findings"][number]): boolean {
     return ["minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
-        finding.detail.split(/[.!?;]|\b(?:but|however)\b/i).some(part => /\bcreas(?:e|ed|es|ing)\b/i.test(part) &&
-            !/\b(?:no|not|without|never|possible|possibly|may|might|could|if|cannot|unclear|uncertain|unconfirmed|suspected|sleeve|holder|slab|case|toploader|packaging)\b|\bcrease[- ]free\b|\bcan't\b/i.test(part));
+        structuralDamage(finding.detail);
 }
 const affirmative = (text: string, pattern: RegExp) => text.split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
     !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b/i.test(part));
 const observedHoloScratch = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
     item.severity !== "unassessable" && item.severity !== "none-visible" && ["front", "back", "surface"].includes(item.area) &&
     affirmative(item.detail, /\b(?:holo|foil)\w*\b.*\bscratch\w*\b|\bscratch\w*\b.*\b(?:holo|foil)\w*\b/i);
+const severeWear = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
+    item.severity !== "none-visible" && item.severity !== "unassessable" && !/\b(?:sleeve|holder|case|toploader|possibly|uncertain)\b/i.test(item.detail) &&
+    affirmative(item.detail, /\b(?:paper loss|water damage|peeling|(?:extensive|severe|heavy) (?:edge )?whitening)\b/i);
 /** Conservative product ceiling from the assessment's own area findings.
  * Multiple independently cited worn areas reduce confidence in a high grade;
  * this is an app safeguard, not an official grading-company formula. */
@@ -116,7 +129,7 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     if (wear.some(level => level === 2)) ceiling = 6;
     if (wear.filter(level => level >= 2).length >= 2) ceiling = 5;
     if (findings.some(observedHoloScratch)) ceiling = Math.min(ceiling, 6);
-    if ([...wear, ...sides].some(level => level === 3)) ceiling = 4;
+    if (findings.some(severeWear) || [...wear, ...sides].some(level => level === 3)) ceiling = 4;
     // An explicitly observed crease is more severe than a generic major mark.
     // Do not infer it from negated or speculative text.
     if (findings.some(observedCrease)) ceiling = 3;
@@ -132,7 +145,7 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
     const wear = findings.filter(item => (["corners", "edges", "surface"].includes(item.area) || observedHoloScratch(item)) && item.photoIndices.length > 0 &&
         item.severity !== "none-visible" && item.severity !== "unassessable");
     if (findings.some(observedCrease)) return "damaged";
-    if (wear.some(item => item.severity === "major")) return "heavily-played";
+    if (findings.some(severeWear) || wear.some(item => item.severity === "major")) return "heavily-played";
     if (wear.some(item => item.severity === "moderate" || item.area === "edges" &&
         affirmative(item.detail, /\b(?:several|multiple|many|both|all)\b.*\bwhiten\w*\b|\bwhiten\w*\b.*\b(?:several|multiple|many|both|all)\b/i) ||
         observedHoloScratch(item))) return "moderately-played";

@@ -229,8 +229,9 @@ test("[critical:ink] Hitmonchan with ink on back cannot pass on an optimistic ph
     }
 });
 
-test("[critical:peel] a finalist with a seller-disclosed small peel is withheld pending visual resolution", async () => {
-    for (const [suffix, expected] of [["No small peel", 1], ["HP (Small Peel)", 0]] as const) {
+test("[critical:peel] seller-disclosed peeling or tape on the card is withheld pending visual resolution", async () => {
+    for (const [suffix, expected] of [["No small peel", 1], ["HP (Small Peel)", 0],
+        ["HP POOR & TAPED", 0], ["Tape on back of card", 0], ["Sleeve taped for shipping", 1], ["Card is not taped", 1]] as const) {
         const base = listing(), row = { ...base, title: base.title + " " + suffix };
         const f = fixture([row], [7], { finalist: async () => ({ ...row, retrievedAt: at }),
             select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
