@@ -1005,3 +1005,36 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
     }
     assert.deepEqual(incorrect, []);
 });
+
+test("Kangaskhan: a visible surface wins a close price tie without changing either grade", async () => {
+    for (const [price, hidden, expected] of [[7.68, true, 2], [7.68, false, 1], [8, true, 1]] as const) {
+        const rows = [listing(1, 7.36), listing(2, price)];
+        const f = fixture(rows, [6, 5], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2))] }) });
+        const a = f.reviews.get(id(1))!.conditionAssessment!, b = f.reviews.get(id(2))!.conditionAssessment!;
+        a.confidence = b.confidence = "medium";
+        a.cgcGrade = 6.5; b.cgcGrade = 5.5;
+        a.coverage.surface = !hidden;
+        for (const c of [a,b]) c.findings.push({ area: "surface", severity: c.coverage.surface ? "minor" : "unassessable",
+            detail: c.coverage.surface ? "Light surface wear" : "Holder reflections obscure the holo", photoIndices: [1] });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(expected));
+        assert.deepEqual([a.grade, b.grade, a.condition], [6, 5, "lightly-played"]);
+    }
+});
+
+test("Nidoqueen: unresolved fold risk on one face is distinct from a reflection or confirmed crease", async () => {
+    for (const [detail, expected] of [
+        ["A line crosses the artwork. Cannot determine whether it is a crease or reflection.", 2],
+        ["A line across the artwork moves with angled light. No crease is visible.", 1],
+        ["A crease crosses the artwork.", 2],
+    ] as const) {
+        const rows = [listing(1, 10.91), listing(2, 18.49)];
+        const f = fixture(rows, [5, 5]);
+        const a = f.reviews.get(id(1))!.conditionAssessment!;
+        a.findings.push({ area: "surface", severity: "moderate", detail, photoIndices: [1] });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(expected), detail);
+        assert.deepEqual(result.excludedListingIds, expected === 2 ? [id(1)] : [], detail);
+        assert.equal(a.condition, "lightly-played");
+    }
+});

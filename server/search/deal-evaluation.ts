@@ -106,6 +106,11 @@ function input(value: unknown) {
 export function recommendable(review: ListingReview): boolean {
     const assessment = review.conditionAssessment;
     if (!assessment || assessment.confidence === "low" || !assessment.coverage.front || !assessment.coverage.back) return false;
+    // A specifically unresolved fold is a purchase risk even without a
+    // mirrored mark. Generic glare and moving reflections aren't folds.
+    const unresolved = /\b(?:cannot|can.t|unable to) (?:determine|tell|confirm|rule out|exclude)\b[^.!?;]{0,70}\b(?:crease|fold|bend)\b/i;
+    if ([assessment.summary, ...assessment.findings.filter(f => f.photoIndices.length).map(f => f.detail)]
+        .some(text => /\b(?:lines?|linear marks?)\b/i.test(text) && unresolved.test(text))) return false;
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
@@ -159,6 +164,7 @@ function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[]
     if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return better;
     for (const other of candidates) {
         if (other.review.refreshedTerms!.total! >= candidate.review.refreshedTerms!.total! || gradeOf(other) < gradeOf(candidate)) continue;
+        if (criteria.finish === "holo" && candidate.review.conditionAssessment!.coverage.surface && !other.review.conditionAssessment!.coverage.surface) continue;
         const otherEdition = photographedEdition(other.review);
         const otherPrinting = otherEdition && marketPrinting({ ...criteria, edition: otherEdition }, other.review), otherFeedback = other.details.seller?.feedbackPercentage;
         const cgc = cgcGradeOf(candidate), otherCgc = cgcGradeOf(other);
@@ -300,6 +306,22 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             choices[choices.indexOf(current)] = upgrade;
             break;
         }
+    }
+    // Prefer evidence over a small apparent grade advantage in a near tie.
+    // Only compare like printings and conditions, without rewriting grades.
+    const leader = choices[0], assessment = leader?.review.conditionAssessment;
+    if (leader && criteria.finish === "holo" && assessment && !assessment.coverage.surface) {
+        const edition = photographedEdition(leader.review);
+        const cents = (row: Candidate) => Math.round(row.review.refreshedTerms!.total! * 100);
+        const clearer = candidates.filter(row => {
+            const other = row.review.conditionAssessment!;
+            return edition && photographedEdition(row.review) === edition && other.condition === assessment.condition &&
+                other.coverage.surface && other.findings.some(f => f.area === "surface" && f.severity !== "unassessable" && f.photoIndices.length) &&
+                (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
+                gradeOf(row) >= gradeOf(leader) - 1 && cgcGradeOf(row) !== null && cgcGradeOf(leader) !== null &&
+                cgcGradeOf(row)! >= cgcGradeOf(leader)! - 1 && cents(row) * 100 <= cents(leader) * 105;
+        }).sort(byQuality)[0];
+        if (clearer) place(clearer);
     }
     for (const choice of choices) place(choice);
     if (ordered.length < count) {
