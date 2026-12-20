@@ -1202,3 +1202,20 @@ for (const issue of ["surface hidden by holder", "offer sold", "price increased"
         else fifth.refreshedTerms!.price = fifth.refreshedTerms!.total = 155;
         assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), false);
     });
+
+test("Ditto holo quotes favor compatible titles over explicit non-holo titles without discarding either", async () => {
+    const ditto = card({ name: "Ditto", set: "Fossil", number: "3/62", catalogId: "base3-3" });
+    const f = harness(Array.from({ length: 6 }, () => ditto));
+    const target = f.rows.at(-1)!;
+    for (const [i, row] of f.rows.entries()) {
+        row.shipping = row.total = null;
+        row.title = "Vintage Pokemon TCG Ditto 3/62 Fossil " + (row === target ? "Holo" : ["Non Holo", "non-holo", "nonholo", "Non Holofoil", "Non-Holographic"][i]);
+    }
+    const read = f.services.review;
+    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: 2 });
+    const probes: string[] = [];
+    f.services.recover = async id => { probes.push(id); return null; };
+    await runDealWorkflow(f.data, exact(ditto), f.services, f.events, new AbortController().signal);
+    assert.equal(probes.includes(target.id), true, "the matching holo missed its shipping check");
+    assert.equal(probes.length, 5);
+});

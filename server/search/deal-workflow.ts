@@ -208,6 +208,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
         const standby: SearchListing[] = [];
         let rejectedProbes = 0;
+        // A conflicting title is a weaker use of scarce quotes, never proof of the printing.
+        const finishConflict = (row: SearchListing) => criteria.finish === "holo" &&
+            /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title);
         const disclosed = (row: SearchListing) => listedAsDamaged(row.title) ||
             [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
                 .some(check => check([row.title]));
@@ -227,7 +230,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const unknown = identities.concat(standby.splice(0)).filter(row => row.total == null && row.price != null && row.price > 0 &&
                         (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
                     const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
-                        .sort((a,b) => Number(disclosed(a)) - Number(disclosed(b)));
+                        .sort((a,b) => Number(finishConflict(a)) - Number(finishConflict(b)) || Number(disclosed(a)) - Number(disclosed(b)));
                     const opening = candidates.splice(0, Math.max(0, 10 - metrics.unpriced));
                     standby.push(...candidates.slice(0, 5));
                     // At most ten identity probes and one in six opening slots.
