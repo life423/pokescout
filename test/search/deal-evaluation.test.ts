@@ -195,14 +195,15 @@ test("the fresh seller label reaches the buyer without changing the photo grade"
     assert.equal(f.reviews.get(id(1))!.conditionAssessment!.grade, 5);
 });
 
-test("a damaged condition in fresh seller notes cannot be hidden behind a generic label", async () => {
+test("[critical:damage] a damaged condition in fresh seller notes cannot be hidden behind a generic label", async () => {
     const row = listing();
-    for (const note of ["This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
+    // Moltres 198864371648 used a dash in the seller's explicit condition field.
+    for (const note of ["Seller description: Condition - DAMAGED", "Condition – DMG", "This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
         "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 0, note);
     }
-    for (const note of ["The sleeve is in damaged condition", "This is not in damaged condition",
+    for (const note of ["Sleeve condition - DAMAGED", "Condition - not damaged", "The sleeve is in damaged condition", "This is not in damaged condition",
         "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 1, note);
