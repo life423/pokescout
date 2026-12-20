@@ -1047,13 +1047,15 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 await dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
                     extraction: reading, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })), identityAnalysis,
                     ...(fullCatalogCard && { identifiedCard: fullCatalogCard }) });
-                await finish(identity);
+                // Publish a successful full reading once, with its grade. The
+                // pre-dispatch invalidation and public identity receipt remain durable.
                 let condition: ReturnType<typeof validateConditionReading>;
                 try {
                     if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) throw new ListingReviewError("The full condition response is invalid.");
                     condition = validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns }, images.length);
                 } catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
+                    await finish(identity);
                     return finish({ ...identity, summary: "The condition assessment could not be validated. The full-photo identity was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                 }
                 condition.assessment = validateConditionAssessment(condition.assessment, images.length, reading.issues);

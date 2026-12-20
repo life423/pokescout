@@ -466,6 +466,24 @@ test("a failed combined response preserves accepted triage and never dispatches 
     }
 });
 
+test("publish a successful full-photo reading and its grade together without exposing a half-finished review", async () => {
+    const local = { ...input, searchId: "4070e2c6-0e8b-4049-a70c-676273065329" };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput() : identity());
+    const published: ListingReview[] = [];
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, readSaved: readReviewContext,
+        save: async (...args) => {
+            const review = await saveReviewContext(...args);
+            if (review.identityAnalysis === "full-photo-assessment") published.push(review);
+            return review;
+        } });
+    await reviewer(local);
+    const final = await reviewer({ ...local, mode: "deep" });
+    assert.equal(final.eligibleForComparison, true);
+    assert.deepEqual(published.map(r => [r.reviewStage, r.conditionAssessment?.grade]), [["condition", 8]]);
+    const saved = await readReviewContext(local.searchId, details.id);
+    assert.equal(saved?.review.conditionAssessment?.cgcGrade, final.conditionAssessment?.cgcGrade);
+});
+
 test("full identity survives invalid condition output without inventing a second company grade", async () => {
     const local = { ...input, searchId: "a43e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ?

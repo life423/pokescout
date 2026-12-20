@@ -29,6 +29,24 @@ test("[critical:photoCrease] explicit photographed card creases cap both estimat
     }
 });
 
+test("[critical:photoCrease] Dark Hypno and Nidoqueen crossing lines require a clear explanation or a confirmed defect", () => {
+    const read = (detail: string, summary = "Back has minor whitening.") => {
+        const source = assessment();
+        return validateConditionAssessment({ ...source, summary, findings: source.findings.map(f => f.area === "front"
+            ? { ...f, detail, severity: "moderate" } : f) }, 4);
+    };
+    const hypno = "Front is visible; several narrow line-like marks cross the upper yellow border and header area.";
+    for (const text of [hypno, "Several pale lines crossing the artwork.", "Multiple linear marks run across the front border."]) {
+        const result = read(text);
+        assert.deepEqual([result.condition, result.grade, result.cgcGrade, result.confidence], [null, null, null, "low"], text);
+    }
+    for (const text of ["No lines cross the artwork.", "Fine scratches cross the artwork.", "Print lines cross the artwork.",
+        "Several pale lines crossing the artwork move with the sleeve reflection in the second photo.",
+        "The sleeve has several lines across the upper border."]) assert.ok(read(text).grade, text);
+    assert.ok(read(hypno, "The lines are print lines confirmed in the second view.").grade);
+    assert.equal(read(hypno + " A crease crosses the front border.").grade, 3);
+});
+
 test("Magneton 198781309643: a line across the front and a reverse mark need resolution before recommending", () => {
     const original = assessment();
     const read = (back: string) => validateConditionAssessment({ ...original, confidence: "medium",
