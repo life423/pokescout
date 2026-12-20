@@ -95,7 +95,7 @@ const cardId = (catalogId: string) => {
     return Number(match[1]);
 };
 
-export interface ValueRequest { catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
+export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
 export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles }
 const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles };
@@ -113,7 +113,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const printing = printingFrom(detail, finish, request.firstEdition);
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         let opinion = null;
-        if (!deps.get && request.target.kind === "raw" && object(detail) && replayMode() === "off") {
+        if (!deps.get && object(detail) && replayMode() === "off") {
             try {
                 requireSpendingLease();
                 opinion = justTcgSource(detail.tcg_player_id, signal);
@@ -147,10 +147,15 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 anyConditionSaleIds: anySales.filter(sale => sale.counted).map(sale => sale.id),
             }),
             salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
-        result.sold = await soldSummaries(result, opinion);
+        result.sold = await soldSummaries(result, null);
+        const primaryDone = performance.now();
+        if (opinion) {
+            request.onPrimary?.(result);
+            result.sold = await soldSummaries(result, opinion);
+        }
         console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
             sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),
-            total: Math.round(performance.now() - start), justTcgIncluded: result.sold.some(row => row.source === "justtcg") }));
+            primary: Math.round(primaryDone - start), total: Math.round(performance.now() - start), justTcgIncluded: result.sold.some(row => row.source === "justtcg") }));
         return result;
     });
 }

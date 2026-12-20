@@ -30,7 +30,9 @@ test("Value keeps price context through loading and retry, defaults to sales and
                 await pending;
                 return route.fulfill({ status: 503, json: { error: "Please retry." } });
             }
-            return route.fulfill({ json: answer });
+            assert.equal(route.request().headers().accept, "application/x-ndjson");
+            const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 12, changePct: 4.2 }, { days: 30, sales: 43, changePct: -1.1 }] }];
+            return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [] } });
         return route.continue();
@@ -66,6 +68,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
     const tabs = page.getByRole("tab");
     const sold = page.getByRole("tab", { name: "eBay sales" });
     await sold.waitFor();
+    await page.getByText(/7 days · 12 sales · Price \+4.2%/).waitFor();
     assert.equal(await tabs.first().innerText(), "eBay sales");
     assert.equal(await sold.getAttribute("aria-selected"), "true");
     assert.equal(await status.count(), 0);

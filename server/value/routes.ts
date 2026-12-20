@@ -6,7 +6,7 @@ import { aiSpendingFailure } from "../ai/spending.ts";
 import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
-import type { ValueTarget } from "../../shared/market-value.ts";
+import type { CardValue, ValueTarget } from "../../shared/market-value.ts";
 import { cardPrices, cardVolume, conditionHistory, findCardForValue, printingOptions, valueCard, ValueInputError } from "./service.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
@@ -77,8 +77,22 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const target = parseTarget(req.body?.target), catalogId = req.body?.catalogId;
         if (!target || typeof catalogId !== "string") { res.status(400).json({ error: "Choose a card and a grade or condition." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target }, signal)); }
-        catch (error) { failure(res, error, signal); }
+        const stream = req.get("accept") === "application/x-ndjson";
+        const onPrimary = (value: CardValue) => {
+            if (signal.aborted) return;
+            res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+            res.write(JSON.stringify({ value }) + "\n");
+        };
+        try {
+            const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
+                target, ...(stream && { onPrimary }) }, signal);
+            if (signal.aborted) return;
+            if (res.headersSent) res.end(JSON.stringify({ sold: value.sold }) + "\n");
+            else res.json(value);
+        } catch (error) {
+            if (res.headersSent) res.end();
+            else failure(res, error, signal);
+        }
     });
     router.get("/prices", async (req: Request, res: Response) => {
         if (typeof req.query.catalogId !== "string") { res.status(400).json({ error: "Choose a card." }); return; }

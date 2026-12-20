@@ -92,6 +92,7 @@ export interface SoldSummary {
     salesUsed: number;
     /** Zero when no sold window applies. */
     windowDays: number;
+    periods?: { days: number; sales: number | null; changePct: number | null }[];
     change24hCents?: number | null;
 }
 

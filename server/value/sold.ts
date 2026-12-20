@@ -22,17 +22,20 @@ export async function soldSummaries(value: CardValue, optional: SoldSource | nul
     return [first];
 }
 
-interface Variant { printing: string; condition: string; price: number; priceStatus?: string; priceChange24hr: number | null }
-interface Product { tcgplayerId: string; variants: Variant[] }
+interface Period { change_pct?: number | null; sales_count?: number | null }
+interface Market { region: string; currency: string; price: number; price_status: string; change_24h_pct?: number | null; periods?: Record<string, Period> }
+interface Variant { printing: string; condition: string | null; language: string; type: string; markets: Market[];
+    grading?: { company: string; grade: number; qualifier: string | null; grade_label: string | null } }
+interface Product { external_ids: { tcgplayer: string }; variants: Variant[] }
 const cache = new Map<string, { until: number; rows: Promise<Variant[]> }>();
 
 async function load(id: string, key: string): Promise<Variant[]> {
-    const response = await fetch("https://api.justtcg.com/v1/cards?tcgplayerId=" + id + "&include_price_history=false", {
-        headers: { "x-api-key": key }, redirect: "error", signal: AbortSignal.timeout(2500)
+    const response = await fetch("https://api.justtcg.com/v2/cards?tcgplayer_id=" + id + "&graded=include&include=periods.7d,periods.30d,periods.90d", {
+        headers: { "x-api-key": key }, redirect: "error", signal: AbortSignal.timeout(12000)
     });
     if (!response.ok) return [];
     const { data } = await response.json() as { data: Product[] };
-    return data.length === 1 && String(data[0]?.tcgplayerId) === id ? data[0]!.variants : [];
+    return data.length === 1 && String(data[0]?.external_ids?.tcgplayer) === id ? data[0]!.variants : [];
 }
 
 function printing(label: string) {
@@ -59,28 +62,55 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
     }
     const pending = entry.rows;
     return { async summarize(value) {
-        if (value.target.kind !== "raw" || signal?.aborted) return null;
-        // Give a slow provider only a short grace period once PKMNPrices is ready.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const rows = await Promise.race([pending, new Promise<Variant[]>(resolve => {
-            timer = setTimeout(() => resolve([]), 350);
-        })]).finally(() => clearTimeout(timer));
-        const mix = value.target.condition === "any" ? value.mix : { [value.target.condition]: 1 };
-        const current = [], previous = [];
-        for (const condition of CONDITION_ORDER) {
-            const matches = rows.filter(row => printing(row.printing) === printing(value.printing.variant)
-                && row.condition === targetLabel({ kind: "raw", condition }));
-            const row = matches[0];
-            if (matches.length !== 1 || !row || (row.priceStatus && row.priceStatus !== "current")
-                || !Number.isFinite(row.price) || row.price <= 0) continue;
-            current.push({ condition, price: row.price });
-            const pct = row.priceChange24hr;
-            if (pct !== null && Number.isFinite(pct) && pct > -100)
-                previous.push({ condition, price: row.price / (1 + pct / 100) });
+        const rows = await pending;
+        if (signal?.aborted) return null;
+        const matching = rows.filter(row => row.language === "English" && printing(row.printing) === printing(value.printing.variant));
+        const market = (variants: Variant[]) => {
+            if (variants.length !== 1) return null;
+            const markets = variants[0]!.markets.filter(m => (m.region === "US" || m.region === "NA") && m.currency === "USD");
+            return markets.length === 1 ? markets[0]! : null;
+        };
+        const target = value.target;
+        if (target.kind === "graded") {
+            const m = market(matching.filter(row => row.type === "graded" && row.grading?.company === target.grader
+                && row.grading.grade === Number(target.grade) && !row.grading.grade_label && !row.grading.qualifier && !target.qualifier));
+            if (!m || m.price_status !== "current" || !Number.isFinite(m.price) || m.price <= 0) return null;
+            const period = m.periods?.["90d"];
+            return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 90, cents: Math.round(m.price * 100),
+                periods: [{ days: 90, sales: count(period), changePct: change(period?.change_pct) }] };
         }
-        const price = mixedPrice(current, mix), before = mixedPrice(previous, mix);
-        if (price === null) return null;
-        return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 0, cents: Math.round(price * 100),
-            change24hCents: before === null ? null : Math.round((price - before) * 100) };
+        const mix = target.condition === "any" ? value.mix : { [target.condition]: 1 };
+        const selected = CONDITION_ORDER.flatMap(condition => {
+            if (target.condition !== "any" && target.condition !== condition) return [];
+            const m = market(matching.filter(row => row.type === "raw" && row.condition === targetLabel({ kind: "raw", condition })));
+            return m ? [{ condition, m }] : [];
+        });
+        if (!selected.length) return null;
+        const current = selected.filter(({ m }) => m.price_status === "current" && Number.isFinite(m.price) && m.price > 0);
+        const price = mixedPrice(current.map(({ condition, m }) => ({ condition, price: m.price })), mix);
+        const previous = (days: number) => mixedPrice(current.flatMap(({ condition, m }) => {
+            const pct = change(days === 1 ? m.change_24h_pct : m.periods?.[days + "d"]?.change_pct);
+            return pct === null || pct <= -100 ? [] : [{ condition, price: m.price / (1 + pct / 100) }];
+        }), mix);
+        const before = previous(1);
+        const periods = [7, 30].map(days => {
+            const counts = selected.map(({ m }) => count(m.periods?.[days + "d"]));
+            const old = previous(days);
+            return { days, sales: counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null,
+                changePct: old && price !== null ? (price / old - 1) * 100 : null };
+        });
+        if (price === null && !periods.some(p => p.sales !== null)) return null;
+        if (price !== null && before && periods.every(p => p.changePct === null))
+            periods.unshift({ days: 1, sales: null, changePct: (price / before - 1) * 100 });
+        return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 0, cents: price === null ? null : Math.round(price * 100),
+            periods, change24hCents: before === null || price === null ? null : Math.round((price - before) * 100) };
     }};
+}
+
+function count(period?: Period) {
+    const n = period?.sales_count;
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+function change(n?: number | null) {
+    return typeof n === "number" && Number.isFinite(n) ? n : null;
 }
