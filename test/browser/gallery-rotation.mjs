@@ -2,15 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { fixtureServer } from "./fixture-server.mjs";
 
 test("a zoomed slab label stays visible through rotation and Fit restores the whole photo", async t => {
-    const server = await createServer({
-        configFile: false, esbuild: { jsx: "automatic" }, logLevel: "error",
-        server: { host: "127.0.0.1", port: 0, hmr: false },
-    });
-    await server.listen();
-    t.after(() => server.close());
+    const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];

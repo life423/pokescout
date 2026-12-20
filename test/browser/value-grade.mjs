@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { fixtureServer } from "./fixture-server.mjs";
 
 test("Value keeps price context through loading and retry, defaults to sales and supports keyboard and touch", async t => {
-    const server = await createServer({ configFile: false, optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] },
-        esbuild: { jsx: "automatic" }, logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
-    await server.listen();
-    t.after(() => server.close());
+    const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
