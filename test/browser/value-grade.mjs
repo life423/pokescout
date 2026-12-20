@@ -15,7 +15,8 @@ test("Value keeps price context through loading and retry, defaults to sales and
     const tcgplayer = [{ condition: "LP", price: 433.30 }];
     const sales = Array.from({ length: 10 }, (_, i) => ({ id: String(i), counted: true, condition: "LP", title: "Dark Charizard 4/82 Team Rocket Holo 1st Edition",
         price: 550 - i, soldOn: "2026-12-" + (19-i), url: "https://example.invalid/item/" + i }));
-    const answer = { printing, tcgplayer, target: { kind: "raw", condition: "any" }, sales, anyConditionSaleIds: [], mix: { LP: 1 },
+    const answer = { printing, tcgplayer, target: { kind: "raw", condition: "any" }, sales: [...sales, { ...sales[0], id: "other", soldOn: "2026-10-21", counted: false, reason: "wrong-card" }],
+        salesCoverage: { sampled: 120, complete: false }, anyConditionSaleIds: [], mix: { LP: 1 },
         estimate: { price: 545.5, salesUsed: 10, inCondition: 10, windowDays: 30 }, checkedAt: "2026-12-20T00:00:00Z" };
     let page = await browser.newPage({ hasTouch: true, reducedMotion: "reduce" });
     const errors = [];
@@ -87,6 +88,8 @@ test("Value keeps price context through loading and retry, defaults to sales and
         if (await tab.evaluate(b => b.matches(":focus-visible"))) assert.equal(accent.focus, accent.expected);
     };
     await checkAccent(sold, "--foil-gold");
+    // The estimate window can be much wider than the evidence, especially on a fresh install.
+    assert.equal(await page.getByText(/^10 sales · Dec 10\s*–\s*19 · limited sample$/).count(), 1);
     await audit("sales");
     assert.equal(await page.getByText(/No raw sales to chart/).count(), 0);
     await sold.press("End");

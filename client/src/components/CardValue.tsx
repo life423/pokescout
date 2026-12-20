@@ -132,6 +132,20 @@ function SourceIcon({ source }: { source: "ebay" | "tcgplayer" }) {
     </svg>;
 }
 
+// A lookup's maximum window can be months longer than the actual sale history in the saved sample.
+function saleSample(value: CardValue) {
+    const { salesUsed, windowDays } = value.estimate;
+    const count = salesUsed.toLocaleString("en-US") + (salesUsed === 1 ? " sale" : " sales");
+    if (value.salesCoverage?.complete !== false) return windowDays ? count + " · last " + windowDays + " days" : count;
+    const dates = value.sales.filter(sale => sale.counted).map(sale => sale.soldOn).sort();
+    const first = dates[0], last = dates.at(-1);
+    if (!first || !last) return count + " · limited sample";
+    const period = new Intl.DateTimeFormat("en-US", {
+        month: "short", day: "numeric", year: first.slice(0, 4) === value.checkedAt.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
+    }).formatRange(new Date(first), new Date(last));
+    return count + " · " + period + " · limited sample";
+}
+
 function SalesLoading() {
     return <div className={styles.salesLoading} role="status">
         <span>Checking recent sales…</span>
@@ -161,8 +175,7 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
             : <p className={styles.none}>TCGplayer has no {label} price for this printing.</p>;
     }
     const estimate = current?.estimate;
-    const sample = estimate && estimate.price !== null
-        ? `${estimate.salesUsed.toLocaleString("en-US")} ${estimate.salesUsed === 1 ? "sale" : "sales"}${current?.salesCoverage?.complete === false ? " · limited sample" : estimate.windowDays ? ` · last ${estimate.windowDays} days` : ""}` : "";
+    const sample = current && current.estimate.price !== null ? saleSample(current) : "";
     return <div className={styles.estimates} aria-live="polite">
         <div className={styles.estimate} data-source="ebay" data-estimated={estimate?.estimated || undefined} data-in-condition={estimate?.inCondition}>
             <p className={styles.from}><SourceIcon source="ebay" />{estimate ? "eBay sales" : "Recent sales"} <span className={styles.what}>{label}</span>{estimate?.estimated && <span className={styles.badge}>Estimated</span>}</p>
@@ -175,7 +188,7 @@ function Estimates({ target, current, rawAnswer, tcgplayer, error, onRetry, onPi
                     </div>}
                 </div>
                 : <><p className={styles.price} key={"e" + key + current!.checkedAt} data-reveal>{money(estimate.price)}</p>
-                    <p className={styles.basis} title={estimate.basis}>{sample}{target.kind === "raw" && target.condition !== "any" && estimate.inCondition < estimate.salesUsed ? `, ${estimate.inCondition.toLocaleString("en-US")} listed as ${target.condition}` : ""}</p></>}
+                    <p className={styles.basis} title={current?.salesCoverage?.complete === false ? undefined : estimate.basis}>{sample}{target.kind === "raw" && target.condition !== "any" && estimate.inCondition < estimate.salesUsed ? `, ${estimate.inCondition.toLocaleString("en-US")} listed as ${target.condition}` : ""}</p></>}
         </div>
         <div className={styles.estimate} data-source="tcgplayer">
             <p className={styles.from}><SourceIcon source="tcgplayer" />TCGplayer <span className={styles.what}>{label}</span></p>
