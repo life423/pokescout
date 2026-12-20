@@ -53,18 +53,22 @@ export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearc
     return [within, unknown, outside].flatMap(group => orderByPrinting(group, criteria));
 }
 
+function matchesPrintingTitle(row: SearchListing, criteria: CardSearchRequest, number: RegExpMatchArray): boolean {
+    const title = row.title.toLowerCase();
+    const exact = title.includes(criteria.name.trim().toLowerCase()) && [...title.matchAll(/\b0*(\d+)\s*\/\s*0*(\d+)\b/g)]
+        .some(match => match[1] === number[1] && match[2] === number[2]);
+    const conflict = /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
+        || criteria.edition === "unlimited" && /\b(?:1st edition|first edition|shadowless)\b/.test(title);
+    return exact && !conflict;
+}
+
 function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
     const sorted = [...rows].sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
     if (!number) return sorted;
     const relevant: SearchListing[] = [], other: SearchListing[] = [];
     for (const row of sorted) {
-        const title = row.title.toLowerCase();
-        const exact = title.includes(criteria.name.trim().toLowerCase()) && [...title.matchAll(/\b0*(\d+)\s*\/\s*0*(\d+)\b/g)]
-            .some(match => match[1] === number[1] && match[2] === number[2]);
-        const conflict = /\b(?:german|italian|french|not english|promo|rev(?:er|e)se holo)\b/.test(title)
-            || criteria.edition === "unlimited" && /\b(?:1st edition|first edition|shadowless)\b/.test(title);
-        (exact && !conflict ? relevant : other).push(row);
+        (matchesPrintingTitle(row, criteria, number) ? relevant : other).push(row);
     }
     const ordered: SearchListing[] = [];
     for (let i = 0; i * 3 < relevant.length || i < other.length; i++) {
@@ -231,6 +235,16 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
                     const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
                         .sort((a,b) => Number(finishConflict(a)) - Number(finishConflict(b)) || Number(disclosed(a)) - Number(disclosed(b)));
+                    // Keep the two cheapest eligible probes. Give one early chance to a
+                    // well-photographed match within the first twenty, before quotes run out.
+                    const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
+                    if (number && metrics.unpriced < 3 && candidates.length > 5) {
+                        const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 &&
+                            !disclosed(row) && !finishConflict(row) && matchesPrintingTitle(row, criteria, number))
+                            .sort((a,b) => b.images!.length - a.images!.length)[0];
+                        const index = rich ? candidates.indexOf(rich) : -1;
+                        if (index > 2) candidates.splice(2, 0, ...candidates.splice(index, 1));
+                    }
                     const opening = candidates.splice(0, Math.max(0, 10 - metrics.unpriced));
                     standby.push(...candidates.slice(0, 5));
                     // At most ten identity probes and one in six opening slots.

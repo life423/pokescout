@@ -1219,3 +1219,23 @@ test("Ditto holo quotes favor compatible titles over explicit non-holo titles wi
     assert.equal(probes.includes(target.id), true, "the matching holo missed its shipping check");
     assert.equal(probes.length, 5);
 });
+
+test("Dragonite with 17 photos gets a chance beside the cheapest unknown shipping copies", async () => {
+    const dragonite = card({ name: "Dragonite", set: "Fossil", number: "04/62", catalogId: "base3-4" });
+    const f = harness(Array.from({ length: 14 }, () => dragonite));
+    const target = f.rows.at(-1)!;
+    for (const [i, row] of f.rows.entries()) {
+        row.title = "Dragonite 4/62 Fossil Unlimited Holo";
+        row.price = i === 13 ? 58 : 7 + i * 4;
+        row.total = row.shipping = null;
+        row.images = Array.from({ length: row === target ? 17 : 2 }, (_, n) => row.image + "?n=" + n);
+    }
+    const read = f.services.review;
+    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: args[0].images!.length });
+    const probes: string[] = [];
+    f.services.recover = async id => { probes.push(id); return null; };
+    await runDealWorkflow(f.data, exact(dragonite), f.services, f.events, new AbortController().signal);
+    assert.equal(probes.length, 5);
+    assert.equal(probes.includes(f.rows[0]!.id), true);
+    assert.equal(probes.includes(target.id), true);
+});

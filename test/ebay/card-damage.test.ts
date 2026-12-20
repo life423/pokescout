@@ -80,3 +80,9 @@ test("Aerodactyl structural integrity heading is not a positive crease disclosur
         assert.ok(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: heading + disclosure })));
     }
 });
+
+test("Dragonite attack damage is not seller condition evidence", () => {
+    const attack = "<p>Slam \u2014 40\u00d7 damage</p><p>This attack does 40 damage times the number of heads.</p>";
+    assert.deepEqual(sellerDescriptionNotes({ description: attack }), []);
+    assert.ok(sellerDisclosesCardCrease(sellerDescriptionNotes({ description: attack + "A crease crosses Slam." })));
+});

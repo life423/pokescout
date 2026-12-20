@@ -216,6 +216,7 @@ export function sellerDescriptionNotes(item: EbayItem): string[] {
         for (const part of plain.split(/[.!?;\n]+/)) {
             const note = stripInspectionAdvice(part.replace(/\s+/g, " ").trim());
             if (/^(?:we (?:will )?request photos of (?:the )?)?damaged or incorrect items?(?: to expedite the process)?\s*:?$/i.test(note)) continue;
+            if (/^(?:slam\s*[-:\u2013\u2014]\s*\d+\s*[x\u00d7]?\s*damage|this attack does \d+ damage times the number of heads)$/i.test(note)) continue;
             // Extract direct disclosures before dropping routine return or shipping
             // text. Keep the note limit but reserve space for buyer protections.
             if (note && note.length <= 600 && !includesGuide) {
