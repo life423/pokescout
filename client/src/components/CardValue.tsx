@@ -62,6 +62,8 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         fetchCardPrices({ catalogId, finish, firstEdition }, controller.signal).then(result => { if (!controller.signal.aborted) setPrices(result); }, () => {});
         return () => controller.abort();
     }, [catalogId, finish, firstEdition]);
+    const waiting = useRef(new Set<string>());
+    useEffect(() => { waiting.current.clear(); }, [catalogId, finish, firstEdition]);
     // The chosen selection, and the raw prices behind the table whatever is chosen.
     const wanted = target.kind === "raw" ? [target] : [target, ANY];
     useEffect(() => {
@@ -69,12 +71,21 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         const controller = new AbortController();
         for (const item of wanted) {
             const key = targetKey(item);
-            if (answers.current.has(key)) continue;
-            fetchCardValue({ catalogId, finish, firstEdition, target: item }, controller.signal).then(result => {
+            if (answers.current.has(key) && !waiting.current.has(key)) continue;
+            fetchCardValue({ catalogId, finish, firstEdition, target: item }, controller.signal, result => {
                 if (controller.signal.aborted) return;
+                waiting.current.add(key);
                 answers.current.set(key, result);
                 setVersion(n => n + 1);
-            }, reason => { if (!controller.signal.aborted && sameTarget(item, target)) setError(reason instanceof Error ? reason.message : "The value couldn't be loaded."); });
+            }).then(result => {
+                if (controller.signal.aborted) return;
+                waiting.current.delete(key);
+                answers.current.set(key, result);
+                setVersion(n => n + 1);
+            }, reason => {
+                if (controller.signal.aborted) return;
+                if (waiting.current.delete(key) && answers.current.has(key)) { setVersion(n => n + 1); return; }
+                if (sameTarget(item, target)) setError(reason instanceof Error ? reason.message : "The value couldn't be loaded."); });
         }
         return () => controller.abort();
     }, [catalogId, finish, firstEdition, targetKey(target), attempt]);
@@ -89,6 +100,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
     const edition = firstEdition || identity?.firstEdition || known?.edition === "first-edition" ? "1st Edition"
         : /shadowless/i.test(identity?.set ?? "") || known?.edition === "shadowless" ? "Shadowless"
         : set === "Base Set" || identity?.edition === "unlimited" || known?.edition === "unlimited" || /^unlimited\b/i.test(known?.variant ?? "") ? "Unlimited" : "";
+    const quote = current?.sold?.find(row => row.source === "justtcg");
     const loading = !current && !error;
     return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
         <div className={styles.hero}>
@@ -102,6 +114,14 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
             </div>}
             <Estimates edition={edition} target={target} current={current} rawAnswer={rawAnswer} tcgplayer={tcgplayer} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={setTarget} />
         </div>
+        {current?.sold && <div className={styles.marketActivity} aria-live="polite">
+            <strong>JustTCG</strong>
+            {waiting.current.has(targetKey(target)) ? <span>Loading sales and trends…</span>
+                : quote?.periods?.some(p => p.sales !== null || p.changePct !== null) ? quote.periods.filter(p => p.sales !== null || p.changePct !== null).map(p => <span key={p.days}>
+                    {p.days === 1 ? "24 hours" : p.days + " days"} · {p.sales === null ? "Sales unavailable" : p.sales.toLocaleString() + (p.sales === 1 ? " sale" : " sales")}
+                    {p.changePct !== null && <> · Price {p.changePct > 0 ? "+" : ""}{p.changePct.toFixed(1)}%</>}
+                </span>) : <span>Sales and trends unavailable for this selection</span>}
+        </div>}
         {suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
             <span className={styles.fieldLabel}>From your scan</span>
             {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={sameTarget(item.target, target)} onClick={() => setTarget(item.target)}>{item.label}</button>)}

@@ -17,22 +17,58 @@ test("missing credentials and failed providers leave the sold estimate intact", 
 
 test("one product request, exact printing, weighted conditions and 24h dollar change", async t => {
     const request = t.mock.method(globalThis, "fetch", async () => Response.json({ data: [{
-        tcgplayerId: "2", variants: [
+        external_ids: { tcgplayer: "2" }, variants: [
             { printing: "Reverse Holofoil", condition: "Near Mint", price: 50 },
             { printing: "Holofoil", condition: "Near Mint", price: 12, priceChange24hr: 20 },
             { printing: "Holofoil", condition: "Lightly Played", price: 8, priceChange24hr: -20 }
-        ]
+        ].map(row => ({ ...row, language: "English", type: "raw", markets: [{ region: "US", currency: "USD", price_status: "current",
+            price: row.price, change_24h_pct: row.priceChange24hr, periods: { "7d": { sales_count: 4, change_pct: 0 } } }] }))
     }] }));
     const source = justTcgSource(2, undefined, "fixture");
     assert.deepEqual(await soldSummaries(value, source), [primary, {
-        source: "justtcg", cents: 1200, change24hCents: 200, estimated: true, salesUsed: 0, windowDays: 0
+        source: "justtcg", cents: 1200, periods: [{ days: 7, sales: 4, changePct: 0 }, { days: 30, sales: null, changePct: null }], change24hCents: 200, estimated: true, salesUsed: 0, windowDays: 0
     }]);
     const any = { ...value, target: { kind: "raw", condition: "any" }, mix: { NM: .25, LP: .75 } };
     const quote = await justTcgSource(2, undefined, "fixture").summarize(any);
     assert.equal(quote.cents, 900);
     assert.equal(quote.change24hCents, -100);
     assert.equal(request.mock.callCount(), 1);
-    assert.equal(await source.summarize({ ...any, mix: { HP: 1 } }), null);
+    assert.equal(quote.periods.find(p => p.days === 7).sales, 8);
+    assert.equal((await source.summarize({ ...any, mix: { HP: 1 } })).cents, null);
     assert.equal(await source.summarize({ ...value, target: { kind: "graded" } }), null);
     assert.equal(await source.summarize({ ...value, printing: { variant: "1st Edition Holofoil" } }), null);
+});
+
+test("Value delivers the primary result before a delayed JustTCG patch on the same response", { timeout: 30000 }, async t => {
+    const { default: express } = await import("express");
+    const { valueRoutes } = await import("../../server/value/routes.ts");
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const router = valueRoutes({
+        creditsLeft: async () => 5000,
+        value: async request => {
+            request.onPrimary({ ...value, sold: [primary] });
+            await pending;
+            return { ...value, sold: [primary, { source: "justtcg", periods: [{ days: 7, sales: 0, changePct: null }] }] };
+        },
+    });
+    const server = express().use(express.json()).use("/value", router).listen(0, "127.0.0.1");
+    t.after(() => { release(); server.closeAllConnections(); server.close(); });
+    await new Promise(resolve => server.once("listening", resolve));
+    const response = await fetch("http://127.0.0.1:" + server.address().port + "/value", {
+        method: "POST", headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
+        body: JSON.stringify({ catalogId: "pkmnprices-2", target: value.target }),
+    });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    while (!buffer.includes("\n")) buffer += (await reader.read()).value;
+    assert.deepEqual(JSON.parse(buffer).value.sold, [primary]);
+    release();
+    buffer = "";
+    for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        buffer += part.value;
+    }
+    assert.equal(JSON.parse(buffer).sold[1].periods[0].sales, 0);
 });

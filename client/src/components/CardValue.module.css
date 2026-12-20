@@ -140,3 +140,10 @@
 
 .chip:focus-visible, .ranges button:focus-visible, .tabs button:focus-visible, .gradeSelect select:focus-visible, .change:focus-visible, .more:focus-visible, .saleLink:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .price { animation: none; background: none; color: var(--text); } .placeholder, .graphWait { animation: none; } }
+
+.marketActivity { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-4); row-gap: var(--space-1); color: var(--text-soft); font-size: var(--text-sm); }
+.marketActivity strong { color: var(--text); }
+@media (max-width: 36rem) {
+    .marketActivity { display: grid; grid-template-columns: auto 1fr; min-height: 3em; }
+    .marketActivity strong { grid-row: 1 / span 2; }
+}

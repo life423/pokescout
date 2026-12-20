@@ -103,8 +103,35 @@ export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorre
 
 export type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume };
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
-export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal): Promise<CardValue> {
-    return request("/api/value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal, cache: "no-store" });
+export async function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+    const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+        body: JSON.stringify(input), signal, cache: "no-store" });
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new ApiRequestError(body?.error ?? "The value could not be loaded.", body?.code);
+    }
+    if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "", primary: CardValue | undefined;
+    try {
+        while (true) {
+            const chunk = await reader.read();
+            buffer += chunk.value ?? "";
+            const lines = buffer.split("\n");
+            buffer = chunk.done ? "" : lines.pop()!;
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                const event = JSON.parse(line);
+                if (!primary && event.value) { primary = event.value as CardValue; onPrimary?.(primary); }
+                else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold };
+            }
+            if (chunk.done) break;
+        }
+    } catch (error) {
+        if (!primary || signal?.aborted) throw error;
+    } finally { reader.releaseLock(); }
+    if (primary) return primary;
+    throw new ApiRequestError("The value response was interrupted. Try again.");
 }
 export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, signal?: AbortSignal): Promise<{ options: PrintingOption[] }> {
     return request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal, cache: "no-store" });
