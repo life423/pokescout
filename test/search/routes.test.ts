@@ -116,21 +116,29 @@ test("an immediate graded retry waits for an accepted label to save and never re
     assert.deepEqual(events, ["comparing"]);
 });
 
-test("search planning has a shared server budget", async t => {
+test("repeated search planning shares the server permit across AI and catalog credits", async t => {
+    const permit = "fa50dba1-f336-49c6-81d2-6324c83c50b7";
     const prepare = async () => {
         const id = getBudgetContext().searchId;
         assert.ok(id);
         await Promise.resolve();
         assert.equal(getBudgetContext().searchId, id);
         return { input: "Ampharos", criteria: { name: "Ampharos" }, year: null, source: "ai" as const,
-            requiresReview: false, catalogStatus: "skipped" as const, choices: [], notes: [id] };
+            requiresReview: false, catalogStatus: "skipped" as const, choices: [], notes: [id, getProviderContext().searchId ?? "missing"] };
     };
-    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ prepare }));
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ prepare, access: { prepare: async () => permit } as any }));
     const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
-    const plan = await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/interpret`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"searchId":"client"}' })).json();
-    assert.ok(plan.notes[0] && plan.notes[0] !== "client");
+    for (const searchId of ["client-a", "client-b"]) {
+        const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search/interpret`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ input: "Ampharos", searchId }),
+        });
+        assert.equal(response.status, 200);
+        const plan = await response.json();
+        assert.equal(plan.preparationId, permit);
+        assert.deepEqual(plan.notes, [permit, permit]);
+    }
 });
 
 test("only the card-search server route assigns interactive Browse scope across asynchronous nested work", async t => {

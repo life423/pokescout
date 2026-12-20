@@ -115,7 +115,8 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             const permit = access ? await access.prepare(req, res, input) : randomUUID();
             if (typeof permit !== "string") { res.status(permit.status).json(permit.body); return; }
             signal.throwIfAborted();
-            const result = await waitForRoute(signal, () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal)));
+            const result = await waitForRoute(signal, () => withProviderContext({ searchId: permit },
+                () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal))));
             if (!res.destroyed) res.json({ ...result, ...(access && { preparationId: permit }) });
         }
         catch (error) {
