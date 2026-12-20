@@ -257,3 +257,20 @@ test("Ho-oh regression: photographed corner wear, edge whitening and off-centeri
     assert.equal(result.cgcGrade, 6.5);
     assert.equal(result.condition, "lightly-played");
 });
+
+test("Mr. Mime keeps cited wear without advertising a contradictory condition after a cap or cache read", () => {
+    const input = assessment();
+    input.condition = "moderately-played";
+    input.summary = "Heavy chipping along the top edge. These visible defects support a moderately played assessment and limit estimated grades.";
+    input.findings.find(item => item.area === "edges")!.severity = "major";
+    const saved = validateConditionAssessment(input, 4);
+    assert.equal(saved.condition, "heavily-played");
+    assert.equal(saved.summary, "Heavy chipping along the top edge.");
+    assert.deepEqual(validateConditionAssessment({ ...saved, summary: input.summary }, 4), saved);
+    assert.deepEqual(validateConditionAssessment(saved, 4), saved);
+    const evidence = "Holo scratching and edge whitening support a moderately played assessment. Back shows wear.";
+    assert.equal(validateConditionAssessment({ ...saved, summary: evidence }, 4).summary,
+        "Holo scratching and edge whitening. Back shows wear.");
+    const consistent = evidence.replace("moderately", "heavily");
+    assert.equal(validateConditionAssessment({ ...saved, summary: consistent }, 4).summary, consistent);
+});

@@ -181,5 +181,12 @@ function withinFindings(reading: ConditionAssessment): ConditionAssessment {
         return { ...reading, condition: null, grade: null, confidence: "low",
             ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
     }
-    return { ...reading, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
+    // Remove only a conflicting conclusion. Retain the actual wear and
+    // disclosure wording, including when reopening an already capped record.
+    const summary = reading.summary.replace(
+        /(?:\bThese (?:visible )?(?:defects|issues|findings|signs)\s+|\s+)supports? (?:an? )?(near[ -]mint|(?:lightly|moderately|heavily)[ -]played|mint|damaged) assessment(?: and (?:limit(?:ed)? (?:estimated )?grades))?(?:[.!?]|$)/gi,
+        (phrase, label: string) => label.toLowerCase().replace(" ", "-") === condition
+            ? phrase : /^\s/.test(phrase) ? "." : "",
+    ).trim() || "Photo condition: " + condition.replaceAll("-", " ") + ".";
+    return { ...reading, summary, grade, condition, ...(cgcGrade !== undefined && { cgcGrade }) };
 }

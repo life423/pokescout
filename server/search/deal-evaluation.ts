@@ -509,12 +509,14 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 result.excludedListingIds = listingIds.filter(id => !pool.some(row => row.details.id === id));
                 result.evidence = pool.map(row => ({ listingId: row.details.id, key: dealEvidenceKey(row.review) }));
             }
-            // Up to five picks and three backups share the original 30-call
+            // Up to five picks and five backups share the original 30-call
             // budget. Never present a search-page snapshot as a current offer.
             const finalAt = deps.now();
             const limitFinalists = createLimiter(4);
             const attemptedFinalists = new Set<string>();
+            let finalReadsBlocked = false;
             const verifyPick = async (pick: DealRecommendation) => {
+                if (finalReadsBlocked) return null;
                 attemptedFinalists.add(pick.listingId);
                 const prior = pool.find(row => row.details.id === pick.listingId);
                 if (!prior) return null;
@@ -533,6 +535,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 } catch (error) {
                     signal?.throwIfAborted();
                     if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
+                    if (ebayBudgetFailure(error) || ebayRateLimited(error)) finalReadsBlocked = true;
                     return null;
                 }
             };
@@ -546,8 +549,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
                     a.row.review.refreshedTerms!.total! - b.row.review.refreshedTerms!.total!);
                 let filled = 0;
-                for (const { row } of backups.slice(0, 3)) {
-                    if (filled >= vacancies) break;
+                for (const { row } of backups.slice(0, 5)) {
+                    if (filled >= vacancies || finalReadsBlocked) break;
                     signal?.throwIfAborted();
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",

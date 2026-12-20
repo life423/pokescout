@@ -962,3 +962,24 @@ test("a failed cheap finalist cannot reappear as the cheapest passing comparison
     assert.deepEqual(result.evidence.map(e => e.listingId), [id(2)]);
     assert.deepEqual(result.excludedListingIds, [id(1)]);
 });
+
+test("a fourth verified backup fills a vacancy after two sold offers and changed shipping", async () => {
+    const rows = Array.from({ length: 10 }, (_, i) => listing(i + 1, 20 + i));
+    const checked: string[] = [];
+    const f = fixture(rows, rows.map(() => 7), {
+        finalist: async (listingId: string) => {
+            const i = rows.findIndex(row => row.id === listingId);
+            checked.push(listingId);
+            const row = { ...rows[i]!, retrievedAt: at };
+            if ([4,5,7].includes(i)) row.availability = "UNAVAILABLE";
+            if (i === 6) row.shipping = 14;
+            return row;
+        },
+        select: async () => ({ picks: rows.slice(0, 5).map((row,i) => pick(row.id, "quality-for-price", rows[(i+1)%5]!.id)) }),
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(p => p.listingId), [1,2,3,4,9].map(id));
+    assert.equal(checked.length, 9);
+    assert.equal(result.recommendations[4]!.total, 28);
+    assert.deepEqual(new Set(result.excludedListingIds), new Set([5,6,7,8].map(id)));
+});
