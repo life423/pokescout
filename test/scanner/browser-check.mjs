@@ -8,17 +8,14 @@ import fs from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { fixtureServer } from "../browser/fixture-server.mjs";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
 
 const WIDTHS = [360, 390, 820, 1440, 2560];
 const OUT = new URL("../../output/scanner/", import.meta.url);
 
 async function setup(t) {
-    const server = await createServer({ configFile: false, optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] },
-        esbuild: { jsx: "automatic" }, logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
-    await server.listen();
-    t.after(() => server.close());
+    const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
     t.after(() => browser.close());
     await fs.mkdir(OUT, { recursive: true });
