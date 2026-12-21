@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { parseAuctionLink } from "../../../shared/listing-link.ts";
 import { acquisitionCost, MONEY_CONFIG } from "../../../shared/money.ts";
 import { dollars } from "../../../shared/format.ts";
-import { REMINDER_WINDOW_HOURS, withinReminderWindow, type SniperJob, type SniperMode, type SniperQuote } from "../../../shared/sniper.ts";
+import { activeAuction, type SniperJob, type SniperMode, type SniperQuote } from "../../../shared/sniper.ts";
 import { DEFAULT_SNIPE_MARGIN, deliveredVsValue, SNIPE_MARGINS, suggestMaxBid } from "../../../shared/snipes/suggest.ts";
 import type { SnipeGroupView } from "../../../shared/snipes/view.ts";
 import { ApiRequestError, armSnipe, previewSnipe } from "../api";
@@ -49,7 +49,7 @@ export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], o
 
     let blocked = "";
     if (quote) {
-        if (!withinReminderWindow({ buyingOption: "AUCTION", endTime: quote.endTime }, now)) blocked = `Choose an active auction ending within ${REMINDER_WINDOW_HOURS} hours.`;
+        if (!activeAuction({ buyingOption: "AUCTION", endTime: quote.endTime }, now)) blocked = "This auction has ended.";
         else if (mode === "sandbox" && quote.shipping === null) blocked = "Shipping must be confirmed before a test bid.";
         else if (mode === "sandbox" && quote.highBidder) blocked = "This buyer already has the highest bid.";
         else if (Date.parse(quote.endTime) - now <= lead * 1000 + 5_000) blocked = `Too close to the end for a ${lead}-second snipe.`;

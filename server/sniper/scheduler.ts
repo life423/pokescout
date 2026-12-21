@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { withinReminderWindow } from "../../shared/sniper.ts";
+import { activeAuction } from "../../shared/sniper.ts";
 import { parseListingLink } from "../../shared/listing-link.ts";
 import { cents } from "../../shared/money.ts";
 import type { SniperArm, SniperJob, SniperMode, SniperQuote, SniperStatus } from "../../shared/sniper.ts";
@@ -55,7 +55,7 @@ function checkTerms(plan: SniperArm, quote: SniperQuote, now: number): string | 
     if (quote.title.trim() !== plan.quote.title.trim() || Date.parse(quote.endTime) !== Date.parse(plan.quote.endTime)) return "The auction title or ending time changed.";
     const age = now - Date.parse(quote.checkedAt);
     if (age < 0 || age > 30_000) return "The auction quote is stale.";
-    if (!withinReminderWindow({ buyingOption: "AUCTION", endTime: quote.endTime }, now)) return "Only active auctions ending within 12 hours are eligible.";
+    if (!activeAuction({ buyingOption: "AUCTION", endTime: quote.endTime }, now)) return "The auction has ended.";
     if (quote.minimumBid === null || quote.minimumBid <= 0) return "eBay did not confirm the minimum bid.";
     if (quote.minimumBid > plan.maxBid || (quote.currentBid !== null && quote.currentBid > plan.maxBid)) return "The bid needed exceeds your maximum.";
     if (plan.mode === "sandbox") {
