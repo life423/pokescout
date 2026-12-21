@@ -152,6 +152,11 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         // observation. It supplies no evidence. Never discard a photo claim.
         if (entry.value === "" && entry.photoIndex === null && (entry.source === "title" || entry.source === "item-specifics") &&
             (entry.field === "year" || entry.field === "grade") && (value.unreadableFields as IdentityField[]).includes(entry.field)) return null;
+        if (discardUnverifiedSellerClaims && entry.field === "grade" && entry.value === "" &&
+            entry.source === "title" && entry.photoIndex === null && /^no (?:numeric )?grade (?:stated|listed|provided)$/.test(norm(entry.evidence))) {
+            ignoredFields.add("grade");
+            return null;
+        }
         if (!short(entry.value, 100)) return fail();
         const r = { ...entry } as unknown as Reading;
         // One canonical value for a raw card; the holder description stays in the evidence.
@@ -259,7 +264,8 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         const grades = observations.filter(r => r.field === "grade");
         const grade = grades[0];
         if (grades.length === 1 && grade?.source === "photo" && /^\d+\s*\/\s*\d+$/.test(grade.value) &&
-            /\bnot (?:a |an )?(?:grading label|(?:numeric |certified |slab )?grade)\b/.test(norm(grade.evidence))) {
+            (/\bnot (?:a |an )?(?:grading label|(?:numeric |certified |slab )?grade)\b/.test(norm(grade.evidence)) ||
+                norm(grade.evidence) === norm("Printed collector number " + grade.value))) {
             const samePhoto = observations.filter(r => r.source === "photo" && r.photoIndex === grade.photoIndex);
             if (samePhoto.some(r => r.field === "grader" && r.value === "raw") &&
                 samePhoto.some(r => r.field === "number" && r.value === grade.value))
