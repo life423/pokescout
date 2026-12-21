@@ -1,0 +1,89 @@
+/* The Grade page's photo guide, notes and result additions. Laid out by the space the page gives it
+   (container queries), so it fits wherever it is mounted. Holo foil tokens only. */
+.setup { container-type: inline-size; }
+.layout { display: grid; gap: var(--space-4); }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.title { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; letter-spacing: -.01em; }
+.lead { margin: var(--space-2) 0 0; max-width: 60ch; color: var(--text-soft); font-size: var(--text-sm); }
+.side { display: grid; gap: var(--space-4); align-content: start; }
+@container (min-width: 960px) {
+    .layout { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); column-gap: var(--space-6); align-items: start; }
+    .head { grid-column: 1 / -1; }
+    .title { font-size: var(--text-hero); }
+    .side { position: sticky; top: var(--space-5); }
+}
+@container (min-width: 1500px) { .layout { grid-template-columns: minmax(0, 8fr) minmax(0, 5fr); column-gap: var(--space-7); } }
+
+.card { container-type: inline-size; padding: var(--space-4); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface); }
+.card[data-over] { box-shadow: 0 0 0 2px var(--focus); }
+.cardHead { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
+.cardHead h2, .answers h2 { margin: 0; font-size: var(--text-lg); font-weight: 800; }
+.count { color: var(--text-soft); font-size: var(--text-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sub { margin: var(--space-1) 0 var(--space-3); color: var(--text-muted); font-size: var(--text-sm); }
+.progress { display: flex; gap: 4px; margin-bottom: var(--space-3); }
+.progress i { flex: 1; height: 4px; border-radius: var(--radius-pill); background: var(--surface-raised); }
+.progress i[data-done] { background: var(--foil-cyan); }
+
+.steps { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+@container (min-width: 560px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 1100px) { .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.step { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); width: 100%; min-height: 72px; height: 100%;
+    padding: var(--space-2) var(--space-3); border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-panel); color: inherit; text-align: left; cursor: pointer; }
+.step:hover { background: var(--surface-hover); }
+.step[data-done] { border-color: color-mix(in oklch, var(--foil-mint) 40%, var(--border-soft)); }
+.stepName { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: 700; }
+.stepHow { display: block; margin-top: 2px; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.35; }
+.need { padding: 0 7px; border: 1px solid color-mix(in oklch, var(--foil-cyan) 50%, transparent); border-radius: var(--radius-pill); color: var(--foil-cyan); font-size: 11px; font-weight: 700; }
+.stepAction { display: inline-flex; align-items: center; gap: 6px; color: var(--text-soft); font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
+.stepAction[data-ok] { color: var(--foil-mint); }
+.stepAction svg { stroke: currentColor; stroke-width: 2.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.thumb { justify-self: center; width: 40px; height: 56px; border-radius: 5px; object-fit: cover; border: 1px solid var(--border); }
+
+/* A small card drawing; the cyan mark shows the part to photograph. */
+.diagram { position: relative; justify-self: center; width: 40px; height: 56px; overflow: hidden; border: 2px solid var(--border-control); border-radius: 5px; background: var(--surface); }
+.diagram::after { content: ""; position: absolute; background: var(--foil-cyan); }
+.diagram[data-part="front"]::after { inset: 4px; border-radius: 2px; opacity: .35; }
+.diagram[data-part="back"]::after { left: 11px; right: 11px; top: 17px; bottom: 17px; border-radius: 50%; opacity: .55; }
+.diagram[data-part="tl"]::after { left: -2px; top: -2px; width: 16px; height: 16px; border-bottom-right-radius: 8px; }
+.diagram[data-part="tr"]::after { right: -2px; top: -2px; width: 16px; height: 16px; border-bottom-left-radius: 8px; }
+.diagram[data-part="bl"]::after { left: -2px; bottom: -2px; width: 16px; height: 16px; border-top-right-radius: 8px; }
+.diagram[data-part="br"]::after { right: -2px; bottom: -2px; width: 16px; height: 16px; border-top-left-radius: 8px; }
+.diagram[data-part="tilt"] { transform: rotate(-10deg); }
+.diagram[data-part="tilt"]::after { left: -6px; right: -6px; top: 20px; height: 10px; transform: rotate(-30deg); background: linear-gradient(90deg, transparent, var(--foil-gold), var(--foil-pink), transparent); }
+
+.buttons { display: grid; gap: var(--space-2); margin-top: var(--space-4); }
+@container (min-width: 520px) { .buttons { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); max-width: 560px; } }
+.primary, .secondary { min-height: 52px; padding: 0 var(--space-4); border-radius: 12px; font-weight: 700; font-size: var(--text-md); cursor: pointer; }
+.primary { border: 0; background: var(--primary); color: var(--on-primary); }
+.primary:hover:not(:disabled) { background: var(--primary-hover); }
+.primary:disabled { opacity: .5; cursor: default; }
+.secondary { border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.secondary:hover { background: var(--surface-hover); }
+.dropHint { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--text-sm); }
+.tips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); margin: var(--space-4) 0 0; padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-xs); list-style: none; }
+@container (min-width: 640px) { .tips { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.tips strong { display: block; color: var(--text); font-size: var(--text-sm); }
+
+.notesLabel { display: block; margin: 0; font-size: var(--text-lg); font-weight: 800; }
+.notes { display: block; font: inherit; color: inherit; width: 100%; min-height: 112px; padding: var(--space-3) var(--space-4); resize: vertical; border: 1px solid var(--border-control); border-radius: 12px;
+    background: var(--surface-panel); line-height: 1.45; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-3); }
+.chip { min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); color: var(--text-soft); font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.chip:hover { color: var(--text); background: var(--surface-hover); }
+.notesMeta { display: flex; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); color: var(--text-muted); font-size: var(--text-xs); }
+.go { display: grid; gap: var(--space-2); }
+.go p { margin: 0; text-align: center; color: var(--text-muted); font-size: var(--text-sm); }
+
+.answers { display: grid; gap: var(--space-3); }
+.answers ul { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.answers li { padding: var(--space-3) var(--space-4); border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-panel); }
+.said { margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
+.said q { color: var(--text-soft); font-weight: 600; }
+.answer { margin: var(--space-1) 0 0; }
+.resultActions { container-type: inline-size; }
+.resultActions .buttons { margin-top: 0; }
+.saved { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--text-sm); }
+
+:where(.setup, .answers, .resultActions) :is(button, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (forced-colors: active) { .diagram::after, .progress i[data-done] { background: Highlight; } }

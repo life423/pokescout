@@ -1,0 +1,83 @@
+import { useState, type DragEvent } from "react";
+import { capturePlan, type ShotKind } from "../../../../shared/scanner/capture-plan.ts";
+import { imageFiles } from "../../photo-capture.ts";
+import { CheckIcon } from "./icons.tsx";
+import styles from "./GradeGuide.module.css";
+
+/** One line on how to take each photo, written for the page (the viewfinder has its own tips). */
+const HOW: Partial<Record<ShotKind, string>> = {
+    front: "Whole card, flat, filling the frame",
+    back: "Turn it over, same framing",
+    "corner-top-left": "Get close: the corner fills the screen",
+    "corner-top-right": "Same, top right",
+    "corner-bottom-left": "Same, bottom left",
+    "corner-bottom-right": "Same, bottom right",
+    tilt: "Tilt toward a light so the shine crosses the art",
+};
+const DIAGRAM: Partial<Record<ShotKind, string>> = {
+    front: "front", back: "back", "corner-top-left": "tl", "corner-top-right": "tr", "corner-bottom-left": "bl", "corner-bottom-right": "br", tilt: "tilt",
+};
+const STEPS = capturePlan({ holder: "none", holo: true }).map(step => ({ ...step, title: step.kind === "tilt" ? "Tilt (holo cards)" : step.title }));
+export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
+
+/**
+ * The seven suggested photos as a numbered guide. Only the front is needed; each step shows a
+ * small drawing of which part to shoot, and a thumbnail with Retake once taken. On a phone the
+ * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
+ */
+export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles }: {
+    /** Taken photos by step, as image URLs. */
+    photos: Partial<Record<ShotKind, string>>;
+    /** True on a phone or tablet with a camera: steps say Take and the main button starts the guide. */
+    camera: boolean;
+    onStep: (kind: ShotKind) => void;
+    /** The main button: start (or continue) the guided camera on a phone, choose photos on a computer. */
+    onStart: () => void;
+    /** Phone only: pick from the library instead. */
+    onUpload: () => void;
+    /** Photos dropped or pasted on the guide, in no particular order; the page decides where they go. */
+    onFiles: (files: File[]) => void;
+}) {
+    const taken = STEPS.filter(step => photos[step.kind]).length;
+    const [over, setOver] = useState(false);
+    const drop = camera ? {} : {
+        onDragOver: (event: DragEvent) => { if ([...event.dataTransfer.types].includes("Files")) { event.preventDefault(); setOver(true); } },
+        onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); },
+        onDrop: (event: DragEvent) => { event.preventDefault(); setOver(false); onFiles(imageFiles(event.dataTransfer.files)); },
+    };
+    return <section className={styles.card} aria-labelledby="photo-guide-title" data-over={over || undefined} {...drop}>
+        <div className={styles.cardHead}>
+            <h2 id="photo-guide-title">Photo guide</h2>
+            <span className={styles.count} aria-live="polite">{taken} of {STEPS.length} taken</span>
+        </div>
+        <p className={styles.sub}>{STEPS.length} photos give the surest grade. Only the front is needed, so skip any you like.</p>
+        <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
+        <ol className={styles.steps}>
+            {STEPS.map((step, index) => {
+                const photo = photos[step.kind];
+                return <li key={step.kind}>
+                    <button type="button" className={styles.step} data-done={photo ? true : undefined} onClick={() => onStep(step.kind)}
+                        aria-label={`${index + 1}. ${step.title}${step.required ? ", needed" : ""}: ${photo ? "taken, retake it" : camera ? "take it" : "add it"}`}>
+                        {photo ? <img className={styles.thumb} src={photo} alt="" /> : <span className={styles.diagram} data-part={DIAGRAM[step.kind]} aria-hidden="true" />}
+                        <span>
+                            <span className={styles.stepName}>{index + 1}. {step.title}{step.required && <span className={styles.need}>Needed</span>}</span>
+                            <span className={styles.stepHow}>{HOW[step.kind]}</span>
+                        </span>
+                        <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Retake</> : camera ? "Take" : "Add"}</span>
+                    </button>
+                </li>;
+            })}
+        </ol>
+        <div className={styles.buttons}>
+            <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
+            {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
+        </div>
+        {!camera && <p className={styles.dropHint}>Or drop photos anywhere on this card.</p>}
+        <ul className={styles.tips} aria-label="Tips for good photos">
+            <li><strong>Fill the frame</strong>Card edges near the guide</li>
+            <li><strong>Lay it flat</strong>On a plain, dark surface</li>
+            <li><strong>No glare</strong>Tilt away from lamps</li>
+            <li><strong>Even light</strong>Bright, no hard shadows</li>
+        </ul>
+    </section>;
+}

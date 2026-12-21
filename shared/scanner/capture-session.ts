@@ -42,6 +42,17 @@ export function initialCapture(holder: Holder = "none", holo = false): CaptureSt
     return { screen: "setup", holder, holo, plan: capturePlan({ holder, holo }), current: null, shots: {}, skipped: [], reviewed: false, certText: "", notesText: "", grader: null, startedAt: null };
 }
 
+/**
+ * Opens the camera straight at one step, keeping photos already taken (from the Grade page's photo
+ * guide, where each step is a button). After that photo it carries on to the next open step.
+ */
+export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string }): CaptureState {
+    const base = initialCapture(options.holder, options.holo);
+    const shots = Object.fromEntries((options.shots ?? []).filter(shot => base.plan.some(step => step.kind === shot.kind)).map(shot => [shot.kind, shot])) as CaptureState["shots"];
+    const startAt = base.plan.some(step => step.kind === options.startAt) ? options.startAt : base.plan[0]!.kind;
+    return { ...base, screen: "shoot", current: startAt, shots, startedAt: options.at };
+}
+
 const taken = (state: CaptureState) => new Set(Object.keys(state.shots) as ShotKind[]);
 
 /** After a photo or a skip: on to the next open step, or to review when none is left (or when this was a retake). */

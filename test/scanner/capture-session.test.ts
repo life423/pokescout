@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBundle, captureReducer, initialCapture, needsRetake, readyToSend, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
+import { buildBundle, captureReducer, initialCapture, needsRetake, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
 import { shot } from "./fixtures.ts";
 
@@ -102,4 +102,17 @@ test("scanner session: notes are trimmed into the bundle, and blank notes become
     state = captureReducer(state, { type: "notes", text: " " });
     assert.equal(buildBundle(state, { id: "b_abcdefgh18", at: AT, platform: "mobile-web" }).notes, null);
     assert.equal(captureReducer(state, { type: "notes", text: "y".repeat(900) }).notesText.length, 500);
+});
+
+test("capture session: opening at a step from the photo guide keeps earlier photos and moves on", () => {
+    const front = shot("front");
+    let state = resumeCapture({ holder: "none", holo: true, startAt: "corner-top-left", shots: [front], at: "2026-12-21T10:00:00Z" });
+    assert.equal(state.screen, "shoot");
+    assert.equal(state.current, "corner-top-left");
+    assert.deepEqual(Object.keys(state.shots), ["front"]);
+    state = captureReducer(state, { type: "take", shot: shot("corner-top-left") });
+    assert.equal(state.current, "back", "then the first open step in order");
+    const stray = resumeCapture({ holder: "top-loader", startAt: "tilt", shots: [shot("tilt")], at: "2026-12-21T10:00:00Z" });
+    assert.equal(stray.current, "front", "a step not in this plan opens at the first step");
+    assert.deepEqual(stray.shots, {}, "and photos from outside the plan are dropped");
 });

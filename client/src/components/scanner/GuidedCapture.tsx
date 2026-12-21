@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { canScanCards, liveCameraAvailable } from "../../photo-capture.ts";
-import { captureReducer, initialCapture, buildBundle, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
+import { captureReducer, initialCapture, resumeCapture, buildBundle, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CaptureBundle, CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
-import type { Holder } from "../../../../shared/scanner/capture-plan.ts";
+import type { Holder, ShotKind } from "../../../../shared/scanner/capture-plan.ts";
 import type { LumaFrame } from "../../../../shared/scanner/quality.ts";
 import { bundleId, capturePlatform } from "./frames.ts";
 import { SetupScreen } from "./SetupScreen.tsx";
@@ -39,17 +39,26 @@ function useCamera(wanted: boolean): CameraState {
  * what there is. Checks run on the phone and only ever advise. Hands back a CaptureBundle and
  * makes no network calls.
  */
-export function GuidedCapture({ holder = "none", holo = false, onSend, onCancel }: {
-    holder?: Holder; holo?: boolean; onSend: (bundle: CaptureBundle) => void; onCancel: () => void;
+export function GuidedCapture({ holder = "none", holo = false, startAt, shots, onSend, onCancel }: {
+    holder?: Holder; holo?: boolean;
+    /** Open the camera at this step instead of the holder question (the Grade page's photo guide). */
+    startAt?: ShotKind;
+    /** Photos already taken, kept when opening at a step. */
+    shots?: readonly CapturedShot[];
+    onSend: (bundle: CaptureBundle) => void; onCancel: () => void;
 }) {
-    const [state, dispatch] = useReducer(captureReducer, undefined, () => initialCapture(holder, holo));
+    const [state, dispatch] = useReducer(captureReducer, undefined, () => startAt
+        ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString() }) : initialCapture(holder, holo));
     const camera = useCamera(state.screen !== "setup" || state.startedAt !== null);
     // The front photo's grey copy, so the tilt step can tell that the shine moved.
     const reference = useRef<LumaFrame | null>(null);
     const dialog = useRef<HTMLDivElement>(null);
 
     // Escape and the close button: from a step, back (keeping every photo); from setup or review, close.
-    const back = useCallback(() => { if (state.screen === "shoot") dispatch({ type: "back" }); else onCancel(); }, [state.screen, onCancel]);
+    // Opened at a step with nothing taken yet, back closes too (there is no holder question to return to).
+    const back = useCallback(() => {
+        if (state.screen !== "shoot" || startAt && !state.reviewed && !Object.keys(state.shots).length) onCancel(); else dispatch({ type: "back" });
+    }, [state.screen, state.reviewed, state.shots, startAt, onCancel]);
     useEffect(() => {
         const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); back(); } };
         window.addEventListener("keydown", key);
