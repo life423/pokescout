@@ -30,8 +30,8 @@
 @media (prefers-reduced-motion: reduce) { .navIndicator { transition: none; } .navButton[aria-current] .navIcon { animation: none; } }
 .main { width: 100%; max-width: 75rem; margin-inline: auto; padding: var(--space-5) 32px calc(var(--space-7) + env(safe-area-inset-bottom)); }
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
-@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="movers"]) :is(.header, .main) { max-width: 82.5rem; } }
-@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="movers"]) :is(.header, .main) { max-width: 117.5rem; padding-inline: 64px; } }
+@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 82.5rem; } }
+@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 117.5rem; padding-inline: 64px; } }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
 @media (max-width: 40rem) {
