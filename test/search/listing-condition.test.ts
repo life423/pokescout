@@ -54,7 +54,8 @@ test("[critical:photoCrease] Dark Hypno and Nidoqueen crossing lines require a c
             ? { ...f, detail, severity: "moderate" } : f) }, 4);
     };
     const hypno = "Front is visible; several narrow line-like marks cross the upper yellow border and header area.";
-    for (const text of [hypno, "Several pale lines crossing the artwork.", "Multiple linear marks run across the front border."]) {
+    const pichu = "Holo surface has numerous visible scratches or scuff-like lines across the artwork.";
+    for (const text of [hypno, pichu, "Several pale lines crossing the artwork.", "Multiple linear marks run across the front border."]) {
         const result = read(text);
         assert.deepEqual([result.condition, result.grade, result.cgcGrade, result.confidence], [null, null, null, "low"], text);
     }

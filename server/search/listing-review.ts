@@ -252,6 +252,20 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     if (Object.hasOwn(value, "photoIdentity")) for (const field of ["name", "number"] as const)
         if (!frontReadings.some(item => item.field === field)) ignoredFields.add(field);
     const declaredUnreadable = (value.unreadableFields as IdentityField[]).filter(field => !frontReadings.some(item => item.field === field));
+    // A photo reader can copy the collector fraction into an explicitly
+    // unreadable grade while explaining that it isn't a grade. Only discard
+    // the duplicate if that same photo independently identifies a raw card.
+    if (declaredUnreadable.includes("grade") && !observations.some(r => r.field === "grader" && r.value !== "raw")) {
+        const grades = observations.filter(r => r.field === "grade");
+        const grade = grades[0];
+        if (grades.length === 1 && grade?.source === "photo" && /^\d+\s*\/\s*\d+$/.test(grade.value) &&
+            /\bnot (?:a |an )?(?:grading label|(?:numeric |certified |slab )?grade)\b/.test(norm(grade.evidence))) {
+            const samePhoto = observations.filter(r => r.source === "photo" && r.photoIndex === grade.photoIndex);
+            if (samePhoto.some(r => r.field === "grader" && r.value === "raw") &&
+                samePhoto.some(r => r.field === "number" && r.value === grade.value))
+                observations.splice(observations.indexOf(grade), 1);
+        }
+    }
     const unreadableFields = [...declaredUnreadable, ...[...ignoredFields].filter(field =>
         !declaredUnreadable.includes(field) && !observations.some(item => item.field === field))];
     for (const field of FIELDS) {

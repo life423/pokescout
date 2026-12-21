@@ -36,6 +36,24 @@ test("Clefairy 336871154841 Base Set title cannot override the photographed Base
     }
 });
 
+test("Pichu: a disclaimed duplicate collector fraction is not a slab grade", () => {
+    const grade = { ...photo("grade", "12/111"), evidence: "Printed number is not a grading label" };
+    const raw = { ...reading(), observations: [photo("name", "Pichu"), grade, photo("number", "12/111"),
+        photo("grader", "raw"), ...reading().observations.slice(2)] };
+    const before = JSON.stringify(raw);
+    const result = validateListingReading(raw, details, 2, true);
+    assert.ok(result.observations.some(row => row.field === "number" && row.value === "12/111"));
+    assert.ok(result.unreadableFields?.includes("grade"));
+    assert.ok(!result.observations.some(row => row.field === "grade"));
+    assert.equal(JSON.stringify(raw), before);
+    for (const change of [{ value: "8" }, { value: "13/111" }, { photoIndex: 2 }, { evidence: "Label reads 12/111" }]) {
+        const observations = raw.observations.map(row => row === grade ? { ...grade, ...change } : row);
+        assert.throws(() => validateListingReading({ ...raw, observations }, details, 2, true), /usable evidence/);
+    }
+    const slab = raw.observations.map(row => row.field === "grader" ? photo("grader", "PSA") : row);
+    assert.throws(() => validateListingReading({ ...raw, observations: slab }, details, 2, true), /usable evidence/);
+});
+
 test("unverified seller claims do not erase independent photos or manufacture release years", () => {
     const raw = { ...reading(), observations: [...reading().observations,
         title("grader", "PSA", "No grader listed"), photo("year", "1999")] };
