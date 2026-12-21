@@ -83,7 +83,7 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
         return { label: `${criteria.grader} ${criteria.grade}`, price: value.estimate.price, salesUsed: value.estimate.salesUsed, windowDays: value.estimate.windowDays, others: [] };
     const row = (code: ConditionCode) => value.conditions.find(entry => entry.condition === code);
     const nm = row("NM");
-    return { label: CONDITION_NAMES.NM, price: nm?.price ?? null, salesUsed: nm?.salesUsed ?? 0, windowDays: value.estimate.windowDays,
+    return { label: CONDITION_NAMES.NM, price: nm?.price ?? null, salesUsed: nm?.salesUsed ?? 0, windowDays: nm?.windowDays ?? null,
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 

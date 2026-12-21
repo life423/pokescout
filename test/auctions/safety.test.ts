@@ -1,4 +1,5 @@
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
+import { valueCard } from "../../server/value/service.ts";
 import { passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { test } from "node:test";
@@ -346,4 +347,25 @@ test("null catalog edition requires Unlimited photo evidence on Team Rocket but 
     const { deps } = checkedAuction(details(1, { title: "Charizard 4/130 Base Set 2 Holo" }), undefined, false, "");
     deps.value = async () => value({ ...single, edition: null });
     assert.equal(shown(await run(deps, filtered({ ...single, edition: "any" })))[0]?.predicted, 289);
+});
+
+test("condition window follows the Near Mint sales from Value to the market row", async () => {
+    const sales = Array.from({ length: 45 }, (_, id) => ({
+        id, title: "Dark Charizard 4/82 Team Rocket Unlimited Holo " + (id < 40 ? "LP" : "NM"),
+        soldOn: id < 40 ? "2026-12-17" : "2026-08-01", price: 200 + id, currency: "USD", saleType: "auction",
+        grader: null, grade: null, qualifier: null, variant: "Holofoil", attribution: "exact",
+        sellerCountry: "US", url: null, itemId: String(200000000000 + id),
+    }));
+    const result = await valueCard({ catalogId: printing.catalogId, target: { kind: "raw", condition: "any" }, today: "2026-12-21" },
+        undefined, {
+            async get() { return { id: printing.cardId, name: printing.name, number: "4", total_set_number: 82, set: { name: printing.set },
+                prices: [{ source: "tcgplayer", currency: "USD", variant: "Holofoil", condition: "Near Mint", market_price: 240 }] }; },
+            sales: { async load() { return { sales, complete: true }; } },
+            async read() { return { reads: new Map(), failed: false }; }, async label() { return null; }, async log() {},
+        });
+    assert.equal(result.estimate.windowDays, 30);
+    const events = await run({ ...checkedAuction().deps, async value() { return result; } });
+    const market = events.find(event => event.type === "market")?.market;
+    assert.equal(market?.salesUsed, 5);
+    assert.equal(market?.windowDays, 180);
 });
