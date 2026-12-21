@@ -7,7 +7,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { AUDIT_CARDS, INSPECT_DIR, JUDGMENT_DIR } from "./config.ts";
+import { AUDIT_CARDS, INSPECT_DIR, INSPECT_ROUND2_DIR, JUDGMENT_DIR, JUDGMENT_ROUND2_DIR, ROUND2_SAMPLE_FILE } from "./config.ts";
+import { mergeRounds } from "./merge-rounds.ts";
 import { readLabels, SHORT_TO_BAND, writeLabels, type CardLabel, type CollectorJudgment, type CopyJudgment, type JudgmentConfidence, type ShortBand } from "./labels.ts";
 
 interface PacketCopy { letter: string; listingId: string; delivered: number | null; photoCount: number }
@@ -79,7 +80,7 @@ export function applyJudgment(label: CardLabel, judgment: CollectorJudgment): Ca
             id: copy.id, band: copy.band ? SHORT_TO_BAND[copy.band] : existing?.band ?? null,
             bandSource: copy.band ? "photo" : existing?.bandSource ?? null,
             delivered: copy.delivered ?? existing?.delivered ?? null,
-            note: [existing?.note, `photo: ${copy.band ?? "unknown"} (${copy.bandConfidence})${copy.defects.length ? `; ${copy.defects.join(", ")}` : ""}`].filter(Boolean).join(" | "),
+            note: [existing?.note?.split(/(?:^| \| )photo: /)[0], `photo: ${copy.band ?? "unknown"} (${copy.bandConfidence})${copy.defects.length ? `; ${copy.defects.join(", ")}` : ""}`].filter(Boolean).join(" | "),
         });
     }
     return {
@@ -100,22 +101,31 @@ export function applyJudgment(label: CardLabel, judgment: CollectorJudgment): Ca
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const labels = await readLabels();
     if (!labels) throw new Error("No labels.json yet. Run npm run answerkey:labels first.");
+    const sample = await fs.readFile(ROUND2_SAMPLE_FILE, "utf8").then(text => JSON.parse(text) as Record<string, { open: number }>).catch(() => null);
+    const load = async (judgments: string, packets: string, slug: string) => {
+        const file = path.join(judgments, `${slug}.json`);
+        const raw = JSON.parse(await fs.readFile(file, "utf8")) as RawJudgment;
+        const packet = JSON.parse(await fs.readFile(path.join(packets, slug, "packet.json"), "utf8")) as { copies: PacketCopy[] };
+        return toCollectorJudgment({ ...raw, slug }, packet, (await fs.stat(file)).mtime.toISOString());
+    };
+    const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+    const outcomes: Record<string, number> = {};
     let applied = 0;
     const problems: string[] = [];
     for (const card of AUDIT_CARDS) {
-        const file = path.join(JUDGMENT_DIR, `${card.slug}.json`);
-        let raw: RawJudgment, packet: { copies: PacketCopy[] }, stat;
         try {
-            raw = JSON.parse(await fs.readFile(file, "utf8"));
-            packet = JSON.parse(await fs.readFile(path.join(INSPECT_DIR, card.slug, "packet.json"), "utf8"));
-            stat = await fs.stat(file);
-        } catch { problems.push(`${card.slug}: no judgment`); continue; }
-        try {
-            const judgment = toCollectorJudgment({ ...raw, slug: card.slug }, packet, stat.mtime.toISOString());
+            let judgment = await load(JUDGMENT_DIR, INSPECT_DIR, card.slug);
+            const second = await load(JUDGMENT_ROUND2_DIR, INSPECT_ROUND2_DIR, card.slug).catch(error => { if (missing(error)) return null; throw error; });
+            if (second) {
+                const merged = mergeRounds(judgment, second, sample?.[card.slug]?.open ?? 0);
+                judgment = { ...merged.judgment, rounds: merged.rounds };
+                outcomes[merged.rounds.outcome] = (outcomes[merged.rounds.outcome] ?? 0) + 1;
+            }
             labels.cards[card.slug] = applyJudgment(labels.cards[card.slug]!, judgment);
             applied++;
-        } catch (error) { problems.push(error instanceof Error ? error.message : String(error)); }
+        } catch (error) { problems.push(missing(error) ? `${card.slug}: no judgment` : `${card.slug}: ${error instanceof Error ? error.message : String(error)}`); }
     }
+    if (Object.keys(outcomes).length) console.log("Second round:", outcomes);
     await writeLabels(labels);
     console.log(`Applied ${applied} judgment(s).${problems.length ? `\n${problems.join("\n")}` : ""}`);
 }

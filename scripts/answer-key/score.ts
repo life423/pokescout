@@ -26,7 +26,7 @@ interface CardScore {
     /** The newest local run's recorded first pick, and how the collector judged it. */
     savedPick: string | null; savedPickVerdict: string | null;
     scoreable: boolean; winner: string | null; picks: string[]; selection: ReplayResult["selection"];
-    exact: boolean; tie: boolean; prohibitedPick: string | null;
+    exact: boolean; tie: boolean; prohibitedWinner: boolean; prohibitedPick: string | null;
     miss: null | { kind: MissKind; detail: string };
     /** Why each replayed copy that did not reach the comparison was left out. */
     exclusions: Record<string, number>;
@@ -122,6 +122,7 @@ for (const card of AUDIT_CARDS) {
         top5: !!winner && !!label.collector?.top5.includes(winner), winnerInspected: label.collector ? !!judged(winner) : null,
         winnerBand: judged(winner)?.band ?? null, savedPick, savedPickVerdict: verdict(savedPick),
         scoreable: assessedRuns.length > 0, winner, picks, exclusions, poolSize: result.pool.length, selection: result.selection, exact, tie,
+        prohibitedWinner: !!winner && label.prohibited.some(row => row.id === winner),
         prohibitedPick: picks.find(id => label.prohibited.some(row => row.id === id)) ?? null,
         miss: tie ? null : explainMiss(snapshot, label, result, winner), runs: runScores, error: result.error });
     console.log(`${card.slug}: ${tie ? (exact ? "HIT" : "TIE") : "MISS"} winner=${winner ?? "none"} label=${label.best}${tie ? "" : ` (${scores.at(-1)!.miss!.kind}: ${scores.at(-1)!.miss!.detail})`}`);
@@ -137,6 +138,9 @@ const summarize = (rows: CardScore[]) => ({
     labeled: rows.length, exact: rows.filter(row => row.exact).length, tie: rows.filter(row => row.tie).length,
     exactPercent: pct(rows.filter(row => row.exact).length, rows.length), tiePercent: pct(rows.filter(row => row.tie).length, rows.length),
     top5: rows.filter(row => row.top5).length,
+    /** The pipeline picked a copy no inspector has looked at: unknown, neither right nor wrong. */
+    unjudgedWinner: rows.filter(row => row.winner && row.winnerInspected === false).length,
+    prohibitedWinner: rows.filter(row => row.prohibitedWinner).length,
     prohibitedPicks: rows.filter(row => row.prohibitedPick).length,
     misses: Object.fromEntries((["not discovered", "not reviewed", "timed out", "rejected", "outranked", "no pick"] as MissKind[])
         .map(kind => [kind, rows.filter(row => row.miss?.kind === kind).length])),
@@ -160,12 +164,13 @@ await fs.mkdir(REPORT_DIR, { recursive: true });
 const base = path.join(REPORT_DIR, `${version}-${date}`);
 await fs.writeFile(`${base}.json`, JSON.stringify(report, null, 2) + "\n");
 const line = (name: string, s: ReturnType<typeof summarize>) =>
-    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.top5} | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
+    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.top5} | ${s.unjudgedWinner} | ${s.prohibitedWinner} | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
 const markdown = [`# Answer key score: ${version} (${date}, ${commit})`, "",
     `Winner rule premium ${labels.premiumPercent}% per condition step. Offline, $0, ${report.networkRequests} network requests.`, "", report.method, "",
-    "| Set | Labeled | Exact ID | Exact or acceptable | In top 5 | Prohibited picks | Misses |", "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    "| Set | Labeled | Exact ID | Exact or acceptable | First pick in top 5 | First pick never inspected | First pick prohibited | Prohibited anywhere in five | Misses |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     line("All labeled cards", report.all), line("Cards with saved assessments", report.scoreable), line("Sure labels (human-confirmed or audit-agreed)", report.sure), line("Sure, with saved assessments", report.sureScoreable),
     line("AI photo labels, high/medium confidence", report.aiHighMedium), line("AI photo labels high/medium, with saved assessments", report.aiHighMediumScoreable), "",
+    "Exact or acceptable is lenient: always taking the cheapest inspected copy also scores high on it. Judge ranking changes by exact ID and first pick in top 5.", "",
     "Label sources: " + Object.entries(scores.reduce((all, row) => { all[row.source] = (all[row.source] ?? 0) + 1; return all; }, {} as Record<string, number>)).map(([k, n]) => `${k} ${n}`).join(", ") +
         ". ai-provisional labels come from Claude's blind inspection of the seller photos; only Andrew's confirmations are ground truth.", "",
     `Per local run (recorded answers where today's request matches): ${report.perRun.exact}/${report.perRun.runs} exact, ${report.perRun.tie}/${report.perRun.runs} exact or tie.`, "",
@@ -174,7 +179,7 @@ const markdown = [`# Answer key score: ${version} (${date}, ${commit})`, "",
     "Why replayed copies were left out of the comparison (all scored cards):", "",
     ...Object.entries(report.exclusions).sort((a, b) => b[1] - a[1]).map(([rule, count]) => `- ${rule}: ${count}`), "",
     "| # | Card | Label | Source | Photo confidence | Pipeline winner (band seen) | Comparison | Result | Newest saved pick |", "| ---: | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...scores.map(row => `| ${row.audit} | ${row.name} | ${row.best.split("|")[1]} | ${row.source} | ${row.judgment ?? "-"} | ${row.winner?.split("|")[1] ?? "none"}${row.winnerBand ? ` (${row.winnerBand})` : row.winner && row.winnerInspected === false ? " (not inspected)" : ""} | ${row.selection} | ${row.tie ? (row.exact ? "hit" : "acceptable") : `${row.miss!.kind}: ${row.miss!.detail.replace(/\|/g, "/")}`}${row.top5 && !row.tie ? " · in top 5" : ""}${row.prohibitedPick ? " · PROHIBITED PICK" : ""} | ${row.savedPick ? `${row.savedPick.split("|")[1]} (${row.savedPickVerdict ?? "-"})` : "-"} |`),
+    ...scores.map(row => `| ${row.audit} | ${row.name} | ${row.best.split("|")[1]} | ${row.source} | ${row.judgment ?? "-"} | ${row.winner?.split("|")[1] ?? "none"}${row.winnerBand ? ` (${row.winnerBand})` : row.winner && row.winnerInspected === false ? " (not inspected)" : ""} | ${row.selection} | ${row.tie ? (row.exact ? "hit" : "acceptable") : `${row.miss!.kind}: ${row.miss!.detail.replace(/\|/g, "/")}`}${row.top5 && !row.tie ? " · in top 5" : ""}${row.prohibitedPick ? row.prohibitedWinner ? " · FIRST PICK PROHIBITED" : " · prohibited copy lower in the five" : ""} | ${row.savedPick ? `${row.savedPick.split("|")[1]} (${row.savedPickVerdict ?? "-"})` : "-"} |`),
     ""].join("\n");
 await fs.writeFile(`${base}.md`, markdown);
 removeOfflineData();

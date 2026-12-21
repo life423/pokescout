@@ -15,6 +15,10 @@ export const REPORT_DIR = path.join(ANSWER_KEY_DIR, "reports");
 /** Blind inspection packets (lettered copies, contact sheets) and the judgments written against them. */
 export const INSPECT_DIR = path.join(ANSWER_KEY_DIR, "inspect");
 export const JUDGMENT_DIR = path.join(ANSWER_KEY_DIR, "judgments");
+/** Second round: the current top three re-judged blind among uninspected copies that cost no more. */
+export const INSPECT_ROUND2_DIR = path.join(ANSWER_KEY_DIR, "inspect-round2");
+export const JUDGMENT_ROUND2_DIR = path.join(ANSWER_KEY_DIR, "judgments-round2");
+export const ROUND2_SAMPLE_FILE = path.join(ANSWER_KEY_DIR, "round2-sample.json");
 
 /** Buyer ZIPs never enter the answer key. Every saved destination becomes this token. */
 export const DESTINATION_TOKEN = "search-destination";

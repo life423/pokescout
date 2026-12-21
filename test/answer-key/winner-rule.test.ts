@@ -91,9 +91,9 @@ test("a per-step premium table replaces the flat premium for the steps it names"
 });
 
 test("per-step premiums compound across steps and are measured from the cheapest copy", () => {
-    // MP to NM under the vintage table: 1.35 * 1.60 = 2.16, so $10.00 allows $21.60.
-    assert.equal(scheduledLimitCents(10, "moderately-played", "near-mint", PREMIUM_PRESETS.vintage), 2160);
-    const rows = [copy("mp", "moderately-played", 10), copy("nm", "near-mint", 21.6), copy("nm-high", "near-mint", 21.61)];
+    // MP to NM under the vintage table: 1.30 * 1.65 = 2.145, so $10.00 allows $21.45.
+    assert.equal(scheduledLimitCents(10, "moderately-played", "near-mint", PREMIUM_PRESETS.vintage), 2145);
+    const rows = [copy("mp", "moderately-played", 10), copy("nm", "near-mint", 21.45), copy("nm-high", "near-mint", 21.46)];
     const result = chooseWinner(rows, { stepPremiums: PREMIUM_PRESETS.vintage });
     assert.equal(result.winnerId, "nm");
     // One cent over the limit: not a qualifying upgrade, so not a tie either.

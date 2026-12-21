@@ -17,7 +17,7 @@ const SETTINGS: Record<string, WinnerRuleOptions> = {
     "flat 25% (original)": { premiumPercent: 25 },
     "flat 40%": { premiumPercent: 40 },
     "flat 60%": { premiumPercent: 60 },
-    "vintage table (NM 60 / LP 35 / MP 20)": { stepPremiums: PREMIUM_PRESETS.vintage },
+    "vintage table (NM 65 / LP 30 / MP 30)": { stepPremiums: PREMIUM_PRESETS.vintage },
     "flat 100%": { premiumPercent: 100 },
 };
 
@@ -52,6 +52,7 @@ const base = path.join(REPORT_DIR, `premium-fit-${date}`);
 await fs.writeFile(`${base}.json`, JSON.stringify({ date, summary, cards: rows }, null, 2) + "\n");
 const lines = [`# Premium fit against the collector's photo judgments (${date})`, "",
     "The winner rule runs over each card's photo-judged exact copies (unknown band, unquoted shipping and never-recommend copies excluded, as always).", "",
+    "This shows which setting imitates the photo judge, not what the market pays: the judge set its own premiums. Use the premium check for market evidence.", "",
     "| Setting | Rule winner = collector best | Rule winner acceptable | Exact, high/medium confidence cards |", "| --- | ---: | ---: | ---: |",
     ...summary.map(row => `| ${row.setting} | ${row.exact}/${row.cards} | ${row.acceptable}/${row.cards} | ${row.exactHighMedium}/${row.highMedium} |`), ""];
 await fs.writeFile(`${base}.md`, lines.join("\n"));

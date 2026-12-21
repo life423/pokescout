@@ -15,15 +15,16 @@ export const DEFAULT_PREMIUM_PERCENT = 25;
 export type StepPremiums = Partial<Record<ConditionBand, number>>;
 
 /**
- * Settings checked against cached market prices on 2026-12-21
- * (npm run answerkey:premium). Vintage WotC holos: eBay raw sales with a condition
- * in the title showed NM over LP 69%, LP over MP 31%, MP over HP 17% (medians), and
- * TCGplayer market prices about 40-60% per step. Modern cards: about 15-20% per
- * step. "flat-25" is the original rule, kept for comparison.
+ * Settings checked against cached market prices on 2026-12-21 (npm run answerkey:premium).
+ * Vintage: what buyers paid for a step up, median across cards with a 90% range, was
+ * NM over LP 71% (64-78%), LP over MP 26% (19-38%), MP over HP 31% (9-41%) in eBay raw
+ * sales, and 61%, 49% and 39% in TCGplayer market prices. So a flat 25% fits the lower
+ * steps and undervalues only NM. The table sits between the two sources.
+ * Modern: TCGplayer about 18% per step. "flat-25" is the original rule, kept for comparison.
  */
 export const PREMIUM_PRESETS = {
     "flat-25": {},
-    vintage: { "mint": 25, "near-mint": 60, "lightly-played": 35, "moderately-played": 20 },
+    vintage: { "mint": 25, "near-mint": 65, "lightly-played": 30, "moderately-played": 30 },
     modern: { "mint": 15, "near-mint": 15, "lightly-played": 15, "moderately-played": 15 },
 } satisfies Record<string, StepPremiums>;
 export type PremiumPreset = keyof typeof PREMIUM_PRESETS;

@@ -10,7 +10,8 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "../../server/lib/paths.ts";
-import { REPORT_DIR, argument } from "./config.ts";
+import { AUDIT_CARDS, REPORT_DIR, argument } from "./config.ts";
+import { isOtherCopy, median, medianInterval, saleTitleBand } from "./sale-titles.ts";
 
 // Reads only: any network request is a bug, so fetch is disabled outright.
 globalThis.fetch = (() => { throw new Error("premium-check makes no network requests."); }) as typeof fetch;
@@ -46,13 +47,6 @@ interface SoldSale {
   band: Step;
 }
 
-const median = (values: number[]): number | null => {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-};
-
 const round = (value: number | null, places = 2) =>
   value === null ? null : Math.round(value * 10 ** places) / 10 ** places;
 
@@ -63,17 +57,7 @@ function tierOf(nm: number): string {
   return "$500+";
 }
 
-// Title condition words. Only explicit grades count; "mint" alone is ignored
-// because sellers use it loosely.
-function titleBand(title: string): Step | null {
-  const t = ` ${title.toLowerCase()} `;
-  if (/\b(dmg|damaged|creased?)\b/.test(t)) return "Damaged";
-  if (/\b(hp|heavily played|heavy play)\b/.test(t) && !/\bhp\s?\d/.test(t)) return "Heavily Played";
-  if (/\b(mp|moderately played|moderate play)\b/.test(t)) return "Moderately Played";
-  if (/\b(lp|lightly played|light play|lp\+|ex)\b/.test(t)) return "Lightly Played";
-  if (/\b(nm|near mint|nm\/m|nm-m)\b/.test(t)) return "Near Mint";
-  return null;
-}
+const FROM_SHORT = Object.fromEntries(Object.entries(SHORT).map(([step, short]) => [short, step])) as Record<string, Step>;
 
 async function readCache(): Promise<{ cards: Map<number, CardPrices[]>; sold: SoldSale[] }> {
   const cards = new Map<number, CardPrices[]>();
@@ -115,8 +99,8 @@ async function readCache(): Promise<{ cards: Map<number, CardPrices[]>; sold: So
       for (const sale of entry.data.data) {
         if (seenSale.has(sale.id) || sale.grader || typeof sale.price !== "number") continue;
         seenSale.add(sale.id);
-        const band = titleBand(String(sale.title ?? ""));
-        if (band) sold.push({ cardId: Number(listing[1]), title: String(sale.title), price: sale.price, band });
+        const title = String(sale.title ?? ""), band = saleTitleBand(title);
+        if (band && !isOtherCopy(title)) sold.push({ cardId: Number(listing[1]), title, price: sale.price, band: FROM_SHORT[band]! });
       }
     }
   }
@@ -171,11 +155,12 @@ async function main() {
 
   // eBay raw sales: per card, median price by title band, compared to the
   // next band down when both have at least three sales.
-  const soldPairs: Array<{ cardId: number; name: string; better: string; worse: string; premium: number; n: [number, number] }> = [];
+  const soldPairs: Array<{ cardId: number; name: string; vintage: boolean; benchmark: boolean; worsePrice: number; better: string; worse: string; premium: number; n: [number, number] }> = [];
   const byCard = new Map<number, SoldSale[]>();
   for (const sale of sold) byCard.set(sale.cardId, [...(byCard.get(sale.cardId) ?? []), sale]);
   for (const [cardId, sales] of byCard) {
-    const name = cards.get(cardId)?.[0]?.name ?? String(cardId);
+    const record = cards.get(cardId)?.[0], name = record?.name ?? String(cardId);
+    const vintage = record?.vintage ?? false, benchmark = vintage && AUDIT_CARDS.some((card) => card.name === name && record!.set.toLowerCase().includes(card.set.toLowerCase().replace("team ", "")));
     for (let i = 0; i < STEPS.length - 1; i += 1) {
       const better = sales.filter((s) => s.band === STEPS[i]).map((s) => s.price);
       const worse = sales.filter((s) => s.band === STEPS[i + 1]).map((s) => s.price);
@@ -183,6 +168,9 @@ async function main() {
         soldPairs.push({
           cardId,
           name,
+          vintage,
+          benchmark,
+          worsePrice: round(median(worse))!,
           better: SHORT[STEPS[i]],
           worse: SHORT[STEPS[i + 1]],
           premium: round(median(better)! / median(worse)! - 1)!,
@@ -191,6 +179,20 @@ async function main() {
       }
     }
   }
+
+  // One premium per card and step, then the median across cards with a 90% bootstrap interval.
+  const summarize = (label: string, rows: typeof soldPairs) => ["NM", "LP", "MP", "HP"].map((better) => {
+    const values = rows.filter((row) => row.better === better).map((row) => row.premium);
+    return { group: label, step: `${better} over ${STEPS.map((step) => SHORT[step])[STEPS.findIndex((step) => SHORT[step] === better) + 1]}`, cards: values.length, median: round(median(values)), interval: medianInterval(values)?.map((value) => round(value)) ?? null };
+  });
+  const vintagePairs = soldPairs.filter((row) => row.vintage);
+  const soldSummary = [
+    ...summarize("vintage", vintagePairs),
+    ...summarize("benchmark cards", soldPairs.filter((row) => row.benchmark)),
+    ...summarize("vintage, worse copy under $25", vintagePairs.filter((row) => row.worsePrice < 25)),
+    ...summarize("vintage, worse copy $25 or more", vintagePairs.filter((row) => row.worsePrice >= 25)),
+    ...summarize("modern", soldPairs.filter((row) => !row.vintage)),
+  ];
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -201,8 +203,8 @@ async function main() {
       rawSalesWithTitleBand: sold.length,
     },
     tcgplayerRatios: groups,
+    ebaySoldSummary: soldSummary,
     ebaySoldPairs: soldPairs,
-    ebaySoldPremiumMedian: round(median(soldPairs.map((p) => p.premium))),
   };
 
   await mkdir(REPORT_DIR, { recursive: true });
@@ -221,13 +223,19 @@ async function main() {
     "| --- | ---: | ---: | ---: | ---: | ---: |",
     ...groups.map((g) => `| ${g.group} | ${g.count} | ${g.lpPerNm ?? "-"} | ${g.mpPerLp ?? "-"} | ${g.hpPerMp ?? "-"} | ${g.impliedStepPremium === null ? "-" : `${Math.round(g.impliedStepPremium * 100)}%`} |`),
     "",
-    "## eBay raw sold, condition named in the title (3+ sales per band)",
+    "## eBay raw sales by step (median of per-card premiums, 90% range)",
+    "",
+    "Titles naming another print, language, slab or lot are left out. The condition is the seller's own claim.",
+    "",
+    "| Group | Step | Cards | Median premium | 90% range |",
+    "| --- | --- | ---: | ---: | --- |",
+    ...soldSummary.filter((row) => row.cards).map((row) => `| ${row.group} | ${row.step} | ${row.cards} | ${Math.round(row.median! * 100)}% | ${row.interval ? `${Math.round(row.interval[0]! * 100)}% to ${Math.round(row.interval[1]! * 100)}%` : "too few"} |`),
+    "",
+    "## eBay raw sales per card (3+ sales per band)",
     "",
     "| Card | Step | Premium | Sales |",
     "| --- | --- | ---: | --- |",
     ...soldPairs.map((p) => `| ${p.name} (${p.cardId}) | ${p.better} over ${p.worse} | ${Math.round(p.premium * 100)}% | ${p.n[0]} / ${p.n[1]} |`),
-    "",
-    `Median eBay step premium: ${report.ebaySoldPremiumMedian === null ? "-" : `${Math.round(report.ebaySoldPremiumMedian * 100)}%`}`,
   ];
   await writeFile(`${base}.md`, `${lines.join("\n")}\n`);
   console.log(lines.join("\n"));

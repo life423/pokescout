@@ -2,6 +2,8 @@
 // with every seller photo saved locally and one contact sheet per four photos.
 //
 //   npm run answerkey:inspect-prep [-- --card 39-dark-slowbro-12-82] [--per-card 10]
+//   npm run answerkey:inspect-prep -- --challengers 8   (second round: each card's current
+//     top three hidden among a random sample of copies nobody inspected that cost no more)
 //
 // The packet holds only what a buyer sees on eBay (title, seller's condition,
 // delivered price, photos). It never includes model grades, pipeline picks or
@@ -13,13 +15,15 @@ import path from "node:path";
 import sharp from "sharp";
 import { largerListingImageUrl } from "../../server/search/listing-images.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
-import { AUDIT_CARDS, AUDIT_EVIDENCE_FILE, INSPECT_DIR, PHOTO_DIR, argument, type AnswerKeyCard } from "./config.ts";
+import { AUDIT_CARDS, AUDIT_EVIDENCE_FILE, INSPECT_DIR, INSPECT_ROUND2_DIR, PHOTO_DIR, ROUND2_SAMPLE_FILE, argument, type AnswerKeyCard } from "./config.ts";
 import { readLabels } from "./labels.ts";
 import { photoManifestFile, readPhotoManifest, type PhotoManifest } from "./review-app.ts";
+import { claimedBand, openChallengers, sampleChallengers, titleMatches } from "./shortlist.ts";
 import { itemNumber, listingIdFor, readSnapshot, type SnapshotListing } from "./snapshot.ts";
 
 const perCard = Number(argument("per-card", "10"));
 const onlyCard = argument("card", "");
+const challengers = Number(argument("challengers", "0"));
 const MAX_PHOTOS = 12, SHEET_WIDTH = 1600;
 
 let requests = 0, bytes = 0, failed = 0;
@@ -34,33 +38,6 @@ async function download(url: string): Promise<Buffer | null> {
         const body = Buffer.from(await response.arrayBuffer());
         return body.length <= 12 * 1024 * 1024 && typeOf(body) ? body : null;
     } catch { return null; }
-}
-
-const fold = (text: string) => text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const EXCLUDE = /\b(1st|first)\s*ed|\bshadowless\b|\bjapanese\b|\bjapan\b|\bkorean\b|\bgerman\b|\bfrench\b|\bitalian\b|\bspanish\b|\bpsa\b|\bcgc\b|\bbgs\b|\bbeckett\b|\bgraded\b|\bproxy\b|\bcustom\b|\bfake\b|\borica\b|\blot\b|\bbundle\b|non[\s-]?holo|\breverse\b|\bjumbo\b|\bslab/;
-
-/** True when a title plausibly names this exact card: its name, its number (or no other number of the set), no excluded words. */
-export function titleMatches(title: string, card: Pick<AnswerKeyCard, "name" | "number">): boolean {
-    const text = fold(title);
-    const name = fold(card.name).replace(/\./g, "\\.?").replace(/\s+/g, "\\s*");
-    if (!new RegExp(`\\b${name}\\b`).test(text) || EXCLUDE.test(text) || /[\u3040-\u30ff\u4e00-\u9fff]/.test(title)) return false;
-    const [num, total] = card.number.split("/").map(part => Number(part));
-    const fractions = [...text.matchAll(/\b0*(\d{1,3})\s*\/\s*0*(\d{2,3})\b/g)].map(match => [Number(match[1]), Number(match[2])]);
-    if (fractions.some(([a, b]) => a === num && b === total)) return true;
-    // Another collector number (or another set's total) means another card, such as a reprint.
-    if (fractions.length) return false;
-    return new RegExp(`#\\s*0*${num}\\b`).test(text) || /\bholo\b/.test(text);
-}
-
-/** The seller's own condition claim from the item specifics or title, used only to spread the shortlist across conditions. */
-export function claimedBand(listing: Pick<SnapshotListing, "title" | "cardCondition">): string {
-    const text = ` ${fold(`${listing.cardCondition ?? ""} ${listing.title}`)} `;
-    if (/\b(dmg|damaged|poor|crease|creased|tear|tearing|torn)\b/.test(text)) return "DMG";
-    if (/\b(heavily played|heavy play)\b|\bhp\b(?!\s*\d)/.test(text)) return "HP";
-    if (/\b(moderately played|mp)\b/.test(text)) return "MP";
-    if (/\b(lightly played|lp|excellent|ex)\b/.test(text)) return "LP";
-    if (/\b(near mint|nm|mint)\b/.test(text)) return "NM";
-    return "unstated";
 }
 
 interface AuditEvidence { cards: Record<string, { prefer?: string | null; candidates?: { item: string }[]; prohibited?: { item: string }[] }> }
@@ -132,6 +109,7 @@ async function contactSheets(files: string[], out: string): Promise<string[]> {
 
 const audit = await fs.readFile(AUDIT_EVIDENCE_FILE, "utf8").then(text => JSON.parse(text) as AuditEvidence).catch(() => null);
 const labels = await readLabels();
+const rounds: Record<string, { open: number; sampled: number; sampledIds: string[] }> = {};
 const cards = AUDIT_CARDS.filter(card => !onlyCard || card.slug === onlyCard);
 for (const card of cards) {
     const snapshot = await readSnapshot(card);
@@ -142,8 +120,16 @@ for (const card of cards) {
     const recommended = snapshot.runs.flatMap(run => run.recordedOutcome?.recommendations.map(row => row.listingId) ?? []);
     const named = [...(label ? [label.best, ...label.ties, ...label.prohibited.map(row => row.id)] : []), ...recommended]
         .filter((id): id is string => !!id);
-    const rows = await shortlist(card, snapshot.listings, audit, named);
-    const dir = path.join(INSPECT_DIR, card.slug);
+    let rows: SnapshotListing[];
+    if (challengers) {
+        const judgment = label?.collector, best = judgment?.copies.find(copy => copy.id === judgment.best);
+        if (!judgment || best?.delivered == null) { console.log(`${card.slug}: no priced best copy to challenge`); continue; }
+        const open = openChallengers(Object.values(snapshot.listings), card, new Set(judgment.copies.map(copy => copy.id)), best.delivered);
+        const picked = sampleChallengers(open, challengers, `round2:${card.slug}`);
+        rows = sampleChallengers([...judgment.top5.slice(0, 3).map(id => snapshot.listings[id]).filter(row => !!row), ...picked], Infinity, `order2:${card.slug}`);
+        rounds[card.slug] = { open: open.length, sampled: picked.length, sampledIds: picked.map(row => row.id) };
+    } else rows = await shortlist(card, snapshot.listings, audit, named);
+    const dir = path.join(challengers ? INSPECT_ROUND2_DIR : INSPECT_DIR, card.slug);
     await fs.rm(dir, { recursive: true, force: true });
     await fs.mkdir(dir, { recursive: true });
     const copies = [];
@@ -167,4 +153,6 @@ for (const card of cards) {
     await fs.writeFile(path.join(dir, "packet.json"), JSON.stringify({ card: { audit: card.audit, slug: card.slug, name: card.name, number: card.number, set: card.set, wanted: "English, Unlimited (no 1st Edition stamp), holo, raw" }, copies }, null, 2));
     console.log(`${card.slug}: ${copies.length} copies, ${copies.reduce((sum, copy) => sum + copy.photoCount, 0)} photos`);
 }
+// Kept outside the packet folders: it would tell an inspector which copies are challengers.
+if (challengers && !onlyCard) await fs.writeFile(ROUND2_SAMPLE_FILE, JSON.stringify(rounds, null, 2));
 console.log(`Photos: ${requests} image CDN request(s), ${(bytes / 1e6).toFixed(1)} MB, ${failed} unavailable.`);

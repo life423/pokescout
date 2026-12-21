@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import { writeJsonAtomic } from "../../server/lib/atomic-json.ts";
 import { LABELS_FILE } from "./config.ts";
+import type { RoundComparison } from "./merge-rounds.ts";
 import type { ConditionBand } from "./winner-rule.ts";
 
 export type LabelConfidence = "sure" | "needs-Andrew";
@@ -57,6 +58,8 @@ export interface CollectorJudgment {
     confidence: JudgmentConfidence;
     reason: string;
     copies: CopyJudgment[];
+    /** How a second blind round compared, when one was run. */
+    rounds?: RoundComparison;
 }
 
 export interface CardLabel {

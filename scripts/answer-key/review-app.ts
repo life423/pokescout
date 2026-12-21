@@ -9,7 +9,6 @@ import { AUDIT_CARDS, PHOTO_DIR, type AnswerKeyCard } from "./config.ts";
 import { readLabels, writeLabels, type CardLabel } from "./labels.ts";
 import { itemNumber, listingIdFor, readSnapshot, type CardSnapshot } from "./snapshot.ts";
 import { CONDITION_BANDS, type ConditionBand } from "./winner-rule.ts";
-import { STALE_STAMP_REASON } from "./diagnose.ts";
 
 export const BATCH_SIZE = 10, MAX_CANDIDATES = 6, MAX_PHOTOS = 8;
 
@@ -24,7 +23,7 @@ const fullAssessment = (row: CardSnapshot["listings"][string]["assessments"][num
 const staleEvidence = (snapshot: CardSnapshot) => !Object.values(snapshot.listings).some(listing => listing.assessments.some(row =>
     fullAssessment(row) && row.review.printingAssessment?.observations.some(item => item.feature === "variant-stamp")));
 
-/** Flagged cards in review order: scoreable today first, then stale evidence, then inventory-only; audit order within each. */
+/** Flagged cards in review order: the least certain photo judgments first, then cards scoreable today, stale evidence and inventory-only. */
 export async function reviewQueue(): Promise<{ card: AnswerKeyCard; label: CardLabel; group: 0 | 1 | 2 }[]> {
     const labels = await readLabels();
     if (!labels) throw new Error("No labels.json yet. Run npm run answerkey:labels first.");
@@ -36,7 +35,8 @@ export async function reviewQueue(): Promise<{ card: AnswerKeyCard; label: CardL
         const assessed = !!snapshot && snapshot.runs.some(run => run.kind === "assessed");
         queue.push({ card, label, group: (!assessed ? 2 : staleEvidence(snapshot!) ? 1 : 0) as 0 | 1 | 2 });
     }
-    return queue.sort((a, b) => a.group - b.group || a.card.audit - b.card.audit);
+    const doubt = (label: CardLabel) => ({ low: 0, medium: 1, high: 2 })[label.collector?.confidence ?? "low"];
+    return queue.sort((a, b) => doubt(a.label) - doubt(b.label) || a.group - b.group || a.card.audit - b.card.audit);
 }
 
 export async function batchCards(batch: number) {
@@ -44,9 +44,10 @@ export async function batchCards(batch: number) {
     return queue.slice((batch - 1) * BATCH_SIZE, batch * BATCH_SIZE);
 }
 
-/** The copies shown for one card: best, ties, then the cheapest other candidates. */
+/** The copies shown for one card: best, the photo judgment's top five in order, other ties, then the cheapest of the rest. */
 export function shownCandidates(label: CardLabel) {
-    const order = (id: string) => id === label.best ? 0 : label.ties.includes(id) ? 1 : 2;
+    const top = label.collector?.top5 ?? [];
+    const order = (id: string) => id === label.best ? 0 : top.includes(id) ? 1 + top.indexOf(id) : label.ties.includes(id) ? 10 : 11;
     return [...label.candidates].sort((a, b) => order(a.id) - order(b.id) || (a.delivered ?? Infinity) - (b.delivered ?? Infinity)).slice(0, MAX_CANDIDATES);
 }
 
@@ -54,13 +55,10 @@ async function cardView(card: AnswerKeyCard, label: CardLabel, group: number) {
     const snapshot = await readSnapshot(card);
     const candidates = await Promise.all(shownCandidates(label).map(async candidate => {
         const listing = snapshot?.listings[candidate.id];
-        const latest = [...(listing?.assessments ?? [])].filter(fullAssessment).sort((a, b) => a.savedAt.localeCompare(b.savedAt)).at(-1);
-        const a = latest?.review.conditionAssessment;
         const manifest = await readPhotoManifest(itemNumber(candidate.id));
         return { ...candidate, item: itemNumber(candidate.id), url: `https://www.ebay.com/itm/${itemNumber(candidate.id)}`, title: listing?.title ?? "",
             sellerCondition: listing?.cardCondition ?? null, photoCount: listing?.photos.length ?? 0,
-            model: a ? { condition: a.condition, grade: a.grade, cgcGrade: a.cgcGrade ?? null, confidence: a.confidence, summary: a.summary,
-                stamp: latest!.review.printingAssessment?.observations.some(item => item.feature === "variant-stamp") ? null : STALE_STAMP_REASON } : null,
+            // The pipeline's own grades are left out on purpose, so they cannot sway the reviewer.
             photos: (manifest?.photos ?? []).map(photo => `/photo/${itemNumber(candidate.id)}/${photo.file}`) };
     }));
     return { slug: card.slug, audit: card.audit, name: card.name, number: card.number, set: card.set, group, label, candidates, bands: CONDITION_BANDS };
@@ -87,9 +85,9 @@ document.getElementById("head").innerHTML='<h1>#'+c.audit+' '+esc(c.name)+' '+es
 document.getElementById("controls").innerHTML='<button id="prev">Previous</button><button id="next">Next</button><span>Best: <b id="bestv"></b></span><label>Band <select id="band"><option value="">unknown</option>'+c.bands.map(b=>'<option>'+b+'</option>').join("")+'</select></label>'+
  '<input id="other" placeholder="other item number" size="16"><button id="useother">Use as best</button><button id="nobest">No acceptable copy</button><button class="primary" id="save">Save</button><span id="msg" class="muted"></span>';
 document.getElementById("main").innerHTML=c.candidates.map(x=>'<section id="s'+x.item+'" class="'+(x.id===state.best?"best":"")+'"><div class="row"><b>'+esc(x.item)+'</b><span>'+money(x.delivered)+'</span>'+
- '<span class="tag">band: '+esc(x.band||"unknown")+(x.bandSource?' ('+esc(x.bandSource)+')':'')+'</span>'+(x.model?'<span class="tag">model: '+esc(x.model.condition)+' '+x.model.grade+'/'+(x.model.cgcGrade??"–")+' '+esc(x.model.confidence)+'</span>':'')+
+ '<span class="tag">band: '+esc(x.band||"unknown")+(x.bandSource?' ('+esc(x.bandSource)+')':'')+'</span>'+
  (x.sellerCondition?'<span class="tag">seller: '+esc(x.sellerCondition)+'</span>':'')+'<span class="controls"><button data-best="'+esc(x.id)+'">Best</button> <button data-tie="'+esc(x.id)+'">Tie</button></span> <a href="'+x.url+'" target="_blank" rel="noreferrer" style="color:#8ab4ff">eBay</a></div>'+
- '<div>'+esc(x.title)+'</div><div class="muted">'+esc(x.note)+(x.model&&x.model.summary?' · model: '+esc(x.model.summary):'')+'</div>'+
+ '<div>'+esc(x.title)+'</div><div class="muted">'+esc(x.note)+'</div>'+
  '<div class="photos">'+(x.photos.length?(png?x.photos.slice(0,4):x.photos).map(p=>'<img src="'+p+'" alt="listing photo">').join(""):'<p class="warn">Photos not downloaded yet ('+x.photoCount+' on eBay). Run npm run answerkey:export -- --batch N.</p>')+'</div></section>').join("");
 document.getElementById("band").value=state.band||"";sync();
 document.getElementById("prev").onclick=()=>{if(index>0){index--;render();scrollTo(0,0);}};document.getElementById("next").onclick=()=>{if(index<cards.length-1){index++;render();scrollTo(0,0);}};
