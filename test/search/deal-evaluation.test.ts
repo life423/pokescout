@@ -98,7 +98,28 @@ test("a short answer fills the last spot by value rather than a costly duplicate
     const conditions = ["lightly-played", "heavily-played", "damaged", "moderately-played", "moderately-played", "damaged"];
     rows.forEach((row, i) => { f.reviews.get(row.id)!.conditionAssessment!.condition = conditions[i]; });
     const result = await f.evaluate(request(rows.map(row => row.id)));
-    assert.deepEqual(result.recommendations.map(row => row.total), [2299, 1767, 1205, 2325, 1330]);
+    assert.deepEqual(result.recommendations.map(row => row.total), [2299, 1767, 2325, 1205, 1330]);
+});
+
+test("Bellossom: a verified lightly played replacement precedes a damaged raw pick even when it costs more", async () => {
+    const rows = [15.13, 26.49, 28.50].map((price, i) => listing(i + 1, price));
+    const checked: string[] = [];
+    const f = fixture(rows, [1, 6, 6], {
+        select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+        finalist: async (listingId: string) => {
+            checked.push(listingId);
+            return { ...rows.find(row => row.id === listingId)!, retrievedAt: at,
+                availability: listingId === id(2) ? "OUT_OF_STOCK" : "ACTIVE" };
+        },
+    });
+    const damaged = f.reviews.get(id(1))!.conditionAssessment!;
+    damaged.condition = "damaged";
+    damaged.summary = "Large patch of paper missing at the upper right.";
+    damaged.findings.unshift({ area: "back", detail: damaged.summary, severity: "major", photoIndices: [2] });
+    for (const i of [2, 3]) f.reviews.get(id(i))!.conditionAssessment!.condition = "lightly-played";
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(checked.sort(), rows.map(row => row.id));
+    assert.deepEqual(result.recommendations.map(row => [row.total, row.label]), [[28.50, "best-overall"], [15.13, "good-deal"]]);
 });
 
 test("all cheaper, better equivalents precede a selected copy even when they trade grade for price", async () => {

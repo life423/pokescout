@@ -637,7 +637,15 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 result.evidence = result.evidence.filter(item => passed(item.listingId));
                 result.excludedListingIds.push(...[...attemptedFinalists].filter(id => !passed(id)));
             }
-            result.recommendations = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null)
+            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
+            const verified = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null);
+            // A replacement may be sound even if an earlier pick is damaged.
+            // Preserve value order within each group, including all-damaged searches.
+            if (criteria.grader === "raw") {
+                const damaged = (pick: DealRecommendation) => assessments.get(pick.listingId)!.condition === "damaged";
+                verified.sort((a, b) => Number(damaged(a)) - Number(damaged(b)));
+            }
+            result.recommendations = verified
                 .map((pick, index) => {
                     const comparedId = selected.comparisons[pick.listingId];
                     if (!lostFinalist && (!comparedId || confirmedIds.has(comparedId))) return { ...pick, label: index === 0 ? "best-overall" : "good-deal" };
@@ -650,7 +658,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
                 });
             // Compare against the actual winner, after withdrawals, verification and backfills.
-            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
             const winner = result.recommendations[0];
             if (winner) for (const pick of result.recommendations) {
                 Object.assign(pick, pickWording(assessments.get(pick.listingId)!, dollars(pick.total),
