@@ -14,7 +14,7 @@ const OPTIONS: { holder: Holder; title: string; note: string }[] = [
 const shown = (holder: Holder): Holder => holder === "magnetic-case" ? "top-loader" : holder;
 
 export function SetupScreen({ state, dispatch, onClose }: { state: CaptureState; dispatch: Dispatch<CaptureAction>; onClose: () => void }) {
-    const count = state.plan.length, needed = state.holder === "slab" ? "Only the label is needed: tap Done any time after it." : count > 2 ? "The front and back are needed: tap Done any time after them." : "Both are needed.";
+    const count = state.plan.length, needed = state.holder === "slab" ? "Only the label is needed: tap Done any time after it." : count > 2 ? "Minimum: front and back. Tap Done any time after them." : "Both are needed.";
     return <div className={styles.screen}>
         <header className={styles.top}>
             <button type="button" className={styles.round} onClick={onClose} aria-label="Close camera"><CloseIcon /></button>
