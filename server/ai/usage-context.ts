@@ -5,8 +5,12 @@ export interface AiUsageContext { searchId?: string; listingId?: string; watchBu
 const context = new AsyncLocalStorage<AiUsageContext>();
 
 // Nested listing work inherits its search without changing concurrent requests.
+// The raw-search limits only tighten: work nested in a raw-limited scope (an auction search, for any
+// grade) keeps them even when it names its own grade, so it can't fall back to the looser caps.
 export function withAiUsageContext<T>(value: AiUsageContext, run: () => T): T {
-    return context.run({ ...context.getStore(), ...value }, run);
+    const outer = context.getStore();
+    const rawSearch = outer?.rawSearch || value.rawSearch;
+    return context.run({ ...outer, ...value, ...(rawSearch !== undefined && { rawSearch }) }, run);
 }
 
 export function getAiUsageContext(): AiUsageContext {

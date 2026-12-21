@@ -1,0 +1,84 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { auctionsRouter, parseAuctionRequest } from "../../server/auctions/router.ts";
+import type { SearchAccess } from "../../server/accounts/search-access.ts";
+import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
+
+const criteria = { name: "Dark Charizard", number: "4/82", set: "Team Rocket" };
+
+test("auction requests default to the 10-hour window and drop malformed ids", () => {
+    const parsed = parseAuctionRequest({ criteria, windowHours: 7, catalogId: "pkmnprices-12927", preparationId: "not-a-uuid" });
+    assert.equal(parsed.windowHours, 10);
+    assert.equal(parsed.catalogId, "pkmnprices-12927");
+    assert.equal(parsed.preparationId, undefined);
+    assert.equal(parseAuctionRequest({ criteria, windowHours: 12, catalogId: "<script>" }).windowHours, 12);
+    assert.equal(parseAuctionRequest({ criteria, catalogId: "<script>" }).catalogId, null);
+});
+
+async function serve(options: Parameters<typeof auctionsRouter>[0]) {
+    const app = express();
+    app.use(express.json());
+    app.use("/api/auctions", auctionsRouter(options));
+    const server = app.listen(0);
+    await new Promise(resolve => server.once("listening", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/auctions/run`;
+    const post = (body: unknown) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { post, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+test("bad search details get a 400 and never start a search", async () => {
+    let started = false;
+    const { post, close } = await serve({ find: async () => { started = true; } });
+    try {
+        const response = await post({ criteria: { name: "" } });
+        assert.equal(response.status, 400);
+        assert.equal((await response.json()).code, "INPUT");
+        assert.equal(started, false);
+    } finally { await close(); }
+});
+
+test("a search the allowance refuses is answered like Find and not run", async () => {
+    let started = false;
+    const access = { begin: async () => ({ status: 402, body: { error: "No searches left.", code: "NO_SEARCHES_LEFT" } }) } as unknown as SearchAccess;
+    const { post, close } = await serve({ access, find: async () => { started = true; } });
+    try {
+        const response = await post({ criteria });
+        assert.equal(response.status, 402);
+        assert.equal((await response.json()).code, "NO_SEARCHES_LEFT");
+        assert.equal(started, false);
+    } finally { await close(); }
+});
+
+test("an admitted search streams its events as NDJSON under the admitted search id", async () => {
+    let seen: { request: AuctionRequest; searchId: string } | null = null;
+    const access = { begin: async () => "11111111-2222-4333-8444-555555555555" } as unknown as SearchAccess;
+    const find = async (request: AuctionRequest, searchId: string, emit: (event: AuctionEvent) => void) => {
+        seen = { request, searchId };
+        emit({ type: "started", searchId, found: 0 });
+        emit({ type: "done", shown: 0, checked: 0, nextEndTime: null, stopped: null });
+    };
+    const { post, close } = await serve({ access, find });
+    try {
+        const response = await post({ criteria, windowHours: 12 });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("content-type") ?? "", /application\/x-ndjson/);
+        const events = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
+        assert.deepEqual(events.map(event => event.type), ["started", "done"]);
+        assert.equal(seen!.searchId, "11111111-2222-4333-8444-555555555555");
+        assert.equal(seen!.request.windowHours, 12);
+    } finally { await close(); }
+});
+
+test("a failed search ends the stream with a plain error, not a stack", async () => {
+    const find = async () => { throw new Error("boom at /home/secret/path"); };
+    const { post, close } = await serve({ find });
+    const log = console.error; console.error = () => {};
+    try {
+        const response = await post({ criteria });
+        const events = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
+        assert.equal(events.at(-1).type, "error");
+        assert.doesNotMatch(events.at(-1).message, /boom|secret/);
+    } finally { console.error = log; await close(); }
+});

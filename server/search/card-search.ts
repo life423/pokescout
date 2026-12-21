@@ -13,7 +13,7 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { EbayError, EbayAuthenticationError, ebayGet, ebayRateLimited, configuredShippingZip, type BrowseStage } from "../ebay/api.ts";
 import { ProviderError, ProviderTimeoutError } from "../lib/http.ts";
 import { getCurrentOfferDetails, getListingDetails, quotedShipping, shippingQuote, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { withProviderContext } from "../lib/provider-context.ts";
+import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
@@ -210,6 +210,9 @@ export function inspectDetailsForReview(details: ListingDetails, request: Requir
     return inspectListingEvidence(details, request, now, resolved);
 }
 
+/** Buy It Now, except inside the auctions search (server/auctions), which checks auctions the same way. */
+const wantedBuyingOption = () => getProviderContext().listingType === "auction" ? "AUCTION" : "FIXED_PRICE";
+
 function inspectListingEvidence(details: ListingDetails, request: Required<CardSearchRequest>, now: number,
     resolved?: Map<IdentityField, string>, preflight = false): { excluded: boolean; reasons: string[] } {
     const has = (field: IdentityField) => preflight || resolved?.has(field) === true;
@@ -217,7 +220,7 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     const reasons: string[] = [];
     if (details.seller?.feedbackPercentage !== null && details.seller?.feedbackPercentage !== undefined && details.seller.feedbackPercentage < 95)
         reasons.push("Seller feedback is below 95%; review their history before considering this listing.");
-    if (!validId(details.id) || details.itemGroupType || details.buyingOption !== "FIXED_PRICE" || details.availability === "UNAVAILABLE" || details.endTime && !(Date.parse(details.endTime) > now)
+    if (!validId(details.id) || details.itemGroupType || details.buyingOption !== wantedBuyingOption() || details.availability === "UNAVAILABLE" || details.endTime && !(Date.parse(details.endTime) > now)
         || excludedTitle(details.title)) return { excluded: true, reasons: [] };
     if (!has("name") && !nameMatches(details.title, request)) reasons.push(sellerConflict("name"));
     if (details.availability !== "ACTIVE") reasons.push("Availability was not confirmed by eBay.");

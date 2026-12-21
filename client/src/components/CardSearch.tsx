@@ -32,6 +32,9 @@ import type { ListingReviewMode } from "../../../shared/listing-review.ts";
 import type { DealEvaluation } from "../../../shared/deals.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
 import { stopPendingListingRequests, type GalleryLoadStates } from "../listing-request-cancellation.ts";
+import { AuctionResults } from "./auctions/AuctionResults";
+import { ListingTypeSwitch, type ListingType } from "./auctions/ListingTypeSwitch";
+import { useAuctionRun } from "./auctions/useAuctionRun.ts";
 
 type SearchInput = { name: string; number: string; set: string; finish: string; condition: string; grader: string; grade: string; edition: string; minPrice: string; maxPrice: string };
 type Listing = SearchListing;
@@ -104,6 +107,10 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     // Set when the user picks another printing from "Not this card?", so the swap gets its flip.
     const [pulledCard, setPulledCard] = useState<string | null>(null);
     const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null);
+    // Buy now (Find's search) or Auctions ending soon (server/auctions). The ref lets a click switch and search at once.
+    const [listingType, setListingType] = useState<ListingType>("buy-now");
+    const listingTypeNow = useRef<ListingType>("buy-now");
+    const auctions = useAuctionRun();
     const [valueOpen, setValueOpen] = useState(false);
     const [favoriteValue, setFavoriteValue] = useState<Favorite | null>(null);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
@@ -255,9 +262,9 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         if (needsFinish) {
             if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
             focusOption("finish");
-        } else void search(undefined, { fields: next, plan: selectedPlan });
+        } else void search(undefined, { fields: next, plan: selectedPlan, catalogId: card.catalogId });
     }
-    async function search(event?: FormEvent, selection?: { fields: SearchInput; plan: SearchPlan }) {
+    async function search(event?: FormEvent, selection?: { fields: SearchInput; plan: SearchPlan; catalogId?: string }) {
         event?.preventDefault();
         const input = selection?.fields ?? form;
         if (!input.name.trim() || busy && !selection) return;
@@ -273,6 +280,8 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         setBusy(true); setError(""); setLimitNote(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         let preparationId = selection?.plan.preparationId;
+        let catalogId = selection ? selection.catalogId ?? selectedCatalogId : null;
+        auctions.reset();
         setSubmitted(JSON.stringify(input));
         requestAnimationFrame(() => statusPanel.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
         try {
@@ -306,6 +315,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                     const exactChoice = prepared.catalogStatus === "matched" && prepared.choices.length === 1;
                     setChoicesOpen(prepared.requiresReview && !exactChoice);
                     setSelectedCatalogId(exactChoice ? prepared.choices[0]!.catalogId : null);
+                    catalogId = exactChoice ? prepared.choices[0]!.catalogId : null;
                 }
                 if (prepared.requiresReview) {
                     setOpenOption(null);
@@ -318,6 +328,12 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
             setPhase("searching");
             // Switching printings after retrieval starts needs a new search, not a replay of this permit.
             if (preparationId) setPlan(previous => previous && { ...previous, preparationId: undefined });
+            if (listingTypeNow.current === "auction") {
+                setResultCriteria({ ...body });
+                void auctions.start({ criteria: body as unknown as CardSearchRequest, catalogId, preparationId, windowHours: auctions.state.request?.windowHours ?? 10 })
+                    .finally(() => gate?.onSearchSent());
+                return;
+            }
             const started = await executeRun("run", { ...body, preparationId }, body as unknown as CardSearchRequest, request, current,
                 () => { setResultCriteria({ ...body }); setCandidatesOpen(false); }, () => gate?.onSearchSent());
             // Out of searches for today is a calm note, not an error.
@@ -475,7 +491,12 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         catch (cause) { if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Analysis could not continue."); }
         finally { if (current === seq.current) setBusy(false); }
     }
+    function chooseListingType(next: ListingType) {
+        listingTypeNow.current = next; setListingType(next);
+        if (next === "buy-now") auctions.reset();
+    }
     function newSearch() {
+        auctions.reset();
         controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
         originalIntent.current = null; manualFields.current.clear(); changedAfterText.current.clear(); setForm(initial); setPlan(null); setSelectedCatalogId(null);
         setChoicesOpen(true); setOpenOption(null); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
@@ -622,6 +643,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
                 {!gate?.signedOut && <button type="button" className={styles.chip} data-set={zip ? "true" : undefined} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"}
                     onClick={() => shippingError ? onShippingSettings() : setZipPrompt("edit")}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" /></svg>{shippingError ? "Check ZIP" : zip ?? "Add ZIP"}</button>}</div>
                 <span className={styles.chipsEnd}>
+                    <ListingTypeSwitch value={listingType} onChange={chooseListingType} />
                     {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
                 </span>
@@ -717,6 +739,11 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
+        {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
+            cardLabel={[resultCriteria?.name ?? form.name, resultCriteria?.number ?? form.number].filter(Boolean).join(" ") + (resultCriteria && resultCriteria.grader !== "raw" ? `, ${resultCriteria.grader} ${resultCriteria.grade}` : ", any condition")}
+            onWindowChange={windowHours => void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined })}
+            onRetry={() => void auctions.start({ ...auctions.state.request!, preparationId: undefined })}
+            onBuyNow={() => { chooseListingType("buy-now"); void search(); }} /> :
         <div className={styles.lay} data-rail={showSummary || undefined}>
         {!showSummary && statusBlock}
         <div className={styles.layMain}>
@@ -768,7 +795,7 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
         </section>}
         </div>
         {showSummary && statusBlock}
-        </div>
+        </div>}
         {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={gate?.signedOut ? undefined : setFavoriteValue} />}
         <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
             {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} />}
