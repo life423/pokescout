@@ -607,7 +607,7 @@ test("recent sales are returned for display but never sent to the deal picker", 
             order.push("select"); const prompt = JSON.parse(request.prompt);
             assert.deepEqual(order, ["market", "select"]);
             assert.equal(prompt.recordedSales, undefined, "sales are context for the buyer, not ranking input");
-            assert.equal(prompt.asOfDate, "2026-11-27");
+            assert.equal(prompt.asOfDate, undefined);
             assert.ok(prompt.candidates.every((candidate: any) => candidate.gradeBasis === "photo estimate"));
             return { picks: [pick(id(2), "quality-for-price", id(1))] };
         },
@@ -1362,4 +1362,24 @@ test("Typhlosion: a second offer with the same full gallery invalidates either p
     assert.equal(await check(copy), 0);
     assert.equal(await check(twin), 0);
     assert.equal(await check(copy, searchId), 1, "another search has its own evidence");
+});
+
+test("identical current evidence produces the same comparison and five ordered picks across dates and arrival orders", async () => {
+    const rows = [4, 2, 6, 3, 1, 5].map(n => listing(n, 32));
+    const prompts: string[] = [];
+    const expected = [1, 2, 3, 4, 5].map(id);
+    for (const [i, order] of [rows, [...rows].reverse()].entries()) {
+        const f = fixture(order, order.map(() => 7), {
+            now: () => new Date(Date.parse(at) + i * 86400000),
+            select: async ({ prompt }: { prompt: string }) => {
+                prompts.push(prompt);
+                return { picks: JSON.parse(prompt).candidates.slice(0, 5).map((row: { listingId: string }) => pick(row.listingId)) };
+            },
+        });
+        for (const row of f.reviews.values()) row.refreshedTerms!.checkedAt = new Date(Date.parse(at) + i * 86400000).toISOString();
+        const result = await f.evaluate(request(order.map(row => row.id)));
+        assert.deepEqual(result.recommendations.map(row => row.listingId), expected);
+    }
+    assert.ok(prompts.length >= 2);
+    assert.equal(new Set(prompts).size, 1);
 });

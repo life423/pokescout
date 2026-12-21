@@ -531,7 +531,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
                 const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS +
                     (hasContextOnly ? "\nNever select contextOnly copies. At least five cheaper equivalent offers rank ahead of each." : ""),
-                    prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
+                    prompt: JSON.stringify({ criteria, currency: "USD", priceBasis: "current item plus quoted destination shipping before tax",
                         candidates: offers }) }, signal);
                 signal?.throwIfAborted();
                 return recommendations(output, pool, criteria);
@@ -547,7 +547,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // Measurement overrides; the defaults are the December 18 decision.
             const frontCount = !STRONGER_VERIFY ? 0 : Number(process.env.POKESCOUT_VERIFY_FRONT) || VERIFY_FRONT_COUNT, maxCopies = Number(process.env.POKESCOUT_VERIFY_MAX) || VERIFY_MAX_COPIES;
             const front = () => [...pool].map(candidate => ({ candidate, beaten: strongerOffers(candidate, pool, criteria, frontCount).length }))
-                .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total!)
+                .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total! ||
+                    a.candidate.details.id.localeCompare(b.candidate.details.id))
                 .slice(0, frontCount).map(({ candidate }) => candidate.details.id);
             let selected: Awaited<ReturnType<typeof choose>> | null = null;
             for (let round = 0; deps.verifyEnabled && round < VERIFY_ROUNDS && !budget.aborted && checked.size < maxCopies; round++) {
