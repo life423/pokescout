@@ -1,4 +1,6 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
+import { trackMarket } from "../value/market-calibration.ts";
+import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -638,6 +640,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // budget. Never present a search-page snapshot as a current offer.
             const finalAt = deps.now();
             const limitFinalists = createLimiter(4);
+            const checkedOffers = new Map<string, Candidate>();
             const attemptedFinalists = new Set<string>();
             let finalReadsBlocked = false;
             const verifyPick = async (pick: DealRecommendation) => {
@@ -655,6 +658,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) return null;
                     const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };
                     if (!current(candidate, criteria, destination, finalAt.getTime())) return null;
+                    checkedOffers.set(pick.listingId, candidate);
                     if (details.cardCondition) pick.sellerCondition = details.cardCondition;
                     return pick;
                 } catch (error) {
@@ -768,6 +772,26 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     pick === winner ? undefined : assessments.get(winner.listingId)));
             }
             result.checkedAt = finalAt.toISOString();
+            if (winner && criteria.grader === "raw" && destination) {
+                // Only rechecked recommendations. Rejected alternates cannot move the estimate.
+                const asOf = deps.now().toISOString();
+                trackMarket(result, () => {
+                    const peers: VerifiedPeer[] = [];
+                    for (const pick of result.recommendations) {
+                        const row = checkedOffers.get(pick.listingId);
+                        if (!row || !row.details.seller?.username || row.details.buyingOption !== "FIXED_PRICE") continue;
+                        const exact = marketPrinting(criteria, row.review);
+                        const a = row.review.conditionAssessment;
+                        const offer = rawOffer(row.review, row.details.seller.username);
+                        if (!exact || exact.edition === "any" || exact.finish === "any" ||
+                            !a?.coverage.front || !a.coverage.back || !offer || offer.total !== pick.total) continue;
+                        peers.push({ ...offer, eligible: true, destination, quotedAt: row.review.refreshedTerms!.checkedAt,
+                            identity: { name: exact.name, set: exact.set, number: exact.number, edition: exact.edition, finish: exact.finish } });
+                    }
+                    const subject = peers.find(o => o.id === winner.listingId);
+                    return subject && finalistForecast(asOf, result.marketComparisons, subject, peers);
+                });
+            }
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";
             result.notice = result.recommendations.length ? "These picks compare the supported condition and current total of the checked offers. This is a relative buying choice within the search sample, not a resale valuation."
@@ -894,6 +918,10 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
                     const value = await page;
                     const parsed = parseDealSales(value, group, exact, dependencies.now().toISOString());
                     if (parsed) results.push(parsed);
+                    if (group.grader === "raw" && exact.edition !== "any" && exact.finish !== "any") {
+                        rememberPaidPage(results, { catalogId: card.catalogId, name: exact.name, set: exact.set, number: exact.number,
+                            edition: exact.edition, finish: exact.finish, variant: variantFor[exact.finish] }, value);
+                    }
                 } catch (error) { preserveFatalFailure(error); }
             }
         }

@@ -6,7 +6,7 @@ import type { TitleRead } from "./condition.ts";
 // "Any condition" is the weighted median of the raw prices themselves, nothing adjusted. A graded card
 // is the weighted median of that grade's sales. Weights: newer sales count more (half-life 45 days), a
 // sale of unknown type or from abroad half, a condition read from a loose title hint by how sure the read
-// was; and no sale may carry more than 10% (with few sales, 1.5 times an equal share).
+// was; and no sale may carry more than 10% (with few sales, an equal share).
 // TCGplayer is shown beside it as its own estimate and never moves it: nothing here reads TCGplayer.
 
 export const WINDOWS = [30, 90, 180] as const;
@@ -43,6 +43,10 @@ export function weightedMedian(items: { price: number; weight: number }[]): numb
 /** No weight above the cap's share of the total: the excess is spread over the rest. */
 // With fewer than ten sales no cap under a tenth is possible; there every sale counts the same.
 export function capWeights(weights: number[], cap = Math.max(WEIGHT_CAP, 1 / Math.max(1, weights.length))): number[] {
+    // If n * cap = 1 the only feasible normalized weights are 1/n.
+    // Iterative clipping leaves a residual that can select either middle sale.
+    if (weights.length && cap === 1 / weights.length && weights.every(w => w > 0))
+        return weights.map(() => 1);
     const out = [...weights];
     for (let round = 0; round < 50; round++) {
         const total = out.reduce((sum, weight) => sum + weight, 0), limit = cap * total;

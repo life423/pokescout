@@ -1430,3 +1430,29 @@ test("Dark Gyarados: a third promotional picture supplies no additional conditio
     row.conditionAssessment.findings[0].photoIndices.push(3);
     assert.equal(rawOffer(row, "seller")?.limitedViews, false);
 });
+
+test("Find records a private live comparison only from confirmed finalists with no new reads", async () => {
+    const { studyForAudit } = await import("../../server/value/market-calibration.ts");
+    const rows = [listing(1,100), listing(2,105)];
+    rows[1].seller!.username = "another";
+    let reads = 0;
+    const f = fixture(rows, [8,8], {
+        market: async (c, reviews) => loadDealMarketComparisons(c, reviews, undefined, {
+            catalog: async () => catalogCard(), now: () => new Date(at),
+            get: async () => ({ data: [sale({title:"1999 Mewtwo 10/102 Base Set Unlimited Holo NM",grader:null,grade:null,
+                price:90, listing_url:"https://www.ebay.com/itm/120000000010"})] })
+        }),
+        finalist: async (key) => { reads++; return rows.find(r => r.id === key); },
+        select: async () => ({ picks: [pick(id(1),"quality-for-price",id(2)),pick(id(2),"quality-for-price",id(1))] })
+    });
+    for (const r of f.reviews.values()) for (const area of ["surface","corners"])
+        r.conditionAssessment!.findings.push({ area, severity:"none-visible", photoIndices:[1], detail:"Clean" });
+    const result = await f.evaluate(request());
+    assert.equal(result.recommendations.length, 2);
+    assert.equal(result.marketComparisons.length, 1);
+    assert.equal(studyForAudit(result)?.current, 90);
+    assert.equal(studyForAudit(result)?.sellers, 1);
+    assert.ok(studyForAudit(result)!.dynamic > 90);
+    assert.doesNotMatch(JSON.stringify(result), /floorDynamic|marketStudy/);
+    assert.equal(reads, 2);
+});

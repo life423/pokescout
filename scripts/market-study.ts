@@ -1,0 +1,60 @@
+// Read-only. Run with the app's normal database environment:
+// node --import tsx scripts/market-study.ts
+// Sale coverage depends on subsequent normal Value lookups. A missing result
+// means no observed comparable sale, never evidence that nothing sold.
+import { dbSettings } from "../server/db/config.ts";
+import { getPool, closePool } from "../server/db/pool.ts";
+import { scoreForecasts, type Forecast, type Observation } from "../server/value/market-calibration.ts";
+import { verifiedSales } from "../server/value/market-evidence.ts";
+import type { SoldSale } from "../shared/market-value.ts";
+
+const config = dbSettings();
+if (!config) throw Error("Market study needs the app database");
+try {
+    const pool = await getPool(config);
+    const result = await pool.request().query<{ forecast: string }>(`
+        SELECT JSON_QUERY(payload,'$.marketStudy') AS forecast
+        FROM dbo.search_runs
+        WHERE recorded_at >= DATEADD(day,-90,SYSUTCDATETIME())
+          AND JSON_VALUE(payload,'$.marketStudy.version') = '1'
+        UNION ALL
+        SELECT JSON_QUERY(payload,'$.marketStudy') FROM dbo.value_snapshots
+        WHERE recorded_at >= DATEADD(day,-90,SYSUTCDATETIME())
+          AND JSON_VALUE(payload,'$.kind') = 'raw-study'
+          AND JSON_VALUE(payload,'$.marketStudy.version') = '1'`);
+    const forecasts: Forecast[] = result.recordset.map(r => JSON.parse(r.forecast));
+    const days = new Date().toISOString().slice(0,10);
+    const cards = new Map(forecasts.map(f => [JSON.stringify(f.printing), f.printing]));
+    const ids = [...new Set([...cards.values()].map(p => p.catalogId + ":" + p.variant))];
+    const byCard = new Map<string, SoldSale[]>();
+    if (ids.length) {
+        const rows = await pool.request().input("ids",JSON.stringify(ids))
+            .query<{ printing_id: string; raw_json: string }>(`
+                SELECT printing_id, raw_json FROM dbo.sold_sales
+                WHERE source='pkmnprices' AND currency='USD' AND is_slab=0 AND raw_json IS NOT NULL
+                  AND sold_at >= DATEADD(day,-91,SYSUTCDATETIME())
+                  AND sold_at < CONVERT(date,SYSUTCDATETIME())
+                  AND printing_id IN (SELECT value FROM OPENJSON(@ids))`);
+        for (const row of rows.recordset) {
+            const key = row.printing_id.toLowerCase();
+            const batch = byCard.get(key) ?? [];
+            batch.push(JSON.parse(row.raw_json));
+            byCard.set(key,batch);
+        }
+    }
+    const sales: Observation[] = [];
+    for (const p of cards.values()) {
+        const rows = byCard.get((p.catalogId + ":" + p.variant).toLowerCase()) ?? [];
+        for (const sale of verifiedSales(p,rows)) {
+            if (sale.condition && sale.condition !== "unknown") sales.push({
+                printing:p, day:sale.soldOn, price:sale.price, condition:sale.condition,
+                id:sale.itemId || String(sale.id)
+            });
+        }
+    }
+    const score = (fs: Forecast[]) => scoreForecasts(fs,sales,days);
+    console.log(JSON.stringify({ before: days, all: score(forecasts),
+        corroborated: score(forecasts.filter(f => f.sales >= 5 && f.sellers >= 2)) }, null, 2));
+} finally {
+    await closePool();
+}

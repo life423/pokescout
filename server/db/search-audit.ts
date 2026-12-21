@@ -1,3 +1,4 @@
+import { studyForAudit } from "../value/market-calibration.ts";
 import { replayMode } from "../lib/dev-replay.ts";
 import { aiSpending } from "../ai/spending.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -91,7 +92,7 @@ function projectRun(run: AuditRun, elapsedMs: number, counts: Awaited<ReturnType
         reason: metrics.limited ? "limit" : metrics.timedOut ? "timeout" : data?.partialReason ?? status,
         scanned: data?.searched, reviewed: Object.values(reviews).filter(e => e.result).length,
         conditionChecks: Object.values(reviews).filter(e => e.result?.reviewStage === "condition").length,
-        timing: metrics.timing, slots: metrics.slots } }];
+        marketStudy: studyForAudit(evaluation), timing: metrics.timing, slots: metrics.slots } }];
     for (const [item, listing] of list) {
         const report = reviews[item]?.result;
         const seller = sellerKey(listing.seller);
