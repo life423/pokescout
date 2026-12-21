@@ -83,7 +83,7 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
         finally { setBusy(""); }
     }
     function saved(job: SniperJob) {
-        setNotice(`Scheduled · ${job.quote.title}`);
+        setNotice(job.status === "CANCELLED" ? "" : `Scheduled · ${job.quote.title}`);
         inFlight.current?.abort(); inFlight.current = null;
         void refresh();
     }
@@ -179,7 +179,7 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
                         <label className={styles.field}>Win<input type="number" min={1} max={50} value={newGroup.winLimit} onChange={event => setNewGroup(previous => ({ ...previous, winLimit: event.target.value }))} /></label>
                         <button type="submit" className={styles.button} disabled={!!busy || !newGroup.name.trim()}>Add</button>
                     </form>
-                    <p className={styles.note}>Once a group wins its number, Pokescout cancels the rest. Auctions in a group must end at least a minute apart.</p>
+                    <p className={styles.note}>Once a group wins its number, Pokescout cancels the rest. Each snipe in a group fires at least a minute after the one before it ends.</p>
                 </section>}
                 <EbayBuyerAccount key={mode} environment={mode === "sandbox" ? "sandbox" : "production"} returnNotice={returnNotice} />
                 {waking && <p className={styles.awake}>Pokescout stays awake until your last snipe fires.</p>}

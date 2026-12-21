@@ -5,7 +5,7 @@ import { dollars } from "../../../shared/format.ts";
 import { activeAuction, type SniperJob, type SniperMode, type SniperQuote } from "../../../shared/sniper.ts";
 import { DEFAULT_SNIPE_MARGIN, deliveredVsValue, SNIPE_MARGINS, suggestMaxBid } from "../../../shared/snipes/suggest.ts";
 import type { SnipeGroupView } from "../../../shared/snipes/view.ts";
-import { ApiRequestError, armSnipe, previewSnipe } from "../api";
+import { ApiRequestError, armSnipe, cancelSnipe, previewSnipe } from "../api";
 import { StatusIcon } from "../components/StatusIcon";
 import { useNow } from "../useNow";
 import { addToGroup } from "./api";
@@ -72,12 +72,18 @@ export function SnipeSheet({ mode, initialUrl = "", value = null, groups = [], o
         setWorking("arm"); setError("");
         try {
             const { job } = await armSnipe(quote, mode, maxBid, lead);
-            let joined: string | null = null;
             if (groupId) {
-                try { await addToGroup(groupId, job.id); joined = groupId; }
-                catch (cause) { setError(message(cause, "Scheduled, but it couldn’t join that group.")); }
+                try { await addToGroup(groupId, job.id); }
+                catch (cause) {
+                    // A snipe meant for a group must not bid on its own: take it back off the schedule.
+                    const undone = await cancelSnipe(job.id).then(() => true, () => false);
+                    setError(undone ? message(cause, "That snipe couldn’t join the group, so it wasn’t scheduled.")
+                        : "That snipe couldn’t join the group and is still scheduled on its own. Cancel it in your snipes.");
+                    onSaved(undone ? { ...job, status: "CANCELLED" } : job, null);
+                    return;
+                }
             }
-            onSaved(job, joined);
+            onSaved(job, groupId || null);
             setQuote(null); setBid(""); setUrl(""); setGroupId("");
         } catch (cause) { setError(message(cause, "We couldn’t confirm the schedule. Check your snipes before trying again.")); }
         finally { setWorking(null); }

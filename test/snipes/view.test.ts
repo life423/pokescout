@@ -16,6 +16,7 @@ test("one chip per snipe, results win over scheduler state", () => {
     assert.equal(snipeChip(job("a", "ARMED", 60_000), undefined, now).tone, "scheduled");
     assert.equal(snipeChip(job("a", "SUBMITTED", 2_000), undefined, now).label, "Bid placed");
     assert.equal(snipeChip(job("a", "SUBMITTED", -2_000), undefined, now).label, "Checking result");
+    assert.equal(snipeChip(job("a", "SUBMITTED", -1), "ENDED", now).label, "Check eBay", "result checking gave up");
     assert.equal(snipeChip(job("a", "SKIPPED", -1, "The auction quote is stale."), "ENDED", now).detail, "The auction quote is stale.");
     assert.equal(snipeChip(job("a", "CANCELLED", 1), undefined, now, true).label, "Group done");
     assert.equal(snipeChip(job("a", "REMINDER", 30_000), undefined, now).label, "Bid now");

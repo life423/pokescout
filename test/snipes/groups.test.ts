@@ -27,13 +27,18 @@ test("groups keep auctions at least a minute apart and move a snipe between grou
         const a = await groups.create({ name: "  Base set  holos ", winLimit: 1 });
         assert.equal(a.name, "Base set holos");
         await groups.addJob(a.id, "1");
-        await assert.rejects(groups.addJob(a.id, "2"), (error: GroupError) => error.status === 409 && /a minute apart/.test(error.message));
+        await assert.rejects(groups.addJob(a.id, "2"), (error: GroupError) => error.status === 409 && /fire at least a minute/.test(error.message));
         await groups.addJob(a.id, "3");
         await assert.rejects(groups.addJob(a.id, "4"), /Only scheduled/);
+        // Ends exactly a minute after #3, but a 6-second lead fires it 54 s after #3 ends: too close.
+        jobs.push(job("5", 760_000));
+        await assert.rejects(groups.addJob(a.id, "5"), /fire at least a minute/);
+        jobs.push(job("6", 766_000));
+        await groups.addJob(a.id, "6");
         const b = await groups.create({ name: "Other", winLimit: 2 });
         await groups.addJob(b.id, "3");
         const [first, second] = await groups.list();
-        assert.deepEqual(first.jobIds, ["1"]);
+        assert.deepEqual(first.jobIds, ["1", "6"]);
         assert.deepEqual(second.jobIds, ["3"]);
         await assert.rejects(groups.create({ name: "", winLimit: 1 }), /Name the group/);
         await assert.rejects(groups.create({ name: "x", winLimit: 0 }), /Win limit/);

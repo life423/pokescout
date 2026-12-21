@@ -12,6 +12,8 @@ export function snipeChip(job: SniperJob, outcome: SnipeOutcome | undefined, now
     if (outcome === "WON") return { tone: "won", label: "Won" };
     if (outcome === "OUTBID") return { tone: "lost", label: "Outbid" };
     if (outcome === "BID_TOO_LOW") return { tone: "lost", label: "Bid too low", detail: "The price passed your maximum before the snipe fired." };
+    // A placed bid whose result eBay never confirmed: checking has stopped, so send the user to eBay.
+    if (outcome === "ENDED" && job.status === "SUBMITTED") return { tone: "warn", label: "Check eBay", detail: "We couldn’t read the result from eBay. Check the auction there." };
     switch (job.status) {
         case "ARMED": return { tone: "scheduled", label: "Scheduled" };
         case "SUBMITTING": return { tone: "firing", label: "Bidding" };

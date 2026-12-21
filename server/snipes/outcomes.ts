@@ -103,8 +103,9 @@ export function createSnipeOutcomes(services: Services) {
         finally { running = false; }
         clearTimeout(timer);
         if (stopped) return;
-        // With nothing pending, look again in a minute for snipes scheduled since (a file read, no eBay call).
-        timer = setTimeout(() => void loop(), next === null ? IDLE_MS : Math.max(1_000, next - now()));
+        // Each pass is a file read; eBay is only asked once an auction has ended.
+        // Never sleep longer than IDLE_MS, so snipes scheduled for earlier auctions in the meantime are seen.
+        timer = setTimeout(() => void loop(), next === null ? IDLE_MS : Math.min(IDLE_MS, Math.max(1_000, next - now())));
         timer.unref();
     }
 

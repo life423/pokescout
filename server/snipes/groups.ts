@@ -5,7 +5,7 @@ import { withFileLease } from "../lib/file-lease.ts";
 import { jsonStore } from "../lib/json-store.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 
-/** Auctions in one group must end at least this far apart, so each result is known before the next fires. */
+/** In a group, each snipe fires at least this long after the previous auction ends, so its result is known first. */
 export const GROUP_SPACING_MS = 60_000;
 export const GROUP_NAME_MAX = 60;
 export const GROUP_WIN_LIMIT_MAX = 50;
@@ -37,10 +37,20 @@ function cleanLimit(limit: unknown) {
     return limit as number;
 }
 
-/** The ending time of another live job in the group that sits closer than GROUP_SPACING_MS, if any. */
+const endsAt = (job: SniperJob) => Date.parse(job.quote.endTime);
+const firesAt = (job: SniperJob) => endsAt(job) - job.leadSeconds * 1000;
+
+/**
+ * Another live snipe in the group that sits too close to this one, if any. Of any two, the one ending
+ * later must fire at least GROUP_SPACING_MS after the earlier auction ends, so the earlier result
+ * (checked a few seconds after its end) can cancel it when the group already has its wins.
+ */
 export function spacingConflict(job: SniperJob, others: SniperJob[]): SniperJob | undefined {
-    const end = Date.parse(job.quote.endTime);
-    return others.find(other => other.id !== job.id && other.status === "ARMED" && Math.abs(Date.parse(other.quote.endTime) - end) < GROUP_SPACING_MS);
+    return others.find(other => {
+        if (other.id === job.id || (other.status !== "ARMED" && other.status !== "SUBMITTING")) return false;
+        const [first, second] = endsAt(other) <= endsAt(job) ? [other, job] : [job, other];
+        return firesAt(second) - endsAt(first) < GROUP_SPACING_MS;
+    });
 }
 
 interface Services {
@@ -95,7 +105,7 @@ export function createSnipeGroups(services: Services) {
                 if (group.jobIds.includes(jobId)) return { ...group };
                 const members = jobs.filter(entry => group.jobIds.includes(entry.id));
                 const clash = spacingConflict(job, members);
-                if (clash) throw new GroupError(`Auctions in a group must end at least a minute apart. This one ends too close to “${clash.quote.title}”.`, 409);
+                if (clash) throw new GroupError(`In a group, each snipe must fire at least a minute after the one before it ends. This one is too close to “${clash.quote.title}”.`, 409);
                 for (const other of data.groups) other.jobIds = other.jobIds.filter(entry => entry !== jobId);
                 group.jobIds.push(jobId);
                 return { ...group };
