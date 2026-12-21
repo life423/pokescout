@@ -54,6 +54,9 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
             : { verdict: "fail", note: review.warnings[0] ?? "Outside your search" };
     }
     if (!excludedReview(review)) {
+        if (review.identityStatus === "unresolved" || review.conditionStatus === "insufficient-evidence" ||
+            review.conditionStatus === "failed" || review.reviewStage === "condition" && review.eligibleForComparison === false)
+            return { verdict: "unchecked", note: "Not confirmed" };
         const assessment = review.conditionAssessment, condition = assessment?.condition;
         return { verdict: "pass", note: condition ? `AI condition: ${condition[0]!.toUpperCase()}${condition.slice(1).replace(/-/g, " ")}` : "Your card",
             ...assessment?.findings?.length && { findings: lensFindings(assessment) } };

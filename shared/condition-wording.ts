@@ -39,12 +39,24 @@ export function listedAsDamaged(title: string, condition?: string | null): boole
 
 /** Buyer-facing warning. Do not convert the seller's words into a photo grade. */
 export function sellerDamageWarning(title: string, label: string | null | undefined): boolean {
-    if (listedAsDamaged(title, label)) return true;
-    return [title, label ?? ""].some(value => {
+    return sellerWarningText(title, label) !== null;
+}
+
+export function sellerWarningText(title: string, label?: string | null): string | null {
+    const condition = label?.trim() ?? "";
+    if (listedAsDamaged(condition)) return `Seller’s condition is “${condition}”.`;
+    if (listedAsDamaged(title)) {
+        const dmg = /\bdmg\b/i.test(title);
+        return dmg ? "Seller’s title says “DMG” (damaged)." : "Seller’s title says “Damaged”.";
+    }
+    function heavyPlay(value: string) {
         const text = value.replace(/(?<!\/)\b\d+\s*hp\b|\bhp\s*\d+\b/gi, "")
             .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play|hp)\b/gi, "");
-        return /\b(?:heavily[ -]played|heavy play|hp)\b/i.test(text);
-    });
+        return /\b(?:heavily[ -]played|heavy play|hp)\b/i.exec(text)?.[0];
+    }
+    if (heavyPlay(condition)) return `Seller’s condition is “${condition}”.`;
+    const word = heavyPlay(title);
+    return word ? `Seller’s title says “${word}”${/^hp$/i.test(word) ? " (heavily played)" : ""}.` : null;
 }
 
 /** Display only: the class a seller's eBay label claims. */

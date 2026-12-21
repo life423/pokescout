@@ -10,6 +10,14 @@ import { createAiSpendingGuard, estimateRequestUsd, reportedUsd, SearchCostLimit
 const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard", set: null, number: null, year: null,
     finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [], ...changes });
 
+test("explicit photo condition filters stay distinct from slab grades and each other", () => {
+    for (const [words, condition] of [["mint", "mint"], ["near mint", "near-mint"],
+        ["mint or near mint", "mint-or-near-mint"], ["exclude damaged", "exclude-damaged"]]) {
+        assert.equal(validateInterpretation(reading({ condition }), "Charizard " + words).criteria.condition, condition);
+    }
+    assert.throws(() => validateInterpretation(reading({ condition: "mint" }), "Charizard near mint"), /condition/);
+});
+
 test("replay English Ampharos with any edition from the live PSA 7 search", () => {
     const input = "English Ampharos Neo Genesis 1/111 holo PSA 7 any edition";
     const saved = reading({ name: "Ampharos", set: "Neo Genesis", number: "1/111", finish: "holo",

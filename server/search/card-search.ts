@@ -1,3 +1,4 @@
+import { rawConditionFilters } from "../../shared/card-search.ts";
 import { plainText } from "../../shared/text.ts";
 import { foreignLanguageTitle, numberInTitle } from "./listing-title.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -98,7 +99,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
         return value as T;
     };
     const finish = choice("finish", ["any", "holo", "reverse-holo", "non-holo"], "any");
-    const condition = choice("condition", ["near-mint", "lightly-played", "any"], "any");
+    const condition = choice("condition", rawConditionFilters, "any");
     const grader = choice("grader", ["raw", "PSA", "CGC", "BGS"], "raw");
     const edition = choice("edition", ["any", "unlimited", "first-edition", "shadowless"], "any");
     if (grader !== "raw" && !labelGrades(grader).includes(grade)) throw new SearchInputError(`Choose a ${grader} grade under Card type.`);

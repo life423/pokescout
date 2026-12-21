@@ -5,7 +5,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMo
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
-import { sellerConditionClass, sellerDamageWarning } from "../../../shared/condition-wording.ts";
+import { sellerConditionClass, sellerWarningText } from "../../../shared/condition-wording.ts";
 import { sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
@@ -202,7 +202,12 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
 
 export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null }: Props) {
     const [expanded, setExpanded] = useState(false);
-    const [rowOpened, setRowOpened] = useState(false);
+    const rowToggle = useRef<HTMLButtonElement>(null);
+    const restoreFocus = useRef(false);
+    useEffect(() => {
+        if (restoreFocus.current) rowToggle.current?.focus();
+        restoreFocus.current = false;
+    }, [expanded]);
     const [detailsVisited, setDetailsVisited] = useState(false);
     // The panel mounts closed, then opens a frame later so its height can ease open.
     const [shown, setShown] = useState(false);
@@ -309,7 +314,15 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const seller = report?.refreshedTerms?.seller !== undefined ? report.refreshedTerms.seller : listing.seller;
     const guarantee = report?.refreshedTerms?.authenticityGuarantee;
     const feedbackNote = sellerFeedbackNote(seller);
-    const toggle = () => { if (!expanded) { flightStart.current = thumbButton.current?.getBoundingClientRect() ?? null; setDetailsVisited(true); review?.onLoadDetails?.(); } setExpanded(value => !value); };
+    const toggle = () => {
+        restoreFocus.current = compact === true;
+        if (!expanded) {
+            flightStart.current = thumbButton.current?.getBoundingClientRect() ?? null;
+            setDetailsVisited(true);
+            review?.onLoadDetails?.();
+        }
+        setExpanded(value => !value);
+    };
     useEffect(() => {
         let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setShown(expanded)); });
         return () => cancelAnimationFrame(frame);
@@ -361,18 +374,28 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const headlineId = useId();
     const shownBadge = explained ? null : dealBadge;
     const sellerLine = seller && <p className={explained ? styles.sellerRow : styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · ${seller.feedbackScore.toLocaleString()} feedback` : ""}</p>;
-    if (compact && !rowOpened) {
+    const sellerWarning = !slab && assessment?.condition && !["damaged", "heavily-played"].includes(assessment.condition)
+        ? sellerWarningText(listing.title, listing.condition) : null;
+    const grades = hasCompanyEstimates && !slab ? [
+        assessment?.grade != null && `PSA ${assessment.grade}`,
+        assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,
+    ].filter((grade): grade is string => typeof grade === "string") : [];
+    const gradeLine = grades.length > 0 && <span className={styles.gradeLine}>
+        <span>Photo estimates</span><span className={styles.gradePair}>{grades.map(text => <strong key={text}>{text}</strong>)}</span>
+    </span>;
+    if (compact && !expanded) {
         const grade = assessment?.grade ?? null;
-        const condition = slab ? `${slab.grader} ${slab.grade}` : assessment?.condition ? `${conditionLabel}${grade !== null && hasCompanyEstimates ? `, about a PSA ${grade}` : ""}` : displayTitle;
+        const condition = slab ? `${slab.grader} ${slab.grade}` : assessment?.condition ? conditionLabel : displayTitle;
         const wear = slab || grade === null || pickGrade === null ? null : grade > pickGrade ? "Cleaner than your pick" : grade < pickGrade ? "More wear than your pick" : "Similar condition";
         const gap = listing.total === null || pickTotal === null ? null : Math.round((listing.total - pickTotal) * 100) / 100;
         const price = gap === null ? null : gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
         return <article id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
-            <button type="button" className={styles.rowButton} aria-expanded={false} onClick={() => setRowOpened(true)} aria-label={`Copy ${rank ?? ""}: ${condition}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
+            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${grades.length ? `, photo estimates ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
                 {rank !== undefined && <span className={styles.rank} aria-hidden="true">{rank}</span>}
                 <span className={styles.rowThumb}><Photo url={thumbnail} alt="" /></span>
-                <span className={styles.rowText}><strong>{condition}</strong>{(wear || price) && <span>{[wear, price].filter(Boolean).join(" · ")}</span>}</span>
+                <span className={styles.rowText}><strong>{condition}</strong>{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(wear || price) && <span>{[wear, price].filter(Boolean).join(" · ")}</span>}</span>
                 <span className={styles.rowPrice}><strong>{listing.total === null ? "—" : money(listing.total)}</strong><span>with shipping</span></span>
+                <svg className={styles.rowChevron} aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
             </button>
         </article>;
     }
@@ -392,16 +415,15 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {topPick && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" /></svg>}
                     <span>{topPick ? "Best pick" : headlineCount ? headlineCount[1] : explained.headline}</span>
                 </p> : <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>}
-                <h3 id={titleId}><button type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button></h3>
-                {explained && assessment?.condition && <p className={styles.conditionHeadline}>{conditionLabel}{assessment.grade !== null && hasCompanyEstimates ? `, about a PSA ${assessment.grade}` : ""}</p>}
+                <h3 id={titleId}><button ref={rowToggle} type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button></h3>
+                {explained && assessment?.condition && <><p className={styles.conditionHeadline}>{conditionLabel}</p>{gradeLine}</>}
                 {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
                 {/* The seller's eBay label is shown for reference only; condition comes from the photos. */}
                 {!slab && !explained && <p className={styles.condition}><span className={styles.sellerListed}>Seller listed:</span> {listing.condition || "Not specified"}
                     {assessment?.condition && sellerConditionClass(listing.condition) && sellerConditionClass(listing.condition) !== assessment.condition &&
                         <span className={styles.conditionDiffers}> · Photos show {conditionLabel}</span>}</p>}
-                {!slab && assessment?.condition && !["damaged", "heavily-played"].includes(assessment.condition) &&
-                    sellerDamageWarning(listing.title, listing.condition) && <p className={styles.holderWarning}>
-                        <StatusIcon tone="warning" /> The seller notes damage or heavy wear.
+                {sellerWarning && <p className={styles.holderWarning}>
+                        <StatusIcon tone="warning" /> {sellerWarning}
                     </p>}
                 {slab && <dl className={styles.aiCondition}>
                     <div><dt>Grade on label</dt><dd><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></dd></div>
@@ -450,11 +472,11 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 {href && <a className={topPick ? styles.primaryLink : styles.ebayLink} href={href} target="_blank" rel="noopener noreferrer">View on eBay <span aria-hidden="true">↗</span></a>}
             </div>
         </div>
-        {explained && <section className={styles.why} data-crowned={topPick || undefined} aria-labelledby={`${headlineId}-why`}>
+        {explained && !expanded && plainNotes.length > 0 && <section className={styles.why} data-crowned={topPick || undefined} aria-labelledby={`${headlineId}-why`}>
             {/* Why this pick talks about this copy alone, in plain words: no other listings, counts or hedges. */}
             <h4 id={`${headlineId}-why`} className={styles.whyHeading}>Why this pick</h4>
             <p className={styles.visuallyHidden}>{explained.verdict}.</p>
-            {!expanded && plainNotes.length > 0 && <ul className={styles.notes}>{plainNotes.map(note => <li key={note}>{note}</li>)}</ul>}
+            <ul className={styles.notes}>{plainNotes.map(note => <li key={note}>{note}</li>)}</ul>
         </section>}
         {!expanded && <div className={styles.actions}>
             <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>{expanded ? "Hide listing details" : "View listing details"}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button>

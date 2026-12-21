@@ -51,19 +51,19 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
         <div className={styles.head}>
             <p className={styles.title}>Price rail <span>{hasUnquoted ? "· + ship means shipping is unknown" : "· delivered price before tax"}</span></p>
             {!finished && <p className={styles.status}>{remaining > 0 ? `No deal called yet · ${remaining.toLocaleString("en-US")} ${remaining === 1 ? "listing" : "listings"} still to check` : "No deal called until every listing is checked"}</p>}
-            <p className={styles.legend} aria-hidden="true"><span className={styles.ring} /> listed <span className={styles.dot} /> kept <span className={styles.cross}>✕</span> ruled out</p>
+            <p className={styles.legend} aria-hidden="true"><span className={styles.ring} /> listed {points.some(p => p.state === "unsure") && <><span className={styles.ring} data-state="unsure" /> unsure</>} <span className={styles.dot} /> kept <span className={styles.cross}>−</span> ruled out</p>
         </div>
         <div ref={rail} className={styles.rail} style={wideLabels ? { marginInline: "36px" } : undefined} data-empty={kept.length ? undefined : true} data-crowned={best ? true : undefined} role="img" aria-label={summary}>
             <span className={styles.axis} />
             {axis.ticks.map(tick => <span key={tick} className={styles.tick} style={{ left: `${railPosition(tick, axis) * 100}%` }}>{money(tick)}</span>)}
-            {points.map(({ listing, state, x }) => state !== "kept" && (state === "ruled-out"
+            {points.map(({ listing, photo, state, x }) => state !== "kept" && (state === "ruled-out"
                 ? <span key={listing.id} className={styles.cross} style={{ left: `${x * 100}%` }} />
-                : <span key={listing.id} className={styles.ring} data-state={state} style={{ left: `${x * 100}%` }} />))}
+                : <span key={listing.id} className={styles.ring} data-state={state} data-look={photo?.look} style={{ left: `${x * 100}%` }} />))}
             {kept.map(({ listing, x }, index) => {
                 const crowned = best?.listing.id === listing.id, level = levels[index]!;
                 if (level === -1) return <span key={listing.id} className={styles.keptPoint} style={{ left: `${x * 100}%` }} />;
                 return <span key={listing.id} className={styles.drop} data-best={crowned || undefined} style={{ left: `${x * 100}%`, "--level": level, zIndex: crowned ? 9 : 3 - level } as CSSProperties}>
-                    {crowned ? <span className={styles.crown} style={{ translate: `${crownShift}px 0` }}>✓ Best deal {money(listing.price)}</span> : <span className={styles.price}>{railMoney(listing.price)}{listing.delivered ? "" : " + ship"}</span>}
+                    {crowned ? <span className={styles.crown} style={{ translate: `${crownShift}px 0` }}>✓ Best deal {money(listing.price)}</span> : <span className={styles.price} data-unquoted={!listing.delivered || undefined}>{railMoney(listing.price)}{listing.delivered ? "" : " + ship"}</span>}
                     {listing.image && <img src={listing.image} alt="" width="30" height="42" decoding="async" referrerPolicy="no-referrer" />}
                     <span className={styles.stem} /><span className={styles.dot} />
                 </span>;

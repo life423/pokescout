@@ -62,7 +62,7 @@ export function validDualGradeConditionShape(input: unknown, photoCount: number)
     return validConditionShape(input, photoCount) && Object.hasOwn(input, "cgcGrade");
 }
 
-export function validateConditionAssessment(input: unknown, photoCount: number, issues: readonly string[] = []): ConditionAssessment {
+export function validateConditionAssessment(input: unknown, photoCount: number, issues: readonly string[] = [], usage: "grade" | "search" = "grade"): ConditionAssessment {
     if (!validConditionShape(input, photoCount)) return unknownCondition();
     const findings = input.findings;
     const requested = input.coverage;
@@ -140,7 +140,7 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
         reading.confidence = "low";
         reading.coverage.surface = false;
     }
-    return withinFindings(reading);
+    return withinFindings(reading, usage);
 }
 
 /** A positive, cited card crease matters even when its severity is understated. */
@@ -203,15 +203,28 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
     if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";
     return wear.length ? "near-mint" : "mint";
 }
-function withinFindings(reading: ConditionAssessment): ConditionAssessment {
+function withinFindings(reading: ConditionAssessment, usage: "grade" | "search"): ConditionAssessment {
     if (typeof reading.grade !== "number" && reading.condition !== "mint" && !reading.findings.some(observedCrease)) return reading;
-    const ceiling = findingsCeiling(reading.findings);
+    // A face-level wear note may be the only description of a defect. Apply
+    // a maximum once, without counting it again as a separate wear area.
+    const faceWear = usage === "search" ? reading.findings.filter(f =>
+        (f.area === "front" || f.area === "back") && f.photoIndices.length > 0) : [];
+    const ceiling = Math.min(findingsCeiling(reading.findings),
+        faceWear.some(f => f.severity === "moderate") ? 6 : faceWear.some(f => f.severity === "minor") ? 8 : 10);
     const grade = typeof reading.grade === "number" ? Math.min(reading.grade, ceiling) : null;
     const cgcGrade = typeof reading.cgcGrade === "number" ? Math.min(reading.cgcGrade, ceiling === 3 ? 3 : ceiling + 0.5) : undefined;
     const capped = conditionFromFindings(reading.findings);
-    // Keep the assessment's own label when it is already stricter; do not
-    // manufacture a raw condition by converting either numerical grade.
-    const condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
+    let condition = reading.condition && CONDITION_LABELS.indexOf(reading.condition) > CONDITION_LABELS.indexOf(capped) ? reading.condition : capped;
+    // Find uses estimated PSA bands only after applying wear ceilings. A
+    // contradictory serious finding must never become a premium search result.
+    if (usage === "search" && grade !== null) {
+        if (grade >= 7 && !["mint", "near-mint", "lightly-played"].includes(condition)) {
+            return { ...reading, condition: null, grade: null, confidence: "low",
+                ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
+        }
+        if (grade >= 7) condition = grade >= 9 ? "mint" : "near-mint";
+        else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
+    }
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
         !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity === "none-visible")) ||
         reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {

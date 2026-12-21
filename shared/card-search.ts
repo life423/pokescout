@@ -1,12 +1,29 @@
 import type { Seller } from "./types.ts";
 
+export const rawConditionFilters = ["any", "exclude-damaged", "mint", "near-mint", "mint-or-near-mint", "lightly-played"] as const;
+export type RawConditionFilter = typeof rawConditionFilters[number];
+
+/** Apply to the final, wear-capped assessment, including on restored searches. */
+export function matchesRawCondition(filter: RawConditionFilter = "any", assessment?: {
+    grade: number | null; condition: string | null;
+} | null): boolean {
+    if (filter === "any") return true;
+    if (!assessment?.condition || assessment.grade === null) return false;
+    const { grade, condition } = assessment;
+    if (filter === "exclude-damaged") return condition !== "damaged";
+    if (filter === "lightly-played") return condition === "lightly-played";
+    const mint = grade >= 9 && condition === "mint";
+    const near = grade >= 7 && grade < 9 && condition === "near-mint";
+    return filter === "mint-or-near-mint" ? mint || near : filter === "mint" ? mint : filter === "near-mint" && near;
+}
+
 export interface CardSearchRequest {
     name: string;
     year?: number;
     number?: string;
     set?: string;
     finish?: "any" | "holo" | "reverse-holo" | "non-holo";
-    condition?: "near-mint" | "lightly-played" | "any";
+    condition?: RawConditionFilter;
     grader?: "raw" | "PSA" | "CGC" | "BGS";
     grade?: string;
     edition?: "any" | "unlimited" | "first-edition" | "shadowless";

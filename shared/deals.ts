@@ -1,4 +1,4 @@
-import { labelGrades, type CardSearchRequest } from "./card-search.ts";
+import { matchesRawCondition, labelGrades, type CardSearchRequest } from "./card-search.ts";
 import { variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
 import { cents } from "./money.ts";
 
@@ -111,6 +111,7 @@ export function supportedQuality(review: ListingReview, criteria: CardSearchRequ
         return Number(label.grade);
     }
     const c = review.conditionAssessment;
+    if (!matchesRawCondition(criteria?.condition, c)) return null;
     if (!c?.condition || !Object.hasOwn(conditionOrder, c.condition) || c.grade === null || !Number.isInteger(c.grade) || c.grade < 1 || c.grade > 10 ||
         review.identityAnalysis === "full-photo-assessment" && !c.findings.some(finding => finding.severity !== "unassessable" && finding.photoIndices.length > 0)) return null;
     if (review.identityAnalysis === "full-photo-assessment" && (typeof c.cgcGrade !== "number" || c.cgcGrade < 1 || c.cgcGrade > 10 || !Number.isInteger(c.cgcGrade * 2))) return null;

@@ -181,7 +181,7 @@
 .resultNotice { color: var(--text-muted); margin-bottom: var(--space-5); font-size: var(--text-sm); }
 
 .otherListings { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
-@media (min-width: 118.75rem) { .otherListings:not([data-live]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .otherListings:not([data-live]) > :first-child { grid-column: 1 / -1; } }
+
 .candidates { margin-top: var(--space-5); }.candidateToggle { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: left; gap: var(--space-3); min-height: 52px; border: 1px solid var(--border); border-radius: var(--radius-control); background: none; padding: var(--space-3) var(--space-4); cursor: pointer; }.candidateToggle:hover { background: var(--surface); }
 .noResults { border: 1px dashed var(--border-control); border-radius: var(--radius-card); padding: var(--space-7); text-align: center; color: var(--text-muted); }.noResults svg { margin-bottom: var(--space-3); }
 
@@ -224,7 +224,7 @@
 @keyframes pull-flip { 0% { transform: perspective(900px) rotateY(-100deg) scale(.86); filter: brightness(1.6); } 60% { transform: perspective(900px) rotateY(12deg) scale(1.04); } 100% { transform: none; filter: none; } }
 .sparks { position: absolute; left: 50%; top: 45%; z-index: 2; width: 0; height: 0; pointer-events: none; }
 .sparks i:nth-child(5n + 2) { --spark: var(--foil-lavender); }
-.sparks i:nth-child(5n + 3) { --spark: var(--foil-pink); }
+.sparks i:nth-child(5n + 3) { --spark: var(--verified); }
 .sparks i:nth-child(5n + 4) { --spark: var(--foil-gold); }
 .sparks i:nth-child(5n) { --spark: var(--foil-mint); }
 .sparks i { position: absolute; width: 6px; height: 6px; margin: -3px; border-radius: 50%; opacity: 0;
@@ -264,11 +264,13 @@
 .summaryStages[data-done] i:nth-child(2) { background: var(--stage-search); }
 .summaryStages[data-done] i:nth-child(3) { background: var(--stage-confirm); }
 .summaryStages[data-done] i:nth-child(4) { background: var(--stage-condition); }
-.summaryStages[data-done] i:nth-child(5) { background: var(--stage-pick); }
+.summaryStages[data-success] i:nth-child(5) { background: var(--stage-pick); }
+.summaryStages[data-success] + .summaryText strong { color: var(--stage-pick); }
+.summaryStages[data-success] + .summaryText strong::before { content: "✓ "; }
 .summaryText { display: flex; flex-direction: column; gap: 4px; }
 .summaryText strong { font-size: var(--text-md); font-weight: 700; }
 .summaryText p { color: var(--text-soft); font-size: var(--text-sm); line-height: 1.5; }
-.summaryText .summaryBest { color: var(--text); font-weight: 650; }
+.summaryText .summaryBest { color: var(--verified); font-weight: 650; }
 .summaryAdmin { padding-top: var(--space-3); border-top: 1px solid var(--border-soft); color: var(--text-muted); font-size: var(--text-xs); }
 .summaryAdmin span { display: flex; justify-content: space-between; color: var(--text-soft); font-weight: 600; }
 .summaryAdmin em { font-style: normal; color: var(--text-muted); font-weight: 500; }

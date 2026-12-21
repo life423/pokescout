@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-// Labels and position distinguish search stages. Their colors walk the foil spectrum and land on
-// the deal color: cool while the search starts, warmer as the answer gets close.
+// Position and labels distinguish the steps even when stage colors repeat.
 export type SearchStage = "understanding" | "searching" | "reviewing" | "assessing" | "refreshing" | "comparing";
 export const STAGES = [
     { label: "Find card", busyLabel: "Finding your card", color: "var(--stage-find)" },

@@ -745,3 +745,33 @@ test("a raw copy's first look uses 500px photos and its full condition check use
     assert.equal(renditions[0], 500);
     assert.ok(renditions.slice(1).length && renditions.slice(1).every(value => value === undefined));
 });
+
+test("Pixel raw checks keep front evidence when an unreadable grade has only a blank or explicit absence", () => {
+    for (const [value, evidence, photoIndex] of [
+        ["", "", null], ["No numeric grade shown", "No grading label visible", 1],
+        ["unreadable", "No graded-card label visible", 1]
+    ]) {
+        const item = { field: "grade", source: "photo", photoIndex, value, evidence };
+        const input = { ...reading(), observations: [...reading().observations, item] };
+        const kept = validateListingReading(input, details, 1, true);
+        assert.ok(kept.observations.some(x => x.field === "number" && x.value === "10/102"));
+        assert.ok(kept.unreadableFields?.includes("grade"));
+        assert.ok(!kept.observations.some(x => x.field === "grade"));
+        for (const bad of [{ value: "8", evidence: "Label reads 8" }, { evidence: "PSA 8" }, {photoIndex: 2}]) {
+            assert.throws(() => validateListingReading({ ...input, observations: [...reading().observations, { ...item, ...bad }] }, details, 1, true), ListingReviewError);
+        }
+    }
+});
+
+test("Neo Genesis keeps cited printing evidence when the Base Set shadow test is inapplicable", () => {
+    const features = Object.fromEntries(originalPrinting().observations.map(({feature,...item}) => [feature,item]));
+    const shadow = { value: "unreadable", photoIndices: [], evidence: "Frame shadow does not apply to Neo Genesis." };
+    const check = (change = {}) => validateListingReading({ ...reading(), printingAssessment: {
+        release: "other", edition: null, confidence:"medium", features: { ...features, "artwork-shadow": { ...shadow,...change } }
+    } },details,1,true);
+    const printing = check().printingAssessment!;
+    assert.ok(printing.observations.some(x => x.feature === "front-layout" && x.value === "present"));
+    assert.ok(!printing.observations.some(x => x.feature === "artwork-shadow"));
+    for (const bad of [{value:"present"},{value:"absent"},{photoIndices:[2]},{evidence:""}])
+        assert.throws(()=>check(bad),ListingReviewError);
+});
