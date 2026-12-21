@@ -38,6 +38,7 @@ import { valueRoutes } from "./value/routes.ts";
 import { trainingRoutes } from "./training/routes.ts";
 import { createMoversRouter } from "./movers/router.ts";
 import { startMoversSchedule, type MoversSchedule } from "./movers/schedule.ts";
+import { auctionsRouter } from "./auctions/router.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -131,6 +132,8 @@ app.use("/api/value", valueRoutes());
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
 let moversSchedule: MoversSchedule | null = null;
+// Auctions ending soon: admitted and charged like a Find search, same caps (server/auctions).
+app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal }));
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
