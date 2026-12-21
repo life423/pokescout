@@ -119,6 +119,9 @@ test("[critical:session] the owner's session opens the API and retired workflows
             assert.equal(response.status, 404, `${method} ${route}`);
         }
     }
+    const replay = await fetch(base + "/api/dev/replay", { headers });
+    assert.equal(replay.status, 200, "the replay banner check must not log a 404 in the console");
+    assert.deepEqual(await replay.json(), { mode: "off" }, "outside replay it reveals nothing else");
     const queue = await fetch(base + "/api/sniper?mode=reminder", { headers });
     assert.equal(queue.status, 200);
     assert.deepEqual(await queue.json(), { jobs: [] });
