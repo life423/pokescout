@@ -3,20 +3,25 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-test("responsive raw results show seller risk, readable shipping prices, safe status inset and partial outcomes", async t => {
+test("responsive raw results show seller risk, readable shipping prices, safe status inset, stopped and partial outcomes", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
-    for (const [width, timedOut, disconnect] of [[360, false], [820, false, true], [1440, false, true], [2560, false], [360, true], [390, false, true]]) {
+    for (const [width, timedOut, disconnect, stop] of [[412, true, false, "manual"], [412, true, false, "server"],
+        [360, false], [820, false, true], [1440, false, true], [2560, false], [360, true], [390, false, true]]) {
         const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 1000 });
-        const errors = [];
+        const errors = [], stopRequests = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.route("**/*", async route => {
             const url = new URL(route.request().url());
             if (url.origin !== new URL(origin).origin) return route.abort();
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
                 body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>' });
+            if (url.pathname === "/api/card-search/run/stop") {
+                stopRequests.push(route.request().postDataJSON().searchId);
+                return route.fulfill({ status: 204 });
+            }
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345", costUsd: 0 } });
             return route.continue();
         });
@@ -116,7 +121,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         }
         // Reattach to a partial run with picks. A populated shortlist must
         // never turn a timed-out review into a complete comparison.
-        await page.evaluate(async ({ timedOut, disconnect }) => {
+        await page.evaluate(async ({ timedOut, disconnect, stop }) => {
             const { dealCriteriaKey, dealEvidenceKey } = await import("/shared/deals.ts");
             const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
                 finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
@@ -174,7 +179,14 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                         identityCandidateIds: Array.from({ length: count }, (_, i) => i ? String(i) : id) } });
                     batch(187);
                     send({ type: "phase", phase: "reviewing", total: 187 });
-                    batch(549);
+                    batch(stop ? 475 : 549);
+                    if (stop && window.searchRequests.length === 1) {
+                        let completed = 0;
+                        for (const [listingId, entry] of Object.entries(outcome.reviews).slice(0, 52))
+                            send({ type: "reviewed", listingId, entry, completed: ++completed });
+                        window.finishFixture = () => { send({ type: "stopped" }); controller.close(); };
+                        return;
+                    }
                     window.finishFixture = () => {
                         if (disconnect) {
                             disconnect = false;
@@ -190,8 +202,29 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             main.style.cssText = "max-width: 1080px; margin-inline: auto";
             createRoot(main).render(
                 React.createElement(CardSearch, { onShippingSettings() {} }));
-        }, { timedOut, disconnect });
+        }, { timedOut, disconnect, stop });
         await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
+        if (stop) {
+            await page.getByText(/52 of 475 listings checked/).first().waitFor({ timeout: 3000 });
+            if (stop === "manual") await page.getByRole("button", { name: "Stop and show what's found" }).first().tap({ timeout: 3000 });
+            else await page.evaluate(() => window.finishFixture());
+            const heading = page.getByRole("region", { name: "Search results" }).getByRole("heading", { level: 2 });
+            await page.getByRole("heading", { name: "Comparing current listings" }).waitFor({ state: "hidden", timeout: 3000 });
+            assert.equal(await heading.innerText(), "Search incomplete", stop + " stop");
+            await page.getByText(/Search stopped. Completed analysis is retained/).waitFor({ timeout: 3000 });
+            assert.equal(await page.getByText(/No matching listing|No matching offers passed/).count(), 0);
+            await page.getByText("What was checked").click({ timeout: 3000 });
+            await page.getByText(/52 photo checks · 0 possible matches · 0 condition reviews/).waitFor({ timeout: 3000 });
+            await page.getByRole("button", { name: "Finish checking" }).tap({ timeout: 3000 });
+            await page.waitForFunction(() => window.searchRequests.length === 2, null, { timeout: 3000 });
+            assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
+            assert.deepEqual(stopRequests, stop === "manual" ? ["offline"] : []);
+            await page.evaluate(() => window.finishFixture());
+            await page.getByText(/No recommendation from this search/).waitFor({ timeout: 3000 });
+            assert.deepEqual(errors, []);
+            await page.close();
+            continue;
+        }
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
         await page.evaluate(() => window.finishFixture());
         if (disconnect) {

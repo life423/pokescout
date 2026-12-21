@@ -460,6 +460,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             }
             throw cause;
         });
+        if (active() && result.kind === "stopped") {
+            setReviewBusyIds([]); setCompletion(null); setSearchStopped(true);
+        }
         if (result.kind !== "outcome" || !active() || !workflow.current) return result;
         const { outcome } = result, searchId = workflow.current.data.searchId;
         workflow.current = { ...workflow.current, criteria: outcome.criteria, reviews: outcome.reviews };
