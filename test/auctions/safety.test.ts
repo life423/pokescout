@@ -333,3 +333,17 @@ test("minimum uses predicted ending cost including shipping only when known", as
     assert.equal(shown(await run(checkedAuction(details(1, { shipping: null })).deps, minimum(294))).length, 1);
     assert.equal(shown(await run({ ...checkedAuction().deps, async value() { return null; } }, minimum(294))).length, 1);
 });
+
+test("null catalog edition requires Unlimited photo evidence on Team Rocket but not a single-edition set", async () => {
+    for (const edition of ["1st edition", "shadowless", "", "unlimited"]) {
+        const { deps } = checkedAuction(undefined, undefined, false, edition);
+        deps.value = async () => value({ edition: null });
+        const [card] = shown(await run(deps, filtered({ edition: "any" })));
+        assert.equal(card?.predicted, edition === "unlimited" ? 289 : null, edition);
+        if (edition !== "unlimited") assert.equal(card?.range, null);
+    }
+    const single = { name: "Charizard", number: "4/130", set: "Base Set 2" };
+    const { deps } = checkedAuction(details(1, { title: "Charizard 4/130 Base Set 2 Holo" }), undefined, false, "");
+    deps.value = async () => value({ ...single, edition: null });
+    assert.equal(shown(await run(deps, filtered({ ...single, edition: "any" })))[0]?.predicted, 289);
+});
