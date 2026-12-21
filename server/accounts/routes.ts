@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { authorizationUrl, exchangeCode, googleKeys, googleSettings, identityFromIdToken, newAttempt, verifiedAppIdentity, type GoogleKey, type GoogleSettings } from "./google.ts";
 import { createAccountStore, type AccountStore } from "./users.ts";
-import { createSessionStore, SESSION_LIFETIME_MS, type SessionStore } from "./sessions.ts";
+import { createSessionStore, renewalDue, SESSION_LIFETIME_MS, type SessionStore } from "./sessions.ts";
 import type { BalanceStore } from "./balance.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 import { isAdmin, isUnlimited } from "./unlimited.ts";
@@ -56,23 +56,25 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
         return authorizationUrl(settings, attempt, uri);
     }
 
-    async function signedIn(req: Request) {
+    async function signedIn(req: Request, renewResponse?: Response) {
         const token = cookieValue(req, sessionCookie);
         const session = token ? await deps.sessions.session(token) : null;
         const account = session ? await deps.accounts.find(session.accountId) : null;
         // The owner check runs on every request, so changing the owner in .env ends any other session at once.
-        return account?.status === "active" && (session?.version ?? 0) === (account.sessionVersion ?? 0) && deps.owner(account) ? account : null;
+        if (!token || !session || account?.status !== "active" || (session.version ?? 0) !== (account.sessionVersion ?? 0) || !deps.owner(account)) return null;
+        // The fresh read still checks revocation on every request. Only take
+        // the shared write lease when due, then recheck inside the lease.
+        if (renewResponse && renewalDue(session.expiresAt, deps.now()) && await deps.sessions.renew(token))
+            renewResponse.cookie(sessionCookie, token, { ...sessionCookieOptions(req), maxAge: SESSION_LIFETIME_MS });
+        return account;
     }
 
     /** Every /api route sits behind this: the owner's session, or 401. */
     const requireSignIn: RequestHandler = async (req, res, next) => {
         try {
-            const account = await signedIn(req);
+            const account = await signedIn(req, res);
             if (!account) { res.status(401).json({ error: "Sign in to continue.", code: "SIGN_IN_REQUIRED" }); return; }
             res.locals.account = account;
-            // Using the app keeps it signed in: the session and its cookie roll forward once a day.
-            const token = cookieValue(req, sessionCookie)!;
-            if (await deps.sessions.renew(token)) res.cookie(sessionCookie, token, { ...sessionCookieOptions(req), maxAge: SESSION_LIFETIME_MS });
             next();
         } catch { res.status(503).json({ error: "Your account could not be checked. Try again in a moment." }); }
     };
