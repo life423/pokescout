@@ -103,15 +103,18 @@ test("a failed later page retains earlier listings and reports actual attempted 
 
 test("hosted Golbat preserves two pages and records the failed price page without leaking request data", async t => {
     const log = t.mock.method(console, "error", () => {});
-    for (const [error, kind, status] of [
+    for (const [error, kind, status, stage = "request", code = null] of [
         [new EbayError("private provider response", 503), "http", 503],
         [new StorageUnavailableError("private cache key"), "storage", null],
         [new ProviderTimeoutError("private request"), "timeout", null],
-        [Object.assign(new Error("private request"), { name: "private name" }), "unknown", null],
+        [Object.assign(new Error("private request"), { name: "private name", code: "private code" }), "unknown", null],
+        [new TypeError("private request", { cause: Object.assign(new Error(), { code: "UND_ERR_SOCKET" }) }), "unknown", null, "request", "UND_ERR_SOCKET"],
+        [Object.assign(new Error("private file"), { code: "ENOENT" }), "unknown", null, "summaries", "ENOENT"],
     ] as const) {
         let attempts = 0;
-        const f = deps([], { search: async () => {
+        const f = deps([], { search: async (_parameters, _signal, onStage) => {
             const offset = attempts++ * SEARCH_PAGE_SIZE;
+            onStage?.(stage);
             if (attempts === 3) throw error;
             return { total: 700, itemSummaries: Array.from({ length: SEARCH_PAGE_SIZE }, (_, n) => summary(n + offset)) };
         } });
@@ -119,7 +122,7 @@ test("hosted Golbat preserves two pages and records the failed price page withou
         assert.equal(result.searched, 400);
         assert.equal(result.searchesCompleted, 2);
         assert.equal(attempts, 3);
-        assert.deepEqual(log.mock.calls.at(-1)?.arguments, ["Listing page failed", { page: 3, sort: "price", kind, status }]);
+        assert.deepEqual(log.mock.calls.at(-1)?.arguments, ["Listing page failed", JSON.stringify({ page: 3, sort: "price", stage, kind, status, code })]);
     }
 });
 

@@ -26,7 +26,10 @@ export class EbayError extends Error {
     }
 }
 
-export async function ebayGet<T>(path: string, { signal, recoveryId }: { signal?: AbortSignal; keepReserve?: boolean; recoveryId?: string } = {}): Promise<T> {
+export type BrowseStage = "quota" | "request" | "privacy";
+export async function ebayGet<T>(path: string, { signal, recoveryId, onStage }: {
+    signal?: AbortSignal; keepReserve?: boolean; recoveryId?: string; onStage?: (stage: BrowseStage) => void;
+} = {}): Promise<T> {
     signal?.throwIfAborted();
     assertEbayApiAllowed();
     requireLiveProvider("EBAY");
@@ -47,6 +50,7 @@ export async function ebayGet<T>(path: string, { signal, recoveryId }: { signal?
     if (zip) headers["X-EBAY-C-ENDUSERCTX"] = `contextualLocation=${encodeURIComponent(`country=US,zip=${zip.slice(0, 5)}`)}`;
 
     if (browse) {
+        onStage?.("quota");
         const bucket = /^\/buy\/browse\/v1\/item\/?\?/.test(path) ? "buy.browse.item.bulk" : "buy.browse";
         // Analytics must run before pacing, outside the search and quota leases.
         await refreshBrowseUsage(bucket);
@@ -63,6 +67,7 @@ export async function ebayGet<T>(path: string, { signal, recoveryId }: { signal?
         await reserveSearchBrowseRequest(() => reserveBrowseRequest(signal, bucket), signal, recoveryId);
     }
     signal?.throwIfAborted();
+    onStage?.("request");
     const { response, body: data } = await fetchJson(`${EBAY_API}${path}`, { headers, signal }, { service: "eBay" });
 
     if (!response.ok) {
@@ -72,6 +77,9 @@ export async function ebayGet<T>(path: string, { signal, recoveryId }: { signal?
         );
     }
 
-    if (browse) await activeSellerPrivacy.redactLive(data);
+    if (browse) {
+        onStage?.("privacy");
+        await activeSellerPrivacy.redactLive(data);
+    }
     return data as T;
 }
