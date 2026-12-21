@@ -8,6 +8,7 @@ import { reserveDailyBrowseCall } from "../../server/ebay/daily-budget.ts";
 import { createPriceResearchBudget, PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { createAiSpendingGuard, SearchCostLimitError, reserveRawRequestUsd } from "../../server/ai/spending.ts";
 import { requireLiveProvider, requireLiveAi } from "../../server/lib/saved-provider-evidence.ts";
+import { loadListingImages } from "../../server/search/listing-images.ts";
 
 globalThis.fetch = async () => { throw new Error("Network forbidden in offline budget tests"); };
 const mode = process.argv[2];
@@ -58,6 +59,9 @@ if (mode === "ephemeral") {
         let calls = 0;
         for (const provider of ["EBAY", "OPENAI", "PKMNPRICES"] as const)
             assert.throws(() => requireLiveProvider(provider), /SPENDING DISABLED/);
+        await assert.rejects(loadListingImages(["https://i.ebayimg.com/images/g/fixture/s-l225.jpg"], undefined, {
+            tolerateFailures: true, fetch: async () => { calls++; throw new Error("unowned photo fetch"); },
+        }), /SPENDING DISABLED/);
         for (const reserve of [ebay, price, openai]) {
             await assert.rejects(async () => { await reserve(); calls++; }, /SPENDING DISABLED/);
         }
@@ -74,7 +78,12 @@ if (mode === "ephemeral") {
     }
     process.on("message", async message => {
         if (message !== "check-loss") return process.exit(0);
-        await Promise.all(Array.from({ length: 22 }, () => assert.rejects(requireLiveAi(), /SPENDING DISABLED/)));
+        let requests = 0;
+        await Promise.all(Array.from({ length: 22 }, (_, i) => assert.rejects(i % 2 ? requireLiveAi()
+            : loadListingImages(["https://i.ebayimg.com/images/g/fixture/s-l225.jpg"], undefined, {
+                tolerateFailures: true, fetch: async () => { requests++; throw new Error("lost lease"); },
+            }), /SPENDING DISABLED/)));
+        assert.equal(requests, 0);
         assert.throws(requireSpendingLease, /SPENDING DISABLED/);
         assert.equal(startSpendingLease(), false);
         process.send!("disabled");

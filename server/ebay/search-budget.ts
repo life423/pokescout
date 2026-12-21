@@ -1,4 +1,4 @@
-import { requireSpendingLease } from "../lib/spending-lease.ts";
+import { requireSpendingLeaseAsync } from "../lib/spending-lease.ts";
 import { readDataFile } from "../storage/data-file.ts";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -63,9 +63,9 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             return { searchId: id, limit: EBAY_SEARCH_CALL_CAP, remaining: Math.max(0, EBAY_SEARCH_CALL_CAP - ledger.used), used: ledger.used };
         },
         reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true, recoveryId, rawVerification }: { rawVerification?: boolean; capped?: boolean; recoveryId?: string } = {}): Promise<void> {
-            requireSpendingLease();
             const id = requireBrowseSearchId(searchId);
             return serial(id, async () => {
+                await requireSpendingLeaseAsync();
                 signal?.throwIfAborted();
                 try {
                     await withFileLease(fileFor(id), async () => {

@@ -42,6 +42,9 @@ function acquire(): Owner {
     const verifyIdentity = () => {
         if (fs.readFileSync(marker, "utf8") !== identity) throw new Error("Spending owner changed");
     };
+    const verifyIdentityAsync = async () => {
+        if (await fs.promises.readFile(marker, "utf8") !== identity) throw new Error("Spending owner changed");
+    };
     if (process.platform !== "linux") {
         // Local Windows/macOS only. SQLite supplies a crash-released OS lock,
         // never a ledger and never used for the hosted network volume.
@@ -51,7 +54,7 @@ function acquire(): Owner {
             db.exec("BEGIN EXCLUSIVE");
             fs.writeFileSync(marker, identity);
             const check = () => { db.exec("SELECT 1"); verifyIdentity(); };
-            return { check, checkAsync: async () => { check(); } };
+            return { check, checkAsync: async () => { db.exec("SELECT 1"); await verifyIdentityAsync(); } };
         } catch (error) { db.close(); throw error; }
     }
     const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR, 0o600);
@@ -100,7 +103,7 @@ function acquire(): Owner {
                     if (!blocked) throw new Error("The SMB mount did not enforce the spending lock");
                 } finally { await probe.close(); }
             }
-            if (await fs.promises.readFile(marker, "utf8") !== identity) throw new Error("Spending owner changed");
+            await verifyIdentityAsync();
         };
         return { check: verify, checkAsync };
     } catch (error) { fs.closeSync(fd); throw error; }

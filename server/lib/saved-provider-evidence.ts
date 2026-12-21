@@ -22,6 +22,13 @@ export async function requireLiveAi(): Promise<void> {
     checkReplay("OPENAI");
 }
 
+// Every fetch, including photo retries, still needs fresh proof of ownership.
+// Waiting on the SMB lock must leave other reviews and the HTTP server runnable.
+export async function requireLiveEbay(): Promise<void> {
+    await requireSpendingLeaseAsync();
+    checkReplay("EBAY");
+}
+
 function checkReplay(provider: Provider) {
     const onMissing = savedOnly.getStore();
     if (!onMissing) return;

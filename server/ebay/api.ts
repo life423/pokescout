@@ -5,7 +5,7 @@ import { browsePressure } from "../lib/provider-usage.ts";
 import { EbayBudgetError, paceCurrentBrowse } from "./daily-budget.ts";
 import { browseBucketUnreported, refreshBrowseUsage, reserveBrowseRequest } from "./usage.ts";
 import { requireBrowseSearchId, reserveSearchBrowseRequest } from "./search-budget.ts";
-import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { requireLiveEbay } from "../lib/saved-provider-evidence.ts";
 import { assertEbayApiAllowed } from "../lib/dev-replay.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
 import { activeSellerPrivacy } from "./seller-privacy.ts";
@@ -32,7 +32,8 @@ export async function ebayGet<T>(path: string, { signal, recoveryId, onStage }: 
 } = {}): Promise<T> {
     signal?.throwIfAborted();
     assertEbayApiAllowed();
-    requireLiveProvider("EBAY");
+    await requireLiveEbay();
+    signal?.throwIfAborted();
     const browse = path.startsWith("/buy/browse/");
     if (browse) requireBrowseSearchId();
     const { assertSqlStorageReady } = await import("../storage/index.ts");

@@ -1,4 +1,4 @@
-import { requireSpendingLease } from "../lib/spending-lease.ts";
+import { requireSpendingLeaseAsync } from "../lib/spending-lease.ts";
 import { readDataFile } from "../storage/data-file.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -43,7 +43,7 @@ interface ReservationOptions { consume?: boolean; signal?: AbortSignal; bucket?:
 export function createDailyBrowseBudget({ file, legacyFile, now = Date.now, requireBaseline = false }: { file: string; legacyFile?: string; now?: () => number; requireBaseline?: boolean }) {
     const serial = createLimiter(1);
     return (snapshot: EbayUsage | null, { consume = true, signal }: ReservationOptions = {}): Promise<EbayUsage> => serial(async () => {
-        requireSpendingLease();
+        await requireSpendingLeaseAsync();
         try {
             return await withFileLease(file, async () => {
                 const at = now();

@@ -189,11 +189,27 @@ test("cancellation aborts downloads before the next image and while waiting for 
     await assert.rejects(loadListingImages([photoUrl], aborted.signal, { fetch: async () => { throw new Error("must not call"); } }), { name: "AbortError" });
     const active = new AbortController();
     let cancelled = false;
-    const response = new Response(new ReadableStream({ cancel() { cancelled = true; } }), { headers: { "content-type": "image/jpeg" } });
+    const reading = Promise.withResolvers<void>();
+    const response = new Response(new ReadableStream({
+        pull() { reading.resolve(); },
+        cancel() { cancelled = true; },
+    }, { highWaterMark: 0 }), { headers: { "content-type": "image/jpeg" } });
     const pending = loadListingImages([photoUrl], active.signal, { fetch: async () => response });
-    await Promise.resolve(); active.abort();
+    await reading.promise;
+    active.abort();
     await assert.rejects(pending, { name: "AbortError" });
     assert.equal(cancelled, true);
+});
+
+test("cancelling while photo authorization is pending prevents the request", async () => {
+    const controller = new AbortController();
+    let requests = 0;
+    const pending = loadListingImages([photoUrl], controller.signal, {
+        fetch: async () => { requests++; return imageResponse(); },
+    });
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.equal(requests, 0);
 });
 
 
