@@ -15,6 +15,7 @@ import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
+import { zipPlaceRoutes } from "./ebay/zip-places.ts";
 import { readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
 import { createSniperScheduler } from "./sniper/scheduler.ts";
 import { keepAwakeWhileArmed } from "./sniper/keep-awake.ts";
@@ -114,6 +115,7 @@ if (replaying) {
     });
 }
 app.use("/api/shipping-destination", shippingDestinationRoutes());
+app.use("/api/zip", zipPlaceRoutes());
 app.use("/api", async (_req, res, next) => {
     try { await withShippingDestination(next); }
     catch {

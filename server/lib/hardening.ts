@@ -84,7 +84,7 @@ export function securityHeaders({ contentPolicy }: { contentPolicy: boolean }): 
             // signed-in POSTs that carry no same-origin Referer.
             "Referrer-Policy": "same-origin",
             "Cross-Origin-Opener-Policy": "same-origin",
-            "Permissions-Policy": "camera=(self), microphone=(), geolocation=(), payment=(), usb=()",
+            "Permissions-Policy": "camera=(self), microphone=(), geolocation=(self), payment=(), usb=()",
             ...(contentPolicy && { "Content-Security-Policy": CSP }),
         });
         next();

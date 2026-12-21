@@ -62,6 +62,7 @@ export const PRIVACY: LegalDocument = {
 <li><strong>From Google sign-in:</strong> your name, email address and profile picture, plus Google's account id for you. We don't see your Google password.</li>
 <li><strong>Grade a card photos:</strong> every photo you upload to Grade a card, and the grade and any correction you make. These are always kept and used to improve Pokescout's grading.</li>
 <li><strong>What you do in Pokescout:</strong> your searches, the cards you look up, favorites, auction reminders, and how many searches you've used.</li>
+<li><strong>Your shipping ZIP:</strong> saved so search totals include shipping. If you tap "Use my location", your browser's location is sent once to Pokescout's own server to pick the nearest ZIP, and the location itself isn't stored. ZIP and town names come from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), kept on our server, so no outside service sees your ZIP or location.</li>
 <li><strong>If you connect eBay:</strong> a token from eBay that lets Pokescout read your eBay account id. We store it encrypted. We never see your eBay password.</li>
 <li><strong>Technical data:</strong> your IP address, browser and device type, and the cookies below. We use your IP address and network to limit free searches and to stop abuse.</li>
 </ul>` },

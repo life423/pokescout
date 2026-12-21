@@ -12,9 +12,12 @@
 .save:disabled { opacity: .5; cursor: default; }
 .status { min-height: 1.5em; margin-top: var(--space-1); color: var(--text-soft); font-size: var(--text-sm); font-weight: 650; }
 .status[data-state="saved"] { color: var(--text); }
-.skip { justify-self: end; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.locate { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+.locate:disabled { opacity: .5; cursor: default; }
+.skip { margin-left: auto; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .skip:hover { color: var(--text); }
-.save:focus-visible, .skip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.save:focus-visible, .skip:focus-visible, .locate:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (min-width: 48rem) {
     .scrim { background: transparent; }
     .prompt { position: absolute; left: auto; right: 14px; bottom: auto; top: 82px; width: 20rem; padding: var(--space-5); border-radius: 16px; box-shadow: var(--elev-3), inset 0 0 0 1px var(--border); animation-name: drop; }
