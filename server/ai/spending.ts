@@ -87,6 +87,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
 const LEARNING_CAP_USD = 0.40;
+// Keep five cents of the learning allowance available for a large final
+// comparison. Holds and settled costs still share one search ledger.
+const LEARNING_REVIEW_CAP_USD = 0.35;
 interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean }
 interface DailyBudget { day: string; committedUsd: number }
 interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
@@ -331,7 +334,10 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const processing = (body as { service_tier?: string }).service_tier === "default" ? requestTier(context, stage) : aiTier();
             const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
-            const rawCap = current.learning ? LEARNING_CAP_USD : stage === "review" || stage === "verify" ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+            const photo = stage === "review" || stage === "verify";
+            const rawCap = current.learning
+                ? (photo ? LEARNING_REVIEW_CAP_USD : LEARNING_CAP_USD)
+                : (photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD);
             if ((raw || stage === "prepare") && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
                 throw new SearchCostLimitError();

@@ -100,6 +100,28 @@ test("a pause between queued requests and an excessive receipt both block subseq
     assert.equal((await guard.summary(ctx.searchId)).attempts, 1);
 });
 
+test("learning photo checks leave the final comparison room inside the same 40 cents", async () => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
+    const guard = open(), ctx = { ...context(), learning: true };
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    // Simulate a large photo run by holding about 34 cents. A restart must
+    // preserve both the outstanding cost and the learning scope.
+    await guard.reserve({ ...body, max_output_tokens: 680_000 }, ctx, "review", undefined, 1000);
+    const after = open(), resumed = { searchId: ctx.searchId, rawSearch: true };
+    const next = { ...body, max_output_tokens: 30_000 };
+    for (const stage of ["review", "verify"] as const) {
+        await assert.rejects(after.reserve(next, resumed, stage, undefined, 1000), { code: "AI_BUDGET" });
+    }
+    // A text comparison with a long candidate list still fits.
+    const compare = { ...body, input: "x".repeat(80_000), max_output_tokens: 4000 };
+    await after.reserve(compare, resumed, "compare");
+    const summary = await after.summary(ctx.searchId);
+    assert.equal(summary.attempts, 2);
+    assert.ok(summary.committedUsd > 0.35 && summary.committedUsd <= 0.40);
+    assert.equal(summary.capUsd, 0.40);
+});
+
 test("learning searches share one 40 cent OpenAI ceiling across concurrent checks, selection and restart", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
