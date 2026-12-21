@@ -105,15 +105,15 @@ export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
         {scan && <div className={styles.scanned} aria-live="polite">
             {scan.photo && <img src={scan.photo.dataUrl} alt="Your photo of the card" />}
             <div>
-                {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and condition from your photo</p></>
+                {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and printing from your photo</p></>
                     : scan.phase === "failed" ? <><p className={styles.problem} role="alert">{scan.error}</p>
                         <button type="button" className={styles.again} onClick={startScan}>Scan again</button></>
                     : <><p className={styles.reading}>{reading!.name}{reading!.number ? ` · ${reading!.number}` : ""}</p>
-                        <p className={styles.small}>{[reading!.set, reading!.firstEdition && "1st Edition", reading!.slab ? `${reading!.slab.grader} ${reading!.slab.grade ?? ""} slab` : reading!.condition && `Looks ${reading!.condition} from the photo`].filter(Boolean).join(" · ")}</p></>}
+                        <p className={styles.small}>{[reading!.set, reading!.slab && `${reading!.slab.grader} ${reading!.slab.grade ?? ""} slab`].filter(Boolean).join(" · ")}</p></>}
             </div>
         </div>}
         {scanned && (scanned.options.length
-            ? <CardValueLookup key={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} />
+            ? <CardValueLookup key={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
         {idle && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
     </section>;
