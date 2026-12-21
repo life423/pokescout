@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const page = await fs.readFile(new URL("../../client/public/ebay-return.html", import.meta.url), "utf8");
-const script = /<script>([\s\S]*?)<\/script>/.exec(page)![1];
+const script = await fs.readFile(new URL("../../client/public/ebay-return.js", import.meta.url), "utf8");
 
 function land(query: string) {
     let target: string | null = null;
@@ -17,6 +17,11 @@ function land(query: string) {
     });
     return { target: target as string | null, status: status.textContent };
 }
+
+test("the return page has no inline script, which the app's Content-Security-Policy would block", () => {
+    assert.doesNotMatch(page, /<script>/);
+    assert.match(page, /<script src="\/ebay-return\.js"><\/script>/);
+});
 
 test("the shared eBay return page sends each sign-in back only to the hosted app or this computer", () => {
     assert.equal(land("?state=h.abc&code=xyz").target, "https://pokescout.drewclark.io/ebay/connection/callback?state=h.abc&code=xyz");
