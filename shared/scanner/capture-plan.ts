@@ -59,8 +59,8 @@ export function capturePlan({ holder, holo }: PlanOptions): CaptureStep[] {
     // so close-ups and the tilt would mislead more than they help.
     if (isHardHolder(holder)) return steps;
     for (const corner of CORNERS) steps.push({
-        kind: `corner-${corner}`, title: `${CORNER_NAMES[corner]} corner`, shortLabel: CORNER_NAMES[corner],
-        tip: "Fill the bracket with the corner and hold steady.", guide: "corner", corner, required: false, autoCapture: false,
+        kind: `corner-${corner}`, title: `Front ${CORNER_NAMES[corner].toLowerCase()} corner`, shortLabel: CORNER_NAMES[corner],
+        tip: "Card face up. Fill the bracket with the corner and hold steady.", guide: "corner", corner, required: false, autoCapture: false,
     });
     if (holo) steps.push({ kind: "tilt", title: "Tilt", shortLabel: "Tilt", tip: "Tilt the card slowly toward a light until the shine crosses the picture.", guide: "card", required: false, autoCapture: false });
     return steps;
