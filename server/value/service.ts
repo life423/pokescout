@@ -8,6 +8,7 @@ import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
+import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
 import { resolveCatalog } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
 import { planSearch, SearchInterpretationError } from "../search/interpret.ts";
@@ -97,11 +98,11 @@ const cardId = (catalogId: string) => {
 
 export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
-export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles }
-const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles };
+export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel }
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
-    const { get, sales: store, read } = { ...LIVE, ...deps };
+    const { get, sales: store, read, label } = { ...LIVE, ...deps };
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.value, async () => {
         const start = performance.now();
@@ -111,6 +112,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
+        printing.image = await photoForPrinting(printing, printing.edition, signal, label);
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         let opinion = null;
         if (!deps.get && object(detail) && replayMode() === "off") {
@@ -170,7 +172,7 @@ export function conditionMix(sales: readonly CheckedSale[]): Partial<Record<(typ
 }
 
 /** TCGplayer's prices and the printing, without the eBay sales: one cached catalog read, so the page shows them at once. */
-export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardPrices> {
+export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto): Promise<CardPrices> {
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.prices, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
@@ -178,6 +180,7 @@ export async function cardPrices(request: Omit<ValueRequest, "target">, signal?:
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
+        printing.image = await photoForPrinting(printing, printing.edition, signal, label);
         return { printing, tcgplayer: parseConditionPrices(detail, printing.variant) };
     });
 }
@@ -239,20 +242,26 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
     return tries.filter(query => { const key = JSON.stringify([query.name.toLowerCase(), query.number, query.set?.toLowerCase() ?? null]); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 4);
 }
 
-/** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately. */
-export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet): Promise<PrintingOption[]> {
+/** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately.
+ * Each choice shows the record's stock photo only when the photo shows that choice's edition. */
+export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto): Promise<PrintingOption[]> {
     const records = choices.filter(choice => choice.catalogId.startsWith("pkmnprices-")).slice(0, 8);
+    // Every printing of a record shares its photo: check each photo once.
+    const checks = new Map<string, ReturnType<PhotoLabel>>();
+    const once: PhotoLabel = (url, set, signal) => checks.get(url) ?? checks.set(url, label(url, set, signal)).get(url)!;
     const lists = await Promise.all(records.map(async choice => {
         const detail = await get(`/cards/${cardId(choice.catalogId)}?currency=usd`, 24).catch(() => null);
         const finishes = detail ? finishesOf(detail) : choice.finishes;
-        const base = { catalogId: choice.catalogId, name: choice.name, number: choice.number, set: choice.set, image: choice.image ?? null };
-        return finishes.flatMap(finish => {
+        const base = { catalogId: choice.catalogId, name: choice.name, number: choice.number, set: choice.set };
+        const printings = finishes.flatMap(finish => {
             const firstOnly = titleEdition(variantFor(detail, finish) ?? "") === "first-edition";
             const standard = { ...base, finish, firstEdition: firstOnly,
                 edition: firstOnly ? "first-edition" as const : choice.edition ?? null };
             return detail && hasFirstEdition(detail, finish)
                 ? [standard, { ...base, finish, firstEdition: true, edition: "first-edition" as const }] : [standard];
         });
+        return Promise.all(printings.map(async option => ({ ...option,
+            image: await photoForPrinting({ ...base, image: choice.image ?? null }, option.edition, undefined, once) })));
     }));
     return lists.flat();
 }

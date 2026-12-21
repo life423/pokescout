@@ -7,12 +7,17 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { priceResearchSummary } from "../pricing/research-budget.ts";
 import { pkmnCatalogImage } from "../search/pkmnprices-catalog.ts";
-import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoversSnapshot } from "../../shared/movers/types.ts";
+import { labelCatalogPhoto, type PhotoLabel } from "../search/catalog-photo-edition.ts";
+import { isTwoEditionSet, type PhotoEdition } from "../../shared/catalog-photo.ts";
+import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // Card pictures for the Movers lists, from PKMNPrices only. JustTCG has no
 // image field. Each card is looked up by its TCGplayer id at most once: a hit
 // is kept for good, a miss is retried after a week. Only cards the page can
 // show are looked up: the first 100 of each list at each price floor.
+// One TCGplayer product covers both editions of a WOTC card (1st Edition and
+// Unlimited are printings of it), but its one photo shows one of them. A photo
+// of such a card is checked once for its edition and shown only on that row.
 
 export const SHOWN_PER_LIST = 100;
 export const PRICE_FLOORS = [20, 50, 100, 250, 500];
@@ -26,7 +31,8 @@ export const SAVE_EVERY = 25;
 /** Consecutive failures with no answer at all that end a run early. */
 export const STOP_AFTER_FAILURES = 8;
 
-export interface ImageEntry { url: string | null; checkedAt: string }
+/** edition: which printing the photo shows, for a card printed in more than one ("unknown" when its marks don't say). */
+export interface ImageEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown" }
 export interface ImageCacheDocument { version: 1; entries: Record<string, ImageEntry> }
 export interface ImageCache {
     load(): Promise<ImageCacheDocument>;
@@ -37,7 +43,8 @@ const ID = /^\d{1,12}$/;
 function validEntry(value: unknown): value is ImageEntry {
     const entry = value as ImageEntry | null;
     return Boolean(entry) && typeof entry === "object" && typeof entry!.checkedAt === "string" && !Number.isNaN(Date.parse(entry!.checkedAt)) &&
-        (entry!.url === null || pkmnCatalogImage(entry!.url) === entry!.url);
+        (entry!.url === null || pkmnCatalogImage(entry!.url) === entry!.url) &&
+        (entry!.edition === undefined || ["first-edition", "unlimited", "shadowless", "unknown"].includes(entry!.edition));
 }
 function clean(value: unknown): ImageCacheDocument {
     const entries: Record<string, ImageEntry> = {};
@@ -88,6 +95,8 @@ export interface ImageRunCounts {
     /** Cards left for a later run by the cap. */
     deferred: number;
     cap: number;
+    /** Photos checked for the edition they show (WOTC cards printed in more than one). */
+    editionChecks: number;
     /** Credits PKMNPrices reported for this run, when known. */
     credits: number | null;
 }
@@ -103,14 +112,21 @@ export function pkmnPricesImageLookup(get: (path: string, maxAgeHours?: number) 
     };
 }
 
+/** The edition a row's printing is, for a set printed in more than one; null otherwise. */
+export function rowEdition(row: Pick<MoverRow, "set" | "printing">): PhotoEdition | null {
+    if (!isTwoEditionSet(row.set)) return null;
+    if (/\b(?:1st|first)\s+edition\b/i.test(row.printing)) return "first-edition";
+    return /\bshadowless\b/i.test(row.set) ? "shadowless" : "unlimited";
+}
+
 /**
- * Adds imageUrl to every row whose card has a cached picture, looking up the
+ * Adds imageUrl to every row whose card has a cached picture of its printing, looking up the
  * shown cards the cache doesn't know yet (up to the cap). Returns the new
  * snapshot (same generatedAt) and what the run used. Never throws for one
  * card's failure; a failed lookup is retried next run.
  */
 export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
-    cache?: ImageCache; lookup?: ImageLookup; now?: () => Date; concurrency?: number;
+    cache?: ImageCache; lookup?: ImageLookup; label?: PhotoLabel; now?: () => Date; concurrency?: number;
 } = {}): Promise<{ snapshot: MoversSnapshot; counts: ImageRunCounts; changed: boolean }> {
     const cache = options.cache ?? createImageCache();
     const now = options.now ?? (() => new Date());
@@ -126,7 +142,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     // The first fill (cache knows under half the shown cards) may look up more.
     const cap = cached < ids.length / 2 ? FIRST_FILL_CAP : LOOKUP_CAP;
     const batch = todo.slice(0, cap);
-    const counts: ImageRunCounts = { shown: ids.length, cached, looked: 0, found: 0, missed: 0, failed: 0, deferred: todo.length - batch.length, cap, credits: null };
+    const counts: ImageRunCounts = { shown: ids.length, cached, looked: 0, found: 0, missed: 0, failed: 0, deferred: todo.length - batch.length, cap, editionChecks: 0, credits: null };
 
     const searchId = randomUUID();
     let saving: Promise<void> = Promise.resolve();
@@ -158,13 +174,29 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     // One accounted PKMNPrices scope per run; each lookup's worst case is one credit.
     if (batch.length) await withProviderContext({ searchId, creditCap: cap }, run);
     await saving;
-    if (counts.found || counts.missed) await cache.save(document);
+
+    // A picture shown on a two-edition card's row is checked once for the edition it shows.
+    // A failed check is not saved, so the next run tries again; until then the row keeps its placeholder.
+    const label = options.label ?? labelCatalogPhoto;
+    const unlabeled = new Map<string, string>(), shown = new Set(ids);
+    for (const rows of Object.values(snapshot.lists)) for (const row of rows) {
+        const entry = document.entries[row.tcgplayerId];
+        if (entry?.url && entry.edition === undefined && shown.has(row.tcgplayerId) && rowEdition(row)) unlabeled.set(row.tcgplayerId, row.set);
+    }
+    for (const [id, set] of unlabeled) {
+        const entry = document.entries[id]!;
+        try { entry.edition = await label(entry.url!, set) ?? "unknown"; counts.editionChecks++; }
+        catch (error) { console.warn(`Movers photo edition check failed for ${entry.url}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    if (counts.found || counts.missed || counts.editionChecks) await cache.save(document);
 
     let changed = false;
     const lists = {} as MoversSnapshot["lists"];
     for (const [key, rows] of Object.entries(snapshot.lists) as [keyof MoversSnapshot["lists"], MoversSnapshot["lists"][keyof MoversSnapshot["lists"]]][]) {
         lists[key] = rows.map(row => {
-            const url = document.entries[row.tcgplayerId]?.url ?? undefined;
+            const entry = document.entries[row.tcgplayerId];
+            const edition = rowEdition(row);
+            const url = (entry?.url && (!edition || entry.edition === edition) ? entry.url : null) ?? undefined;
             if (url === row.imageUrl) return row;
             changed = true;
             const { imageUrl: _old, ...rest } = row;
@@ -176,7 +208,8 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
 
 export function imageCountsText(counts: ImageRunCounts): string {
     return `${counts.shown} cards shown, ${counts.cached} already cached, ${counts.looked} PKMNPrices lookups (cap ${counts.cap}): ` +
-        `${counts.found} pictures, ${counts.missed} without one, ${counts.failed} failed, ${counts.deferred} left for later; ` +
+        `${counts.found} pictures, ${counts.missed} without one, ${counts.failed} failed, ${counts.deferred} left for later, ` +
+        `${counts.editionChecks} photos checked for their edition; ` +
         `credits ${counts.credits ?? "unknown"}.`;
 }
 

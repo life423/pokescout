@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto } from "../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, printingEdition, printingPhoto } from "../../shared/catalog-photo.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { backupCatalogPhoto } from "./catalog.ts";
@@ -68,6 +68,25 @@ export function photoEdition(reading: PhotoReading | null, set: string): Edition
     if (reading.artworkShadow === "present") return "unlimited";
     if (reading.artworkShadow === "absent") return "shadowless";
     return reading.copyrightNintendo99 === "present" ? "shadowless" : reading.copyrightNintendo99 === "absent" ? "unlimited" : null;
+}
+
+/** Reads which edition a catalog photo shows: null when its printed marks don't settle it.
+ * Throws when the check itself fails (no download, no answer), so callers can try again later. */
+export type PhotoLabel = (url: string, set: string, signal?: AbortSignal) => Promise<Edition | null>;
+export const labelCatalogPhoto: PhotoLabel = async (url, set, signal) => photoEdition(await readPhoto(url, signal), set);
+
+/** The stock photo for one exact printing (Check value), or null when none is confirmed to show it.
+ * A set printed once needs no check; on a two-edition set the photo is checked once (saved forever). */
+export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null },
+    edition: Edition | null | undefined, signal?: AbortSignal, label: PhotoLabel = labelCatalogPhoto): Promise<string | null> {
+    const known = printingPhoto(card, edition);
+    if (known || !card.image || !printingEdition(card.set, edition)) return known;
+    try { return printingPhoto({ ...card, imageEdition: await label(card.image, card.set, signal) ?? undefined }, edition); }
+    catch (error) {
+        if (signal?.aborted) throw error;
+        console.warn(`Catalog photo edition check failed for ${card.image}: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+    }
 }
 
 /** Labels each catalog photo of a multi-edition card with the edition it shows. A failed check
