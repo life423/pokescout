@@ -50,7 +50,7 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles 
             <h2 id="photo-guide-title">Photo guide</h2>
             <span className={styles.count} aria-live="polite">{taken} of {STEPS.length} taken</span>
         </div>
-        <p className={styles.sub}>{STEPS.length} photos give the surest grade. The front and back are needed. Skip any of the rest.</p>
+        <p className={styles.minimum}><strong>Minimum: front and back.</strong> The other {STEPS.length - 2} make the grade more accurate.</p>
         <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
         <ol className={styles.steps}>
             {STEPS.map((step, index) => {
