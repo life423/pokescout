@@ -12,10 +12,14 @@ export const droppedFinalists = new WeakMap<DealEvaluation, string[]>();
 export interface RunMetrics {
     timing?: unknown; slots?: Record<string, number>; skipped?: string[]; timedOut?: boolean; limited?: boolean;
 }
-interface AuditRun {
+export interface AuctionAudit {
+    searchId: string; startedAt: number; kind: "auction"; shown: number;
+    status: "interrupted" | "complete" | "limited" | "error" | "stopped"; reason?: string;
+}
+type AuditRun = AuctionAudit | {
     replaySource?: unknown; startedAt: number; searchId: string; events: SearchRunEvent[]; criteria?: CardSearchRequest;
     metrics: RunMetrics; data?: CardSearchResponse; reviews: Record<string, ReviewEntry>;
-}
+};
 export async function usage(searchId: string, summary = aiSpending.summary, allowance = browseSearchAllowance) {
     const [ai, ebay] = await Promise.all([
         summary(searchId).catch(() => null),
@@ -31,7 +35,7 @@ export function createSearchAudit(read = usage, write: (project: () => Observati
     const recent = new Map<string, number>();
     let active = 0;
     return async (run: AuditRun) => {
-        if (run.replaySource) return;
+        if ("replaySource" in run && run.replaySource) return;
         const id = run.searchId;
         if (run.startedAt < (latest.get(id)?.startedAt ?? recent.get(id) ?? -Infinity)) return;
         recent.delete(id);
@@ -59,6 +63,15 @@ export function createSearchAudit(read = usage, write: (project: () => Observati
 }
 
 function projectRun(run: AuditRun, elapsedMs: number, counts: Awaited<ReturnType<typeof usage>>) {
+    if ("kind" in run) {
+        const { searchId, status, reason, shown } = run;
+        // Value work may outlive an early Browse failure. This is a point-in-time
+        // ledger snapshot, never a projection of what open holds will cost.
+        return [{ table: "search_runs" as const, key: digest(searchId), search: searchId, data: {
+            kind: "auction", elapsedMs, status, reason: reason ?? status, shown, picks: 0, ...counts,
+            usageProvisional: status !== "complete" || counts.pendingUsd !== 0 || counts.ebayCalls === null,
+        } }];
+    }
     const { searchId: search, data, metrics, criteria, reviews } = run;
     const last = run.events.at(-1);
     const outcome = last?.type === "outcome" ? last.outcome : undefined;

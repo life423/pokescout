@@ -1,3 +1,4 @@
+import { createSearchAudit } from "../../server/db/search-audit.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
@@ -81,4 +82,62 @@ test("a failed search ends the stream with a plain error, not a stack", async ()
         assert.equal(events.at(-1).type, "error");
         assert.doesNotMatch(events.at(-1).message, /boom|secret/);
     } finally { console.error = log; await close(); }
+});
+
+test("auction diagnostics record only aggregate outcomes under the admitted ID without awaiting SQL", async () => {
+    const id = "11111111-2222-4333-8444-555555555555";
+    const access = { begin: async () => id } as unknown as SearchAccess;
+    for (const mode of ["empty", "limited", "error", "cancelled"]) {
+        const rows = [];
+        const shutdown = new AbortController();
+        const { post, close } = await serve({ access, shutdownSignal: shutdown.signal,
+            audit: createSearchAudit(async () => ({ ebayCalls: 0, costUsd: null, pendingUsd: null }),
+                project => { rows.push(...project()); }),
+            find: async (_, __, emit) => {
+                if (mode === "cancelled") { shutdown.abort(); throw new DOMException(); }
+                if (mode === "error") { emit({ type: "error", message: "private" }); return; }
+                const shown = Number(mode === "limited");
+                if (shown) emit({ type: "auction", auction: { title: "private" } });
+                emit({ type: "done", shown, checked: shown, stopped: shown ? "spending-limit" : null, nextEndTime: null });
+            } });
+        try {
+            await (await post({ criteria })).text();
+            assert.equal(rows.length, 1);
+            const [{ search, data }] = rows;
+            assert.equal(search, id);
+            assert.equal(data.status, ({ empty: "complete", cancelled: "stopped" })[mode] ?? mode);
+            assert.deepEqual([data.picks, data.shown, data.costUsd, data.ebayCalls], [0, Number(mode === "limited"), null, 0]);
+            assert.doesNotMatch(JSON.stringify(rows), /private|Charizard/);
+        } finally { await close(); }
+    }
+});
+
+test("auction response finishes while the diagnostic read sleeps and survives its failure", { timeout: 5000 }, async () => {
+    const pending = Promise.withResolvers<void>();
+    let started = false;
+    const { post, close } = await serve({
+        audit: async () => { started = true; await pending.promise; },
+        find: async (_, __, emit) => emit({ type: "done", shown: 0, checked: 0, nextEndTime: null, stopped: null }),
+    });
+    try {
+        const response = await post({ criteria });
+        assert.equal(JSON.parse(await response.text()).type, "done");
+        assert.equal(started, true);
+    } finally {
+        pending.reject(Error("offline"));
+        await close();
+    }
+});
+
+test("auction snapshots separate open holds from zero settled cost and flag early exits", async () => {
+    const rows = [];
+    let pendingUsd = 0.02;
+    const audit = createSearchAudit(async () => ({ costUsd: 0, pendingUsd, ebayCalls: 1 }), project => rows.push(...project()));
+    const run = { kind: "auction", searchId: "a", shown: 0, status: "complete" };
+    await audit({ ...run, startedAt: 1 });
+    pendingUsd = 0;
+    await audit({ ...run, startedAt: 2, status: "error" });
+    await audit({ ...run, startedAt: 3 });
+    assert.deepEqual(rows.map(({ data }) => [data.costUsd, data.pendingUsd, data.usageProvisional]),
+        [[0, 0.02, true], [0, 0, true], [0, 0, false]]);
 });

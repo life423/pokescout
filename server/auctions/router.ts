@@ -3,6 +3,7 @@ import { Router } from "express";
 import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
 import { AUCTION_WINDOWS, type AuctionEvent, type AuctionRequest, type AuctionWindow } from "../../shared/auctions/types.ts";
+import { auditSearch, type AuctionAudit } from "../db/search-audit.ts";
 import { findAuctions } from "./run.ts";
 
 // POST /api/auctions/run: one auctions search, streamed as NDJSON events (shared/auctions/types.ts).
@@ -19,7 +20,7 @@ export function parseAuctionRequest(body: unknown): AuctionRequest {
     return { criteria: parseCardSearch(input.criteria), catalogId, windowHours, ...(preparationId && { preparationId }) };
 }
 
-export function auctionsRouter({ access, shutdownSignal, find = findAuctions }: { access?: SearchAccess; shutdownSignal?: AbortSignal; find?: typeof findAuctions } = {}) {
+export function auctionsRouter({ access, shutdownSignal, find = findAuctions, audit = auditSearch }: { audit?: typeof auditSearch; access?: SearchAccess; shutdownSignal?: AbortSignal; find?: typeof findAuctions } = {}) {
     const router = Router();
     router.post("/run", async (req, res) => {
         res.set("Cache-Control", "no-store");
@@ -41,7 +42,21 @@ export function auctionsRouter({ access, shutdownSignal, find = findAuctions }: 
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(180_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
         res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
         res.flushHeaders();
-        const send = (event: AuctionEvent) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + "\n"); };
+        const summary: AuctionAudit = { kind: "auction", searchId, startedAt: performance.now(), shown: 0, status: "interrupted" };
+        const send = (event: AuctionEvent) => {
+            if (res.destroyed || res.writableEnded) return;
+            res.write(JSON.stringify(event) + "\n");
+            if (event.type === "auction") summary.shown++;
+            if (event.type === "error") {
+                summary.status = "error";
+                summary.reason = event.code;
+            }
+            if (event.type === "done") {
+                summary.status = !event.stopped ? "complete" : event.stopped === "interrupted" ? "interrupted" : "limited";
+                summary.reason = event.stopped ?? undefined;
+                summary.shown = event.shown;
+            }
+        };
         try { await find(request, searchId, send, signal); }
         catch (error) {
             if (!cancelled.signal.aborted) send({ type: "error", message: signal.aborted
@@ -50,6 +65,11 @@ export function auctionsRouter({ access, shutdownSignal, find = findAuctions }: 
         } finally {
             req.off("aborted", stop); res.off("close", stop);
             if (!res.destroyed && !res.writableEnded) res.end();
+            if (signal.aborted) {
+                summary.status = "stopped";
+                summary.reason = cancelled.signal.aborted ? "cancelled" : shutdownSignal?.aborted ? "shutdown" : "timeout";
+            }
+            void audit({ ...summary }).catch(() => {});
         }
     });
     return router;
