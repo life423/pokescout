@@ -150,3 +150,23 @@ test("a run stops early when every lookup fails, and the scheduler tries the fil
     assert.equal(calls, 0, "filled: later checks do nothing");
     schedule.stop();
 });
+
+test("a long fill saves its progress as it goes, and a failed fill is retried soon without waiting for the clock", async () => {
+    const rows = Array.from({ length: 60 }, (_, i) => row(i + 1));
+    const memory = memoryCache();
+    await resolveMoverImages(snapshot({ "7d-up": rows }), { cache: memory.cache, lookup: async id => image(Number(id)), now });
+    assert.ok(memory.saves.length >= 3, `progress saved mid-fill (${memory.saves.length} saves)`);
+
+    let saved: MoversSnapshot | null = snapshot({ "7d-up": rows.slice(0, 3) });
+    const store: MoversStore = { async load() { return saved; }, async save(next) { saved = next; } };
+    let refuse = true;
+    const { startMoversSchedule } = await import("../../server/movers/schedule.ts");
+    const schedule = startMoversSchedule({ env: { MOVERS_ENABLED: "true" }, store, now: () => new Date("2026-12-20T20:00:00Z"), checkEveryMs: 3_600_000, retryMs: 20,
+        run: async () => { throw new Error("no scan expected"); }, images: { cache: memoryCache().cache, lookup: async id => { if (refuse) throw new Error("no lease"); return image(Number(id)); } },
+        log: { info() {}, warn() {} } });
+    await schedule.check();
+    refuse = false;
+    for (let i = 0; i < 50 && !saved!.lists["7d-up"][0]!.imageUrl; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(saved!.lists["7d-up"][0]!.imageUrl, image(1), "the retry filled the pictures");
+    schedule.stop();
+});

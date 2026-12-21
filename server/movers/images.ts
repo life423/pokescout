@@ -21,6 +21,8 @@ export const MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
 export const LOOKUP_CAP = 150;
 /** The cap while the cache is still mostly empty (the first fill). */
 export const FIRST_FILL_CAP = 700;
+/** Answers between progress saves during a fill. */
+export const SAVE_EVERY = 25;
 /** Consecutive failures with no answer at all that end a run early. */
 export const STOP_AFTER_FAILURES = 8;
 
@@ -127,6 +129,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     const counts: ImageRunCounts = { shown: ids.length, cached, looked: 0, found: 0, missed: 0, failed: 0, deferred: todo.length - batch.length, cap, credits: null };
 
     const searchId = randomUUID();
+    let saving: Promise<void> = Promise.resolve();
     const run = async () => {
         const lookup = options.lookup ?? pkmnPricesImageLookup();
         let next = 0;
@@ -140,6 +143,8 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
                     const url = await lookup(id);
                     document.entries[id] = { url, checkedAt: now().toISOString() };
                     if (url) counts.found++; else counts.missed++;
+                    // Keep progress every 25 answers, so a restart mid-fill doesn't pay for them again.
+                    if ((counts.found + counts.missed) % SAVE_EVERY === 0) saving = saving.then(() => cache.save(document)).catch(() => {});
                 } catch { counts.failed++; }
             }
         };
@@ -152,6 +157,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     };
     // One accounted PKMNPrices scope per run; each lookup's worst case is one credit.
     if (batch.length) await withProviderContext({ searchId, creditCap: cap }, run);
+    await saving;
     if (counts.found || counts.missed) await cache.save(document);
 
     let changed = false;

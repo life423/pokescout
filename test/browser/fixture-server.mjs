@@ -12,8 +12,22 @@ export async function fixtureServer(t) {
         await rm(cacheDir, { force: true, recursive: true, maxRetries: 3 });
     });
     server = await createServer({ configFile: false, cacheDir,
-        optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] },
+        // The fixtures import JSX after navigation. Discovering a new React
+        // entry then can invalidate URLs already being loaded by Chrome.
+        optimizeDeps: {
+            noDiscovery: true,
+            include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
+        },
         esbuild: { jsx: "automatic" }, logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
     await server.listen();
+    // Keep the failing module and status in TAP, even if Chrome reports
+    // only "Failed to fetch dynamically imported module" for its parent.
+    server.httpServer.prependListener("request", (req, res) => {
+        const pathname = req.url.split("?")[0];
+        if (!/\.(?:[jt]sx?|mjs|css)$/.test(pathname)) return;
+        res.once("finish", () => {
+            if (res.statusCode >= 400) t.diagnostic(`Fixture HTTP ${res.statusCode} ${pathname}`);
+        });
+    });
     return server;
 }

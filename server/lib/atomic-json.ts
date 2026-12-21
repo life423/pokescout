@@ -20,10 +20,20 @@ export async function replaceAtomic(temporary: string, file: string): Promise<vo
 export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
     const serialized = JSON.stringify(value);
     if (sqlDocument(file)) return writeDocument(file, Buffer.from(serialized));
-    await fs.mkdir(path.dirname(file), { recursive: true });
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
-        await fs.writeFile(temporary, serialized, "utf8");
+        // The data directory normally exists. Avoid a directory probe on
+        // every shared-volume commit, without caching its existence.
+        try { await fs.writeFile(temporary, serialized, "utf8"); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            await fs.mkdir(path.dirname(file), { recursive: true });
+            await fs.writeFile(temporary, serialized, "utf8");
+        }
         await replaceAtomic(temporary, file);
-    } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
+    } catch (error) {
+        // A successful rename has already consumed the temporary path.
+        await fs.rm(temporary, { force: true }).catch(() => {});
+        throw error;
+    }
 }

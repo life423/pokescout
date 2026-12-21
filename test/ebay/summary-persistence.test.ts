@@ -7,6 +7,51 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
 import { ROOT } from "../../server/lib/paths.ts";
+import { withProviderContext } from "../../server/lib/provider-context.ts";
+import { rememberSearchSummaries, searchSummaryDetails } from "../../server/ebay/listings.ts";
+import { readCache } from "../../server/lib/cache.ts";
+
+test("Pichu page three survives one missing shared path and preserves earlier pages without a Browse retry", async t => {
+    const searchId = "pichu-shared-volume";
+    const item = (n: number) => ({ itemId: "v1|12345678901" + n + "|0", title: "Neo Genesis Pichu",
+        itemWebUrl: "https://www.ebay.com/itm/12345678901" + n, buyingOptions: ["FIXED_PRICE"],
+        image: { imageUrl: "https://i.ebayimg.com/images/g/test/s-l1600.jpg" }, price: { value: "12.00", currency: "USD" } });
+    await withProviderContext({ searchId }, async () => {
+        await rememberSearchSummaries([item(1)]);
+        await rememberSearchSummaries([item(2)]);
+        const rename = fs.rename;
+        let missing = 1;
+        t.mock.method(fs, "rename", async (from: string, to: string) => {
+            if (missing > 0) {
+                missing--;
+                throw Object.assign(new Error("Shared path missing"), { code: "ENOENT", syscall: "rename" });
+            }
+            return rename(from, to);
+        });
+        await rememberSearchSummaries([item(3)]);
+        const read = () => readCache<Record<string, unknown>>("raw-search-summaries:v1:" + searchId, 1);
+        assert.deepEqual(Object.keys((await read())!).sort(), [1, 2, 3].map(n => item(n).itemId));
+        assert.equal((await searchSummaryDetails(item(3).itemId))?.price, 12);
+        missing = 3;
+        await assert.rejects(rememberSearchSummaries([item(4)]), { code: "ENOENT" });
+        assert.equal(missing, 1, "persistent failure stops after one local retry");
+        assert.equal(await searchSummaryDetails(item(4).itemId), null);
+        assert.equal(Object.keys((await read())!).length, 3);
+        missing = 0;
+        const writeFile = fs.writeFile;
+        let failLease = true;
+        t.mock.method(fs, "writeFile", async (...args: Parameters<typeof writeFile>) => {
+            if (failLease && String(args[0]).endsWith(".lock")) {
+                failLease = false;
+                throw Object.assign(new Error("Missing lease path"), { code: "ENOENT", syscall: "open" });
+            }
+            return writeFile(...args);
+        });
+        await Promise.all([4, 5].map(n => rememberSearchSummaries([item(n)])));
+        assert.equal(failLease, false);
+        assert.equal(Object.keys((await read())!).length, 5);
+    });
+});
 
 test("held search pages survive a process restart without crossing search scopes", async t => {
     const directory = await fs.mkdtemp(path.join(isolatedDataDir, "summary-processes-"));

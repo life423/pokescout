@@ -9,6 +9,8 @@ import { withFileLease } from "../lib/file-lease.ts";
 // app renews it (at most once a day), so the owner stays signed in on each device.
 const LIFETIME_MS = 30 * 24 * 60 * 60_000;
 const RENEW_AFTER_MS = 24 * 60 * 60_000;
+export const renewalDue = (expiresAt: number, at: number) =>
+    expiresAt > at && expiresAt - at <= LIFETIME_MS - RENEW_AFTER_MS;
 interface Session { version?: number; accountId: string; expiresAt: number }
 // The Android app's sign-in nonces, hashed, each kept until its ID token expires, so a token signs in only once,
 // across restarts and on any server sharing this file.
@@ -39,8 +41,9 @@ export function createSessionStore(file = path.join(DATA_DIR, "accounts", "sessi
         /** Pushes a live session's expiry out to a full lifetime once a day has passed; true when it did. */
         renew: (token: string) => change(book => {
             const session = book.sessions[hash(token)];
-            if (!session || session.expiresAt <= now() || session.expiresAt - now() > LIFETIME_MS - RENEW_AFTER_MS) return false;
-            session.expiresAt = now() + LIFETIME_MS;
+            const at = now();
+            if (!session || !renewalDue(session.expiresAt, at)) return false;
+            session.expiresAt = at + LIFETIME_MS;
             return true;
         }),
         endAllFor: (id: string) => change(book => {
