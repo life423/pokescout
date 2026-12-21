@@ -254,7 +254,7 @@ startSpendingLease();
 for (const warning of ownerWarnings()) console.warn(warning);
 server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {
-        scheduleSellerCleanup(shutdown.signal);
+        scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0);
         void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));
     }
     const address = server.address();

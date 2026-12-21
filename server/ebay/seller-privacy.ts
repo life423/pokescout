@@ -1,5 +1,6 @@
 import { identifiers, notice, validNotice, type Notice } from "./deletion-notice.ts";
 import fs from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { DATA_DIR } from "../lib/paths.ts";
@@ -113,18 +114,25 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             }), batch => !batch.some(row => row.file === file));
             if (item.failure) throw item.failure.error;
         },
-        async sweep(lookAheadMs = 0, signal?: AbortSignal) {
+        async sweep(lookAheadMs = 0, signal?: AbortSignal, yieldIfBusy?: () => Promise<void> | undefined) {
             signal?.throwIfAborted();
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
             const pending = new Set(rows.filter(row => row.pending).map(row => row.id));
+            // A routine pass may share the network directory with hundreds of
+            // foreground writes. Never wait under a lock or defer a pending notice.
+            const pause = pending.size ? undefined : yieldIfBusy;
+            if (pause) await pause();
+            signal?.throwIfAborted();
             await fs.mkdir(directory, { recursive: true });
             // Large network directories must yield between batches. A single readdir
             // can occupy a filesystem worker for minutes, even after shutdown.
             // Finish enumerating before modifying entries in the directory.
             const files: string[] = [];
+            let seen = 0;
             for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
                 signal?.throwIfAborted();
                 if (item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name)) files.push(item.name);
+                if (++seen % 128 === 0 && pause) await pause();
             }
             const cutoff = start + lookAheadMs;
             let removed = 0, failures = 0;
@@ -162,6 +170,8 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             const readers = signal && !pending.size ? 2 : 8;
             await Promise.all(Array.from({ length: readers }, async () => {
                 for (const name of entries) {
+                    const waiting = pause?.();
+                    if (waiting) await waiting;
                     if (signal?.aborted) break;
                     await clean(name);
                 }
@@ -187,7 +197,7 @@ export const activeSellerPrivacy = sellerPrivacy(path.join(DATA_DIR, "price-cach
 
 // Sweep one interval early to keep the seven-day upper bound while online.
 // Startup catches downtime. Notifications can wake the same worker immediately.
-export function scheduleSellerCleanup(signal: AbortSignal) {
+export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean = () => false) {
     const interval = 3600_000;
     let running = false, requested = false, timer: NodeJS.Timeout, failures = 0;
     async function run() {
@@ -196,7 +206,7 @@ export function scheduleSellerCleanup(signal: AbortSignal) {
             while (requested && !signal.aborted) {
                 requested = false;
                 const started = performance.now();
-                const result = await activeSellerPrivacy.sweep(interval, signal);
+                const result = await activeSellerPrivacy.sweep(interval, signal, cleanupYield(() => !requested && busy(), signal));
                 failures = 0;
                 const elapsedMs = Math.round(performance.now() - started);
                 next = Math.max(60_000, interval - elapsedMs);
@@ -224,4 +234,27 @@ export function scheduleSellerCleanup(signal: AbortSignal) {
     signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
     wake();
     return wake;
+}
+
+// Both readers share one pause. Limit the total per hourly pass even under
+// back-to-back searches. Redaction on read and write is always immediate.
+export function cleanupYield(busy: () => boolean, signal: AbortSignal,
+    wait = () => delay(500, undefined, { signal }), clock = () => performance.now()) {
+    let remaining = 120_000;
+    let waiting: Promise<void> | undefined;
+    async function pause() {
+        const start = clock();
+        console.info("Routine seller scan yielding to active search");
+        try {
+            do { await wait(); } while (!signal.aborted && clock() - start < remaining && busy());
+        } catch (error) {
+            // On shutdown let the sweep drain its other reader before it throws.
+            if (!signal.aborted) throw error;
+        } finally {
+            remaining -= clock() - start;
+            waiting = undefined;
+            console.info("Routine seller scan resumed", { waitedMs: Math.round(clock() - start) });
+        }
+    }
+    return () => waiting ?? (remaining > 0 && !signal.aborted && busy() ? waiting = pause() : undefined);
 }
