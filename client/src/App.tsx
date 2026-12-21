@@ -91,14 +91,6 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
         <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" {...foilTilt}>
-            <svg className={styles.logo} width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-                <defs><linearGradient id="pokescout-foil" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" stopColor="var(--foil-cyan)" /><stop offset=".3" stopColor="var(--foil-mint)" /><stop offset=".55" stopColor="var(--foil-gold)" />
-                    <stop offset=".8" stopColor="var(--foil-pink)" /><stop offset="1" stopColor="var(--foil-lavender)" />
-                </linearGradient></defs>
-                <circle cx="14" cy="14" r="12.5" fill="none" stroke="url(#pokescout-foil)" strokeWidth="2" /><path d="M1.5 14h25" stroke="url(#pokescout-foil)" strokeWidth="2" />
-                <circle cx="14" cy="14" r="4" fill="var(--text)" stroke="var(--bg)" strokeWidth="2" />
-            </svg>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>
