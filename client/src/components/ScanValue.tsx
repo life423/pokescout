@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
 import styles from "./ScanValue.module.css";
@@ -19,25 +19,44 @@ export function ScanValue({ result }: { result: PhotoGradeResult }) {
     return <CardValueLookup card={{ ...result.card, name: result.card.name }} suggestions={suggestions} />;
 }
 
-/** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown. */
-export function CardValueLookup({ card, finish, suggestions = [], preset, more = false }: {
+type Edition = "unlimited" | "shadowless" | "first-edition";
+const EDITIONS: readonly [Edition, string][] = [["unlimited", "Unlimited"], ["shadowless", "Shadowless"], ["first-edition", "1st Edition"]];
+const editionOf = (option: PrintingOption): Edition =>
+    option.firstEdition || option.edition === "first-edition" ? "first-edition" : option.edition === "shadowless" || /shadowless/i.test(option.set) ? "shadowless" : "unlimited";
+const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
+/** One card and finish: its editions (Base Set's Shadowless copies live on their own catalog record) are one choice with an edition menu. */
+const cardKey = (option: PrintingOption) => JSON.stringify([option.name.toLowerCase(), localNumber(option.number), option.finish,
+    option.set.replace(/\s*\((?:shadowless|1st edition|unlimited)\)\s*$/i, "").toLowerCase()]);
+const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowless|1st edition|unlimited)\)\s*$/i, "");
+
+/** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
+ * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
+export function CardValueLookup({ card, finish, suggestions = [], preset, more = false, editionFromPhoto = false }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[];
-    preset?: PrintingOption[]; more?: boolean;
+    preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean;
 }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
     const [chosen, setChosen] = useState<PrintingOption | null>(null);
     const [picking, setPicking] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const lookupKey = JSON.stringify([card.name, card.number, card.set, finish]);
+    // Each card's printings in the order given (best guess first); the picker shows one entry per card.
+    const cards = useMemo(() => {
+        const groups = new Map<string, PrintingOption[]>();
+        for (const option of options ?? []) groups.set(cardKey(option), [...groups.get(cardKey(option)) ?? [], option]);
+        return [...groups.values()];
+    }, [options]);
     useEffect(() => {
         setOptions(null); setChosen(null); setPicking(false); setError(null);
-        if (preset) { setOptions(preset); if (preset.length === 1) setChosen(preset[0]!); return; }
+        const settle = (list: PrintingOption[]) => {
+            setOptions(list);
+            if (list.length && list.every(option => cardKey(option) === cardKey(list[0]!))) setChosen(list[0]!);
+        };
+        if (preset) { settle(preset); return; }
         const controller = new AbortController();
         fetchPrintingOptions(card, controller.signal).then(body => {
             // A known finish narrows the choices, unless no printing has it.
-            const narrowed = finish && body.options.some(option => option.finish === finish) ? body.options.filter(option => option.finish === finish) : body.options;
-            setOptions(narrowed);
-            if (narrowed.length === 1) setChosen(narrowed[0]!);
+            settle(finish && body.options.some(option => option.finish === finish) ? body.options.filter(option => option.finish === finish) : body.options);
         }, reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "The card's printing couldn't be found."); });
         return () => controller.abort();
     }, [lookupKey]);
@@ -45,24 +64,40 @@ export function CardValueLookup({ card, finish, suggestions = [], preset, more =
     if (error) return <p className={styles.note} role="alert">{error}</p>;
     if (!options) return <p className={styles.note} aria-live="polite">Finding this card's value…</p>;
     if (!options.length) return <p className={styles.note}>No card in the price catalog matches that. Check the spelling, or add the card number from the bottom corner, like 4/102.</p>;
-    // Once a printing is chosen the choices fold away; "Change printing" brings them back.
+    // Once a card is chosen the choices fold away; "Change printing" brings them back.
     const choosing = !chosen || picking;
+    const editions = chosen ? cards.find(group => group.some(option => optionKey(option) === optionKey(chosen))) ?? [chosen] : [];
+    const editionChoices = EDITIONS.filter(([edition]) => editions.some(option => editionOf(option) === edition));
+    const guessed = editionFromPhoto && editions[0] && chosen && optionKey(editions[0]) === optionKey(chosen);
     return <div className={styles.scanValue}>
         {choosing && <div className={styles.pick}>
             <div className={styles.pickHead}>
-                <p className={styles.question}>{chosen ? "Change the printing" : `Which printing is it? ${options.length} match.`}</p>
-                {chosen && <button type="button" className={styles.cancel} onClick={() => setPicking(false)}>Keep {chosen.set}</button>}
+                <p className={styles.question}>{chosen ? "Change the printing" : `Which printing is it? ${cards.length} match.`}</p>
+                {chosen && <button type="button" className={styles.cancel} onClick={() => setPicking(false)}>Keep {setName(chosen)}</button>}
             </div>
-            <div className={styles.options} role="group" aria-label="Printings">{options.map(option => <button key={optionKey(option)} type="button" className={styles.option}
-                aria-pressed={chosen ? optionKey(chosen) === optionKey(option) : false} onClick={() => { setChosen(option); setPicking(false); }}>
-                {option.image ? <img src={option.image} alt="" loading="lazy" /> : <span className={styles.noArt} aria-hidden="true" />}
-                <span className={styles.optionText}><strong>{option.name}</strong><span>{option.set}</span>
-                    <small>{option.number} · {FINISH_NAMES[option.finish]}{option.firstEdition ? " · 1st Edition" : ""}</small></span>
-            </button>)}</div>
+            <div className={styles.options} role="group" aria-label="Printings">{cards.map(group => {
+                const first = group[0]!, editionsHere = EDITIONS.filter(([edition]) => group.some(option => editionOf(option) === edition)).map(([, label]) => label);
+                return <button key={cardKey(first)} type="button" className={styles.option}
+                    aria-pressed={chosen ? group.some(option => optionKey(option) === optionKey(chosen)) : false} onClick={() => { setChosen(first); setPicking(false); }}>
+                    {first.image ? <img src={first.image} alt="" loading="lazy" /> : <span className={styles.noArt} aria-hidden="true" />}
+                    <span className={styles.optionText}><strong>{first.name}</strong><span>{setName(first)}</span>
+                        <small>{first.number} · {FINISH_NAMES[first.finish]}{group.length > 1 ? ` · ${editionsHere.join(", ")}` : first.firstEdition ? " · 1st Edition" : ""}</small></span>
+                </button>;
+            })}</div>
             {more && <p className={styles.note}>More cards match. Add the set or the card number to narrow it down.</p>}
         </div>}
+        {chosen && !picking && editionChoices.length > 1 && <div className={styles.editionPanel}>
+            <p className={styles.editionTitle} id="value-edition">Edition</p>
+            <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
+                const option = editions.find(item => editionOf(item) === edition)!;
+                return <button key={edition} type="button" className={styles.edition} aria-pressed={editionOf(chosen) === edition} onClick={() => setChosen(option)}>{label}</button>;
+            })}</div>
+            <p className={styles.editionNote}>{guessed ? "Picked from your photo. " : ""}{editionChoices.some(([edition]) => edition === "shadowless")
+                ? "Shadowless cards have no drop shadow along the right side of the art box. 1st Edition has the round stamp below the art, on the left."
+                : "1st Edition has the round stamp below the art, on the left."}</p>
+        </div>}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
-            card={chosen} onChangePrinting={options.length > 1 ? () => setPicking(true) : undefined}
+            card={chosen} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
             initialTarget={suggestions[0]?.target} suggestions={suggestions} />}
     </div>;
 }
