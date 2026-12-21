@@ -28,12 +28,32 @@ const verifiedPhotos: Record<string, { unlimited: string; first?: string }> = {
 export const isVerifiedCatalogPhoto = (url: string) => Object.values(verifiedPhotos).some(photo => photo.unlimited === url || photo.first === url);
 
 const EDITIONS = ["first-edition", "unlimited", "shadowless"];
+export type PhotoEdition = NonNullable<CatalogChoice["imageEdition"]>;
+type PhotoCard = { name: string; number: string; set: string };
+const verifiedFor = (card: PhotoCard) => verifiedPhotos[[setKey(card.set), card.name.trim().toLowerCase(), card.number.replace(/^0+(?=\d)/, "")].join("/")];
+
+/** The edition a printing is, on a set printed in more than one: a record whose set name
+ * carries no edition word is the Unlimited print. Null for a set printed once. */
+export const printingEdition = (set: string, edition: PhotoEdition | null | undefined): PhotoEdition | null =>
+    isTwoEditionSet(set) ? edition ?? "unlimited" : null;
+
+/** The one stock photo for an exact printing, or null when no photo is confirmed to show it.
+ * Catalogs keep one photo per record, and one record can price 1st Edition, Unlimited and
+ * Shadowless together, so on those sets only a reviewed scan or a photo checked to show this
+ * edition qualifies. An honest blank beats the wrong edition's stamp. */
+export function printingPhoto(card: PhotoCard & { image?: string | null; imageEdition?: PhotoEdition }, edition: PhotoEdition | null | undefined): string | null {
+    const wanted = printingEdition(card.set, edition);
+    if (!wanted) return card.image || null;
+    const verified = verifiedFor(card);
+    if (verified && wanted === "unlimited") return verified.unlimited;
+    if (verified?.first && wanted === "first-edition") return verified.first;
+    return card.image && card.imageEdition === wanted ? card.image : null;
+}
 
 /** The catalog photos worth showing, best first. For a multi-edition card and a selected
  * edition, only photos confirmed to show that edition qualify; otherwise the card tile shows. */
 export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition">, edition: string): string[] {
-    const number = card.number.replace(/^0+(?=\d)/, "");
-    const verified = verifiedPhotos[[setKey(card.set), card.name.trim().toLowerCase(), number].join("/")];
+    const verified = verifiedFor(card);
     const selected = edition === "any" ? card.edition ?? "any" : edition;
     if (verified) {
         if (selected === "unlimited" || selected === "any") return [verified.unlimited];

@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { printingPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { photoForPrinting, withCatalogPhotoEditions } from "../../server/search/catalog-photo-edition.ts";
+import { addWrongEdition, createWrongEditionLog, MAX_ROWS, type WrongEdition } from "../../server/search/wrong-edition-log.ts";
+import { cardPrices, printingsFromChoices, valueCard } from "../../server/value/service.ts";
+import { createSalesStore } from "../../server/value/sales-store.ts";
+import { resolveMoverImages, type ImageCache, type ImageCacheDocument } from "../../server/movers/images.ts";
+import { emptyLists, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
+
+// Synthetic cards only. A catalog keeps one stock photo per card record, but one record can cover
+// 1st Edition and Unlimited (and Shadowless) printings, so the photo is bound to the printing it shows.
+
+const stock = "https://images.pkmnprices.com/cards/00000000000000aa.webp";
+const jungle = { name: "Testmon", number: "5/64", set: "Jungle", image: stock };
+
+test("a WOTC two-edition card shows its stock photo only for the edition the photo shows", () => {
+    assert.equal(printingPhoto({ ...jungle, imageEdition: "first-edition" }, "unlimited"), null, "a 1st Edition scan never stands in for Unlimited");
+    assert.equal(printingPhoto({ ...jungle, imageEdition: "unlimited" }, "first-edition"), null, "and never the other way round");
+    assert.equal(printingPhoto({ ...jungle, imageEdition: "first-edition" }, "first-edition"), stock);
+    assert.equal(printingPhoto({ ...jungle, imageEdition: "unlimited" }, "unlimited"), stock);
+    assert.equal(printingPhoto(jungle, "unlimited"), null, "an unchecked photo is not shown for a specific edition");
+    assert.equal(printingPhoto({ ...jungle, imageEdition: "unlimited" }, null), stock, "a record with no edition word in a two-edition set is the Unlimited print");
+    assert.equal(printingPhoto({ ...jungle, set: "Base Set (Shadowless)", imageEdition: "unlimited" }, "shadowless"), null, "Unlimited is not Shadowless");
+});
+
+test("cards printed in one edition keep their stock photo, and reviewed scans win", () => {
+    assert.equal(printingPhoto({ ...jungle, set: "Scarlet & Violet 151" }, null), stock);
+    assert.equal(printingPhoto({ ...jungle, set: "Scarlet & Violet 151", image: null }, null), null);
+    assert.equal(printingPhoto({ name: "Lapras", number: "10/62", set: "Fossil", image: stock, imageEdition: "first-edition" }, "unlimited"), fossilLaprasUnlimitedPhoto);
+});
+
+test("the photo for a printing is checked only for two-edition sets, and every wrong edition is logged", async () => {
+    const asked: string[] = [], logged: WrongEdition[] = [];
+    const label = async (url: string) => { asked.push(url); return "first-edition" as const; };
+    const log = async (entry: WrongEdition) => { logged.push(entry); };
+    assert.equal(await photoForPrinting({ ...jungle, set: "Paldea Evolved" }, null, { label, log }), stock);
+    assert.deepEqual(asked, [], "no check for a set printed once");
+    assert.equal(await photoForPrinting({ ...jungle, catalogId: "pkmnprices-77" }, "unlimited", { label, log }), null);
+    assert.equal(await photoForPrinting(jungle, "unlimited", { label, log }), null);
+    assert.equal(await photoForPrinting(jungle, "first-edition", { label, log }), stock);
+    assert.equal(await photoForPrinting(jungle, "unlimited", { label: async () => null, log }), null);
+    assert.equal(await photoForPrinting(jungle, null, { label: async () => { throw new Error("offline"); }, log }), null);
+    assert.deepEqual(logged.map(entry => [entry.wanted, entry.shows, entry.where, entry.catalogId]),
+        [["unlimited", "first-edition", "check-value", "pkmnprices-77"], ["unlimited", "first-edition", "check-value", undefined], ["unlimited", "unknown", "check-value", undefined]],
+        "logged every time it is wrong or unreadable; a right photo or a failed check is not");
+});
+
+test("Find logs a stock photo that shows another edition than the one searched", async () => {
+    const logged: WrongEdition[] = [];
+    await withCatalogPhotoEditions([{ catalogId: "pkmnprices-77", name: "Testmon", set: "Jungle", number: "5/64", year: null, finishes: ["holo"], image: stock }], undefined,
+        async () => ({ firstEditionStamp: "present", artworkShadow: "present", copyrightNintendo99: "unreadable" }), "unlimited", async () => undefined, async entry => { logged.push(entry); });
+    assert.deepEqual(logged.map(entry => [entry.url, entry.wanted, entry.shows, entry.where]), [[stock, "unlimited", "first-edition", "find"]]);
+});
+
+test("the wrong-edition log keeps one row per photo and edition, counts each time, and saves", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wrong-edition-"));
+    const log = createWrongEditionLog(path.join(dir, "wrong-edition.json"), () => new Date("2026-12-21T12:00:00Z"));
+    const entry: WrongEdition = { url: stock, name: "Testmon", set: "Jungle", number: "5/64", wanted: "unlimited", shows: "first-edition", where: "check-value" };
+    await log.record(entry); await log.record(entry); await log.record({ ...entry, wanted: "shadowless" });
+    const saved = await log.load();
+    assert.deepEqual(Object.values(saved.rows).map(row => [row.wanted, row.count]), [["unlimited", 2], ["shadowless", 1]]);
+    let capped = { version: 1 as const, rows: {} };
+    for (let n = 0; n <= MAX_ROWS; n++) capped = addWrongEdition(capped, { ...entry, url: stock + n }, new Date(Date.UTC(2026, 0, 1, 0, 0, n)));
+    assert.equal(Object.keys(capped.rows).length, MAX_ROWS);
+    assert.ok(!Object.keys(capped.rows).some(key => key.startsWith(stock + "0|")), "the least recently seen row goes first");
+});
+
+// A PKMNPrices record that prices both editions of one Jungle card under one stock photo.
+const record = { id: 77, name: "Testmon", number: "5", total_set_number: 64, set: { name: "Jungle" }, image_url: stock, prices: [
+    { source: "tcgplayer", currency: "USD", variant: "1st Edition Holofoil", condition: "Near Mint", market_price: 90 },
+    { source: "tcgplayer", currency: "USD", variant: "Unlimited Holofoil", condition: "Near Mint", market_price: 30 }] };
+
+test("Check value printing choices: the Unlimited choice never shows a 1st Edition stock photo", async () => {
+    const asked: string[] = [], logged: WrongEdition[] = [];
+    const options = await printingsFromChoices([{ catalogId: "pkmnprices-77", provider: "PKMNPrices", name: "Testmon", set: "Jungle", number: "5/64", year: null, finishes: ["holo"], image: stock }],
+        async () => record, async url => { asked.push(url); return "first-edition"; }, async entry => { logged.push(entry); });
+    assert.deepEqual(options.map(option => [option.firstEdition, option.image]), [[false, null], [true, stock]]);
+    assert.deepEqual(asked, [stock], "one check for the record's photo, shared by its printings");
+    assert.deepEqual(logged.map(entry => [entry.wanted, entry.catalogId]), [["unlimited", "pkmnprices-77"]], "logged once for the printing it doesn't show");
+});
+
+test("Check value result: the printing's picture matches the edition asked for", async () => {
+    const get = async (path: string) => path.startsWith("/cards/77") ? record : { data: [], pagination: { has_more: false } };
+    const saved = new Map<string, unknown>();
+    const sales = createSalesStore({ get, store: { read: async (key: string) => saved.get(key) ?? null, write: async (key: string, value: unknown) => { saved.set(key, value); } } });
+    const value = async (firstEdition: boolean) => (await valueCard({ catalogId: "pkmnprices-77", finish: "holo", firstEdition, target: { kind: "graded", grader: "PSA", grade: "9", qualifier: null }, today: "2026-12-18" },
+        undefined, { get, sales, read: async () => ({ reads: new Map(), failed: false }), label: async () => "first-edition", log: async () => {} })).printing.image;
+    assert.equal(await value(false), null);
+    assert.equal(await value(true), stock);
+    const prices = async (firstEdition: boolean) => (await cardPrices({ catalogId: "pkmnprices-77", finish: "holo", firstEdition }, undefined, get, async () => "first-edition", async () => {})).printing.image;
+    assert.equal(await prices(false), null, "the quick prices read binds its picture the same way");
+    assert.equal(await prices(true), stock);
+});
+
+const row = (printing: string, set = "Jungle", id = "500"): MoverRow => ({ tcgplayerId: id, name: "Testmon", set, number: "5/64", printing, price: 40, previousPrice: 30,
+    changePct: 33, changeUsd: 10, sales7d: 3, sales30d: 9 });
+const snapshot = (rows: MoverRow[]): MoversSnapshot => ({ version: 1, generatedAt: "2026-12-20T13:00:00.000Z", source: "justtcg", lists: { ...emptyLists(), "7d-up": rows }, requestsUsed: 1 });
+function memoryCache(document: ImageCacheDocument = { version: 1, entries: {} }) {
+    const cache: ImageCache = { async load() { return structuredClone(document); }, async save(next) { document = structuredClone(next); } };
+    return { cache, current: () => document };
+}
+
+test("Movers: one TCGplayer product's two editions share a photo only where the photo shows that edition", async () => {
+    const memory = memoryCache();
+    const labels: string[] = [];
+    const label = async (url: string) => { labels.push(url); return "first-edition" as const; };
+    const logged: WrongEdition[] = [];
+    const rows = [row("1st Edition Holofoil"), row("Unlimited Holofoil"), row("Holofoil", "Paldea Evolved", "600")];
+    const first = await resolveMoverImages(snapshot(rows), { cache: memory.cache, lookup: async () => stock, label, log: async entry => { logged.push(entry); }, now: () => new Date("2026-12-21T00:00:00Z") });
+    assert.deepEqual(logged.map(entry => [entry.wanted, entry.shows, entry.tcgplayerId, entry.where]), [["unlimited", "first-edition", "500", "movers"]]);
+    assert.deepEqual(first.snapshot.lists["7d-up"].map(item => item.imageUrl), [stock, undefined, stock]);
+    assert.deepEqual(labels, [stock], "one check for the WOTC product, none for a modern card");
+    const again = await resolveMoverImages(snapshot(rows), { cache: memory.cache, lookup: async () => { throw new Error("no lookups"); }, label: async () => { throw new Error("no checks"); }, log: async () => { throw new Error("logged when checked, not every run"); }, now: () => new Date("2026-12-22T00:00:00Z") });
+    assert.deepEqual(again.snapshot.lists["7d-up"].map(item => item.imageUrl), [stock, undefined, stock], "the label is kept with the cached picture");
+});
+
+test("Movers: a failed photo check shows the placeholder and is tried again next run", async () => {
+    const memory = memoryCache();
+    const rows = [row("Unlimited Holofoil")];
+    const first = await resolveMoverImages(snapshot(rows), { cache: memory.cache, lookup: async () => stock, label: async () => { throw new Error("offline"); }, log: async () => { throw new Error("no log for a failed check"); } });
+    assert.equal(first.snapshot.lists["7d-up"][0]!.imageUrl, undefined);
+    const second = await resolveMoverImages(snapshot(rows), { cache: memory.cache, lookup: async () => stock, label: async () => "unlimited", log: async () => { throw new Error("nothing wrong to log"); } });
+    assert.equal(second.snapshot.lists["7d-up"][0]!.imageUrl, stock);
+});
