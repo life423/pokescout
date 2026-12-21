@@ -3,7 +3,7 @@ import type { CheckedPhoto, InspectedArea, Look } from "../search-progress-view.
 import { useTicker } from "../motion.ts";
 import styles from "./InspectionLens.module.css";
 
-// The live inspection lens: the newest card under review, enlarged, with a scan line in the stage color and markers on
+// The live inspection lens: the newest card under review, enlarged, with a cyan scan line and markers on
 // the parts of the card the current check reads. The AI reads the photos in one pass, so while it works the list says
 // which part the marker is on and never claims a part is finished; real AI findings replace it once the check returns.
 type Spot = [x: number, y: number];
