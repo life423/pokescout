@@ -3,6 +3,7 @@ import test from "node:test";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, conditionFromFindings, findingsCeiling, validConditionShape, validDualGradeConditionShape, validateConditionAssessment } from "../../server/search/listing-condition.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
+import { matchesRawCondition, rawConditionFilters } from "../../shared/card-search.ts";
 
 const assessment = (): ConditionAssessment & { cgcGrade: number | null } => ({
     condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Very light edge wear; clear front and back with intact gloss.", confidence: "high",
@@ -130,6 +131,19 @@ test("[critical:mint] ungraded search uses final photo grades for separate and c
                 condition === "near-mint" ? grade === 7 || grade === 8 : condition === "mint-or-near-mint" ? grade >= 7 : true);
         }
     }
+});
+
+test("[critical:mint] exact collector filters never fall back to a neighbouring condition", () => {
+    const conditions = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
+    for (const filter of conditions) {
+        assert.ok(rawConditionFilters.includes(filter));
+        for (const [index, condition] of conditions.entries()) {
+            assert.equal(matchesRawCondition(filter, { grade: [9, 8, 6, 5, 4, 2][index]!, condition }), condition === filter);
+        }
+        assert.equal(matchesRawCondition(filter, null), false);
+    }
+    assert.equal(matchesRawCondition("mint", { condition: "mint", grade: 8 }), false);
+    assert.equal(matchesRawCondition("mint", { condition: "near-mint", grade: 9 }), false);
 });
 
 test("[critical:mint] a minor back defect alone prevents a Mint claim without hiding the supported grade", () => {

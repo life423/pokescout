@@ -14,7 +14,6 @@ import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
-import { foilTilt } from "./foil.ts";
 
 // The search a signed-out visitor typed survives the trip to Google and back.
 const PENDING_SEARCH = "pokescout:search-after-sign-in";
@@ -93,7 +92,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
-        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" {...foilTilt}>
+        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home">
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>

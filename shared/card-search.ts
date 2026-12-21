@@ -1,6 +1,7 @@
 import type { Seller } from "./types.ts";
 
-export const rawConditionFilters = ["any", "exclude-damaged", "mint", "near-mint", "mint-or-near-mint", "lightly-played"] as const;
+export const rawConditionFilters = ["any", "mint-or-near-mint", "exclude-damaged",
+    "mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
 export type RawConditionFilter = typeof rawConditionFilters[number];
 
 /** Apply to the final, wear-capped assessment, including on restored searches. */
@@ -11,7 +12,7 @@ export function matchesRawCondition(filter: RawConditionFilter = "any", assessme
     if (!assessment?.condition || assessment.grade === null) return false;
     const { grade, condition } = assessment;
     if (filter === "exclude-damaged") return condition !== "damaged";
-    if (filter === "lightly-played") return condition === "lightly-played";
+    if (filter === "lightly-played" || filter === "moderately-played" || filter === "heavily-played" || filter === "damaged") return condition === filter;
     const mint = grade >= 9 && condition === "mint";
     const near = grade >= 7 && grade < 9 && condition === "near-mint";
     return filter === "mint-or-near-mint" ? mint || near : filter === "mint" ? mint : filter === "near-mint" && near;

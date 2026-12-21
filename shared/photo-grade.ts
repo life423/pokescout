@@ -1,3 +1,4 @@
+import type { RawConditionFilter } from "./card-search.ts";
 import type { ConditionAssessment } from "./listing-review.ts";
 
 // The in-person photo grader: a user photographs their own card (front, optionally
@@ -57,6 +58,12 @@ export function conditionCode(condition: ConditionAssessment["condition"]): Cond
         case "damaged": return "DMG";
         default: return null;
     }
+}
+
+/** Sold data groups raw Mint and Near Mint together. Broader filters have no single price band. */
+export function valueConditionForFilter(filter?: RawConditionFilter): ConditionCode | null {
+    if (!filter || filter === "any" || filter === "exclude-damaged") return null;
+    return filter === "mint-or-near-mint" ? "NM" : conditionCode(filter);
 }
 
 const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "minor", "moderate", "major"];

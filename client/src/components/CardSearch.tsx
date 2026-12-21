@@ -1,3 +1,4 @@
+import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import { rawConditionFilters, type RawConditionFilter } from "../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
@@ -43,6 +44,7 @@ type SearchResult = CardSearchResponse;
 const conditionNames: Record<RawConditionFilter, string> = {
     any: "Any condition", "exclude-damaged": "Exclude damaged", mint: "Mint", "near-mint": "Near mint",
     "mint-or-near-mint": "Mint or near mint", "lightly-played": "Lightly played",
+    "moderately-played": "Moderately played", "heavily-played": "Heavily played", damaged: "Damaged",
 };
 const initial: SearchInput = { name: "", number: "", set: "", finish: "any", condition: "any", grader: "raw", grade: "9", edition: "any", minPrice: "", maxPrice: "" };
 function fieldsFor(criteria: CardSearchRequest): SearchInput {
@@ -507,7 +509,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     function newSearch() {
         auctions.reset();
         controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
-        originalIntent.current = null; manualFields.current.clear(); changedAfterText.current.clear(); setForm(initial); setPlan(null); setSelectedCatalogId(null);
+        // Keep a collector's explicit choice across cards. A condition parsed from one query belongs to that card.
+        const keepCondition = form.grader === "raw" && manualFields.current.has("condition") && form.condition !== "any";
+        originalIntent.current = null; manualFields.current.clear(); changedAfterText.current.clear();
+        if (keepCondition) manualFields.current.add("condition");
+        setForm(keepCondition ? { ...initial, condition: form.condition } : initial); setPlan(null); setSelectedCatalogId(null);
         setChoicesOpen(true); setOpenOption(null); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
         setAutoReviewNote(""); setError(""); setSearchStopped(false); setDestinationChanged(false);
         setCandidatesOpen(false); setShownCandidates(6);
@@ -589,7 +595,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const optionChips: { key: OptionKey; label: string; value: string; set?: boolean; thumb?: string | null; swatch?: string; meter?: number }[] = [
         { key: "card", label: "Card type", value: !slab ? "Ungraded" : `${slab.grader} ${slab.grade}`, set: Boolean(slab) },
         ...(!slab ? [{ key: "condition" as const, label: "Condition", value: form.condition === "any" ? "Any" : conditionLabel,
-            set: form.condition !== "any", meter: form.condition.includes("mint") ? 4 : 3 }] : []),
+            set: form.condition !== "any", meter: form.condition.includes("mint") ? 4 : form.condition === "lightly-played" ? 3 : form.condition === "moderately-played" ? 2 : form.condition === "heavily-played" ? 1 : undefined }] : []),
         { key: "price", label: "Price", value: priceValue, set: priceValue !== "Any" },
         { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any",
             set: Boolean(selectedCard && !choicesOpen || form.set || form.number), thumb: selectedCard && !choicesOpen ? catalogPhotosForEdition(selectedCard, form.edition).map(catalogPhoto).find(Boolean) ?? null : null },
@@ -667,7 +673,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     </>}
                     {shownOption === "condition" && <>
                         <div><p className={styles.panelTitle}>Condition</p><div className={styles.choiceGrid}>{rawConditionFilters.map(value => <button key={value} type="button" className={styles.choice} aria-pressed={form.condition === value} onClick={() => update("condition", value)}>{conditionNames[value]}</button>)}</div></div>
-                        <p className={styles.panelNote}>PokéScout estimates from photos. Mint is PSA 9–10. Near mint is PSA 7–8.</p>
+                        <p className={styles.panelNote}>We estimate condition from seller photos. Mint is PSA 9–10. Near mint is PSA 7–8.</p>
                     </>}
                     {shownOption === "price" && <>
                         <fieldset className={styles.priceRange} aria-describedby={budgetError ? "price-range-help price-range-error" : "price-range-help"}>
@@ -726,7 +732,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
             {valueOpen && <AnyCardValue catalogId={selectedCard.catalogId} finishes={selectedCard.finishes} finish={form.finish !== "any" ? form.finish as "holo" : undefined}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
-                    : { kind: "raw", condition: form.condition === "lightly-played" ? "LP" : form.condition.includes("mint") ? "NM" : "any" }} />}
+                    : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />}
         </Drawer>}
         {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
@@ -767,7 +773,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 onClick={() => void (canReattach ? continueWorkflow() : search())}>{canReattach ? "Resume search" : "Try search again"}</button>}
         </div>}
         {result && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
-            <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
+            <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
             <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "We couldn’t verify an offer for this printing and grade.") : incompleteRaw ? "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>

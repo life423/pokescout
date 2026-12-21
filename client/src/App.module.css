@@ -1,7 +1,7 @@
 .shell { min-height: 100dvh; }
 .header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); max-width: 75rem; margin-inline: auto; padding: calc(22px + env(safe-area-inset-top)) 32px 22px; border-bottom: 1px solid var(--border-soft); }
 .brand { min-height: 44px; text-decoration: none; display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.title { composes: text from "./components/Foil.module.css"; font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; }
+.title { composes: still from "./components/Foil.module.css"; font-size: 1.3125rem; font-weight: 750; letter-spacing: -.02em; }
 @media (forced-colors: active) { .title { color: LinkText; } }
 /* Each section has its own color; the active pill slides between items and blends to the next color. */
 .nav { --accent: var(--link); position: relative; display: flex; align-items: center; gap: 2px; margin-left: auto; padding: 4px; border-radius: var(--radius-pill);

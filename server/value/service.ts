@@ -17,7 +17,7 @@ import { planSearch, SearchInterpretationError } from "../search/interpret.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
-import { CONDITION_CODES } from "../../shared/photo-grade.ts";
+import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
 import { readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
@@ -344,8 +344,9 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
         }
         if (criteria.finish && criteria.finish !== "any" && options.some(o => o.finish === criteria.finish))
             options = options.filter(o => o.finish === criteria.finish);
+        const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
-            : criteria.condition?.includes("mint") ? { kind: "raw", condition: "NM" } : criteria.condition === "lightly-played" ? { kind: "raw", condition: "LP" } : null;
+            : band ? { kind: "raw", condition: band } : null;
         console.info("value-timing-ms", JSON.stringify({ printings: Math.round(performance.now() - catalogDone) }));
         return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
     });

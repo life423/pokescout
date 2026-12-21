@@ -61,8 +61,8 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
                 : <span key={listing.id} className={styles.ring} data-state={state} data-look={photo?.look} style={{ left: `${x * 100}%` }} />))}
             {kept.map(({ listing, x }, index) => {
                 const crowned = best?.listing.id === listing.id, level = levels[index]!;
-                if (level === -1) return <span key={listing.id} className={styles.keptPoint} style={{ left: `${x * 100}%` }} />;
-                return <span key={listing.id} className={styles.drop} data-best={crowned || undefined} style={{ left: `${x * 100}%`, "--level": level, zIndex: crowned ? 9 : 3 - level } as CSSProperties}>
+                if (level === -1) return <span key={listing.id} data-kept-id={listing.id} className={styles.keptPoint} style={{ left: `${x * 100}%` }} />;
+                return <span key={listing.id} data-kept-id={listing.id} className={styles.drop} data-best={crowned || undefined} style={{ left: `${x * 100}%`, "--level": level, zIndex: crowned ? 9 : 3 - level } as CSSProperties}>
                     {crowned ? <span className={styles.crown} style={{ translate: `${crownShift}px 0` }}>✓ Best deal {money(listing.price)}</span> : <span className={styles.price} data-unquoted={!listing.delivered || undefined}>{railMoney(listing.price)}{listing.delivered ? "" : " + ship"}</span>}
                     {listing.image && <img src={listing.image} alt="" width="30" height="42" decoding="async" referrerPolicy="no-referrer" />}
                     <span className={styles.stem} /><span className={styles.dot} />

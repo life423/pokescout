@@ -68,6 +68,17 @@
 .panelTitle { padding: 0; font-size: .9375rem; font-weight: 650; }
 .panelNote { align-self: center; color: var(--quiet-action); font-size: var(--text-sm); line-height: 1.55; }
 .choiceGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 6px; margin-top: 12px; }
+.optionPanel[data-option="condition"] { grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr); }
+.optionPanel[data-option="condition"] .choiceGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.optionPanel[data-option="condition"] .choice { overflow-wrap: anywhere; }
+@media (max-width: 60rem) {
+    .optionPanel[data-option="condition"] { grid-template-columns: 1fr; gap: var(--space-3); }
+}
+@media (max-width: 36rem) {
+    .optionPanel[data-option="condition"] { padding-right: 16px; }
+    .optionPanel[data-option="condition"] .choiceGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 18px; }
+    .optionPanel[data-option="condition"] .choice:first-child { grid-column: 1 / -1; }
+}
 .gradeGrid { grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr)); }
 .choice { min-height: var(--tap); padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--border-soft); background: transparent; color: var(--text-soft); font-size: var(--text-sm); cursor: pointer; }
 .choice:hover { border-color: var(--border-control); color: var(--text); }

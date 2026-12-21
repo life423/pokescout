@@ -12,10 +12,16 @@ const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard",
 
 test("explicit photo condition filters stay distinct from slab grades and each other", () => {
     for (const [words, condition] of [["mint", "mint"], ["near mint", "near-mint"],
-        ["mint or near mint", "mint-or-near-mint"], ["exclude damaged", "exclude-damaged"]]) {
+        ["mint or near mint", "mint-or-near-mint"], ["exclude damaged", "exclude-damaged"],
+        ["moderately played", "moderately-played"], ["MP", "moderately-played"],
+        ["heavily played", "heavily-played"], ["highly played", "heavily-played"], ["HP", "heavily-played"],
+        ["damaged", "damaged"], ["DMG", "damaged"]]) {
         assert.equal(validateInterpretation(reading({ condition }), "Charizard " + words).criteria.condition, condition);
     }
     assert.throws(() => validateInterpretation(reading({ condition: "mint" }), "Charizard near mint"), /condition/);
+    assert.equal(validateInterpretation(reading(), "Charizard 120 HP").criteria.condition, undefined);
+    assert.equal(validateInterpretation(reading({ number: "4/102", condition: "heavily-played" }), "Charizard 4/102 HP").criteria.condition, "heavily-played");
+    assert.throws(() => validateInterpretation(reading({ condition: "damaged" }), "Charizard no damaged"), /condition/);
 });
 
 test("replay English Ampharos with any edition from the live PSA 7 search", () => {

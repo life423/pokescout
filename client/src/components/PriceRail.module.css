@@ -30,16 +30,16 @@
 .rail .cross::before { content: "−"; }
 
 /* A kept copy: its price, its photo, and a stem down to its point on the axis. Close prices step up a level. */
-.drop { position: absolute; bottom: 26px; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%); animation: drop 520ms cubic-bezier(.3, 1.5, .5, 1) both; }
-.drop img { width: 30px; height: 42px; border-radius: 5px; object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
+.drop { position: absolute; bottom: 26px; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%); }
+.drop img { pointer-events: none; width: 30px; height: 42px; border-radius: 5px; object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
 .price[data-unquoted] { color: var(--warning); }
 .price { margin-bottom: 4px; color: var(--verified); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A kept copy in a crowded stretch: a solid point on the axis, the same mark as the legend's "kept". */
-.keptPoint { position: absolute; bottom: 26px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--stage-pick); }
+.keptPoint { position: absolute; z-index: 4; bottom: 26px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--stage-pick); }
 .stem { width: 2px; height: calc(14px + var(--level) * 66px); background: var(--border-control); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--stage-pick); }
 .legend .dot { width: 8px; height: 8px; }
-@keyframes drop { from { transform: translate(-50%, -46px); opacity: 0; } }
+
 .status { margin-left: auto; color: var(--text-muted); font-size: var(--text-xs); }
 
 /* Finished: the chosen best deal gets the mint crown, the foil edge and a glowing point. */

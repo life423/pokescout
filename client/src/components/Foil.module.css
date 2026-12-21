@@ -2,13 +2,16 @@
    (foil.ts sets --foil-x). Compose these classes rather than repeating the gradient. */
 @property --foil-x { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
 
-.text {
+.still, .text {
     background: var(--foil);
-    background-size: 200% 100%;
-    background-position: var(--foil-x) 0;
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
+}
+.still { background-size: 180% 100%; background-position: 92% 0; }
+.text {
+    background-size: 200% 100%;
+    background-position: var(--foil-x) 0;
     animation: drift 9s linear infinite;
     transition: --foil-x 400ms var(--ease-out);
 }
@@ -30,6 +33,6 @@
     .sheen[data-play]::after { content: none; }
 }
 @media (forced-colors: active) {
-    .text { background: none; color: CanvasText; }
+    .still, .text { background: none; color: CanvasText; }
     .sheen[data-play]::after { content: none; }
 }

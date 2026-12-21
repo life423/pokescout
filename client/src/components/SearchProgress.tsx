@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
 import { ruledOut, ruledOutReasons, type CheckedPhoto, type RailListing } from "../search-progress-view.ts";
 import { reducedMotion, useRolling } from "../motion.ts";
@@ -79,6 +79,66 @@ function useLensPhoto(photos: CheckedPhoto[]) {
     return current ?? next;
 }
 
+/** A pass is a place on the price rail, not a new winner. Follow at most one visible
+ * photo at a time, even when the stream delivers many reviews in the same frame. */
+function useRailTransfer(panel: React.RefObject<HTMLDivElement | null>, photos: CheckedPhoto[], compact: boolean) {
+    const previous = useRef(photos);
+    const moving = useRef<Animation | null>(null);
+    useLayoutEffect(() => {
+        const before = previous.current;
+        previous.current = photos;
+        if (compact || reducedMotion()) { moving.current?.cancel(); return; }
+        if (!panel.current || before === photos || moving.current?.playState === "running" || document.hidden) return;
+
+        const busy = new Set(before.filter(p => p.verdict === "busy").map(p => p.id));
+        const arrivals = new Set(photos.filter(p => p.verdict === "pass" && busy.has(p.id)).map(p => p.id));
+        if (!arrivals.size) return;
+        const row = panel.current.querySelector<HTMLElement>("[data-inspection-row]");
+        if (!row) return;
+        const bounds = row.getBoundingClientRect();
+        for (const card of row.querySelectorAll<HTMLElement>("[data-photo-id]")) {
+            const id = card.dataset.photoId!;
+            if (!arrivals.has(id)) continue;
+            const source = card.querySelector("img");
+            const target = panel.current.querySelector<HTMLElement>(`[data-kept-id="${CSS.escape(id)}"]`);
+            if (!source?.naturalWidth || !target || !target.animate) continue;
+            const start = source.getBoundingClientRect();
+            // The row is masked at its far edge. Never fly in from a hidden or unloaded slot.
+            if (start.left < bounds.left || start.right > bounds.right || start.bottom < 0 || start.top >= innerHeight) continue;
+            const image = target.querySelector("img");
+            const end = (image ?? target).getBoundingClientRect();
+            if (!end.width || !start.width || end.top >= innerHeight || end.bottom < 0) continue;
+            // Animate the rail image itself so the landing tracks its stem during reflow.
+            // In dense clusters the landing is a dot and needs a temporary thumbnail.
+            const flyer = image ?? (source.cloneNode() as HTMLImageElement);
+            if (!image) {
+                flyer.className = styles.toPoint;
+                flyer.loading = "eager";
+                target.append(flyer);
+            }
+            const dx = start.left + start.width / 2 - (end.left + end.width / 2);
+            const dy = start.top + start.height / 2 - (end.top + end.height / 2);
+            const scale = start.width / (image ? end.width : start.width);
+            const origin = `translate(${dx}px, ${dy}px)`;
+            const duration = 460;
+            const flight = flyer.animate([
+                { transform: `${origin} scale(${scale})`, easing: "ease-out" },
+                { offset: .18, transform: `${origin} translateY(-8px) scale(${scale * 1.04}) rotate(${dx > 0 ? -3 : 3}deg)`, easing: "cubic-bezier(.38,0,.22,1)" },
+                { transform: image ? "none" : "scale(.12)" },
+            ], { duration, id: "price-rail-transfer" });
+            const dim = source.animate([{ filter: "brightness(.32)" }, { filter: "brightness(.32)", offset: .7 }, { filter: "none" }], duration);
+            moving.current = flight;
+            flight.onfinish = flight.oncancel = () => {
+                dim.cancel();
+                if (!image) flyer.remove();
+                if (moving.current === flight) moving.current = null;
+            };
+            break;
+        }
+    }, [photos, compact, panel]);
+    useLayoutEffect(() => () => moving.current?.cancel(), []);
+}
+
 /** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
 export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, hasPicks = false, onStop }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
@@ -92,6 +152,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
     const panel = useRef<HTMLDivElement>(null);
+    useRailTransfer(panel, photos, hasPicks);
     const [preview, setPreview] = useState<{ image: string; original: string; left: number; top: number; note?: string } | null>(null);
     const [trayOpen, setTrayOpen] = useState(false);
     const isSettled = useSettled(photos);
@@ -137,8 +198,8 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         </p>}
         {photos.length > 0 && <div className={styles.inspection}>
             <div className={styles.listings}>
-                <ul className={styles.sheet} aria-label="Seller photos being checked">
-                    {sheet.map(photo => <li key={photo.id} {...hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
+                <ul data-inspection-row className={styles.sheet} aria-label="Seller photos being checked">
+                    {sheet.map(photo => <li key={photo.id} data-photo-id={photo.id} {...hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
                         <span className={styles.thumb}>{thumbnail(photo)}{ruledOut(photo) && <span className={styles.reason}>− {photo.note}</span>}</span>
                         <span className={styles.label}>{priceLabel(photo)}</span>
                     </li>)}
