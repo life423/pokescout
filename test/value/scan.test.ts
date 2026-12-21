@@ -17,22 +17,40 @@ test("scan: the model's reading is checked before it is used", () => {
     assert.equal(parseCardScan({ isCard: true, name: "X", condition: "Mint", finish: "gold", slab: { grader: "ACE", grade: "10" } }).condition, null);
 });
 
-test("scan: the photo settles the printing when it can, and leaves the choice when it can't", () => {
-    assert.deepEqual(narrowByScan(choices, reading()).map(item => [item.set, item.firstEdition]), [["Base Set (Shadowless)", false]]);
-    assert.deepEqual(narrowByScan(choices, reading({ firstEdition: true })).map(item => item.firstEdition), [true]);
-    assert.deepEqual(narrowByScan(choices, reading({ shadowless: false })).map(item => item.set), ["Base Set"]);
-    assert.equal(narrowByScan(choices, reading({ shadowless: null, set: null })).length, 2);
+test("scan: every edition stays a choice, the one the photo points to first", () => {
+    const order = (extra: Partial<CardScanReading>) => narrowByScan(choices, reading(extra)).map(item => [item.set, item.firstEdition]);
+    assert.deepEqual(order({}), [["Base Set (Shadowless)", false], ["Base Set", false], ["Base Set (Shadowless)", true]]);
+    assert.deepEqual(order({ firstEdition: true })[0], ["Base Set (Shadowless)", true]);
+    assert.deepEqual(order({ shadowless: false })[0], ["Base Set", false]);
+    assert.equal(narrowByScan(choices, reading({ shadowless: null, set: null })).length, 3);
+    // "Base Set Shadowless" as read from the photo keeps both Base Set records.
+    assert.equal(narrowByScan(choices, reading({ set: "Base Set Shadowless" })).length, 3);
     // Catalog set names carry codes: "Evolving Skies" still finds "SWSH07: Evolving Skies".
     const skies = [option("SWSH07: Evolving Skies"), option("Celebrations")];
     assert.deepEqual(narrowByScan(skies, reading({ set: "Evolving Skies", shadowless: null })).map(item => item.set), ["SWSH07: Evolving Skies"]);
     // A finish no printing has doesn't empty the list.
-    assert.equal(narrowByScan(choices, reading({ finish: "reverse-holo", shadowless: null, set: null })).length, 2);
+    assert.equal(narrowByScan(choices, reading({ finish: "reverse-holo", shadowless: null, set: null })).length, 3);
 });
 
-test("scan: opens on the slab's grade, or the condition from the photo", () => {
+test("scan: a raw card opens on every condition; only a slab's grade is a starting point", () => {
     assert.deepEqual(scanTarget(reading({ slab: { grader: "PSA", grade: "9" } })), { kind: "graded", grader: "PSA", grade: "9", qualifier: null });
-    assert.deepEqual(scanTarget(reading()), { kind: "raw", condition: "LP" });
-    assert.deepEqual(scanTarget(reading({ slab: { grader: "other", grade: "10" }, condition: null })), null);
+    assert.equal(scanTarget(reading()), null);
+    assert.equal(scanTarget(reading({ slab: { grader: "other", grade: "10" }, condition: null })), null);
+});
+
+test("scan: a Base Set match brings in the other Base Set record, so Shadowless and 1st Edition are choices", async () => {
+    const asked: unknown[] = [];
+    const result = await scanForValue("data:image/jpeg;base64,AAAA", undefined, {
+        read: async () => reading(),
+        printings: (async (card: { set?: string | null }) => {
+            asked.push(card.set ?? null);
+            if (card.set === "Base Set (Shadowless)") return [option("Base Set (Shadowless)"), option("Base Set (Shadowless)", true), { ...option("Base Set (Shadowless)"), number: "3/102" }];
+            return [option("Base Set")];
+        }) as never });
+    assert.deepEqual(asked, ["Base Set", "Base Set (Shadowless)"]);
+    assert.deepEqual(result.options.map(item => [item.set, item.firstEdition]), [["Base Set (Shadowless)", false], ["Base Set", false], ["Base Set (Shadowless)", true]]);
+    assert.equal(result.reading.condition, null);
+    assert.equal(result.target, null);
 });
 
 test("scan: one read, then the printing search; a misread set falls back to name and number", async () => {
@@ -43,6 +61,6 @@ test("scan: one read, then the printing search; a misread set falls back to name
         printings: (async (card: { set?: string | null }) => { asked.push(card.set ?? null); return card.set ? [] : choices; }) as never });
     assert.equal(reads, 1);
     assert.deepEqual(asked, ["Base", null]);
-    assert.deepEqual(result.target, { kind: "raw", condition: "LP" });
+    assert.equal(result.target, null);
     assert.ok(result.options.length >= 1);
 });

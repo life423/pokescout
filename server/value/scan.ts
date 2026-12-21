@@ -61,27 +61,54 @@ export function parseCardScan(output: unknown): CardScanReading {
         slab, condition: CONDITION_CODES.includes(value.condition) ? value.condition : null };
 }
 
-/** The printings that fit what the photo shows, best first. A printing the photo rules out
- * (another finish, a missing 1st Edition stamp, a shadow) is dropped unless nothing would be left. */
+export type ScanEdition = "unlimited" | "shadowless" | "first-edition";
+/** A printing's edition: PKMNPrices files Base Set's Shadowless copies on their own record. */
+export const editionOf = (option: PrintingOption): ScanEdition =>
+    option.firstEdition || option.edition === "first-edition" ? "first-edition" : option.edition === "shadowless" || /shadowless/i.test(option.set) ? "shadowless" : "unlimited";
+/** The edition the photo points to, when it shows one. */
+export function scanEdition(reading: CardScanReading): ScanEdition | null {
+    if (reading.firstEdition) return "first-edition";
+    return reading.shadowless === true ? "shadowless" : reading.shadowless === false ? "unlimited" : null;
+}
+/** A set's name without edition words or codes: "Base Set (Shadowless)" and "Base Set" are one set family. */
+const setFamily = (set: string) => set.toLowerCase().replace(/\b(?:shadowless|unlimited|(?:1st|first)\s+edition)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The printings that fit what the photo shows. A printing of another finish or set is dropped unless nothing would be left.
+ * Every edition of the card stays: one front photo can't settle 1st Edition, Shadowless or Unlimited for sure, so the
+ * edition the photo points to comes first and the collector can switch. */
 export function narrowByScan(options: PrintingOption[], reading: CardScanReading): PrintingOption[] {
     const keep = (list: PrintingOption[], test: (option: PrintingOption) => boolean) => list.some(test) ? list.filter(test) : list;
     let left = options;
     if (reading.finish) left = keep(left, option => option.finish === reading.finish);
-    left = keep(left, option => (option.firstEdition || option.edition === "first-edition") === reading.firstEdition);
-    if (reading.shadowless !== null) left = keep(left, option => /shadowless/i.test(option.set) === reading.shadowless || !/base set/i.test(option.set));
     if (reading.set) {
-        const set = reading.set.toLowerCase();
         // Catalog set names carry codes and suffixes ("SWSH07: Evolving Skies", "Base Set (Shadowless)").
-        left = keep(left, option => option.set.toLowerCase().includes(set) || set.includes(option.set.toLowerCase()));
+        const set = setFamily(reading.set);
+        if (set) left = keep(left, option => { const family = setFamily(option.set); return family.includes(set) || set.includes(family); });
     }
-    return left;
+    const guess = scanEdition(reading);
+    return guess ? [...left.filter(option => editionOf(option) === guess), ...left.filter(option => editionOf(option) !== guess)] : left;
 }
 
-/** The selection to open on: the slab's grade, or the condition read from the photo. */
+const BASE_SET = /^base set(?: \(shadowless\))?$/i;
+const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
+/** Base Set's Unlimited copies are on one catalog record and its Shadowless and 1st Edition copies on another, and a
+ * name-and-number search finds only one of them. Bring in the other so every edition is a choice. */
+export async function withBaseSetEditions(options: PrintingOption[], printings: typeof printingOptions, signal?: AbortSignal): Promise<PrintingOption[]> {
+    const known = options.find(option => BASE_SET.test(option.set));
+    if (!known) return options;
+    const sets = ["Base Set", "Base Set (Shadowless)"].filter(set => !options.some(option => option.set.toLowerCase() === set.toLowerCase()));
+    const found = (await Promise.all(sets.map(set => printings({ name: known.name, number: known.number, set }, signal).catch(() => []))))
+        .flat().filter(option => BASE_SET.test(option.set) && localNumber(option.number) === localNumber(known.number));
+    const all = [...options, ...found];
+    return all.filter((option, index) => all.findIndex(other => other.catalogId === option.catalogId && other.finish === option.finish && other.firstEdition === option.firstEdition) === index);
+}
+
+/** The selection to open on: a slab's grade. A raw card opens on every condition: one quick photo is no condition call,
+ * and the value page doesn't make one (the Grade a card tab does). */
 export function scanTarget(reading: CardScanReading): ValueTarget | null {
     if (reading.slab && reading.slab.grader !== "other" && reading.slab.grade && /^(?:10|[1-9](?:\.5)?)$/.test(reading.slab.grade))
         return { kind: "graded", grader: reading.slab.grader, grade: reading.slab.grade, qualifier: null };
-    return reading.condition ? { kind: "raw", condition: reading.condition } : null;
+    return null;
 }
 
 export function readCardPhoto(photo: unknown): string {
@@ -104,9 +131,10 @@ export async function scanForValue(photo: string, signal?: AbortSignal, deps = {
     let options = await deps.printings({ name: reading.name, number: reading.number, set: reading.set }, signal);
     // A misread set shouldn't sink a clear name and number.
     if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, signal);
+    options = await withBaseSetEditions(options, deps.printings, signal);
     const matches = narrowByScan(options, reading);
     observe(() => ({ table: "scan_identifications", key: digest(id), search: id, data: {
         photoHash: digest(photo), reading: printing(reading), options: matches.map(printing),
         resolved: matches.length === 1 ? printing(matches[0]) : null } }));
-    return { id, reading, options: matches, target: scanTarget(reading) };
+    return { id, reading: { ...reading, condition: null }, options: matches, target: scanTarget(reading) };
 }

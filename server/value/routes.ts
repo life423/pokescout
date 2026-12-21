@@ -15,7 +15,7 @@ import { SearchInputError } from "../search/card-search.ts";
 // GET  /api/value/prices      ?catalogId&finish&firstEdition                TCGplayer's prices alone, at once, while the sales are read
 // POST /api/value/find        { input }                                    free text read the way Find a card reads it: the printings it could be
 // POST /api/value/printings   { name, number?, set? }                      the printings a card could be
-// POST /api/value/scan         { photo }                                    one front photo read for the card, its printings and condition
+// POST /api/value/scan         { photo }                                    one front photo read for the card and its printings (no condition call)
 // GET  /api/value/volume      ?catalogId&finish&graded&days              daily sale counts for the trend graph
 // GET  /api/value/history     ?catalogId&finish&condition&days           TCGplayer's daily price for one condition, for the trend graph
 
