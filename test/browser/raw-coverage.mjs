@@ -76,6 +76,9 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             });
             const progress = page.locator("#progressFixture");
             await progress.getByText("Unsure", { exact: true }).first().waitFor({ timeout: 3000 });
+            const areas = progress.getByRole("complementary", { name: "Inspection lens" }).getByRole("list");
+            assert.equal(await areas.locator('li[aria-current="step"]').count(), 1, "one current scan area");
+            assert.equal(await areas.locator("small").count(), 0, "scan labels stay on a single row without reading subtitles");
             // Resolve OKLCH and color-mix through the browser. Verify meaning, not exact shades.
             const colors = await progress.evaluate(el => {
                 const ctx = document.createElement("canvas").getContext("2d");
