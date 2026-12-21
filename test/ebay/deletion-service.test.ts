@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 
-test("standalone loopback receiver gets a trusted key and cleans its shared store without the UI running", { timeout: 20000 }, async t => {
+test("standalone loopback receiver gets a trusted key and cleans its shared store without the UI running", { timeout: 90000 }, async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pokescout-service-"));
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
     const reserve = createServer().listen(0, "127.0.0.1");
@@ -44,17 +44,28 @@ test("standalone loopback receiver gets a trusted key and cleans its shared stor
     child.stdout.on("data", data => logs += data);
     child.stderr.on("data", data => logs += data);
     t.after(() => { if (child.exitCode === null && !child.signalCode) child.kill(); });
-    async function until(check: () => boolean | Promise<boolean>) {
-        for (let attempt = 0; attempt < 200; attempt++) {
+    async function until(operation: string, check: () => Promise<boolean>) {
+        while (!t.signal.aborted) {
+            assert.ok(child.exitCode === null && !child.signalCode, `Receiver exited during ${operation}`);
             if (await check()) return;
-            if (child.exitCode !== null) break;
-            await wait(40);
+            await wait(150, undefined, { signal: t.signal });
         }
-        assert.fail("Expected the standalone receiver to complete the operation.");
+        t.signal.throwIfAborted();
     }
-    await until(() => logs.includes("listening on loopback"));
     const url = "http://127.0.0.1:" + address.port + "/ebay/account-deletion";
-    assert.equal((await fetch(url + "?challenge_code=demo")).status, 200);
+    // The child loads TypeScript on a cold start. Only retry a connection
+    // refusal before it listens. An actual failed challenge must fail the test.
+    await until("startup", async () => {
+        try {
+            const challenge = await fetch(url + "?challenge_code=demo", { signal: t.signal });
+            assert.equal(challenge.status, 200);
+            assert.match((await challenge.json()).challengeResponse, /^[a-f0-9]{64}$/);
+            return true;
+        } catch (error) {
+            if (error instanceof TypeError && (error.cause as NodeJS.ErrnoException)?.code === "ECONNREFUSED") return false;
+            throw error;
+        }
+    });
     const file = path.join(dir, "price-cache", "a".repeat(40) + ".json");
     await fs.writeFile(file, JSON.stringify({ savedAt: new Date().toISOString(), data: { seller: { username: "private-fixture" }, grade: 8 } }));
     const body = JSON.stringify({ metadata: { topic: "MARKETPLACE_ACCOUNT_DELETION", schemaVersion: "1.0" },
@@ -63,7 +74,7 @@ test("standalone loopback receiver gets a trusted key and cleans its shared stor
         signature: sign("sha256", Buffer.from(body), privateKey).toString("base64") })).toString("base64");
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-EBAY-SIGNATURE": signature }, body });
     assert.equal(response.status, 202);
-    await until(() => logs.includes("processed: 1"));
+    await until("seller cleanup", async () => JSON.parse(await fs.readFile(file, "utf8")).data.seller === null);
     assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")).data, { seller: null, grade: 8 });
     const exited = once(child, "exit");
     child.kill("SIGTERM");
