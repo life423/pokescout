@@ -50,6 +50,12 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const boxes = await page.locator("aside [role=img]").getByText(/\+ ship/).evaluateAll(labels =>
             labels.map(label => label.getBoundingClientRect().toJSON()));
         assert.ok(boxes.length > 1);
+        // With reduced motion even sub-millisecond transitions can interpolate
+        // a reused point's width, height and transform for a whole frame.
+        const moving = await page.locator("aside [role=img]").getByText(/\+ ship/).evaluateAll(labels =>
+            labels.some(label => getComputedStyle(label.parentElement).transitionProperty !== "none" &&
+                parseFloat(getComputedStyle(label.parentElement).transitionDuration) > 0));
+        assert.equal(moving, false, "reduced-motion labels should be positioned immediately");
         for (const a of boxes) for (const b of boxes) if (a !== b && Math.abs(a.top - b.top) < a.height)
             assert.ok(a.right <= b.left || b.right <= a.left, "shipping labels overlap at " + width);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-warning-" + width + ".png" });

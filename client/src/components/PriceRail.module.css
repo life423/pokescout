@@ -13,7 +13,11 @@
 .rail[data-crowned] { height: 250px; }
 /* Once a deal is called, copies that were set aside recede behind the kept ones. */
 .rail[data-crowned] .ring { opacity: .3; }
-@media (prefers-reduced-motion: reduce) { .rail { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+    /* The global reduced-motion duration otherwise enables transitions on
+       previously static points as they become two-row price labels. */
+    .rail, .rail * { transition-property: none; }
+}
 .axis { position: absolute; left: -16px; right: -16px; bottom: 30px; height: 2px; border-radius: 2px; background: var(--border); }
 .tick { position: absolute; bottom: 4px; transform: translateX(-50%); color: var(--quiet-action); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 
