@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
-import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, salesText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { Picker } from "./Picker.tsx";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
 
@@ -14,6 +15,21 @@ type Load = { state: "loading" } | { state: "error" } | { state: "ready"; data: 
 function Arrow({ direction, size = 12 }: { direction: MoverDirection; size?: number }) {
     return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12"><path d={direction === "up" ? UP_ARROW : DOWN_ARROW} fill="currentColor" /></svg>;
 }
+function Chevron() {
+    return <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>;
+}
+/** The section mark: a trend line in the list's direction color. */
+function Mark({ direction }: { direction: MoverDirection }) {
+    return <span className={styles.mark} aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            {direction === "up" ? <><path d="m3 17 6-6 4 4 8-8" /><path d="M14 7h7v7" /></> : <><path d="m3 7 6 6 4-4 8 8" /><path d="M14 17h7v-7" /></>}
+        </svg>
+    </span>;
+}
+const DIRECTIONS = [{ value: "up" as const, label: "Rising" }, { value: "down" as const, label: "Falling" }];
+const WINDOW_OPTIONS = WINDOWS.map(value => ({ value, label: WINDOW_LABELS[value] }));
+const FLOOR_OPTIONS = FLOORS.map(value => ({ value, label: `$${value} and up` }));
+
 function Spark({ values, className }: { values?: number[]; className: string }) {
     const points = sparkPoints(values);
     if (!points) return <span className={className} aria-hidden="true" />;
@@ -52,33 +68,50 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
     const label = (row: MoverRow) => `${cardName(row)}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See value`;
 
     return <div className={styles.page} data-direction={direction}>
-        <section className={styles.intro}>
+        {/* Tablet and desktop: a slim toolbar beside the title. */}
+        <section className={styles.intro} data-layout="toolbar">
             <div className={styles.titles}>
-                <h1 className={styles.title}>Biggest movers</h1>
+                <h1 className={styles.title}><Mark direction={direction} />Biggest movers</h1>
                 <p className={styles.subtitle}>Near Mint English cards, TCGplayer market price.{data?.generatedAt && <> <span>{updatedText(data.generatedAt)}</span></>}</p>
             </div>
             <div className={styles.controls}>
                 <div className={styles.segment} role="group" aria-label="Direction">
-                    {(["up", "down"] as const).map(value => <button key={value} type="button" data-direction={value} aria-pressed={direction === value} onClick={() => setDirection(value)}>
-                        <Arrow direction={value} />{value === "up" ? "Rising" : "Falling"}
+                    {DIRECTIONS.map(({ value, label }) => <button key={value} type="button" data-direction={value} aria-pressed={direction === value} onClick={() => setDirection(value)}>
+                        <Arrow direction={value} size={10} />{label}
                     </button>)}
                 </div>
                 <div className={styles.segment} role="group" aria-label="Time period">
-                    {WINDOWS.map(value => <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}>{WINDOW_LABELS[value]}</button>)}
+                    {WINDOWS.map(value => <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}>{value === "24h" ? "24h" : WINDOW_LABELS[value]}</button>)}
                 </div>
-                <label className={styles.floor}>
-                    <span>Price</span>
-                    <select value={minPrice} onChange={event => setMinPrice(Number(event.target.value))}>
-                        {FLOORS.map(floor => <option key={floor} value={floor}>${floor} and up</option>)}
-                    </select>
-                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="m6 9 6 6 6-6" /></svg>
-                </label>
+                <Picker label="Minimum price" value={minPrice} options={FLOOR_OPTIONS} onChange={setMinPrice} className={styles.picker} menuClassName={styles.menu} align="end">
+                    <span className={styles.chip}>${minPrice}+<Chevron /></span>
+                </Picker>
             </div>
         </section>
 
+        {/* Phones: the headline is the filter. */}
+        <section className={styles.intro} data-layout="sentence">
+            <h1 className={styles.sentence}>
+                Cards{" "}
+                <Picker label="Direction" value={direction} options={DIRECTIONS} onChange={setDirection} className={styles.picker} menuClassName={styles.menu}>
+                    <span className={styles.inlinePick} data-tone="direction"><Arrow direction={direction} size={14} />{direction === "up" ? "rising" : "falling"}<Chevron /></span>
+                </Picker>{" "}
+                most over{" "}
+                <Picker label="Time period" value={period} options={WINDOW_OPTIONS} onChange={setPeriod} className={styles.picker} menuClassName={styles.menu}>
+                    <span className={styles.inlinePick}>{WINDOW_LABELS[period]}<Chevron /></span>
+                </Picker>
+            </h1>
+            <p className={styles.subtitle}>
+                Near Mint, English, TCGplayer market price,{" "}
+                <Picker label="Minimum price" value={minPrice} options={FLOOR_OPTIONS} onChange={setMinPrice} className={styles.picker} menuClassName={styles.menu}>
+                    <span className={styles.inlinePick}>${minPrice} and up<Chevron /></span>
+                </Picker>
+            </p>
+            {data?.generatedAt && <p className={styles.updated}>{updatedText(data.generatedAt)}</p>}
+        </section>
+
         {result.state === "loading" && <div className={styles.loading} aria-busy="true" aria-label="Loading movers">
-            <div className={styles.podium}>{[0, 1, 2].map(i => <div key={i} className={styles.skeletonCard} />)}</div>
-            {[0, 1, 2, 3, 4, 5, 6, 7].map(i => <div key={i} className={styles.skeletonRow} />)}
+            {[0, 1, 2, 3, 4, 5, 6, 7].map(i => <div key={i} className={styles.skeletonRow} data-top={i < 3 || undefined} />)}
         </div>}
 
         {result.state === "error" && <section className={styles.message} role="alert">
@@ -104,39 +137,16 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
 
         {data && rows.length > 0 && <div className={styles.layout}>
             <main className={styles.main}>
-                <ol className={styles.podium} aria-label="Top movers">
-                    {rows.slice(0, 5).map((row, i) => <li key={row.tcgplayerId + row.printing} className={i > 2 ? styles.podiumExtra : undefined}>
-                        <button type="button" className={styles.podiumCard} data-first={i === 0 || undefined} onClick={() => open(row)} aria-label={label(row)}>
-                            <span className={styles.podiumTop}>
-                                <Thumb key={row.imageUrl} className={styles.podiumThumb} src={row.imageUrl} />
-                                <span className={styles.podiumName}>
-                                    <span className={styles.rankBadge}>No. {i + 1}</span>
-                                    <strong>{cardName(row)}</strong>
-                                    <span className={styles.muted}>{detailText(row)}</span>
-                                </span>
-                            </span>
-                            <span className={styles.podiumMove}>
-                                <span>
-                                    <span className={styles.bigChange}><Arrow direction={direction} size={16} />{percent(row.changePct)}</span>
-                                    <span className={styles.wasNow}>{money(row.previousPrice)} → <strong>{money(row.price)}</strong></span>
-                                </span>
-                                <Spark values={row.spark} className={styles.podiumSpark} />
-                            </span>
-                            <span className={styles.podiumFoot}><span>{salesText(row, period, true)}</span><span className={styles.seeValue}>See value ›</span></span>
-                        </button>
-                    </li>)}
-                </ol>
-
                 <section className={styles.ranked} aria-label="Ranked list" data-spark={rows.some(row => row.spark?.length)}>
                     <div className={styles.rowHead} aria-hidden="true">
                         <span className={styles.rank}>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
                         <span className={styles.colPrice}>Price</span><span className={styles.colPct}>{change}</span><span className={styles.colUsd}>$ change</span>
                         <span className={styles.colSales}>{period === "30d" ? "Sales, 30d" : "Sales, 7d"}</span>
                     </div>
-                    <ol className={styles.list} start={4}>
-                        {rows.slice(3, showAll ? 100 : 50).map((row, offset) => <li key={row.tcgplayerId + row.printing} className={offset < 2 ? styles.rowNearTop : undefined}>
-                            <button type="button" className={styles.row} onClick={() => open(row)} aria-label={`No. ${offset + 4}. ${label(row)}`}>
-                                <span className={styles.rank}>{offset + 4}</span>
+                    <ol className={styles.list} aria-label="Top movers">
+                        {rows.slice(0, showAll ? 100 : 50).map((row, index) => <li key={row.tcgplayerId + row.printing}>
+                            <button type="button" className={styles.row} data-top={index < 3 ? index + 1 : undefined} onClick={() => open(row)} aria-label={`No. ${index + 1}. ${label(row)}`}>
+                                <span className={styles.rank}>{index + 1}</span>
                                 <Thumb key={row.imageUrl} className={styles.thumb} src={row.imageUrl} />
                                 <span className={styles.cardText}>
                                     <strong title={cardName(row)}>{cardName(row)}</strong>
