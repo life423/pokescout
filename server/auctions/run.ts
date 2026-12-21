@@ -151,14 +151,14 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
     overrides: Partial<AuctionDependencies> = {}): Promise<void> {
     const deps = { ...LIVE, ...overrides };
     const criteria = parseCardSearch(request.criteria);
-    // Every auction search, raw or graded, is held to the raw-search AI limits: $3 for the search and
-    // $2.75 for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
+    // Every auction search, raw or graded, is held to the raw-search AI limits of 25 cents for the search and
+    // 20 cents for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
     await withShippingDestination(() => withAiUsageContext({ searchId, rawSearch: true }, () => withProviderContext({ searchId, listingType: "auction", browseMode: "interactive-card-search" }, async () => {
         const started = deps.now();
         let stopped: AuctionStop | null = null;
         // Prices load beside the eBay work, inside this search's own accounting: Value's PKMNPrices
         // credits are capped at its usual 121 under this search ID, and its AI title reads share the
-        // search's ledger entry (the $3 ceiling) instead of opening a second one.
+        // search's ledger entry (the 25-cent ceiling) instead of opening a second one.
         const valueError = { stop: null as AuctionStop | null };
         const valued = withProviderContext({ creditCap: CREDIT_CAPS.value }, () => withAiUsageContext({ searchId, rawSearch: true },
             () => withPriceResearchSignal(signal, () => deps.value(request, criteria, signal))))

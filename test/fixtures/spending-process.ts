@@ -16,7 +16,7 @@ const searchId = "a1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7c";
 const browse = createSearchBrowseBudget({ directory: path.join(DATA_DIR, "ebay-search-budgets") });
 const prices = createPriceResearchBudget({ directory: path.join(DATA_DIR, "price-research-budgets") });
 const ai = createAiSpendingGuard({ directory: DATA_DIR, holdWaitMs: 0 });
-const body = { model: "gpt-6-luna", max_output_tokens: 200000 };
+const body = { model: "gpt-6-luna", max_output_tokens: 16_000 };
 const price = () => prices.reserve("/cards/1", { searchId, creditCap: 121 });
 const openai = () => ai.reserve(body, { searchId, rawSearch: true }, "compare");
 const ebay = () => browse.reserve(searchId, async () => { await reserveDailyBrowseCall(null); });
@@ -46,7 +46,7 @@ if (mode === "ephemeral") {
     await assert.rejects(ebay(), EbaySearchCapError);
     await assert.rejects(price(), { reason: "LIMIT" });
     await assert.rejects(openai(), SearchCostLimitError);
-    assert.ok((await ai.summary(searchId)).committedUsd <= 3);
+    assert.ok((await ai.summary(searchId)).committedUsd <= 0.25);
 } else {
     if (mode === "standby") {
         const start = once(process, "message");

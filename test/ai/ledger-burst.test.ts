@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { createAiSpendingGuard, reserveRawRequestUsd } from "../../server/ai/spending.ts";
+import { createAiSpendingGuard, reserveRawRequestUsd, requestTier } from "../../server/ai/spending.ts";
 import { withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
 
 const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 1000 };
@@ -42,7 +42,7 @@ test("[critical:sharedholds] mixed owners, daily caps and the review reserve sta
     const directory = path.join(isolatedDataDir, randomUUID());
     const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const ctx = context(), other = context();
-    const big = { ...body, max_output_tokens: 1_200_000 };
+    const big = { ...body, max_output_tokens: 85_000 };
     const amount = reserveRawRequestUsd(big, 1000, "standard");
     const prior = { ...process.env };
     t.after(() => {
@@ -100,14 +100,28 @@ test("a pause between queued requests and an excessive receipt both block subseq
     assert.equal((await guard.summary(ctx.searchId)).attempts, 1);
 });
 
-test("learning photo checks leave the final comparison room inside the same 40 cents", async () => {
+test("raw selection uses the standard rate for the same comparison, without changing Flex or unrelated tasks", t => {
+    const prior = process.env.POKESCOUT_AI_TIER;
+    t.after(() => {
+        if (prior === undefined) delete process.env.POKESCOUT_AI_TIER;
+        else process.env.POKESCOUT_AI_TIER = prior;
+    });
+    process.env.POKESCOUT_AI_TIER = "fast";
+    assert.equal(requestTier(context(), "compare"), "standard");
+    assert.equal(requestTier({ ...context(), learning: true }, "compare"), "standard");
+    assert.equal(requestTier({}, "compare"), "fast");
+    process.env.POKESCOUT_AI_TIER = "flex";
+    assert.equal(requestTier(context(), "compare"), "flex");
+});
+
+test("learning photo checks leave the final comparison room inside the same 25 cents", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const guard = open(), ctx = { ...context(), learning: true };
     await guard.configure({ paused: false, perSearchCapUsd: 3 });
-    // Simulate a large photo run by holding about 34 cents. A restart must
+    // Simulate a large photo run by holding about 19 cents. A restart must
     // preserve both the outstanding cost and the learning scope.
-    await guard.reserve({ ...body, max_output_tokens: 680_000 }, ctx, "review", undefined, 1000);
+    await guard.reserve({ ...body, max_output_tokens: 380_000 }, ctx, "review", undefined, 1000);
     const after = open(), resumed = { searchId: ctx.searchId, rawSearch: true };
     const next = { ...body, max_output_tokens: 30_000 };
     for (const stage of ["review", "verify"] as const) {
@@ -118,23 +132,23 @@ test("learning photo checks leave the final comparison room inside the same 40 c
     await after.reserve(compare, resumed, "compare");
     const summary = await after.summary(ctx.searchId);
     assert.equal(summary.attempts, 2);
-    assert.ok(summary.committedUsd > 0.35 && summary.committedUsd <= 0.40);
-    assert.equal(summary.capUsd, 0.40);
+    assert.ok(summary.committedUsd > 0.20 && summary.committedUsd <= 0.25);
+    assert.equal(summary.capUsd, 0.25);
 });
 
-test("learning searches share one 40 cent OpenAI ceiling across concurrent checks, selection and restart", async () => {
+test("learning searches share one 25 cent OpenAI ceiling across concurrent checks, selection and restart", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const guard = open(), ctx = { ...context(), learning: true };
     await guard.configure({ paused: false, perSearchCapUsd: 3 });
-    const big = { ...body, max_output_tokens: 450_000 };
+    const big = { ...body, max_output_tokens: 270_000 };
     const results = await Promise.allSettled(Array.from({ length: 4 }, () => guard.reserve(big, ctx, "review", undefined, 1000)));
     const state = await open().summary(ctx.searchId);
-    assert.equal(state.capUsd, 0.40);
-    assert.ok(state.committedUsd > 0 && state.committedUsd <= 0.40);
+    assert.equal(state.capUsd, 0.25);
+    assert.ok(state.committedUsd > 0 && state.committedUsd <= 0.25);
     assert.ok(results.some(r => r.status === "rejected"));
     await assert.rejects(open().reserve(big, { searchId: ctx.searchId }, "compare", undefined, 1000), { code: "AI_BUDGET" });
     const ordinary = context();
     await guard.reserve(body, ordinary, "review", undefined, 1000);
-    assert.equal((await guard.summary(ordinary.searchId)).capUsd, 3);
+    assert.equal((await guard.summary(ordinary.searchId)).capUsd, 0.25);
 });

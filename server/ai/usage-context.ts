@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-/** An ungraded search has its own hard cap; the 25-cent figure remains a cost target. */
+/** Raw searches, learning runs and auctions have a hard 25-cent OpenAI ceiling. */
 export interface AiUsageContext { searchId?: string; listingId?: string; watchBudgetId?: string; rawSearch?: boolean; learning?: boolean }
 const context = new AsyncLocalStorage<AiUsageContext>();
 

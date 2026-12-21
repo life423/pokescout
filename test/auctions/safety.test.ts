@@ -69,21 +69,21 @@ const shown = (events: AuctionEvent[]) => events.flatMap(event => event.type ===
 const done = (events: AuctionEvent[]) => events.find(event => event.type === "done") as Extract<AuctionEvent, { type: "done" }> | undefined;
 
 // 1. One spending scope.
-test("[critical:auction-ai] Value's title reads share the search's raw $3 ledger: from $2.99 spent, reads stop before $3", async () => {
+test("[critical:auction-ai] Value's title reads share the search's 25-cent ledger: from 24 cents spent, reads stop before 25 cents", async () => {
     const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
     await guard.configure({ paused: false, perSearchCapUsd: 3 });
     const searchId = randomUUID();
     process.env.POKESCOUT_AI_TIER = "standard";
-    // Earlier work of this search: $2.99 held on its raw ledger entry.
+    // Earlier work of this search: 24 cents held on its raw ledger entry.
     const seed = (max: number) => ({ model: "gpt-6-luna", service_tier: "default", max_output_tokens: max });
     let tokens = 1;
     for (let low = 1, high = 100_000_000; low <= high;) {
         const mid = Math.floor((low + high) / 2);
-        if (reserveRawRequestUsd(seed(mid), 1000, "standard") <= 2.99) { tokens = mid; low = mid + 1; } else high = mid - 1;
+        if (reserveRawRequestUsd(seed(mid), 1000, "standard") <= 0.24) { tokens = mid; low = mid + 1; } else high = mid - 1;
     }
     await guard.reserve(seed(tokens), { searchId, rawSearch: true }, "compare", undefined, 1000);
     const before = (await guard.summary(searchId)).committedUsd;
-    assert.ok(before >= 2.989 && before <= 2.99, String(before));
+    assert.ok(before >= 0.239 && before <= 0.24, String(before));
     let reads = 0, refused: unknown = null, scope: unknown = null;
     const { deps, calls } = fakes([details(1)], {
         async value() {
@@ -98,14 +98,14 @@ test("[critical:auction-ai] Value's title reads share the search's raw $3 ledger
     delete process.env.POKESCOUT_AI_TIER;
     assert.deepEqual((scope as { ai: unknown }).ai, { searchId, listingId: undefined, rawSearch: true }, "title reads are charged to this search, as a raw search");
     assert.equal((scope as { provider: { creditCap?: number } }).provider.creditCap, 121);
-    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the read that would pass $3 is refused");
+    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the read that would pass 25 cents is refused");
     const after = (await guard.summary(searchId)).committedUsd;
-    assert.ok(reads > 0 && after <= 3 && after > before, `${reads} reads took the search from $${before} to $${after}`);
+    assert.ok(reads > 0 && after <= 0.25 && after > before, `${reads} reads took the search from $${before} to $${after}`);
     assert.equal(done(events)?.stopped, "spending-limit");
     assert.deepEqual(calls.reviews, [], "no photo check starts once the search's AI budget is used up");
 });
 
-test("[critical:auction-ai] a graded auction search has the same limits: photo checks stop at $2.75 and the search at $3", async () => {
+test("[critical:auction-ai] a graded auction search has the same limits: photo checks stop at 20 cents and the search at 25 cents", async () => {
     const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
     // A $5 configured cap: without the raw limits a graded search could spend up to it.
     await guard.configure({ paused: false, perSearchCapUsd: 5 });
@@ -130,10 +130,10 @@ test("[critical:auction-ai] a graded auction search has the same limits: photo c
     const events = await run(deps, graded, searchId);
     delete process.env.POKESCOUT_AI_TIER;
     assert.ok(contexts.length > 0 && contexts.every(context => (context as { rawSearch?: boolean }).rawSearch === true), "every photo check is charged as a raw-limited search");
-    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the check that would pass $2.75 is refused");
+    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the check that would pass 20 cents is refused");
     const spent = (await guard.summary(searchId)).committedUsd;
-    assert.ok(spent > 0 && spent <= 2.75, `graded auction photo checks committed ${spent} dollars`);
-    assert.equal((await guard.summary(searchId)).capUsd, 3);
+    assert.ok(spent > 0 && spent <= 0.20, `graded auction photo checks committed ${spent} dollars`);
+    assert.equal((await guard.summary(searchId)).capUsd, 0.25);
     assert.equal(done(events)?.stopped, "spending-limit");
 });
 

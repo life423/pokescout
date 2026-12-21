@@ -67,9 +67,9 @@ export function aiSpendingFailure(error: unknown): AiSpendingError | null {
 /** A configured limit can further restrict the built-in search allowances. */
 export const AI_SEARCH_HARD_CAP_USD = 5;
 /** All ungraded searches, including administrators, stop at this amount. */
-export const RAW_SEARCH_HARD_CAP_USD = 3;
+export const RAW_SEARCH_HARD_CAP_USD = STAGE_CEILINGS.compare;
 /** Leave room for the final comparison after photo reviews stop. */
-export const RAW_REVIEW_CAP_USD = 2.75;
+export const RAW_REVIEW_CAP_USD = STAGE_CEILINGS.review;
 // USD per million tokens for the models this app calls.
 const RATES: Record<string, { input: number; cached: number; write: number; output: number }> = {
     "gpt-5.4-mini": { input: 0.75, cached: 0.075, write: 0.75, output: 4.5 },
@@ -86,10 +86,6 @@ const TOKENS_PER_IMAGE = 3000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
-const LEARNING_CAP_USD = 0.40;
-// Keep five cents of the learning allowance available for a large final
-// comparison. Holds and settled costs still share one search ledger.
-const LEARNING_REVIEW_CAP_USD = 0.35;
 interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean }
 interface DailyBudget { day: string; committedUsd: number }
 interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
@@ -110,12 +106,12 @@ export function aiTier(): AiTier {
     const tier = process.env.POKESCOUT_AI_TIER?.trim().toLowerCase();
     return tier === "standard" || tier === "flex" ? tier : "fast";
 }
-/** Raw listing photos account for most of a search's cost. Keep the same
- * model and evidence, but skip the Fast premium for these parallel calls.
+/** Keep the model and evidence but skip the Fast premium for raw photo
+ * checks and the final comparison, which can have a large input.
  * An explicitly configured Flex run keeps its usual fallback behavior. */
 export function requestTier(context: AiUsageContext, stage?: SearchSpendStage): AiTier {
     const tier = aiTier();
-    return tier === "fast" && context.rawSearch && (stage === "review" || stage === "verify") ? "standard" : tier;
+    return tier === "fast" && context.rawSearch && (stage === "review" || stage === "verify" || stage === "compare") ? "standard" : tier;
 }
 // "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
 const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };
@@ -335,9 +331,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
             const photo = stage === "review" || stage === "verify";
-            const rawCap = current.learning
-                ? (photo ? LEARNING_REVIEW_CAP_USD : LEARNING_CAP_USD)
-                : (photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD);
+            // Learning, raw Buy Now and all auctions share the same hard ceiling.
+            const rawCap = photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
             if ((raw || stage === "prepare") && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
                 throw new SearchCostLimitError();
@@ -386,7 +381,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const spent = accounts.reduce((sum, item) => sum + item.spentUsd, 0), held = accounts.reduce((sum, item) => sum + item.heldUsd, 0);
             const configuredCap = settings?.perSearchCapUsd ?? null;
             const account = searchId ? records.searches[searchId] : undefined;
-            const ceiling = account?.learning ? LEARNING_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+            const ceiling = RAW_SEARCH_HARD_CAP_USD;
             const cap = account?.rawSearch ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
             return { configured: Boolean(settings), paused: settings?.paused ?? true, searchId: searchId ?? null, capUsd: cap,
                 committedUsd: money(spent + held), settledUsd: money(spent), heldUsd: money(held),
