@@ -1,15 +1,13 @@
 import type { ConditionPrice } from "../../shared/market-value.ts";
-import { conditionCurve, rankRaw, saleBands, type RawOffer, type RawSale } from "./raw-rank.ts";
+import { conditionCurve, rankRaw, saleBands, uniqueSales, type RawOffer, type RawSale } from "./raw-rank.ts";
 
 /** Value already deduplicates transactions. Keep this defensive against
  * overlapping pages. Sales have day precision, so withhold the whole day. */
 export function backtestSales(sales: readonly RawSale[]) {
-    const seen = new Set<string>();
-    return sales.flatMap(sale => {
-        if (!sale.id || seen.has(sale.id) || !sale.band || !Number.isFinite(sale.price) ||
-            sale.price <= 0 || !Number.isFinite(Date.parse(sale.day))) return [];
-        seen.add(sale.id);
-        const history = sales.filter(s => s.id !== sale.id && s.day < sale.day);
+    return uniqueSales(sales).flatMap(sale => {
+        if (!sale.band) return [];
+        const day = Math.floor(Date.parse(sale.day) / 86400000);
+        const history = sales.filter(s => s.id !== sale.id && Math.floor(Date.parse(s.day) / 86400000) < day);
         const estimate = saleBands(history, sale.day).find(b => b.band === sale.band);
         return estimate ? [{ estimate: estimate.median, actual: sale.price, band: sale.band }] : [];
     });

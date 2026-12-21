@@ -19,18 +19,25 @@ const median = (sorted: number[]) => Math.round((sorted[Math.floor(sorted.length
 /** Input sales already passed the Value printing, currency, lot and raw-card
  * checks. Unknown condition cannot price a specific band. Conflicting copies
  * of one transaction are dropped independent of input order. */
-export function saleBands(sales: readonly RawSale[], asOf: string): SaleBand[] {
+export function uniqueSales(sales: readonly RawSale[]): RawSale[] {
     const unique = new Map<string, RawSale | null>();
-    const end = Date.parse(asOf);
     for (const s of sales) {
-        const age = end - Date.parse(s.day);
-        if (!s.id || !valid(s.price) || !(age >= 0 && age <= 90 * 86400000)) continue;
+        if (!s.id?.trim() || !valid(s.price) || !Number.isFinite(Date.parse(s.day))) continue;
         const old = unique.get(s.id);
         if (old === undefined) unique.set(s.id, s);
         else if (old && (old.day !== s.day || old.price !== s.price || old.band !== s.band)) unique.set(s.id, null);
     }
+    return [...unique.values()].filter((s): s is RawSale => s !== null);
+}
+
+export function saleBands(sales: readonly RawSale[], asOf: string): SaleBand[] {
+    const end = Date.parse(asOf);
+    const recent = uniqueSales(sales.filter(s => {
+        const age = end - Date.parse(s.day);
+        return age >= 0 && age <= 90 * 86400000;
+    }));
     return CONDITION_ORDER.flatMap(band => {
-        const values = [...unique.values()].flatMap(s => s?.band === band ? [cents(s.price)] : []).sort((a,b) => a-b);
+        const values = recent.flatMap(s => s.band === band ? [cents(s.price)] : []).sort((a,b) => a-b);
         if (values.length < 5) return [];
         const center = median(values);
         const clean = values.filter(n => n * 2 >= center && n <= 2 * center);
@@ -72,9 +79,10 @@ export function conditionCurve(prices: readonly ConditionPrice[], asOf: string) 
 export function rankRaw(input: readonly RawOffer[], bands: readonly SaleBand[], limit = 5, references: readonly ConditionPrice[] = []) {
     const unique = new Map<string, RawOffer | null>();
     for (const row of input) {
+        const normalized = { ...row, limitedViews: row.limitedViews ?? false };
         const prior = unique.get(row.id);
-        if (prior === undefined) unique.set(row.id, row);
-        else if (prior && (Object.keys(prior) as (keyof RawOffer)[]).some(key => row[key] !== prior[key])) {
+        if (prior === undefined) unique.set(row.id, normalized);
+        else if (prior && (Object.keys(prior) as (keyof RawOffer)[]).some(key => normalized[key] !== prior[key])) {
             unique.set(row.id, null);
         }
     }
@@ -94,7 +102,12 @@ export function rankRaw(input: readonly RawOffer[], bands: readonly SaleBand[], 
             const worse = sold.get(prior), better = sold.get(band);
             const low = reference.get(prior), high = reference.get(band);
             const fallback = low && high && high >= low && high <= low * 3 ? high / low : 1.15;
-            const ratio = worse && better && better.median >= worse.median ? better.median / worse.median : fallback;
+            // One supported band can constrain, but never inflate, a reference
+            // premium. Only compare two sold prices when both bands qualify.
+            const ratio = worse && better ? better.median / worse.median
+                : better && low && high ? Math.min(fallback, better.median / low)
+                : worse && high && low ? Math.min(fallback, high / worse.median)
+                : fallback;
             weight *= Math.max(1, Math.min(1.6, ratio));
         }
         weights.set(band, weight);
@@ -124,7 +137,11 @@ export function rankRaw(input: readonly RawOffer[], bands: readonly SaleBand[], 
         // Keep the grade intact. A tentative NM reading from only two
         // views does not support paying the full NM premium.
         const priceBand = o.limitedViews && o.band === "NM" ? "LP" : o.band;
-        const score = Math.round((cost * (100 + quality(o)) + premium * 100) / weights.get(priceBand)!);
+        // A 6% trial allowance approximates the two-step surface difference.
+        // It changes ordering only, never the estimated market value.
+        // Missing surfaces already carry a larger allowance in quality().
+        const uncertainty = o.limitedViews && o.surface != null ? 1.06 : 1;
+        const score = Math.round((cost * (100 + quality(o)) * uncertainty + premium * 100) / weights.get(priceBand)!);
         return { id: o.id, total: o.total, band: o.band, score, sold: sale, replacement, buyCeiling,
             alternatives: alternatives.map(p => p.id), psa: o.psa, cgc: o.cgc };
     }).sort((a, b) => a.score - b.score || a.total - b.total || b.psa - a.psa || b.cgc - a.cgc || textOrder(a.id, b.id))

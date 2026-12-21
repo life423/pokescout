@@ -597,7 +597,12 @@ test("raw price ceiling keeps the 20% band and requires five cheaper supported c
     const candidate = { ...rows[5]!, price: 120, total: 120 };
     assert.equal(rawPriceCeilingReached(candidate, rows, reviews, criteria), false, "the 20% boundary is included");
     assert.equal(rawPriceCeilingReached({ ...candidate, price: 120.01, total: 120.01 }, rows, reviews, criteria), true);
-    const first = reviews[rows[0]!.id]!.result!.conditionAssessment!;
+    const firstReview = reviews[rows[0]!.id]!.result!;
+    firstReview.backBorderRisk = "interrupted";
+    assert.equal(rawPriceCeilingReached({ ...candidate, total: 130 }, rows, reviews, criteria), false,
+        "a blue border obscured against white cannot hide a better copy");
+    delete firstReview.backBorderRisk;
+    const first = firstReview.conditionAssessment!;
     first.confidence = "low";
     assert.equal(rawPriceCeilingReached({ ...candidate, total: 130 }, rows, reviews, criteria), false, "uncertain grades cannot hide a better copy");
     first.confidence = "high";

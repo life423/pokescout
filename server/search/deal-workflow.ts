@@ -25,7 +25,7 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
         // not prevent another copy from receiving its first look.
         if (terms?.availability !== "ACTIVE" || terms.total !== other.total ||
             !review?.conditionAssessment?.coverage.surface || !review.conditionAssessment.coverage.front ||
-            !review.conditionAssessment.coverage.back || unresolvedEdgeMark(review, other.title, other.condition)) continue;
+            !review.conditionAssessment.coverage.back || review.backBorderRisk || unresolvedEdgeMark(review, other.title, other.condition)) continue;
         if (review.identityAnalysis === "full-photo-assessment" && review.conditionAssessment.confidence !== "low" &&
             (review.conditionAssessment?.grade ?? 0) >= PRICE_CEILING_GRADE &&
             ["mint", "near-mint"].includes(review.conditionAssessment?.condition ?? "") &&

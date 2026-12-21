@@ -119,3 +119,48 @@ test("identical frozen evidence yields the same five after a date change and acr
         assert.equal(result.sameFive, true);
     }
 });
+
+test("Flareon: a sales-supported LP price constrains the premium even without an MP sales band", () => {
+    const pool = [offer("clear", 43.99, { surface: 0 }),
+        offer("other", 55.63, { band: "LP", surface: 0, edges: 1, corners: 1, psa: 6, cgc: 6 })];
+    const references = [{ condition: "LP", price: 62.72, asOf }, { condition: "MP", price: 39.11, asOf }];
+    const sales = [{ band: "LP", median: 42.25, low: 42, high: 49.75, count: 6 }];
+    assert.equal(rankRaw(pool, [], 5, references)[0].id, "other");
+    assert.equal(rankRaw(pool, sales, 5, references)[0].id, "clear");
+});
+
+test("Ditto: two limited views cannot win the full LP premium over a well photographed MP copy", () => {
+    const a = offer("played", 21.36, { surface: 1 });
+    const b = offer("limited", 32.49, { limitedViews: true, band: "LP", psa: 6, surface: 0, corners: 1, edges: 1 });
+    const refs = [{condition:"LP",price:37.68,asOf},{condition:"MP",price:25.08,asOf}];
+    assert.equal(rankRaw([a,b], [], 5, refs)[0].id, "played");
+    assert.equal(rankRaw([a,{...b,limitedViews:false}], [], 5, refs)[0].id, "limited");
+});
+
+test("a duplicate with conflicting optional coverage is excluded in either order", () => {
+    const a = offer("one", 10), b = { ...a, limitedViews: true };
+    assert.deepEqual(ids([a,b]), []);
+    assert.deepEqual(ids([b,a]), []);
+});
+
+test("inconsistent transaction rows cannot change holdout results by order", async () => {
+    const { backtestSales } = await import("../../server/search/raw-benchmark.ts");
+    const rows = [1,2,3,4,5].map(i => sold(i, 10));
+    const conflict = [11,20].map(price => ({...sold(6,price), day:"2026-12-02"}));
+    assert.deepEqual(backtestSales([...rows,...conflict]), []);
+    assert.deepEqual(backtestSales([...rows,...conflict.reverse()]), []);
+});
+
+test("Kangaskhan: equally limited photos do not justify discounting only the cleaner copy", () => {
+    const cheaper = offer("worn", 4.99, { limitedViews: true, psa: 4, cgc: 4 });
+    const clearer = offer("cleaner", 7.68, { limitedViews: true, band: "LP", surface: 1, corners: 1, edges: 1 });
+    const refs = [{condition:"LP",price:16,asOf},{condition:"MP",price:10,asOf}];
+    assert.equal(rankRaw([cheaper, clearer], [], 5, refs)[0].id, "cleaner");
+});
+
+test("a third, losing MP copy cannot flip two equally limited leaders", () => {
+    const pool = [offer("worn", 4.99, { limitedViews: true, psa: 4, cgc: 4 }),
+        offer("cleaner", 7.68, { limitedViews: true, band: "LP", surface: 1, corners: 1, edges: 1 })];
+    const refs = [{condition:"LP",price:16,asOf},{condition:"MP",price:10,asOf}];
+    assert.equal(rankRaw([...pool, offer("third", 6.99)], [], 5, refs)[0].id, "cleaner");
+});

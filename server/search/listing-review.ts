@@ -1,3 +1,4 @@
+import { backBorderRisk } from "./back-border.ts";
 import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-assessment.ts";
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -1105,6 +1106,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // damage limits and verifies current seller terms independently.
                 if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);
                 const result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
+                // Inspect only a sole cited back when relying on an LP or
+                // better reading. A second angle needs separate adjudication.
+                const back = new Set(condition.assessment.findings.filter(f => f.area === "back")
+                    .flatMap(f => f.photoIndices));
+                if (!condition.concerns.length && back.size === 1 && condition.assessment.coverage.back &&
+                    ["mint", "near-mint", "lightly-played"].includes(condition.assessment.condition ?? "")) {
+                    const index = [...back][0] - 1;
+                    const risk = images[index] && await backBorderRisk(images[index].dataUrl);
+                    if (risk) result.backBorderRisk = risk;
+                }
                 if (condition.concerns.length) {
                     identifiedCopy = false;
                     const conflict = condition.concerns.some(item => item.kind !== "stock-photo");

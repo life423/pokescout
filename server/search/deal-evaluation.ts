@@ -234,9 +234,11 @@ export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.
         const value = visibleWear({ review }, area);
         return Number.isFinite(value) ? value : null;
     };
+    const cited = new Set(a.findings.filter(f => f.severity !== "unassessable").flatMap(f => f.photoIndices));
+    const views = review.photos.filter(photo => cited.has(photo.index)).length;
     return { id: review.listingId, seller: seller.toLowerCase(), price: t.price, shipping: t.shipping, total: t.total,
-        band, psa: a.grade, cgc: a.cgcGrade, limitedViews: !a.coverage.surface ||
-            (a.confidence !== "high" && review.photos.length <= 2), surface: level("surface"), corners: level("corners"), edges: level("edges") };
+        band, psa: a.grade, cgc: a.cgcGrade, limitedViews: !!review.backBorderRisk || !a.coverage.surface ||
+            (a.confidence !== "high" && views <= 2), surface: level("surface"), corners: level("corners"), edges: level("edges") };
 }
 
 function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {

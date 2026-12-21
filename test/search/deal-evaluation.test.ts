@@ -1407,3 +1407,26 @@ test("deterministic selection skips a repriced winner, promotes verified replace
         assert.deepEqual(result.recommendations.map(r => r.listingId), [2, 3, 4, 5, 6].map(id));
     }
 });
+
+test("a back edge obscured by a stand on white cannot establish a full near-mint premium", async () => {
+    const { rawOffer } = await import("../../server/search/deal-evaluation.ts");
+    const row = review(listing(), 8);
+    row.refreshedTerms = { price: 100, total: 100, shipping: 0 };
+    assert.equal(rawOffer(row, "seller")?.limitedViews, false);
+    const limited = rawOffer({ ...row, backBorderRisk: "interrupted" }, "seller");
+    assert.equal(limited?.limitedViews, true);
+    assert.equal(limited?.psa, 8);
+    assert.equal(limited?.band, "NM");
+});
+
+test("Dark Gyarados: a third promotional picture supplies no additional condition evidence", async () => {
+    const { rawOffer } = await import("../../server/search/deal-evaluation.ts");
+    const row = review(listing(), 6);
+    row.refreshedTerms = { price: 50, total: 50, shipping: 0 };
+    row.photos.push({ index: 3, url: "https://i.ebayimg.com/advert.jpg" });
+    row.conditionAssessment.confidence = "medium";
+    row.conditionAssessment.findings[0].photoIndices = [1,2];
+    assert.equal(rawOffer(row, "seller")?.limitedViews, true);
+    row.conditionAssessment.findings[0].photoIndices.push(3);
+    assert.equal(rawOffer(row, "seller")?.limitedViews, false);
+});
