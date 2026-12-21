@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUCTION_FACTOR, bidIncrement, conditionCode, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { AUCTION_FACTOR, AUCTION_RANGE, bidIncrement, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 
 test("eBay bid increments step up with the price", () => {
     assert.equal(bidIncrement(0.99), 0.05);
@@ -23,19 +23,14 @@ test("the next bid is eBay's minimum when given, else the opening price or one i
 
 test("the prediction is the sold value times the auction factor, in whole dollars", () => {
     assert.equal(AUCTION_FACTOR, 0.91);
-    assert.deepEqual(predictEnd(318, 215), { predicted: 289, aboveUsual: false });
-    assert.deepEqual(predictEnd(540, 0.99), { predicted: 491, aboveUsual: false });
-});
-
-test("a next bid above the usual price becomes the floor and is flagged", () => {
-    assert.deepEqual(predictEnd(318, 310), { predicted: 310, aboveUsual: true });
-    assert.deepEqual(predictEnd(318, 310.5), { predicted: 311, aboveUsual: true });
+    assert.equal(predictEnd(318), 289);
+    assert.equal(predictEnd(540), 491);
 });
 
 test("no prediction without a sold value", () => {
-    assert.deepEqual(predictEnd(null, 10), { predicted: null, aboveUsual: false });
-    assert.deepEqual(predictEnd(0, 10), { predicted: null, aboveUsual: false });
-    assert.deepEqual(predictEnd(Number.NaN, 10), { predicted: null, aboveUsual: false });
+    assert.equal(predictEnd(null), null);
+    assert.equal(predictEnd(0), null);
+    assert.equal(predictEnd(Number.NaN), null);
 });
 
 test("photo conditions map to Value's condition codes", () => {
@@ -46,4 +41,17 @@ test("photo conditions map to Value's condition codes", () => {
     assert.equal(conditionCode("heavily-played"), "HP");
     assert.equal(conditionCode("damaged"), "DMG");
     assert.equal(conditionCode(null), null);
+});
+
+test("the likely range is the usual auction price scaled by the backtest's 25th and 75th percentile misses", () => {
+    assert.deepEqual(AUCTION_RANGE, { graded: [0.89, 1.13], raw: [0.7, 1.16] });
+    // Slab: usual = 318 × 0.91 = 289.38 → 257.55 to 327.0.
+    assert.deepEqual(likelyRange(318, true), { low: 258, high: 327 });
+    // Raw: 289.38 × 0.70 = 202.6, × 1.16 = 335.7.
+    assert.deepEqual(likelyRange(318, false), { low: 203, high: 336 });
+});
+
+test("no range without a sold value", () => {
+    assert.equal(likelyRange(null, true), null);
+    assert.equal(likelyRange(0, false), null);
 });

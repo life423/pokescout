@@ -17,7 +17,11 @@ import type { CardValue } from "../../shared/market-value.ts";
 import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
 import { boundValue, copyIsPrinting } from "./printing.ts";
 import { auctionStop } from "./stops.ts";
-import { conditionCode, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { AUCTION_FACTOR, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { CURRENT_METHOD, legacyItemId, snapshotLog, type AuctionSighting, type SoldResult } from "./snapshots.ts";
+import { learnedModel } from "./learned-model.ts";
+import { predictLearned } from "../../shared/auctions/learned.ts";
+import { auctionFeatures, type RangeModel } from "../../shared/auctions/model.ts";
 import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, type AuctionSummary } from "./search.ts";
 
 // One auctions search: Browse for auctions ending in the window, the same photo checks and buyer
@@ -36,8 +40,14 @@ export interface AuctionDependencies {
     review(input: { criteria: CardSearchRequest; listingId: string; searchId: string; mode: "initial" | "deep" }, signal: AbortSignal): Promise<ListingReview>;
     passes(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean;
     value(request: AuctionRequest, criteria: Required<CardSearchRequest>, signal: AbortSignal): Promise<CardValue | null>;
+    /** Prediction snapshots (snapshots.ts): what was shown, settled later from sold sales. Best effort, never stops a search. */
+    snapshots: { record(catalogId: string, sightings: readonly AuctionSighting[]): Promise<void>; settle(catalogId: string, sales: readonly SoldResult[]): Promise<number> };
+    /** The learned model when it is switched on (it beat ×0.91 on the latest settled auctions), else null. */
+    learned(): Promise<RangeModel | null>;
     now(): Date;
 }
+
+export const LEARNED_METHOD = "history-v1";
 
 const finishOf = (finish: CardSearchRequest["finish"]) => finish === "holo" || finish === "reverse-holo" || finish === "non-holo" ? finish : undefined;
 
@@ -54,6 +64,8 @@ const LIVE: AuctionDependencies = {
             : { kind: "graded" as const, grader: criteria.grader, grade: criteria.grade, qualifier: null };
         return valueCard({ catalogId: request.catalogId, finish: finishOf(criteria.finish), firstEdition: criteria.edition === "first-edition", target }, signal);
     },
+    snapshots: snapshotLog,
+    async learned() { const fit = await learnedModel.current(); return fit.active ? fit.model : null; },
     now: () => new Date(),
 };
 
@@ -74,7 +86,14 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 
-export function auctionCard(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, value: CardValue | null): AuctionCard | null {
+type ShownCard = AuctionCard & { soldValue: number | null; method: string; features: number[] | null };
+/**
+ * One shown auction. The prediction and range come only from our own data (PKMNPrices sold sales and our
+ * photo check), never from the listing's eBay fields: Andrew's rule of Dec 21 2026. eBay's current and next
+ * bid are shown beside it as listing facts, and `aboveUsual` only compares the two for the page.
+ */
+export function auctionCard(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, value: CardValue | null,
+    learned: { model: RangeModel; today: string } | null = null, today = new Date().toISOString().slice(0, 10)): ShownCard | null {
     if (!details.endTime || details.price === null || !details.url) return null;
     const bids = details.bids ?? 0;
     const currentBid = details.auctionBids?.currentBid ?? details.price;
@@ -82,10 +101,35 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
     const code = criteria.grader === "raw" ? conditionCode(review.conditionAssessment?.condition) : null;
     if (criteria.grader === "raw" && !code) return null;
     const grade = code ?? `${review.slabLabel?.grader ?? criteria.grader} ${review.slabLabel?.grade ?? criteria.grade}`;
+    const soldValue = value && copyIsPrinting(review, value.printing, criteria) ? soldValueFor(value, code) : null;
+    const features = soldValue !== null && value ? historyFeatures(value, code, soldValue, criteria.grader !== "raw", learned?.today ?? today) : null;
+    const { predicted, range, method } = prediction(soldValue, features, criteria, learned?.model ?? null);
     return { id: details.id, url: details.url, title: details.title, image: details.images[0] ?? null, endTime: details.endTime,
         currentBid, bids, nextBid: next, shipping: details.shipping, seller: details.seller?.username ?? null,
         sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
-        ...predictEnd(value && copyIsPrinting(review, value.printing, criteria) ? soldValueFor(value, code) : null, next) };
+        predicted, range, aboveUsual: predicted !== null && next > predicted, soldValue, method, features };
+}
+
+/** The sales-history features (shared/auctions/model.ts) from the PKMNPrices sales Value read, as of today. */
+export function historyFeatures(value: CardValue, code: ConditionCode | null, soldValue: number, graded: boolean, today: string): number[] | null {
+    const prior = (value.sales ?? []).filter(sale => sale.graph && (graded || sale.condition === code))
+        .map(sale => ({ price: sale.price, soldOn: sale.soldOn, auction: sale.saleType === "auction" }));
+    return auctionFeatures({ prior, value: soldValue, endsOn: today, graded });
+}
+
+/** The learned model's prediction when it is on, else the plain ×0.91 with its backtest range. */
+function prediction(soldValue: number | null, features: number[] | null, criteria: Required<CardSearchRequest>, model: RangeModel | null) {
+    if (soldValue !== null && Number.isFinite(soldValue) && soldValue > 0 && model && features)
+        return { ...predictLearned(model, features, soldValue * AUCTION_FACTOR), method: LEARNED_METHOD };
+    return { predicted: predictEnd(soldValue), range: likelyRange(soldValue, criteria.grader !== "raw"), method: CURRENT_METHOD };
+}
+
+/** What the snapshot log keeps of a shown auction: our prediction, our features and the item number, no listing fields. */
+export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest>): AuctionSighting | null {
+    const itemId = legacyItemId(card.id);
+    if (!itemId || card.predicted === null || card.soldValue === null) return null;
+    return { itemId, scope: criteria.grader === "raw" ? card.grade : `${criteria.grader} ${criteria.grade}`, grade: card.grade, endTime: card.endTime,
+        soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual, method: card.method, features: card.features };
 }
 
 /** Only eBay facts rule an auction out before the photos: offer type, availability, lots and proxies. */
@@ -143,6 +187,10 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         const value = await valued;
         stopped ??= valueError.stop;
         emit({ type: "market", market: marketOf(value, criteria) });
+        // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
+        if (value && request.catalogId) await deps.snapshots.settle(request.catalogId, value.sales).catch(() => 0);
+        const learned = value ? await deps.learned().catch(() => null) : null;
+        const sightings: AuctionSighting[] = [];
 
         let done = 0, shown = 0, next = 0;
         emit({ type: "checking", total: candidates.length, done });
@@ -159,8 +207,15 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             const details = await deps.details(summary.id, signal);
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
-            const card = auctionCard(details, review, criteria, value);
-            if (card && Date.parse(card.endTime) > deps.now().getTime()) { shown++; emit({ type: "auction", auction: card }); }
+            const now = deps.now().getTime();
+            const today = new Date(now).toISOString().slice(0, 10);
+            const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
+            if (card && Date.parse(card.endTime) > now) {
+                const { soldValue: _base, method: _method, features: _features, ...auction } = card;
+                const sighting = sightingOf(card, criteria);
+                if (sighting) sightings.push(sighting);
+                shown++; emit({ type: "auction", auction });
+            }
         };
         const worker = async () => {
             while (!stopped && next < candidates.length) {
@@ -177,6 +232,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             }
         };
         await Promise.all(Array.from({ length: Math.min(REVIEW_WORKERS, candidates.length) }, worker));
+        if (request.catalogId) await deps.snapshots.record(request.catalogId, sightings).catch(() => {});
 
         // Nothing to show: say when the next auction for this card ends (one more call, only in this case).
         let nextEndTime: string | null = null;

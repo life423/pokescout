@@ -6,6 +6,7 @@ import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
 import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
+import type { AuctionSighting } from "../../server/auctions/snapshots.ts";
 
 const NOW = new Date("2026-12-21T00:00:00.000Z");
 const SEARCH = "0b0c7e8f-1d2e-4f3a-9b8c-7d6e5f4a3b2c";
@@ -34,12 +35,15 @@ const request: AuctionRequest = { criteria: { name: "Dark Charizard", number: "4
 
 function fakes(listings: ListingDetails[], overrides: Partial<AuctionDependencies> = {}) {
     const byId = new Map(listings.map(row => [row.id, row]));
-    const calls = { browse: [] as URLSearchParams[], reviews: [] as string[] };
+    const calls = { browse: [] as URLSearchParams[], reviews: [] as string[], recorded: [] as AuctionSighting[], settled: [] as string[] };
     const deps: AuctionDependencies = {
         async browse(parameters) { calls.browse.push(parameters); return { itemSummaries: listings.map(row => ({ itemId: row.id, title: row.title, buyingOptions: ["AUCTION"], itemEndDate: row.endTime! })) }; },
         async remember() {}, async summary(id) { return byId.get(id) ?? null; }, async details(id) { return byId.get(id)!; },
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId, input.listingId === idOf(2) ? "lightly-played" : "near-mint"); },
-        passes: () => true, async value() { return value; }, now: () => NOW, ...overrides,
+        passes: () => true, async value() { return value; }, now: () => NOW,
+        snapshots: { async record(catalogId, sightings) { calls.recorded.push(...sightings); }, async settle(catalogId) { calls.settled.push(catalogId); return 0; } },
+        async learned() { return null; },
+        ...overrides,
     };
     return { deps, calls };
 }
@@ -150,4 +154,54 @@ test("at most 16 auctions are photo-checked, the soonest ones", async () => {
     assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 16 });
     const checked = new Set(calls.reviews.map(call => call.split(":").slice(1).join(":")));
     assert.ok(checked.has(idOf(30)) && !checked.has(idOf(1)), "the soonest-ending auctions are the ones checked");
+});
+
+test("each shown auction carries its likely range, and the search logs its predictions without listing fields", async () => {
+    const { deps, calls } = fakes([details(1, 0.6), details(2, 2.2)]);
+    const events = await run(deps);
+    const shown = auctions(events).sort((a, b) => a.endTime.localeCompare(b.endTime));
+    // NM: usual 318 × 0.91 = 289.38; raw band 0.70 to 1.16.
+    assert.deepEqual(shown[0]!.range, { low: 203, high: 336 });
+    assert.ok(!("soldValue" in shown[0]!), "the page gets no extra field");
+    assert.deepEqual(calls.settled, ["pkmnprices-12927"]);
+    assert.deepEqual(calls.recorded.sort((a, b) => a.itemId.localeCompare(b.itemId)), [
+        { itemId: "100000000001", scope: "NM", grade: "NM", endTime: at(0.6), soldValue: 318, predicted: 289, range: { low: 203, high: 336 }, aboveUsual: false,
+            method: "factor-0.91", features: null },
+        { itemId: "100000000002", scope: "LP", grade: "LP", endTime: at(2.2), soldValue: 262, predicted: 238, range: { low: 167, high: 277 }, aboveUsual: false,
+            method: "factor-0.91", features: null },
+    ]);
+});
+
+test("a snapshot log failure never stops or changes a search", async () => {
+    const { deps } = fakes([details(1, 0.6)], { snapshots: { async record() { throw new Error("disk full"); }, async settle() { throw new Error("disk full"); } } });
+    const events = await run(deps);
+    assert.equal(auctions(events).length, 1);
+    assert.deepEqual(last(events), { type: "done", shown: 1, checked: 1, nextEndTime: null, stopped: null });
+});
+
+test("when the learned model is on, it sets the prediction and range from our sales history, and the log says so", async () => {
+    // A model that says: auctions end at the usual price, ±10% (only the intercept matters).
+    const line = (shift: number) => [shift, 0, 0, 0, 0, 0, 0, 0, 0];
+    const model = { p25: line(Math.log(0.9)), p50: line(0), p75: line(Math.log(1.1)) };
+    const history = Array.from({ length: 6 }, (_, i) => ({ id: i, price: 318, soldOn: `2026-12-${String(10 + i).padStart(2, "0")}`, saleType: i % 2 ? "auction" : "fixed_price", graph: true, condition: "NM" }));
+    const withSales = { ...value, sales: history } as unknown as CardValue;
+    const { deps, calls } = fakes([details(1, 0.6)], { async learned() { return model; }, async value() { return withSales; } });
+    const [shown] = auctions(await run(deps));
+    // 318 × 0.91 = 289.38 → 289, range 260 to 318.
+    assert.deepEqual({ predicted: shown!.predicted, range: shown!.range }, { predicted: 289, range: { low: 260, high: 318 } });
+    assert.equal(calls.recorded[0]!.method, "history-v1");
+    assert.equal(calls.recorded[0]!.features!.length, 9);
+});
+
+test("eBay's next bid never moves the prediction; a bid already past it is only flagged", async () => {
+    const { deps } = fakes([details(1, 0.6, { auctionBids: { currentBid: 400, minimumBid: 405 }, price: 400 })]);
+    const [shown] = auctions(await run(deps));
+    assert.deepEqual({ predicted: shown!.predicted, range: shown!.range, aboveUsual: shown!.aboveUsual, nextBid: shown!.nextBid },
+        { predicted: 289, range: { low: 203, high: 336 }, aboveUsual: true, nextBid: 405 });
+});
+
+test("a learned model that fails to load leaves the plain prediction", async () => {
+    const { deps } = fakes([details(1, 0.6)], { async learned() { throw new Error("storage down"); } });
+    const [shown] = auctions(await run(deps));
+    assert.equal(shown!.predicted, 289);
 });

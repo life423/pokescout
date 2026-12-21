@@ -4,7 +4,7 @@ import type { ConditionCode } from "../photo-grade.ts";
 /**
  * How an auction's ending price is predicted (approved by Andrew, Dec 20 2026):
  * the recent sold value of the same printing in the same condition or grade, times
- * AUCTION_FACTOR, and never below the next bid eBay will take.
+ * AUCTION_FACTOR. (The floor at eBay's next bid was dropped on Dec 21 2026: predictions use only our own data.)
  *
  * AUCTION_FACTOR comes from a backtest on 1,011 saved eBay auction sales (10 cards,
  * Sep 20 to Dec 19 2026): auctions ended about 9% under the all-sales value. On slabs
@@ -28,12 +28,29 @@ export function nextBid({ currentBid, bids, minimumBid }: { currentBid: number; 
     return bids > 0 ? cents(currentBid + bidIncrement(currentBid)) : cents(currentBid);
 }
 
-/** Likely ending item price, in whole dollars, and whether the next bid already passed it. */
-export function predictEnd(soldValue: number | null, next: number): { predicted: number | null; aboveUsual: boolean } {
-    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return { predicted: null, aboveUsual: false };
-    const usual = soldValue * AUCTION_FACTOR;
-    if (next > usual) return { predicted: Math.ceil(next), aboveUsual: true };
-    return { predicted: Math.round(usual), aboveUsual: false };
+/** Likely ending item price, in whole dollars: sold value × AUCTION_FACTOR. Null without a sold value.
+ * Nothing from the eBay listing moves it (Dec 21 2026): the next bid is shown beside it, not used as a floor. */
+export function predictEnd(soldValue: number | null): number | null {
+    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
+    return Math.round(soldValue * AUCTION_FACTOR);
+}
+
+/**
+ * The likely range: the usual auction price (sold value × AUCTION_FACTOR) times the 25th and 75th
+ * percentile of how far real auctions landed from it, so about half end inside it.
+ * From the Dec 21 2026 time-split backtest on 534 saved auction sales (fit before Nov 29, scored after):
+ * slabs 0.89 to 1.13 (45 to 53% of later auctions inside, on two cut dates), raw cards 0.70 to 1.16
+ * (raw prices spread wider; their earlier history was thin, so this band is from the later sales).
+ * The same backtest found that regression on the sales history (trend, auction gap, spread, volume,
+ * price level, weekend) did not beat the plain factor, so the middle stays sold value × 0.91.
+ */
+export const AUCTION_RANGE = { graded: [0.89, 1.13], raw: [0.7, 1.16] } as const;
+
+/** Likely ending range in whole dollars, from the sold value alone. Null without a sold value. */
+export function likelyRange(soldValue: number | null, graded: boolean): { low: number; high: number } | null {
+    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
+    const usual = soldValue * AUCTION_FACTOR, [below, above] = AUCTION_RANGE[graded ? "graded" : "raw"];
+    return { low: Math.round(usual * below), high: Math.round(usual * above) };
 }
 
 const CODES: Record<AiCardCondition, ConditionCode> = {
