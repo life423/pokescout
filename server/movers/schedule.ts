@@ -60,6 +60,8 @@ export interface ScheduleOptions {
     log?: Pick<Console, "info" | "warn">;
     /** Defaults to the PKMNPrices lookup and images.json next to the snapshot. */
     images?: ImageOptions;
+    /** How soon a failed picture fill is tried again. */
+    retryMs?: number;
 }
 export interface MoversSchedule { stop(): void; /** Runs one check now; resolves when any run it started ends. */ check(): Promise<void> }
 
@@ -80,6 +82,8 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
     let running: Promise<void> | null = null;
     let everSaved = false;
     let backfilled = false;
+    let stopped = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
     /** Fill pictures the saved lists lack (no JustTCG calls). Done once a run has no failures; a
      * fresh revision may not own spending yet, so a failed fill is tried again at the next check. */
@@ -87,6 +91,8 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
         const counts = await backfillMoverImages(store, { images: options.images, now }).catch(() => undefined);
         if (counts) log.info(`Movers images: ${imageCountsText(counts)}`);
         backfilled = counts === null || (counts !== undefined && counts.failed === 0);
+        // A fresh revision takes the spending lease within a minute or two: try again soon.
+        if (!backfilled && !stopped) { retry = setTimeout(() => { void check(); }, options.retryMs ?? 60_000); retry.unref?.(); }
     }
 
     async function check(): Promise<void> {
@@ -127,5 +133,5 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
     const timer = setInterval(() => { void check(); }, options.checkEveryMs ?? 10 * 60_000);
     timer.unref?.();
     void check();
-    return { stop: () => clearInterval(timer), check };
+    return { stop: () => { stopped = true; clearInterval(timer); clearTimeout(retry); }, check };
 }
