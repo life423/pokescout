@@ -1,0 +1,57 @@
+import type { CardSearchRequest } from "../card-search.ts";
+
+// Auctions ending soon: photo-checked eBay auctions for one card, soonest first, each with
+// the price it is likely to end around. The server does the work; the page shows what it sends.
+
+export const AUCTION_WINDOWS = [10, 12] as const;
+export type AuctionWindow = typeof AUCTION_WINDOWS[number];
+
+export interface AuctionRequest {
+    criteria: CardSearchRequest;
+    /** The catalog printing the person picked in Find a card; prices come from its recent sales. */
+    catalogId: string | null;
+    windowHours: AuctionWindow;
+    /** The permit from Find's interpretation step, so the search is charged once. */
+    preparationId?: string;
+}
+
+export interface AuctionCard {
+    id: string;
+    url: string;
+    title: string;
+    image: string | null;
+    endTime: string;
+    /** Item price now: the current bid, or the opening price before any bid. */
+    currentBid: number;
+    bids: number;
+    /** The lowest bid eBay will take next. */
+    nextBid: number;
+    /** Null when the seller didn't list shipping to the buyer's ZIP. Never treated as free. */
+    shipping: number | null;
+    seller: string | null;
+    sellerFeedback: number | null;
+    /** What the photo check found: "NM", "LP", … for raw cards, "PSA 8" for slabs. */
+    grade: string;
+    /** Likely ending item price, whole dollars. Null when there are too few recent sales to say. */
+    predicted: number | null;
+    /** The next bid is already above what this card usually sells for at auction. */
+    aboveUsual: boolean;
+}
+
+/** Recent eBay sales of this printing, the base of every prediction on the page. */
+export interface AuctionMarket {
+    label: string;
+    price: number | null;
+    salesUsed: number;
+    windowDays: number | null;
+    /** Other conditions of the same printing (raw cards), for context. */
+    others: { label: string; price: number }[];
+}
+
+export type AuctionEvent =
+    | { type: "started"; searchId: string; found: number }
+    | { type: "market"; market: AuctionMarket | null }
+    | { type: "checking"; total: number; done: number }
+    | { type: "auction"; auction: AuctionCard }
+    | { type: "done"; shown: number; checked: number; nextEndTime: string | null; stopped: "ebay-limit" | "spending-limit" | null }
+    | { type: "error"; message: string; code?: "NO_SEARCHES_LEFT" | "EBAY_LIMIT" | "INPUT" };

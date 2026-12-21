@@ -115,11 +115,9 @@ export function recommendable(review: ListingReview): boolean {
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
-function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number, allowHeldSummary = false): boolean {
-    const { details, review } = candidate, terms = review.refreshedTerms;
-    const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
-    // Development replay judges each saved quote at the moment eBay gave it.
-    const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
+/** The photo and seller checks a copy must pass to be shown, apart from its offer and quote.
+ * The auctions search (server/auctions) shows an auction only when it passes these too. */
+export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
         if (!recommendable(review) || unresolvedEdgeMark(review, details.title, details.cardCondition)) return false;
         // Check the held title before choosing, and repeat on the fresh
@@ -136,7 +134,17 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
             (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
         if (sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes)) return false;
     }
-    if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
+    if (!supportedReview(review, criteria, true) || details.id !== review.listingId) return false;
+    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity);
+    return !checked.excluded && !unresolvedRefreshReasons(review, checked.reasons).some(reason =>
+        /below 95|disagree|special printing|qualifier|premium grading|availability|printing is not confirmed|requested year is not confirmed/i.test(reason));
+}
+function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number, allowHeldSummary = false): boolean {
+    const { details, review } = candidate, terms = review.refreshedTerms;
+    const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
+    // Development replay judges each saved quote at the moment eBay gave it.
+    const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
+    if (!terms ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
         !Number.isFinite(quoteTime) || now - quoteTime > (allowHeldSummary && details.fromSearchSummary ? SUMMARY_MAX_AGE_MS : OFFER_QUOTE_MAX_AGE_MS) || quoteTime > now + 30_000 ||
@@ -144,9 +152,7 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
         !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || !Number.isFinite(terms.total) || terms.price <= 0 || terms.shipping < 0 ||
         Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total * 100) ||
         criteria.minPrice !== null && terms.total < criteria.minPrice || criteria.maxPrice !== null && terms.total > criteria.maxPrice) return false;
-    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity);
-    return !checked.excluded && !unresolvedRefreshReasons(review, checked.reasons).some(reason =>
-        /below 95|disagree|special printing|qualifier|premium grading|availability|printing is not confirmed|requested year is not confirmed/i.test(reason));
+    return passesPhotoChecks(details, review, criteria, now);
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 function qualityLabel(candidate: Candidate): string {
