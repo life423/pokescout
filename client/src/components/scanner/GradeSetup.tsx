@@ -25,7 +25,7 @@ export function GradeSetup({ photos, camera, notes, onNotes, onStep, onStart, on
     /** The "My grades" link for the page header, when the page wants it here. */
     myGrades?: ReactNode;
 }) {
-    const count = Object.values(photos).filter(Boolean).length, ready = !!photos.front;
+    const count = Object.values(photos).filter(Boolean).length, ready = !!photos.front && !!photos.back;
     return <div className={styles.setup}><div className={styles.layout}>
         <div className={styles.head}>
             <div>
@@ -39,7 +39,7 @@ export function GradeSetup({ photos, camera, notes, onNotes, onStep, onStart, on
             <GradeNotes value={notes} onChange={onNotes} />
             <section className={`${styles.card} ${styles.go}`}>
                 <button type="button" className={styles.primary} onClick={onGrade} disabled={!ready || grading}>{grading ? "Grading…" : "Grade my card"}</button>
-                <p>{[ready ? `${count} photo${count === 1 ? "" : "s"} ready` : "Add the front to grade", allowance].filter(Boolean).join(" · ")}</p>
+                <p>{[ready ? `${count} photo${count === 1 ? "" : "s"} ready` : photos.front ? "Add the back to grade" : photos.back ? "Add the front to grade" : "Add the front and back to grade", allowance].filter(Boolean).join(" · ")}</p>
             </section>
         </div>
     </div></div>;

@@ -12,6 +12,8 @@ export function ReviewScreen({ state, dispatch, onClose, onSend }: { state: Capt
     const tipShot = tipStep ? state.shots[tipStep.kind] : undefined;
     const tipIssue = tipShot ? tipShot.quality.issues[0] ?? tipShot.quality.warnings[0] : undefined;
     const sendable = readyToSend(state);
+    // A needed photo still missing (the back, after stepping out early): offer it instead of a dead Send button.
+    const missing = sendable ? undefined : state.plan.find(step => step.required && !state.shots[step.kind]);
     return <div className={styles.screen}>
         <header className={styles.top}>
             <button type="button" className={styles.round} onClick={onClose} aria-label="Close camera"><CloseIcon /></button>
@@ -35,10 +37,11 @@ export function ReviewScreen({ state, dispatch, onClose, onSend }: { state: Capt
                     })}
                 </ul>
                 {tipStep && tipIssue && <p className={styles.tipBox}><strong>Tip for {tipStep.shortLabel.toLowerCase()}:</strong> {SCAN_ISSUE_TEXT[tipIssue]} Retake it if you like.</p>}
-                <p className={styles.info}>Tap any photo to redo it. We use whatever you send.</p>
+                <p className={styles.info}>{missing ? `The ${missing.shortLabel.toLowerCase()} is needed too. Tap any photo to redo it.` : "Tap any photo to redo it. We use whatever you send."}</p>
                 <div className={styles.actions}>
-                    {tipStep && <button type="button" className={styles.secondary} onClick={() => dispatch({ type: "retake", kind: tipStep.kind })}>Retake it</button>}
-                    <button type="button" className={styles.primary} onClick={onSend} disabled={!sendable}>Send {count} photo{count === 1 ? "" : "s"}</button>
+                    {tipStep && !missing && <button type="button" className={styles.secondary} onClick={() => dispatch({ type: "retake", kind: tipStep.kind })}>Retake it</button>}
+                    {missing ? <button type="button" className={styles.primary} onClick={() => dispatch({ type: "retake", kind: missing.kind })}>Add the {missing.shortLabel.toLowerCase()}</button>
+                        : <button type="button" className={styles.primary} onClick={onSend} disabled={!sendable}>Send {count} photo{count === 1 ? "" : "s"}</button>}
                 </div>
             </div>
         </div>

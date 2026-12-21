@@ -21,7 +21,7 @@ const STEPS = capturePlan({ holder: "none", holo: true }).map(step => ({ ...step
 export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
 
 /**
- * The seven suggested photos as a numbered guide. Only the front is needed; each step shows a
+ * The seven suggested photos as a numbered guide. The front and back are needed; each step shows a
  * small drawing of which part to shoot, and a thumbnail with Retake once taken. On a phone the
  * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
  */
@@ -50,7 +50,7 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles 
             <h2 id="photo-guide-title">Photo guide</h2>
             <span className={styles.count} aria-live="polite">{taken} of {STEPS.length} taken</span>
         </div>
-        <p className={styles.sub}>{STEPS.length} photos give the surest grade. Only the front is needed, so skip any you like.</p>
+        <p className={styles.sub}>{STEPS.length} photos give the surest grade. The front and back are needed. Skip any of the rest.</p>
         <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
         <ol className={styles.steps}>
             {STEPS.map((step, index) => {

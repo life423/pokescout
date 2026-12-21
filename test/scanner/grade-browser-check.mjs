@@ -63,8 +63,9 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     const steps = page.locator("ol").getByRole("listitem");
     assert.equal(await steps.count(), 7);
     await page.getByText("0 of 7 taken").waitFor();
-    assert.ok(await page.getByRole("button", { name: "Grade my card" }).isDisabled(), "grading waits for the front");
-    await page.getByText("Add the front to grade").waitFor();
+    assert.ok(await page.getByRole("button", { name: "Grade my card" }).isDisabled(), "grading waits for the front and back");
+    await page.getByText("Add the front and back to grade").waitFor();
+    await page.getByRole("button", { name: /^2\. Back, needed: take it/ }).waitFor();
     // Notes: a chip adds its line once, typing adds more, and the count follows.
     const notes = page.getByLabel("Anything the photos might miss?");
     await page.getByRole("button", { name: "Damage or dirt?" }).click();
@@ -84,23 +85,29 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await assertEnabled(page.getByRole("button", { name: /Take the front photo/ }));
     await page.getByRole("button", { name: /Take the front photo/ }).click();
     await page.getByText("Back · 2 of 7").waitFor();
-    await page.getByRole("button", { name: "Done" }).click();
-    await page.getByRole("button", { name: "Send 2 photos" }).click();
-
-    await page.getByText("2 of 7 taken").waitFor();
-    await page.getByRole("button", { name: /^1\. Front, needed: taken, retake it/ }).waitFor();
-    await page.getByText("2 photos ready").waitFor();
-    await audit(page, "2-partway");
-    // "Continue the guide" opens at the first step still open, keeping both photos.
-    await page.getByRole("button", { name: "Continue the guide" }).click();
-    await page.getByText("Back · 2 of 7").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Done" }).count(), 0, "no Done before the back");
+    // Stepping out without the back: review offers it rather than a send.
     await page.keyboard.press("Escape");
     await page.getByRole("heading", { name: "2 photos ready" }).waitFor();
-    await page.getByRole("button", { name: "Send 2 photos" }).click();
+    await page.getByRole("button", { name: "Add the back" }).click();
+    await assertEnabled(page.getByRole("button", { name: /Take the back photo/ }));
+    await page.getByRole("button", { name: /Take the back photo/ }).click();
+    await page.getByRole("button", { name: "Send 3 photos" }).click();
+
+    await page.getByText("3 of 7 taken").waitFor();
+    await page.getByRole("button", { name: /^1\. Front, needed: taken, retake it/ }).waitFor();
+    await page.getByText("3 photos ready").waitFor();
+    await audit(page, "2-partway");
+    // "Continue the guide" opens at the first step still open, keeping every photo.
+    await page.getByRole("button", { name: "Continue the guide" }).click();
+    await page.getByText("Top right corner · 4 of 7").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("heading", { name: "3 photos ready" }).waitFor();
+    await page.getByRole("button", { name: "Send 3 photos" }).click();
 
     await page.getByRole("button", { name: "Grade my card" }).click();
     const graded = await page.evaluate(() => window.__graded);
-    assert.deepEqual(graded.photos.sort(), ["corner-top-left", "front"]);
+    assert.deepEqual(graded.photos.sort(), ["back", "corner-top-left", "front"]);
     assert.match(graded.notes, /damage or dirt\?\nMore scratching/);
     await page.getByRole("heading", { name: "Your notes, answered" }).waitFor();
     await page.getByText("Saved to My grades.").waitFor();
@@ -118,7 +125,7 @@ test("grade page: on a computer the guide picks files and takes dropped photos",
     const errors = await mount(page, origin, { camera: false, start: "setup" });
     await page.getByRole("button", { name: "Choose photos" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Upload instead" }).count(), 0);
-    await page.getByRole("button", { name: /^2\. Back: add it/ }).click();
+    await page.getByRole("button", { name: /^2\. Back, needed: add it/ }).click();
     await page.getByText("Or drop photos anywhere on this card.").waitFor();
     await page.evaluate(() => {
         const target = document.querySelector("section"), data = new DataTransfer();

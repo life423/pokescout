@@ -25,6 +25,7 @@ test("scanner bundle: rejects junk, repeats, steps outside the plan and a missin
     assert.ok(errors(bundle({ shots: [shot("front"), shot("front")] })).some(error => /twice/.test(error)));
     assert.ok(errors(bundle({ shots: [shot("front"), shot("tilt")] })).some(error => /isn't in the plan/.test(error)));
     assert.ok(errors(bundle({ shots: [shot("back")] })).some(error => /required front/.test(error)));
+    assert.ok(errors(bundle({ shots: [shot("front")] })).some(error => /required back/.test(error)));
     assert.ok(errors(bundle({ shots: [shot("front"), shot("back")], skipped: ["back"] })).some(error => /also skipped/.test(error)));
     assert.ok(errors(bundle({ plan: ["front"] })).some(error => /plan/.test(error)));
     assert.ok(errors(bundle({ throughHolder: true })).some(error => /throughHolder/.test(error)));

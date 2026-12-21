@@ -35,7 +35,7 @@ function useCamera(wanted: boolean): CameraState {
 
 /**
  * The guided camera: what the card is in, then a photo for each recommended step, then a review.
- * Only the front (or a slab's label) is needed; every other step can be skipped, and Done sends
+ * The front and back (or a slab's label) are needed; every other step can be skipped, and Done sends
  * what there is. Checks run on the phone and only ever advise. Hands back a CaptureBundle and
  * makes no network calls.
  */

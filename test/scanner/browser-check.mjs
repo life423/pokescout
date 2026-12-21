@@ -77,7 +77,10 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     await audit(page, "2-front");
     await shutter.click();
     await page.getByText("Back · 2 of 7").waitFor();
-    await page.getByRole("button", { name: "Skip" }).click();
+    assert.equal(await page.getByRole("button", { name: "Skip" }).count(), 0, "the back can't be skipped");
+    assert.equal(await page.getByRole("button", { name: "Done" }).count(), 0, "no Done before the back");
+    await assertEnabled(page.getByRole("button", { name: /Take the back photo/ }));
+    await page.getByRole("button", { name: /Take the back photo/ }).click();
     await page.getByText("Top left corner · 3 of 7").waitFor();
     await audit(page, "3-corner");
     await page.getByRole("button", { name: /Take the top left photo/ }).click();
@@ -97,22 +100,22 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     await page.getByRole("button", { name: /Take the top left photo/ }).click();
     await page.getByRole("heading", { name: /photos ready/ }).waitFor();
     // A skipped step can still be added, and back keeps every photo.
-    await page.getByRole("button", { name: "Take the back photo" }).click();
+    await page.getByRole("button", { name: "Take the top right photo" }).click();
     await page.getByRole("button", { name: "Back to your photos" }).click();
-    await page.getByRole("heading", { name: "3 photos ready" }).waitFor();
-    await page.getByRole("button", { name: "Send 3 photos" }).click();
+    await page.getByRole("heading", { name: "4 photos ready" }).waitFor();
+    await page.getByRole("button", { name: "Send 4 photos" }).click();
 
     const bundle = await page.evaluate(() => window.__bundle);
     const check = validateCaptureBundle(bundle);
     assert.ok(check.ok, check.ok ? "" : check.errors.join("; "));
-    assert.deepEqual(bundle.shots.map(shot => shot.kind), ["front", "corner-top-left", "tilt"]);
-    assert.equal(bundle.shots[1].retakes, 1);
+    assert.deepEqual(bundle.shots.map(shot => shot.kind), ["front", "back", "corner-top-left", "tilt"]);
+    assert.equal(bundle.shots[2].retakes, 1);
     assert.equal(bundle.holo, true);
     assert.equal(bundle.client.camera, "live");
     assert.deepEqual(errors, []);
 });
 
-test("guided capture: Done right after the front, and Escape steps back without losing it", async t => {
+test("guided capture: the back is needed, and Escape steps back without losing the front", async t => {
     const { origin, browser } = await setup(t);
     const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 760 }, reducedMotion: "reduce", permissions: ["camera"] });
     const page = await context.newPage();
@@ -125,13 +128,17 @@ test("guided capture: Done right after the front, and Escape steps back without 
     await audit(page, "6-toploader-back");
     await page.keyboard.press("Escape");
     await page.getByRole("heading", { name: "1 photo ready" }).waitFor();
-    await page.getByRole("button", { name: "Take the back photo" }).click();
-    await page.getByRole("button", { name: "Done" }).click();
-    await page.getByRole("button", { name: "Send 1 photo" }).click();
+    await page.getByText("The back is needed too.").waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Send/ }).count(), 0);
+    await audit(page, "6b-review-needs-back");
+    await page.getByRole("button", { name: "Add the back" }).click();
+    await assertEnabled(page.getByRole("button", { name: /Take the back photo/ }));
+    await page.getByRole("button", { name: /Take the back photo/ }).click();
+    await page.getByRole("button", { name: "Send 2 photos" }).click();
     const bundle = await page.evaluate(() => window.__bundle);
     assert.ok(validateCaptureBundle(bundle).ok);
     assert.equal(bundle.throughHolder, true);
-    assert.deepEqual(bundle.skipped, ["back"]);
+    assert.deepEqual(bundle.skipped, []);
     assert.deepEqual(errors, []);
 });
 
@@ -177,8 +184,10 @@ test("guided capture: desktop and a refused camera fall back to picking a photo,
     desktop.context().on("page", page => popups.push(page.url()));
     await desktop.locator("input[type=file]").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: jpeg });
     await desktop.getByText("Back · 2 of 6").waitFor();
+    await desktop.locator("input[type=file]").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await desktop.getByText("Top left corner · 3 of 6").waitFor();
     await desktop.getByRole("button", { name: "Done" }).click();
-    await desktop.getByRole("button", { name: "Send 1 photo" }).click();
+    await desktop.getByRole("button", { name: "Send 2 photos" }).click();
     const bundle = await desktop.evaluate(() => window.__bundle);
     assert.ok(validateCaptureBundle(bundle).ok);
     assert.equal(bundle.client.camera, "file");

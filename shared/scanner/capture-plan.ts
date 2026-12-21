@@ -30,7 +30,7 @@ export interface CaptureStep {
     tip: string;
     guide: FrameGuide;
     corner?: Corner;
-    /** Only the front is needed to identify and price a card; a slab needs its label. Everything else can be skipped. */
+    /** A grade needs the front and the back (Andrew, 2026-12-21); a slab needs its label. Everything else can be skipped. */
     required: boolean;
     /** Takes itself once the on-phone checks pass. Off for close-ups and tilts, where the person decides the moment. */
     autoCapture: boolean;
@@ -53,7 +53,7 @@ export function capturePlan({ holder, holo }: PlanOptions): CaptureStep[] {
     const plastic = holder !== "none";
     const steps: CaptureStep[] = [
         { kind: "front", title: "Front", shortLabel: "Front", tip: plastic ? "Line the guide up with the card, not the holder." : "Lay the card flat and fill the guide.", guide: "card", required: true, autoCapture: true },
-        { kind: "back", title: "Back", shortLabel: "Back", tip: "Turn the card over and fill the guide.", guide: "card", required: false, autoCapture: true },
+        { kind: "back", title: "Back", shortLabel: "Back", tip: "Turn the card over and fill the guide.", guide: "card", required: true, autoCapture: true },
     ];
     // Through a top loader or magnetic case the plastic edge hides the corners and throws its own glare,
     // so close-ups and the tilt would mislead more than they help.

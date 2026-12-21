@@ -23,9 +23,10 @@ test("scanner plan: a slab frames the label first and needs only that", () => {
     assert.equal(plan[0]!.guide, "label");
 });
 
-test("scanner plan: only the front is required, and close-ups and tilts never take themselves", () => {
+test("scanner plan: a grade needs the front and back, and close-ups and tilts never take themselves", () => {
     const plan = capturePlan({ holder: "none", holo: true });
-    assert.deepEqual(plan.filter(step => step.required).map(step => step.kind), ["front"]);
+    assert.deepEqual(plan.filter(step => step.required).map(step => step.kind), ["front", "back"]);
+    assert.deepEqual(capturePlan({ holder: "top-loader", holo: false }).filter(step => step.required).map(step => step.kind), ["front", "back"]);
     assert.ok(plan.filter(step => step.guide === "corner" || step.kind === "tilt").every(step => !step.autoCapture));
     assert.ok(plan.filter(step => step.guide === "corner").every(step => step.corner && step.kind === `corner-${step.corner}`));
 });
@@ -34,10 +35,11 @@ test("scanner plan: next step skips taken and skipped ones; finishing needs the 
     const plan = capturePlan({ holder: "none", holo: false });
     const set = (...items: ShotKind[]) => new Set(items);
     assert.equal(nextStep(plan, set(), set())?.kind, "front");
-    assert.equal(nextStep(plan, set("front"), set("back"))?.kind, "corner-top-left");
+    assert.equal(nextStep(plan, set("front", "back"), set("corner-top-left"))?.kind, "corner-top-right");
     assert.equal(nextStep(plan, set(...plan.map(step => step.kind)), set()), null);
     assert.equal(canFinish(plan, set("back")), false);
-    assert.equal(canFinish(plan, set("front")), true);
+    assert.equal(canFinish(plan, set("front")), false);
+    assert.equal(canFinish(plan, set("front", "back")), true);
 });
 
 test("scanner plan: duration copy", () => {
