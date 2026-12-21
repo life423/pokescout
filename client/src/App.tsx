@@ -43,6 +43,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
     // A card Movers opened in Check value; any nav click clears it.
     const [valueSearch, setValueSearch] = useState<string | undefined>();
+    // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
+    const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
     const [view, setView] = useState<"search" | "value" | "movers" | "grade" | "auctions" | "admin" | "training">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "movers" ? "movers" : requested === "training" ? "training" : "search";
@@ -118,9 +120,10 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
+                <div hidden={page !== "search"}><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></div>
                 {page === "value" && <ValueLookup key={valueSearch ?? ""} initialQuery={valueSearch} />}
-                {page === "movers" && <MoversPage onOpenCard={(_id, row) => { setValueSearch(valueQuery(row)); setView("value"); window.scrollTo({ top: 0 }); }} />}
+                {page === "movers" && <MoversPage onOpenCard={(_id, row) => { setValueSearch(valueQuery(row)); setView("value"); window.scrollTo({ top: 0 }); }}
+                    onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); setView("search"); window.scrollTo({ top: 0 }); }} />}
                 {page === "grade" && <PhotoGrader />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}

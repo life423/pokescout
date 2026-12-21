@@ -90,9 +90,16 @@ export function candidates(cards: JustTcgCard[]): Candidate[] {
             const key = tcgplayerId + "|" + norm(printing);
             if (seen.has(key)) continue;
             seen.add(key);
+            const moves: Partial<Record<MoverWindow, number>> = {};
+            for (const window of MOVER_WINDOWS) {
+                const pct = changeFor(m, window);
+                if (pct !== null && pct > -100 && pct <= MAX_RISE_PCT) moves[window] = round2(pct);
+            }
+            const range = range30(m);
             out.push({ market: m, base: {
                 tcgplayerId, name: displayName(card), set: setName, number: card.number ? String(card.number) : null,
-                printing, price: round2(price), sales7d: salesIn(m, "7d"), sales30d: salesIn(m, "30d"),
+                printing, price: round2(price), sales7d: salesIn(m, "7d"), sales30d: salesIn(m, "30d"), moves,
+                ...range ? { range30: { low: round2(range.min), high: round2(range.max), avg: round2(range.avg) } } : {},
             } });
         }
     }
@@ -113,9 +120,8 @@ export function moverFor(candidate: Candidate, window: MoverWindow): MoverRow | 
     return { ...base, previousPrice: round2(previous), changePct: round2(pct), changeUsd: round2(base.price - previous) };
 }
 
-export function rankMovers(cards: JustTcgCard[], keep = KEEP_PER_LIST): MoverLists {
+export function rankMovers(cards: JustTcgCard[], keep = KEEP_PER_LIST, pool = candidates(cards)): MoverLists {
     const lists = emptyLists();
-    const pool = candidates(cards);
     for (const window of MOVER_WINDOWS) {
         const rows = pool.map(candidate => moverFor(candidate, window)).filter((row): row is MoverRow => row !== null);
         for (const direction of MOVER_DIRECTIONS) {

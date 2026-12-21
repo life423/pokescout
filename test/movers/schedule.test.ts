@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { emptyLists, type MoversSnapshot } from "../../shared/movers/types.ts";
 import type { MoversStore } from "../../server/movers/store.ts";
+import type { PriceHistory } from "../../server/movers/history.ts";
 import { centralDay, centralHour, moversKey, runHourFromEnv, runMoversScan, startMoversSchedule, type RunResult } from "../../server/movers/schedule.ts";
 
 const quiet = { info() {}, warn() {} };
@@ -85,8 +86,17 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
         return new Response(JSON.stringify(cursor === null ? pages[0] : cursor === "page-2" ? pages[1] : pages[2]), { status: 200 });
     }) as typeof fetch;
     const store = memoryStore();
-    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z") });
+    let kept: PriceHistory = { version: 1, days: ["2026-12-19"], prices: {} };
+    const history = { async load() { return kept; }, async save(value: PriceHistory) { kept = value; } };
+    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history });
     assert.equal(done.saved, true);
+    // Today's prices are kept for the details chart, and every row carries its 31-day line ending today.
+    assert.deepEqual(kept.days, ["2026-12-19", "2026-12-20"]);
+    const row = Object.values(store.value!.lists).flat()[0]!;
+    assert.equal(row.history?.start, "2026-11-20");
+    assert.equal(row.history?.prices.length, 31);
+    assert.equal(row.history?.prices.at(-1), row.price);
+    assert.equal(kept.prices[`${row.tcgplayerId}|${row.printing.toLowerCase()}`]?.at(-1), row.price);
     assert.equal(store.value?.generatedAt, "2026-12-20T13:04:00.000Z");
     assert.equal(store.value?.requestsUsed, 3);
     assert.ok(Object.values(store.value!.lists).some(list => list.length > 0));

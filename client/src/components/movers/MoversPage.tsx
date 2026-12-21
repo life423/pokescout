@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
 import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { CardDetails } from "./CardDetails.tsx";
 import { Picker } from "./Picker.tsx";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
@@ -30,6 +31,16 @@ const DIRECTIONS = [{ value: "up" as const, label: "Rising" }, { value: "down" a
 const WINDOW_OPTIONS = WINDOWS.map(value => ({ value, label: WINDOW_LABELS[value] }));
 const FLOOR_OPTIONS = FLOORS.map(value => ({ value, label: `$${value} and up` }));
 
+/** The card's key in the address bar: ?view=movers&card=42382-unlimited-holofoil */
+export const cardKey = (row: MoverRow) => `${row.tcgplayerId}-${row.printing.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+const cardInUrl = () => new URLSearchParams(window.location.search).get("card");
+function urlWith(card: string | null): string {
+    const params = new URLSearchParams(window.location.search);
+    if (card) { params.set("view", "movers"); params.set("card", card); } else params.delete("card");
+    const query = params.toString();
+    return window.location.pathname + (query ? "?" + query : "") + window.location.hash;
+}
+
 function Spark({ values, className }: { values?: number[]; className: string }) {
     const points = sparkPoints(values);
     if (!points) return <span className={className} aria-hidden="true" />;
@@ -38,9 +49,11 @@ function Spark({ values, className }: { values?: number[]; className: string }) 
     </svg>;
 }
 
-export function MoversPage({ onOpenCard, load = fetchMovers }: {
+export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
     /** Opens Check value for a row: its TCGplayer id, and the row for a typed search. */
     onOpenCard: (tcgplayerId: string, row: MoverRow) => void;
+    /** Starts a Find search for a row's card. Only the details panel's button calls it. */
+    onFindCard?: (row: MoverRow) => void;
     /** Injectable for tests and screenshots. */
     load?: (query: MoversQuery, signal?: AbortSignal) => Promise<MoversResponse>;
 }) {
@@ -50,6 +63,10 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
     const [showAll, setShowAll] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState<Load>({ state: "loading" });
+    /** The card whose details are open: its key, kept in the address bar so Back closes it. */
+    const [openKey, setOpenKey] = useState<string | null>(cardInUrl);
+    const pushed = useRef(false);
+    const opener = useRef<string | null>(null);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -61,11 +78,36 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
         return () => controller.abort();
     }, [period, direction, minPrice, attempt, load]);
 
+    useEffect(() => {
+        const back = () => { pushed.current = false; setOpenKey(cardInUrl()); };
+        window.addEventListener("popstate", back);
+        return () => window.removeEventListener("popstate", back);
+    }, []);
+
     const data = result.state === "ready" ? result.data : null;
     const rows = data?.rows ?? [];
+    const shown = rows.slice(0, showAll ? 100 : 50);
+    const openIndex = openKey ? rows.findIndex(row => cardKey(row) === openKey) : -1;
+    const details = openIndex >= 0 ? openIndex < shown.length ? shown : rows.slice(0, Math.min(100, Math.max(50, openIndex + 1))) : shown;
+    const showDetails = (row: MoverRow) => {
+        const key = cardKey(row);
+        opener.current = key;
+        if (openKey) window.history.replaceState(window.history.state, "", urlWith(key));
+        else { window.history.pushState(window.history.state, "", urlWith(key)); pushed.current = true; }
+        setOpenKey(key);
+    };
+    const closeDetails = useCallback(() => {
+        const key = opener.current ?? openKey;
+        if (pushed.current) { pushed.current = false; window.history.back(); }
+        else window.history.replaceState(window.history.state, "", urlWith(null));
+        setOpenKey(null);
+        // Focus returns to the card's row in the list.
+        // Two frames: after the dialog leaves and the browser restores focus to where it was opened.
+        requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card="${key}"]`)?.focus()));
+    }, [openKey]);
     const change = CHANGE_LABELS[period];
-    const open = (row: MoverRow) => onOpenCard(row.tcgplayerId, row);
-    const label = (row: MoverRow) => `${cardName(row)}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See value`;
+    const open = showDetails;
+    const label = (row: MoverRow) => `${cardName(row)}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See details`;
 
     return <div className={styles.page} data-direction={direction}>
         {/* Tablet and desktop: a slim toolbar beside the title. */}
@@ -144,8 +186,9 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                         <span className={styles.colSales}>{period === "30d" ? "Sales, 30d" : "Sales, 7d"}</span>
                     </div>
                     <ol className={styles.list} aria-label="Top movers">
-                        {rows.slice(0, showAll ? 100 : 50).map((row, index) => <li key={row.tcgplayerId + row.printing}>
-                            <button type="button" className={styles.row} data-top={index < 3 ? index + 1 : undefined} onClick={() => open(row)} aria-label={`No. ${index + 1}. ${label(row)}`}>
+                        {shown.map((row, index) => <li key={row.tcgplayerId + row.printing}>
+                            <button type="button" className={styles.row} data-top={index < 3 ? index + 1 : undefined} data-card={cardKey(row)} data-selected={cardKey(row) === openKey || undefined}
+                                aria-haspopup="dialog" onClick={() => open(row)} aria-label={`No. ${index + 1}. ${label(row)}`}>
                                 <span className={styles.rank}>{index + 1}</span>
                                 <Thumb key={row.imageUrl} className={styles.thumb} src={row.imageUrl} />
                                 <span className={styles.cardText}>
@@ -170,7 +213,7 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                     <p className={styles.muted}>Same list, ranked by dollars instead of percent.</p>
                     <ol className={styles.dollarList}>
                         {dollarMoves(rows, direction).map(row => <li key={row.tcgplayerId + row.printing}>
-                            <button type="button" className={styles.dollarRow} onClick={() => open(row)} aria-label={`${cardName(row)}: ${dollars(row.changeUsd)}, now ${money(row.price)}. See value`}>
+                            <button type="button" className={styles.dollarRow} onClick={() => open(row)} aria-haspopup="dialog" aria-label={`${cardName(row)}: ${dollars(row.changeUsd)}, now ${money(row.price)}. See details`}>
                                 <Thumb key={row.imageUrl} className={styles.dollarThumb} src={row.imageUrl} />
                                 <span className={styles.cardText}><strong title={cardName(row)}>{cardName(row)}</strong><span className={styles.muted}>{money(row.price)}</span></span>
                                 <strong className={styles.change}>{dollars(row.changeUsd)}</strong>
@@ -178,8 +221,14 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                         </li>)}
                     </ol>
                 </section>
-                <p className={styles.note}>{ruleText(period)} Tap a card to see its full value.</p>
+                <p className={styles.note}>{ruleText(period)} Tap a card for its price chart and details.</p>
             </aside>
         </div>}
+
+        {data && openIndex >= 0 && <CardDetails rows={details} index={openIndex} direction={direction} listWindow={period} generatedAt={data.generatedAt}
+            onStep={index => { const key = cardKey(details[index]!); opener.current = key; window.history.replaceState(window.history.state, "", urlWith(key)); setOpenKey(key); }}
+            onClose={closeDetails}
+            onCheckValue={row => { closeDetails(); onOpenCard(row.tcgplayerId, row); }}
+            onFind={onFindCard && (row => { closeDetails(); onFindCard(row); })} />}
     </div>;
 }

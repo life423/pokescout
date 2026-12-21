@@ -91,7 +91,7 @@ export interface SearchGate {
     hint: string | null;
 }
 
-export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: () => void; gate?: SearchGate }) {
+export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find a copy to buy"): filled in and run once. */ startQuery?: string }) {
     const [form, setForm] = useState(initial);
     type OptionKey = "card" | "condition" | "price" | "printing" | "finish" | "edition";
     const [openOption, setOpenOption] = useState<OptionKey | null>(null);
@@ -171,11 +171,12 @@ export function CardSearch({ onShippingSettings, gate }: { onShippingSettings: (
     // Coming back from sign-in: fill in the search the visitor typed and run it once.
     const resumed = useRef(false);
     useEffect(() => {
-        if (!gate?.resumeQuery || gate.signedOut || resumed.current) return;
+        const query = startQuery || gate?.resumeQuery;
+        if (!query || gate?.signedOut || resumed.current) return;
         resumed.current = true;
-        setForm(previous => ({ ...previous, name: gate.resumeQuery! }));
+        setForm(previous => ({ ...previous, name: query }));
         requestAnimationFrame(() => searchForm.current?.requestSubmit());
-    }, [gate?.resumeQuery, gate?.signedOut]);
+    }, [startQuery, gate?.resumeQuery, gate?.signedOut]);
     useEffect(() => {
         let active = true;
         let shippingSequence = 0;
