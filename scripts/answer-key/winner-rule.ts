@@ -1,9 +1,10 @@
 // The answer key's winner rule: the cheapest acceptable copy wins unless a cleaner
-// copy costs at most N% more per condition step. Pure and deterministic, so labels
-// can be recomputed for any N without new evidence.
+// copy costs no more than the market premium for its condition steps. Premiums differ
+// by era. Pure and deterministic, so rankings can be recomputed without new evidence.
 
 export const CONDITION_BANDS = ["damaged", "heavily-played", "moderately-played", "lightly-played", "near-mint", "mint"] as const;
 export type ConditionBand = typeof CONDITION_BANDS[number];
+/** The original flat rule. Now only used for a step a premium table leaves out, and for comparison. */
 export const DEFAULT_PREMIUM_PERCENT = 25;
 
 /**
@@ -20,7 +21,8 @@ export type StepPremiums = Partial<Record<ConditionBand, number>>;
  * NM over LP 71% (64-78%), LP over MP 26% (19-38%), MP over HP 31% (9-41%) in eBay raw
  * sales, and 61%, 49% and 39% in TCGplayer market prices. So a flat 25% fits the lower
  * steps and undervalues only NM. The table sits between the two sources.
- * Modern: TCGplayer about 18% per step. "flat-25" is the original rule, kept for comparison.
+ * Modern: TCGplayer about 18% per step. Andrew chose both tables on 2026-12-21; the mint
+ * step was not measured. "flat-25" is the original rule, kept for comparison.
  */
 export const PREMIUM_PRESETS = {
     "flat-25": {},
@@ -28,6 +30,12 @@ export const PREMIUM_PRESETS = {
     modern: { "mint": 15, "near-mint": 15, "lightly-played": 15, "moderately-played": 15 },
 } satisfies Record<string, StepPremiums>;
 export type PremiumPreset = keyof typeof PREMIUM_PRESETS;
+
+/** Which premium table a card uses. */
+export type Era = "vintage" | "modern";
+/** Wizards of the Coast era sets. The premium check splits its evidence with this same list. */
+const VINTAGE_SET = /\b(base set|jungle|fossil|team rocket|gym (heroes|challenge)|neo (genesis|discovery|revelation|destiny)|legendary collection|expedition|aquapolis|skyridge|southern islands|wizards|wotc)\b/i;
+export const eraOf = (set: string): Era => VINTAGE_SET.test(set) ? "vintage" : "modern";
 
 export interface RuleCandidate {
     id: string;
@@ -40,9 +48,11 @@ export interface RuleCandidate {
 }
 
 export interface WinnerRuleOptions {
-    /** Allowed premium per condition step over the cheapest copy, in percent. Default 25. */
+    /** Uses this era's premium table. Default vintage, the era of every benchmark card. */
+    era?: Era;
+    /** Overrides the era table with one flat premium per condition step, in percent. */
     premiumPercent?: number;
-    /** Per-step premiums that replace the flat premium for the steps they name. */
+    /** Overrides the era table step by step. A step it leaves out uses premiumPercent, or 25. */
     stepPremiums?: StepPremiums;
     /** Copies below this band are excluded. Default heavily-played (damaged copies never win). */
     minimumBand?: ConditionBand;
@@ -60,7 +70,8 @@ export interface WinnerRuleResult {
     /** Upgrades that met the premium limit, including the winner when it is one. */
     qualifyingUpgrades: string[];
     excluded: { id: string; reason: "prohibited" | "unknown condition" | "unquoted delivered price" | "below minimum band" }[];
-    premiumPercent: number;
+    /** The flat premium when one decided the result; null when a per-step table did. */
+    premiumPercent: number | null;
 }
 
 export const bandRank = (band: ConditionBand) => CONDITION_BANDS.indexOf(band);
@@ -90,7 +101,8 @@ export function scheduledLimitCents(baselineDelivered: number, fromBand: Conditi
 
 export function chooseWinner(candidates: readonly RuleCandidate[], options: WinnerRuleOptions = {}): WinnerRuleResult {
     const premiumPercent = options.premiumPercent ?? DEFAULT_PREMIUM_PERCENT;
-    const stepPremiums = options.stepPremiums && Object.keys(options.stepPremiums).length ? options.stepPremiums : null;
+    const table = options.stepPremiums ?? (options.premiumPercent === undefined ? PREMIUM_PRESETS[options.era ?? "vintage"] : {});
+    const stepPremiums = Object.keys(table).length ? table : null;
     const limit = (baselineDelivered: number, from: ConditionBand, to: ConditionBand) => stepPremiums
         ? scheduledLimitCents(baselineDelivered, from, to, stepPremiums, premiumPercent)
         : upgradeLimitCents(baselineDelivered, bandRank(to) - bandRank(from), premiumPercent);
@@ -114,7 +126,7 @@ export function chooseWinner(candidates: readonly RuleCandidate[], options: Winn
         else if (bandRank(candidate.band) < bandRank(minimumBand)) excluded.push({ id: candidate.id, reason: "below minimum band" });
         else eligible.push(candidate as RuleCandidate & { band: ConditionBand; delivered: number });
     }
-    const empty = { winnerId: null, baselineId: null, ties: [], qualifyingUpgrades: [], excluded, premiumPercent };
+    const empty = { winnerId: null, baselineId: null, ties: [], qualifyingUpgrades: [], excluded, premiumPercent: stepPremiums ? null : premiumPercent };
     if (!eligible.length) return empty;
 
     // Cheapest first; at an equal total the cleaner copy, then the listing ID, so the order never depends on input order.
@@ -130,5 +142,16 @@ export function chooseWinner(candidates: readonly RuleCandidate[], options: Winn
         // An upgrade tie must itself meet the premium limit from the baseline.
         (row.band === baseline.band || qualifying.includes(row)))
         .map(row => row.id).sort();
-    return { winnerId: winner.id, baselineId: baseline.id, ties, qualifyingUpgrades: qualifying.map(row => row.id), excluded, premiumPercent };
+    return { winnerId: winner.id, baselineId: baseline.id, ties, qualifyingUpgrades: qualifying.map(row => row.id), excluded, premiumPercent: stepPremiums ? null : premiumPercent };
+}
+
+/** The rule's best copies in order: its winner, then the winner once that copy is gone, and so on. */
+export function rankCopies(candidates: readonly RuleCandidate[], options: WinnerRuleOptions = {}, count = 5): string[] {
+    const order: string[] = [];
+    while (order.length < count) {
+        const { winnerId } = chooseWinner(candidates.filter(row => !order.includes(row.id)), options);
+        if (!winnerId) break;
+        order.push(winnerId);
+    }
+    return order;
 }

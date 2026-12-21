@@ -3,6 +3,8 @@
 //
 //   npm run answerkey:labels -- [--premium 25]
 //
+// The winner rule uses each card's era premiums unless --premium sets one flat percent.
+//
 // A label is "sure" only when the audit names a preferred listing ID and the winner rule,
 // applied over the known bands, picks that same copy. Everything else is "needs-Andrew":
 // thin, conflicting or model-only evidence is flagged instead of guessed.
@@ -10,7 +12,7 @@ import fs from "node:fs/promises";
 import { AUDIT_CARDS, AUDIT_EVIDENCE_FILE, argument } from "./config.ts";
 import { readLabels, writeLabels, type CardLabel, type LabelCandidate, type LabelFile } from "./labels.ts";
 import { listingIdFor, readSnapshot, type CardSnapshot } from "./snapshot.ts";
-import { chooseWinner, CONDITION_BANDS, DEFAULT_PREMIUM_PERCENT, type ConditionBand } from "./winner-rule.ts";
+import { chooseWinner, CONDITION_BANDS, type ConditionBand } from "./winner-rule.ts";
 
 interface EvidenceCard {
     prefer?: string; preferStrength?: "weak"; ties?: string[];
@@ -19,7 +21,9 @@ interface EvidenceCard {
     notes: string;
 }
 
-const premiumPercent = Number(argument("premium", String(DEFAULT_PREMIUM_PERCENT)));
+const flat = argument("premium");
+const premiumPercent = flat === undefined ? null : Number(flat);
+const ruleName = premiumPercent === null ? "winner rule" : `${premiumPercent}% winner rule`;
 const evidence = JSON.parse(await fs.readFile(AUDIT_EVIDENCE_FILE, "utf8")) as { cards: Record<string, EvidenceCard> };
 const previous = await readLabels();
 const file: LabelFile = { version: 1, premiumPercent, updatedAt: "", cards: {} };
@@ -75,24 +79,24 @@ for (const card of AUDIT_CARDS) {
         else preferNote = `the audit prefers a $${total} local winner, but ${matches.length} recorded winners match that total`;
     } else if (audit.prefer) prefer = listingIdFor(audit.prefer);
 
-    const rule = chooseWinner([...candidates.values()].map(row => ({ id: row.id, band: row.band, delivered: row.delivered, prohibited: vetoed.has(row.id) })), { premiumPercent });
+    const rule = chooseWinner([...candidates.values()].map(row => ({ id: row.id, band: row.band, delivered: row.delivered, prohibited: vetoed.has(row.id) })), premiumPercent === null ? { era: card.era } : { premiumPercent });
     const auditTies = (audit.ties ?? []).map(listingIdFor);
     let best: string | null, confidence: CardLabel["confidence"] = "needs-Andrew", reason: string;
     if (prefer) {
         best = prefer;
         const agrees = rule.winnerId === prefer || rule.ties.includes(prefer);
         const priced = candidates.get(prefer)?.delivered != null;
-        if (audit.preferStrength !== "weak" && agrees && priced && !vetoed.has(prefer)) { confidence = "sure"; reason = `Audit prefers this copy and the ${premiumPercent}% winner rule agrees.`; }
+        if (audit.preferStrength !== "weak" && agrees && priced && !vetoed.has(prefer)) { confidence = "sure"; reason = `Audit prefers this copy and the ${ruleName} agrees.`; }
         else reason = audit.preferStrength === "weak" ? `Audit wording is ambiguous about whether this was a preference or the app's pick.` :
             !priced ? "Audit prefers this copy, but no frozen delivered price was saved locally." :
-            `Audit prefers this copy; the ${premiumPercent}% winner rule over the known bands picks ${rule.winnerId ?? "nothing"}${rule.winnerId && candidates.get(rule.winnerId)?.bandSource === "model" ? " (model bands)" : ""}.`;
+            `Audit prefers this copy; the ${ruleName} over the known bands picks ${rule.winnerId ?? "nothing"}${rule.winnerId && candidates.get(rule.winnerId)?.bandSource === "model" ? " (model bands)" : ""}.`;
         if (preferNote) reason = `${reason} ${preferNote}.`;
     } else if (auditTies.length) {
         best = auditTies.includes(rule.winnerId ?? "") ? rule.winnerId : auditTies[0]!;
         reason = `Audit accepts ${auditTies.length} different copies; confirm which one, or keep both as ties.`;
     } else {
         best = rule.winnerId;
-        reason = best ? `No audit preference by ID; the ${premiumPercent}% winner rule picks this over ${candidates.size} candidate(s)${candidates.get(best)?.bandSource === "model" ? " using model bands" : ""}.`
+        reason = best ? `No audit preference by ID; the ${ruleName} picks this over ${candidates.size} candidate(s)${candidates.get(best)?.bandSource === "model" ? " using model bands" : ""}.`
             : candidates.size ? "No candidate has both a known band and a quoted delivered price." : "The audit names no listing IDs for this card.";
         if (preferNote) reason = `${reason} ${preferNote}.`;
     }

@@ -9,7 +9,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { AUDIT_CARDS, INSPECT_DIR, INSPECT_ROUND2_DIR, JUDGMENT_DIR, JUDGMENT_ROUND2_DIR, ROUND2_SAMPLE_FILE } from "./config.ts";
 import { mergeRounds } from "./merge-rounds.ts";
-import { readLabels, SHORT_TO_BAND, writeLabels, type CardLabel, type CollectorJudgment, type CopyJudgment, type JudgmentConfidence, type ShortBand } from "./labels.ts";
+import { readLabels, SHORT_TO_BAND, writeLabels, type CardLabel, type CollectorJudgment, type CopyJudgment, type JudgmentConfidence, type RuleRanking, type ShortBand } from "./labels.ts";
+import { chooseWinner, rankCopies, type Era, type RuleCandidate } from "./winner-rule.ts";
 
 interface PacketCopy { letter: string; listingId: string; delivered: number | null; photoCount: number }
 interface RawCopy {
@@ -67,6 +68,17 @@ export function toCollectorJudgment(raw: RawJudgment, packet: { copies: PacketCo
     };
 }
 
+/** The winner rule over the copies the judgment put in its top five or called acceptable. */
+export function rankByRule(judgment: CollectorJudgment, era: Era): RuleRanking {
+    const accepted = new Set([...judgment.top5, ...judgment.acceptable]);
+    const copies: RuleCandidate[] = judgment.copies.filter(copy => copy.exactCard === "yes" && accepted.has(copy.id))
+        .map(copy => ({ id: copy.id, band: copy.band ? SHORT_TO_BAND[copy.band] : null, delivered: copy.delivered, prohibited: copy.neverRecommend }));
+    const top5 = rankCopies(copies, { era }), winner = top5[0] ?? null;
+    return { era, winner, top5, flat25Winner: chooseWinner(copies, { premiumPercent: 25 }).winnerId,
+        // Merging drops the letters of copies only round 1 saw.
+        firstRoundGradeOnly: !!judgment.rounds && !!winner && !judgment.copies.find(copy => copy.id === winner)?.letter };
+}
+
 /** The label an ai-provisional judgment implies. Andrew's labels keep their own picks. */
 export function applyJudgment(label: CardLabel, judgment: CollectorJudgment): CardLabel {
     if (label.source === "Andrew") return { ...label, collector: judgment };
@@ -111,7 +123,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
     const outcomes: Record<string, number> = {};
     let applied = 0;
-    const problems: string[] = [];
+    const problems: string[] = [], moved: string[] = [];
     for (const card of AUDIT_CARDS) {
         try {
             let judgment = await load(JUDGMENT_DIR, INSPECT_DIR, card.slug);
@@ -121,11 +133,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
                 judgment = { ...merged.judgment, rounds: merged.rounds };
                 outcomes[merged.rounds.outcome] = (outcomes[merged.rounds.outcome] ?? 0) + 1;
             }
-            labels.cards[card.slug] = applyJudgment(labels.cards[card.slug]!, judgment);
+            const rule = rankByRule(judgment, card.era);
+            labels.cards[card.slug] = { ...applyJudgment(labels.cards[card.slug]!, judgment), rule };
+            if (rule.winner !== rule.flat25Winner) moved.push(card.slug);
             applied++;
         } catch (error) { problems.push(missing(error) ? `${card.slug}: no judgment` : `${card.slug}: ${error instanceof Error ? error.message : String(error)}`); }
     }
     if (Object.keys(outcomes).length) console.log("Second round:", outcomes);
-    await writeLabels(labels);
+    console.log(`Rule winners the era premiums move from the flat 25% rule: ${moved.join(", ") || "none"}`);
+    await writeLabels({ ...labels, premiumPercent: null });
     console.log(`Applied ${applied} judgment(s).${problems.length ? `\n${problems.join("\n")}` : ""}`);
 }

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { writeJsonAtomic } from "../../server/lib/atomic-json.ts";
 import { LABELS_FILE } from "./config.ts";
 import type { RoundComparison } from "./merge-rounds.ts";
-import type { ConditionBand } from "./winner-rule.ts";
+import type { ConditionBand, Era } from "./winner-rule.ts";
 
 export type LabelConfidence = "sure" | "needs-Andrew";
 
@@ -64,10 +64,25 @@ export interface CollectorJudgment {
     rounds?: RoundComparison;
 }
 
+/**
+ * What the winner rule makes of the copies the photo judgment found acceptable, by grade and
+ * price alone. Kept beside the photo pick, never in place of it: the rule cannot see how clean
+ * a copy is within its grade.
+ */
+export interface RuleRanking {
+    era: Era;
+    winner: string | null;
+    top5: string[];
+    /** The original flat 25% rule's winner over the same copies. */
+    flat25Winner: string | null;
+    /** The winner's grade comes only from the first photo round, whose grades mostly fell on a second look. */
+    firstRoundGradeOnly: boolean;
+}
+
 export interface CardLabel {
     audit: number;
     name: string;
-    /** Best copy by listing ID, chosen by the winner rule over the acceptable candidates. Null when unknown. */
+    /** Best copy by listing ID: Andrew's or the photo judgment's pick, or the audit draft's. Null when unknown. */
     best: string | null;
     /** Other defensible first choices. A pick of any of these is a tie hit. */
     ties: string[];
@@ -82,11 +97,14 @@ export interface CardLabel {
     reviewedAt?: string;
     /** The photo-inspection judgment behind an ai-provisional label (kept after Andrew confirms). */
     collector?: CollectorJudgment;
+    /** The winner rule's ranking of the photo-judged copies, for comparison with `best`. */
+    rule?: RuleRanking;
     /** The audit's own best copy before the photo inspection replaced it, for comparison. */
     auditBest?: string | null;
 }
 
-export interface LabelFile { version: 1; premiumPercent: number; updatedAt: string; cards: Record<string, CardLabel> }
+/** premiumPercent is a flat premium that overrode the era tables, or null when they applied. */
+export interface LabelFile { version: 1; premiumPercent: number | null; updatedAt: string; cards: Record<string, CardLabel> }
 
 export async function readLabels(): Promise<LabelFile | null> {
     try { return JSON.parse(await fs.readFile(LABELS_FILE, "utf8")) as LabelFile; }

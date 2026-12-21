@@ -12,6 +12,7 @@ import path from "node:path";
 import { DATA_DIR } from "../../server/lib/paths.ts";
 import { AUDIT_CARDS, REPORT_DIR, argument } from "./config.ts";
 import { isOtherCopy, median, medianInterval, saleTitleBand } from "./sale-titles.ts";
+import { eraOf } from "./winner-rule.ts";
 
 // Reads only: any network request is a bug, so fetch is disabled outright.
 globalThis.fetch = (() => { throw new Error("premium-check makes no network requests."); }) as typeof fetch;
@@ -28,8 +29,6 @@ const SHORT: Record<Step, string> = {
   "Heavily Played": "HP",
   Damaged: "DMG",
 };
-
-const VINTAGE_SET = /\b(base set|jungle|fossil|team rocket|gym (heroes|challenge)|neo (genesis|discovery|revelation|destiny)|legendary collection|expedition|aquapolis|skyridge|southern islands|wizards|wotc)\b/i;
 
 interface CardPrices {
   id: number;
@@ -84,7 +83,7 @@ async function readCache(): Promise<{ cards: Map<number, CardPrices[]>; sold: So
           id,
           name: String(entry.data.name),
           set: setName,
-          vintage: VINTAGE_SET.test(setName),
+          vintage: eraOf(setName) === "vintage",
           variant,
           prices: {},
         };

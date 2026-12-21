@@ -3,6 +3,7 @@
 // data/answer-key folder: listing IDs, prices, photos, labels and reports.
 import path from "node:path";
 import { ROOT } from "../../server/lib/paths.ts";
+import { eraOf, type Era } from "./winner-rule.ts";
 
 /** Where snapshots, labels, photos and reports live. Override to share one copy between checkouts. */
 export const ANSWER_KEY_DIR = process.env.POKESCOUT_ANSWER_KEY_DIR ? path.resolve(process.env.POKESCOUT_ANSWER_KEY_DIR) : path.join(ROOT, "data", "answer-key");
@@ -30,10 +31,12 @@ export interface AnswerKeyCard {
     name: string;
     number: string;
     set: string;
+    /** Which condition premiums apply. */
+    era: Era;
 }
 
 const card = (audit: number, name: string, number: string, set: string): AnswerKeyCard =>
-    ({ audit, name, number, set, slug: `${String(audit).padStart(2, "0")}-${`${name} ${number}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}` });
+    ({ audit, name, number, set, era: eraOf(set), slug: `${String(audit).padStart(2, "0")}-${`${name} ${number}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}` });
 
 /** The 50 audited English Unlimited holo searches, in audit order. */
 export const AUDIT_CARDS: readonly AnswerKeyCard[] = [
@@ -57,7 +60,7 @@ export const AUDIT_CARDS: readonly AnswerKeyCard[] = [
 ];
 
 /** Reserved for one final fresh-search check. Never snapshot, label or tune on these. */
-export const HOLDOUT_CARDS: readonly Omit<AnswerKeyCard, "audit" | "slug">[] = [
+export const HOLDOUT_CARDS: readonly Omit<AnswerKeyCard, "audit" | "slug" | "era">[] = [
     { name: "Ninetales", number: "12/102", set: "Base Set" },
     { name: "Gyarados", number: "6/102", set: "Base Set" },
     { name: "Venusaur", number: "15/102", set: "Base Set" },

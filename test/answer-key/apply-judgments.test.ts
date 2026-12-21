@@ -1,7 +1,7 @@
 // Synthetic fixtures only: no real listing IDs, prices or photos.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyJudgment, toCollectorJudgment } from "../../scripts/answer-key/apply-judgments.ts";
+import { applyJudgment, rankByRule, toCollectorJudgment } from "../../scripts/answer-key/apply-judgments.ts";
 import type { CardLabel } from "../../scripts/answer-key/labels.ts";
 
 const coverage = { front: true, back: true, corners: true, edges: true, holo: true, closeups: false };
@@ -49,6 +49,15 @@ test("an ai-provisional label replaces the audit pick but never claims to be sur
     assert.deepEqual(updated.ties, ["v1|100000001|0"]);
     assert.equal(updated.band, "near-mint");
     assert.ok(updated.prohibited.some(row => row.id === "v1|100000003|0"));
+});
+
+test("the winner rule ranks only the copies the judgment accepted, beside the photo pick", () => {
+    const judgment = toCollectorJudgment(raw, packet, "");
+    // A is LP at $20, B is NM at $30: 50% more is inside vintage's 65%, but not modern's 15% or the flat 25%.
+    assert.deepEqual(rankByRule(judgment, "vintage"), { era: "vintage", winner: "v1|100000002|0", top5: ["v1|100000002|0", "v1|100000001|0"],
+        flat25Winner: "v1|100000001|0", firstRoundGradeOnly: false });
+    assert.equal(rankByRule(judgment, "modern").winner, "v1|100000001|0");
+    assert.equal(rankByRule({ ...judgment, top5: [judgment.best!], acceptable: [] }, "modern").winner, "v1|100000002|0", "copies it did not accept never win");
 });
 
 test("Andrew's confirmed label keeps its picks; the judgment is attached beside it", () => {

@@ -1,7 +1,8 @@
 // Synthetic fixtures only: no real listing IDs, prices or photos.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseWinner, PREMIUM_PRESETS, scheduledLimitCents, upgradeLimitCents, type RuleCandidate } from "../../scripts/answer-key/winner-rule.ts";
+import { AUDIT_CARDS } from "../../scripts/answer-key/config.ts";
+import { chooseWinner, eraOf, PREMIUM_PRESETS, rankCopies, scheduledLimitCents, upgradeLimitCents, type RuleCandidate } from "../../scripts/answer-key/winner-rule.ts";
 
 const copy = (id: string, band: RuleCandidate["band"], delivered: number | null, prohibited = false): RuleCandidate => ({ id, band, delivered, prohibited });
 
@@ -13,22 +14,22 @@ test("the cheapest copy wins within one condition band", () => {
 });
 
 test("a cleaner copy wins when its premium is within N% per condition step", () => {
-    const within = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.5)]);
+    const within = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.5)], { premiumPercent: 25 });
     assert.equal(within.winnerId, "lp", "exactly 25% more for one step qualifies");
-    const beyond = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.51)]);
+    const beyond = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.51)], { premiumPercent: 25 });
     assert.equal(beyond.winnerId, "mp", "one cent over the limit does not");
 });
 
 test("each condition step adds another N% allowance", () => {
-    assert.equal(chooseWinner([copy("hp", "heavily-played", 10), copy("lp", "lightly-played", 15)]).winnerId, "lp");
-    assert.equal(chooseWinner([copy("hp", "heavily-played", 10), copy("lp", "lightly-played", 15.01)]).winnerId, "hp");
+    assert.equal(chooseWinner([copy("hp", "heavily-played", 10), copy("lp", "lightly-played", 15)], { premiumPercent: 25 }).winnerId, "lp");
+    assert.equal(chooseWinner([copy("hp", "heavily-played", 10), copy("lp", "lightly-played", 15.01)], { premiumPercent: 25 }).winnerId, "hp");
     assert.equal(upgradeLimitCents(10, 2, 25), 1500);
     assert.equal(upgradeLimitCents(19.99, 1, 25), 2498, "limits round down to whole cents");
 });
 
 test("upgrades are measured from the cheapest copy and never chained", () => {
     // NM is within 25% of LP, but two steps above MP it needs <= $15.00.
-    const result = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.5), copy("nm", "near-mint", 15.6)]);
+    const result = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.5), copy("nm", "near-mint", 15.6)], { premiumPercent: 25 });
     assert.equal(result.winnerId, "lp");
     assert.deepEqual(result.qualifyingUpgrades, ["lp"]);
 });
@@ -59,7 +60,7 @@ test("same-band copies within the tie tolerance are acceptable ties", () => {
 });
 
 test("an upgrade tie must also meet the premium limit", () => {
-    const result = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.3), copy("lp-over", "lightly-played", 12.6)]);
+    const result = chooseWinner([copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12.3), copy("lp-over", "lightly-played", 12.6)], { premiumPercent: 25 });
     assert.equal(result.winnerId, "lp");
     assert.deepEqual(result.ties, []);
 });
@@ -76,12 +77,39 @@ test("the premium setting is configurable, including zero", () => {
     const rows = [copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 11)];
     assert.equal(chooseWinner(rows, { premiumPercent: 0 }).winnerId, "mp");
     assert.equal(chooseWinner(rows, { premiumPercent: 10 }).winnerId, "lp");
-    assert.equal(chooseWinner(rows).premiumPercent, 25);
+    assert.equal(chooseWinner(rows, { premiumPercent: 10 }).premiumPercent, 10);
+    assert.equal(chooseWinner(rows).premiumPercent, null, "an era table decided");
+});
+
+test("each era has its own default premiums", () => {
+    const lpNm = (nm: number) => [copy("lp", "lightly-played", 10), copy("nm", "near-mint", nm)];
+    assert.equal(chooseWinner(lpNm(16.5)).winnerId, "nm", "vintage by default: NM may cost 65% more");
+    assert.equal(chooseWinner(lpNm(16.51)).winnerId, "lp");
+    assert.equal(chooseWinner(lpNm(11.5), { era: "modern" }).winnerId, "nm", "modern allows 15%");
+    assert.equal(chooseWinner(lpNm(11.51), { era: "modern" }).winnerId, "lp");
+    for (const [worse, better] of [["moderately-played", "lightly-played"], ["heavily-played", "moderately-played"]] as const) {
+        assert.equal(chooseWinner([copy("worse", worse, 10), copy("better", better, 13)]).winnerId, "better", "lower vintage steps allow 30%");
+        assert.equal(chooseWinner([copy("worse", worse, 10), copy("better", better, 13.01)]).winnerId, "worse");
+    }
+});
+
+test("sets are split into eras; every benchmark card is vintage", () => {
+    for (const set of ["Base Set", "Team Rocket", "Neo Genesis", "Skyridge"]) assert.equal(eraOf(set), "vintage");
+    for (const set of ["Evolving Skies", "151", "Celebrations", ""]) assert.equal(eraOf(set), "modern");
+    assert.ok(AUDIT_CARDS.every(card => card.era === "vintage"));
+});
+
+test("the rule's order is its winner, then the winner without that copy", () => {
+    const rows = [copy("mp", "moderately-played", 10), copy("lp", "lightly-played", 12), copy("lp-high", "lightly-played", 40),
+        copy("veto", "near-mint", 5, true)];
+    assert.deepEqual(rankCopies(rows), ["lp", "mp", "lp-high"]);
+    assert.deepEqual(rankCopies(rows, {}, 2), ["lp", "mp"]);
+    assert.deepEqual(rankCopies([]), []);
 });
 
 test("a per-step premium table replaces the flat premium for the steps it names", () => {
     const rows = [copy("lp", "lightly-played", 10), copy("nm", "near-mint", 15.5)];
-    assert.equal(chooseWinner(rows).winnerId, "lp");
+    assert.equal(chooseWinner(rows, { premiumPercent: 25 }).winnerId, "lp");
     assert.equal(chooseWinner(rows, { stepPremiums: PREMIUM_PRESETS.vintage }).winnerId, "nm");
     assert.equal(chooseWinner(rows, { stepPremiums: PREMIUM_PRESETS.modern }).winnerId, "lp");
     // A step the table leaves out falls back to the flat premium.

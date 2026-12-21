@@ -15,6 +15,7 @@ import { photoCheckReason, STALE_STAMP_REASON, unsupportedReason } from "./diagn
 import { readLabels, tieHit, type CardLabel } from "./labels.ts";
 import { replay, type ReplayResult } from "./replay.ts";
 import { readSnapshot, type CardSnapshot } from "./snapshot.ts";
+import { PREMIUM_PRESETS } from "./winner-rule.ts";
 
 type MissKind = "not discovered" | "not reviewed" | "timed out" | "rejected" | "outranked" | "no pick";
 interface CardScore {
@@ -23,6 +24,8 @@ interface CardScore {
     source: CardLabel["source"]; judgment: "high" | "medium" | "low" | null;
     /** The pipeline winner is in the collector's top five / was inspected at all, and the band the collector saw on it. */
     top5: boolean; winnerInspected: boolean | null; winnerBand: string | null;
+    /** The pipeline winner is the winner rule's own pick / in its top five. Grade and price only, so a second opinion, not the label. */
+    ruleWinner: string | null; ruleExact: boolean; ruleTop5: boolean;
     /** The newest local run's recorded first pick, and how the collector judged it. */
     savedPick: string | null; savedPickVerdict: string | null;
     scoreable: boolean; winner: string | null; picks: string[]; selection: ReplayResult["selection"];
@@ -120,6 +123,7 @@ for (const card of AUDIT_CARDS) {
     scores.push({ slug: card.slug, audit: card.audit, name: card.name, confidence: label.confidence, best: label.best, ties: label.ties,
         source: label.source, judgment: label.collector?.confidence ?? null,
         top5: !!winner && !!label.collector?.top5.includes(winner), winnerInspected: label.collector ? !!judged(winner) : null,
+        ruleWinner: label.rule?.winner ?? null, ruleExact: !!winner && winner === label.rule?.winner, ruleTop5: !!winner && !!label.rule?.top5.includes(winner),
         winnerBand: judged(winner)?.band ?? null, savedPick, savedPickVerdict: verdict(savedPick),
         scoreable: assessedRuns.length > 0, winner, picks, exclusions, poolSize: result.pool.length, selection: result.selection, exact, tie,
         prohibitedWinner: !!winner && label.prohibited.some(row => row.id === winner),
@@ -138,6 +142,7 @@ const summarize = (rows: CardScore[]) => ({
     labeled: rows.length, exact: rows.filter(row => row.exact).length, tie: rows.filter(row => row.tie).length,
     exactPercent: pct(rows.filter(row => row.exact).length, rows.length), tiePercent: pct(rows.filter(row => row.tie).length, rows.length),
     top5: rows.filter(row => row.top5).length,
+    ruleExact: rows.filter(row => row.ruleExact).length, ruleTop5: rows.filter(row => row.ruleTop5).length,
     /** The pipeline picked a copy no inspector has looked at: unknown, neither right nor wrong. */
     unjudgedWinner: rows.filter(row => row.winner && row.winnerInspected === false).length,
     prohibitedWinner: rows.filter(row => row.prohibitedWinner).length,
@@ -164,13 +169,17 @@ await fs.mkdir(REPORT_DIR, { recursive: true });
 const base = path.join(REPORT_DIR, `${version}-${date}`);
 await fs.writeFile(`${base}.json`, JSON.stringify(report, null, 2) + "\n");
 const line = (name: string, s: ReturnType<typeof summarize>) =>
-    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.top5} | ${s.unjudgedWinner} | ${s.prohibitedWinner} | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
+    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.top5} | ${s.ruleExact} | ${s.ruleTop5} | ${s.unjudgedWinner} | ${s.prohibitedWinner} | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
+const premiums = labels.premiumPercent === null
+    ? `Winner rule premiums by era: ${[...new Set(AUDIT_CARDS.map(card => card.era))].map(era => `${era} NM ${PREMIUM_PRESETS[era]["near-mint"]}% / LP ${PREMIUM_PRESETS[era]["lightly-played"]}% / MP ${PREMIUM_PRESETS[era]["moderately-played"]}%`).join("; ")}.`
+    : `Winner rule premium ${labels.premiumPercent}% per condition step.`;
 const markdown = [`# Answer key score: ${version} (${date}, ${commit})`, "",
-    `Winner rule premium ${labels.premiumPercent}% per condition step. Offline, $0, ${report.networkRequests} network requests.`, "", report.method, "",
-    "| Set | Labeled | Exact ID | Exact or acceptable | First pick in top 5 | First pick never inspected | First pick prohibited | Prohibited anywhere in five | Misses |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    `${premiums} Offline, $0, ${report.networkRequests} network requests.`, "", report.method, "",
+    "| Set | Labeled | Exact ID | Exact or acceptable | First pick in top 5 | First pick is the rule's | First pick in the rule's top 5 | First pick never inspected | First pick prohibited | Prohibited anywhere in five | Misses |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     line("All labeled cards", report.all), line("Cards with saved assessments", report.scoreable), line("Sure labels (human-confirmed or audit-agreed)", report.sure), line("Sure, with saved assessments", report.sureScoreable),
     line("AI photo labels, high/medium confidence", report.aiHighMedium), line("AI photo labels high/medium, with saved assessments", report.aiHighMediumScoreable), "",
     "Exact or acceptable is lenient: always taking the cheapest inspected copy also scores high on it. Judge ranking changes by exact ID and first pick in top 5.", "",
+    "The rule columns compare with the winner rule over the same photo-judged copies. It sees only grade and price, so it cannot tell a clean copy from a scratched one in the same grade.", "",
     "Label sources: " + Object.entries(scores.reduce((all, row) => { all[row.source] = (all[row.source] ?? 0) + 1; return all; }, {} as Record<string, number>)).map(([k, n]) => `${k} ${n}`).join(", ") +
         ". ai-provisional labels come from Claude's blind inspection of the seller photos; only Andrew's confirmations are ground truth.", "",
     `Per local run (recorded answers where today's request matches): ${report.perRun.exact}/${report.perRun.runs} exact, ${report.perRun.tie}/${report.perRun.runs} exact or tie.`, "",
