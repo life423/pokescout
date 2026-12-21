@@ -315,3 +315,62 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await page.close();
     }
 });
+
+test("Find only warns about a different seller set, retaining other corrections", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage();
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin || url.pathname.startsWith("/api/")) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+            body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main></main>' });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
+        const cases = [
+            ["BS2", "Base Set 2"], ["", ""], ["", "Unknown"], ["Base Set", "Base Set 2"],
+            ["BS2", "Jungle"], ["BS2", "Base Set 2", true],
+        ];
+        const cards = cases.map(([titleSet, specific, wrongFinish], index) => {
+            const listing = { id: String(index), title: ["Alakazam", titleSet, "1/130", wrongFinish ? "Non-holo" : "Holo"].filter(Boolean).join(" "),
+                sourceFingerprint: "fixture", price: 12, shipping: 0, total: 12, images: [], reasons: [], condition: "Ungraded" };
+            const observations = [titleSet, specific].flatMap((value, i) => !value ? [] : [{
+                field: "set", value, source: i ? "item-specifics" : "title", photoIndex: null,
+                evidence: i ? "Set: " + value : listing.title, supersededByPhoto: value !== "Base Set 2",
+                relation: value === "Base Set 2" ? "supports" : "inconclusive",
+            }]);
+            const fact = (field, value, sellerCorrections = []) => ({ field, value, sellerCorrections,
+                source: "photo", photoIndices: [1], evidence: "Synthetic front" });
+            const result = { listingId: listing.id, sourceFingerprint: "fixture", identityStatus: "confirmed", verdict: "likely-match",
+                photos: [], warnings: [], observations, remainingQuestions: [], resolvedIdentity: [
+                    fact("name", "Alakazam"), fact("number", "1/130"),
+                    fact("set", "Base Set 2", observations.filter(o => o.supersededByPhoto).map(o => o.evidence)),
+                    fact("finish", "holo", wrongFinish ? ["Non-holo"] : []),
+                ] };
+            return React.createElement("section", { key: index }, React.createElement(SearchListingCard, {
+                listing, review: { state: { result } }, onShowListing() {} }));
+        });
+        createRoot(document.querySelector("main")).render(cards);
+    });
+    const rows = page.locator("main > section");
+    await rows.last().waitFor({ timeout: 5000 });
+    for (const width of [412, 820, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        const warnings = await rows.evaluateAll(nodes => nodes.map(row =>
+            row.textContent.match(/Photo identification differs from the listing’s ([^.]+)/)?.[1] ?? ""));
+        assert.deepEqual(warnings, ["", "", "", "set", "set", "finish"]);
+        assert.equal(await rows.first().locator("h3").innerText(), "Alakazam BS2 1/130 Holo");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    for (const index of [0, 3]) {
+        const row = rows.nth(index);
+        await row.locator("h3 button").click({ timeout: 3000 });
+        await row.getByText("Card details and sources").click({ timeout: 3000 });
+        assert.equal(await row.getByText("Seller detail corrected by photo evidence").count(), index === 3 ? 1 : 0);
+    }
+});

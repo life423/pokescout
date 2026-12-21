@@ -8,6 +8,8 @@ import styles from "./SearchListingCard.module.css";
 import { sellerConditionClass, sellerWarningText } from "../../../shared/condition-wording.ts";
 import { sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
+import { canonicalBaseSet2 } from "../../../shared/sets.ts";
+import { plainText } from "../../../shared/text.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
 import { StatusIcon } from "./StatusIcon";
 import { SlabLabel } from "./SlabLabel";
@@ -93,6 +95,17 @@ function valueLabel(field: IdentityField, value: string) {
     if (field === "edition") return ({ "first-edition": "1st Edition", "1st edition": "1st Edition", unlimited: "Unlimited", shadowless: "Shadowless" } as Record<string, string>)[normalized] ?? value;
     return value;
 }
+
+// Presentation only. Keep the original observations and review intact for eligibility and ranking.
+function differsFromSet(value: string, identified: string) {
+    const key = (name: string) => {
+        const text = plainText(name).replace(/^set /, "");
+        return /^bs ?2$/.test(text) ? "base set 2" : canonicalBaseSet2(text);
+    };
+    const seller = key(value);
+    return !!seller && !/^(?:unknown|not specified|not listed|not provided|n a|none|does not apply)$/.test(seller) && seller !== key(identified);
+}
+
 function groupEvidence(observations: IdentityObservation[]) {
     const groups = new Map<string, { field: IdentityField; value: string; sources: IdentityObservation[] }>();
     for (const observation of observations) {
@@ -230,15 +243,22 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const identityConfirmed = report?.identityStatus === "confirmed" && !conflict &&
         (!listing.sourceFingerprint || report.sourceFingerprint === listing.sourceFingerprint);
     const slab = identityConfirmed && !excluded ? report?.slabLabel : undefined;
-    const correctedIdentity = identityConfirmed && report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint && report.resolvedIdentity?.some(item => ["photo", "catalog"].includes(item.source) && item.sellerCorrections.length)
-        ? report.resolvedIdentity : [];
+    const identity = identityConfirmed && report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint
+        ? report.resolvedIdentity?.filter(item => ["photo", "catalog"].includes(item.source)) ?? [] : [];
+    const corrections = identity.filter(item => item.sellerCorrections.some(quote => {
+        if (item.field !== "set") return true;
+        // A quote can include the entire title. Compare the set claim itself when available.
+        const claims = report?.observations.filter(o => o.field === "set" && o.source !== "photo" && o.evidence === quote) ?? [];
+        return claims.length ? claims.some(o => differsFromSet(o.value, item.value)) : differsFromSet(quote, item.value);
+    }));
+    const correctedIdentity = corrections.length ? identity : [];
     const photographedCard = (["name", "number", "set", "finish", "edition"] as const).flatMap(field => {
-        const fact = correctedIdentity.find(item => item.field === field && ["photo", "catalog"].includes(item.source));
+        const fact = correctedIdentity.find(item => item.field === field);
         return fact ? [valueLabel(field, fact.value)] : [];
     }).join(" · ");
-    const correctionFields = correctedIdentity.filter(item => ["photo", "catalog"].includes(item.source) && item.sellerCorrections.length).map(item => labels[item.field].toLowerCase());
+    const correctionFields = corrections.map(item => labels[item.field].toLowerCase());
     const correctionSummary = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(correctionFields);
-    const photoIdentification = correctedIdentity.filter(item => ["photo", "catalog"].includes(item.source) && item.sellerCorrections.length)
+    const photoIdentification = corrections
         .map(item => `${labels[item.field]}: ${valueLabel(item.field, item.value)}`).join(" · ");
     const slabCard = slab && (["name", "number", "set"] as const).map(field =>
         report?.resolvedIdentity?.find(fact => fact.field === field && (fact.source === "photo" || fact.source === "catalog"))?.value);
@@ -253,6 +273,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const remaining = report?.remainingQuestions ?? [...listing.reasons.filter(reason => !answered.has(reason)), ...(report?.warnings ?? [])];
     const questions = [...new Set(remaining)];
     const refine = questions.includes(editionQuestion) ? "edition" : questions.includes(finishQuestion) ? "finish" : null;
+    const identifiedSet = identity.find(item => item.field === "set")?.value;
     const evidence = groupEvidence(report?.observations ?? []);
     const conflicts = evidence.filter(group => group.sources.some(source => source.relation === "conflicts"))
         .map(group => `${labels[group.field]} differs from your search: ${group.value}.`);
@@ -524,7 +545,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                             {evidence.length > 0 && <ul className={styles.evidenceGroups}>{evidence.map(group => <li key={`${group.field}-${group.value}`}>
                                 <div className={styles.evidenceHeading}><strong>{labels[group.field]}</strong><span>{group.value}</span></div>
                                 {group.sources.some(source => source.relation === "conflicts") ? <p className={styles.conflict}>Different from your search</p>
-                                    : group.sources.every(source => source.supersededByPhoto) ? <p className={styles.caption}>Seller detail corrected by photo evidence</p>
+                                    : group.sources.every(source => source.supersededByPhoto) &&
+                                        (group.field !== "set" || !identifiedSet || differsFromSet(group.value, identifiedSet)) ? <p className={styles.caption}>Seller detail corrected by photo evidence</p>
                                     : group.sources.some(source => source.relation === "inconclusive") && !group.sources.some(source => source.relation === "supports") ? <p className={styles.caption}>Not enough to confirm this detail</p> : null}
                                 <details className={styles.sources}><summary>Sources</summary><ul className={styles.evidenceSources}>{group.sources.map((observation, index) => {
                                     const photoUrl = observation.source === "photo" ? checkedPhotos.find(photo => photo.index === observation.photoIndex)?.url : null;
