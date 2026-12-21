@@ -1241,6 +1241,44 @@ test("Ditto holo quotes favor compatible titles over explicit non-holo titles wi
     assert.equal(probes.length, 5);
 });
 
+for (const suspect of ["Pichu 39/108 Neo Genesis", "Japanese Pichu No. 172 Neo Genesis"]) {
+    test("Pichu reserves scarce shipping reads for matching titles before " + suspect, async () => {
+        const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
+        const f = harness(Array.from({ length: 6 }, () => pichu));
+        const target = f.rows[5]!;
+        for (const [i, row] of f.rows.entries()) {
+            row.title = i === 0 ? suspect : "Pichu 012/111 Neo Genesis Unlimited Holo";
+            row.price = [7, 38, 46, 54, 60, 65][i]!;
+            row.shipping = row.total = null;
+            if (i >= 4) row.images = Array.from({ length: i === 4 ? 15 : 12 }, (_, j) => row.image + "?n=" + j);
+        }
+        const read = f.services.review;
+        f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: args[0].images!.length });
+        const quotes: string[] = [];
+        f.services.recover = async id => {
+            quotes.push(id);
+            return id === target.id ? { price: 65, shipping: 8.95, total: 73.95, availability: "ACTIVE", shippingDestination: zip, checkedAt: at } : null;
+        };
+        await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
+        assert.equal(quotes.length, 5);
+        assert.ok(f.calls.some(call => call.stage === "deep" && call.id === target.id), "expected condition review of the $73.95 copy");
+        assert.ok(!quotes.includes(f.rows[0]!.id));
+    });
+}
+
+test("an incorrect title alone cannot prevent a photographed Pichu from recovering shipping", async () => {
+    const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
+    const f = harness([pichu]);
+    const row = f.rows[0]!;
+    row.title = "Pichu 39/108 Neo Genesis";
+    row.total = row.shipping = null;
+    const read = f.services.review;
+    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: 2 });
+    f.services.recover = async () => ({ price: row.price, shipping: 3, total: row.price! + 3, availability: "ACTIVE", shippingDestination: zip, checkedAt: at });
+    await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
+    assert.ok(f.calls.some(call => call.stage === "deep" && call.id === row.id));
+});
+
 test("Dragonite with 17 photos gets a chance beside the cheapest unknown shipping copies", async () => {
     const dragonite = card({ name: "Dragonite", set: "Fossil", number: "04/62", catalogId: "base3-4" });
     const f = harness(Array.from({ length: 14 }, () => dragonite));

@@ -1,4 +1,5 @@
 import { plainText } from "../../shared/text.ts";
+import { foreignLanguageTitle, numberInTitle } from "./listing-title.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
@@ -124,7 +125,6 @@ function wrongForm(title: string, name: string) {
     return FORM_WORDS.some(form => !phrase(name, form) && (phrase(title, `${name} ${form}`) || phrase(title, `${form} ${name}`)))
         || new RegExp(`\\b(?:[a-z]+ s|team rocket s|team rockets|rockets) ${wanted}\\b`).test(normalized);
 }
-const foreignLanguageTitle = (title: string) => /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/.test(plainText(title));
 const nameMatches = (title: string, request: Required<CardSearchRequest>) => phrase(title, request.name)
     && (allowsRelatedForms(request) || !wrongForm(title, request.name));
 function summaryEligible(item: SearchItem, now: number) {
@@ -153,9 +153,6 @@ function editionOf(value: string): CardSearchRequest["edition"] | null {
     if (/\bshadowless\b/.test(normalized)) return "shadowless";
     if (/\bunlimited\b/.test(normalized)) return "unlimited";
     return null;
-}
-function numberInTitle(title: string): string[] {
-    return [...title.matchAll(/\b([a-zA-Z-]*\d+[a-zA-Z]*\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*)\b/g)].map(match => match[1]);
 }
 const normalizedName = (value: string) => plainText(value).replace(/^pokemon /, "");
 function cardNameWithoutNumber(value: string, requestedNumber: string): string {
