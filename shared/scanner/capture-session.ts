@@ -3,7 +3,7 @@
 // this state and dispatch actions, so every rule here is covered by plain unit tests.
 
 import { canFinish, capturePlan, nextStep, throughHolder, type CaptureStep, type Holder, type ShotKind } from "./capture-plan.ts";
-import { CAPTURE_BUNDLE_VERSION, isPlausibleCertNumber, normalizeCertNumber, type CaptureBundle, type CapturedShot, type Grader } from "./capture-bundle.ts";
+import { CAPTURE_BUNDLE_VERSION, MAX_NOTES_LENGTH, isPlausibleCertNumber, normalizeCertNumber, type CaptureBundle, type CapturedShot, type Grader } from "./capture-bundle.ts";
 import { CHECK_VERSION } from "./quality.ts";
 
 export type Screen = "setup" | "shoot" | "review";
@@ -20,6 +20,7 @@ export interface CaptureState {
     /** True once the person has been to review, so a retake goes back there instead of on to the next step. */
     reviewed: boolean;
     certText: string;
+    notesText: string;
     grader: Grader | null;
     startedAt: string | null;
 }
@@ -34,10 +35,11 @@ export type CaptureAction =
     | { type: "retake"; kind: ShotKind }
     | { type: "back" }
     | { type: "cert"; text: string }
+    | { type: "notes"; text: string }
     | { type: "grader"; grader: Grader | null };
 
 export function initialCapture(holder: Holder = "none", holo = false): CaptureState {
-    return { screen: "setup", holder, holo, plan: capturePlan({ holder, holo }), current: null, shots: {}, skipped: [], reviewed: false, certText: "", grader: null, startedAt: null };
+    return { screen: "setup", holder, holo, plan: capturePlan({ holder, holo }), current: null, shots: {}, skipped: [], reviewed: false, certText: "", notesText: "", grader: null, startedAt: null };
 }
 
 const taken = (state: CaptureState) => new Set(Object.keys(state.shots) as ShotKind[]);
@@ -83,6 +85,7 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
                 ? { ...state, screen: "review", current: null, reviewed: true } : { ...initialCapture(state.holder, state.holo) };
             return state;
         case "cert": return { ...state, certText: action.text.slice(0, 24) };
+        case "notes": return { ...state, notesText: action.text.slice(0, MAX_NOTES_LENGTH) };
         case "grader": return { ...state, grader: action.grader };
     }
 }
@@ -103,6 +106,7 @@ export function buildBundle(state: CaptureState, details: { id: string; at: stri
         plan: state.plan.map(step => step.kind), shots, // Steps never reached (the person tapped Done early) count as skipped: the guide is a recommendation.
         skipped: state.plan.map(step => step.kind).filter(kind => !state.shots[kind]),
         slab: state.holder === "slab" ? { certNumber: certToSend(state.certText), grader: state.grader } : null,
+        notes: state.notesText.trim() || null,
         client: { platform: details.platform, camera: sources.size > 1 ? "mixed" : sources.has("file") ? "file" : "live", checkVersion: CHECK_VERSION },
     };
 }

@@ -9,7 +9,7 @@ function bundle(overrides: Partial<CaptureBundle> = {}): CaptureBundle {
     return {
         version: 1, id: "b_1234567890", startedAt: "2026-12-20T21:59:00.000Z", finishedAt: "2026-12-20T22:01:00.000Z",
         holder: "none", holo: false, throughHolder: false, plan, shots: [shot("front"), shot("back"), shot("corner-top-left")],
-        skipped: ["corner-top-right"], slab: null, client: { platform: "android-app", camera: "live", checkVersion: "scanner-quality-1" },
+        skipped: ["corner-top-right"], slab: null, notes: null, client: { platform: "android-app", camera: "live", checkVersion: "scanner-quality-1" },
         ...overrides,
     };
 }
@@ -66,4 +66,11 @@ test("scanner bundle: maps to the existing grader's photo order", () => {
 test("scanner bundle: lists photos sent despite a retake warning", () => {
     const blurry = shot("back", { quality: { ...shot("back").quality, verdict: "retake", issues: ["blurry"] } });
     assert.deepEqual(sentDespite(bundle({ shots: [shot("front"), blurry] })), [{ kind: "back", issues: ["blurry"] }]);
+});
+
+test("scanner bundle: owner notes are optional, non-empty and capped", () => {
+    assert.ok(validateCaptureBundle(bundle({ notes: "There's more scratching on the holo than the photos show." })).ok);
+    assert.equal(validateCaptureBundle(bundle({ notes: "   " })).ok, false);
+    assert.equal(validateCaptureBundle(bundle({ notes: "x".repeat(501) })).ok, false);
+    assert.equal(validateCaptureBundle({ ...bundle(), notes: 5 }).ok, false);
 });

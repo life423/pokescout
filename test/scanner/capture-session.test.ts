@@ -95,3 +95,11 @@ test("scanner session: a mistyped cert number is dropped rather than blocking th
     assert.equal(built.slab?.certNumber, null);
     assert.ok(validateCaptureBundle(built).ok);
 });
+
+test("scanner session: notes are trimmed into the bundle, and blank notes become null", () => {
+    let state = run(initialCapture("none", false), { type: "start", at: AT }, { type: "take", shot: shot("front") }, { type: "finish" }, { type: "notes", text: "  Is this whitening or dirt?  " });
+    assert.equal(buildBundle(state, { id: "b_abcdefgh17", at: AT, platform: "mobile-web" }).notes, "Is this whitening or dirt?");
+    state = captureReducer(state, { type: "notes", text: " " });
+    assert.equal(buildBundle(state, { id: "b_abcdefgh18", at: AT, platform: "mobile-web" }).notes, null);
+    assert.equal(captureReducer(state, { type: "notes", text: "y".repeat(900) }).notesText.length, 500);
+});

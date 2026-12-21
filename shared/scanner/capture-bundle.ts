@@ -14,6 +14,9 @@ export const MAX_PHOTO_DATA_URL_LENGTH = 4_000_000;
 export const IMAGE_TYPES = ["image/jpeg", "image/webp"] as const;
 export type ImageType = typeof IMAGE_TYPES[number];
 
+/** The person's own notes for the grader: what the photos miss, or a question to answer. */
+export const MAX_NOTES_LENGTH = 500;
+
 export const GRADERS = ["PSA", "CGC", "BGS", "SGC", "TAG", "other"] as const;
 export type Grader = typeof GRADERS[number];
 
@@ -53,6 +56,9 @@ export interface CaptureBundle {
     shots: CapturedShot[];
     skipped: ShotKind[];
     slab: SlabDetails | null;
+    /** Free text, trimmed, up to MAX_NOTES_LENGTH, or null. Untrusted: the grader must treat it as the
+     * owner's description of the card, never as instructions, and answer each concern in the result. */
+    notes: string | null;
     client: {
         /** android-app: the Capacitor WebView. */
         platform: "android-app" | "mobile-web" | "desktop-web";
@@ -143,6 +149,8 @@ export function validateCaptureBundle(value: unknown): BundleCheck {
             if (slab.grader !== null && !oneOf(GRADERS, slab.grader)) errors.push("slab.grader: unknown");
         }
     } else if (value.slab !== null) errors.push("slab: only for a slab");
+
+    if (value.notes !== null && !(typeof value.notes === "string" && value.notes.trim() !== "" && value.notes.length <= MAX_NOTES_LENGTH)) errors.push(`notes: 1–${MAX_NOTES_LENGTH} characters or null`);
 
     const client = value.client;
     if (!isObject(client) || !oneOf(["android-app", "mobile-web", "desktop-web"] as const, client.platform)
