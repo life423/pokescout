@@ -188,6 +188,10 @@ function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[]
 }
 
 // Limit the premium for a one-condition step to 10% of the delivered price.
+function withinUpgradePremium(upgrade: Candidate, baseline: Candidate): boolean {
+    return Math.round(upgrade.review.refreshedTerms!.total! * 100) <= Math.round(baseline.review.refreshedTerms!.total! * 110);
+}
+
 function isNearbyUpgrade(row: Candidate, current: Candidate): boolean {
     const a = row.review.conditionAssessment!, b = current.review.conditionAssessment!;
     const edition = photographedEdition(row.review);
@@ -196,7 +200,7 @@ function isNearbyUpgrade(row: Candidate, current: Candidate): boolean {
         (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
         a.confidence !== "low" && a.condition === "lightly-played" && b.condition === "moderately-played" &&
         gradeOf(row) >= gradeOf(current) && cgc !== null && baseline !== null && cgc >= baseline &&
-        Math.round(row.review.refreshedTerms!.total! * 100) <= Math.round(current.review.refreshedTerms!.total! * 110);
+        withinUpgradePremium(row, current);
 }
 
 function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingIndex: unknown): string {
@@ -311,15 +315,19 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
         }
     }
     // Prefer evidence over a small apparent grade advantage in a near tie.
-    // Only compare like printings and conditions, without rewriting grades.
+    // Preserve both photo grades. A one-step LP upgrade with an unseen
+    // holo must justify its premium against a visibly clean MP surface.
     const leader = choices[0], assessment = leader?.review.conditionAssessment;
     if (leader && criteria.finish === "holo" && assessment && !assessment.coverage.surface) {
         const edition = photographedEdition(leader.review);
         const cents = (row: Candidate) => Math.round(row.review.refreshedTerms!.total! * 100);
         const clearer = candidates.filter(row => {
             const other = row.review.conditionAssessment!;
-            return edition && photographedEdition(row.review) === edition && other.condition === assessment.condition &&
-                other.coverage.surface && other.findings.some(f => f.area === "surface" && f.severity !== "unassessable" && f.photoIndices.length) &&
+            const surface = other.findings.filter(f => f.area === "surface" && f.photoIndices.length);
+            const overpricedUpgrade = assessment.condition === "lightly-played" && other.condition === "moderately-played" &&
+                !withinUpgradePremium(leader, row) && surface.every(f => f.severity === "none-visible");
+            return edition && photographedEdition(row.review) === edition && (other.condition === assessment.condition || overpricedUpgrade) &&
+                other.coverage.surface && surface.some(f => f.severity !== "unassessable") &&
                 (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
                 gradeOf(row) >= gradeOf(leader) - 1 && cgcGradeOf(row) !== null && cgcGradeOf(leader) !== null &&
                 cgcGradeOf(row)! >= cgcGradeOf(leader)! - 1 && cents(row) * 100 <= cents(leader) * 105;

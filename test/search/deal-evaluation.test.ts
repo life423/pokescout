@@ -1099,6 +1099,27 @@ test("[critical:damage] a creased Dark Golbat at the same price as a sound copy 
     }
 });
 
+test("Meganium: an obscured holo cannot command a large premium on a one-point estimate alone", async () => {
+    for (const [premium, hidden, wear, expected] of [
+        [80, true, "none-visible", 2], [80, false, "none-visible", 1],
+        [80, true, "moderate", 1], [50.63, true, "none-visible", 1],
+    ] as const) {
+        const rows = [listing(1, premium), listing(2, 46.03)];
+        const f = fixture(rows, [6, 5], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2))] }) });
+        const a = f.reviews.get(id(1))!.conditionAssessment!, b = f.reviews.get(id(2))!.conditionAssessment!;
+        a.confidence = b.confidence = "medium";
+        a.cgcGrade = 6.5; b.cgcGrade = 5.5;
+        b.condition = "moderately-played";
+        a.coverage.surface = !hidden;
+        a.findings.push({ area: "surface", severity: hidden ? "unassessable" : "none-visible",
+            detail: hidden ? "Glare hides the holo" : "Holo looks clean", photoIndices: [1] });
+        b.findings.push({ area: "surface", severity: wear, detail: wear === "moderate" ? "Holo scratches" : "No visible scratches", photoIndices: [1] });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(expected));
+        assert.deepEqual([a.grade, b.grade, b.condition], [6, 5, "moderately-played"]);
+    }
+});
+
 test("Kangaskhan: a visible surface wins a close price tie without changing either grade", async () => {
     for (const [price, hidden, expected] of [[7.68, true, 2], [7.68, false, 1], [8, true, 1]] as const) {
         const rows = [listing(1, 7.36), listing(2, price)];
