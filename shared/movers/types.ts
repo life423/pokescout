@@ -28,6 +28,8 @@ export interface MoverRow {
     sales30d: number;
     /** Optional 30-day price line, oldest first. */
     spark?: number[];
+    /** Card picture from PKMNPrices, resolved during the daily scan. Missing: the page keeps its placeholder. */
+    imageUrl?: string;
 }
 
 export type MoverLists = Record<MoverListKey, MoverRow[]>;

@@ -1,4 +1,5 @@
 import { plainText } from "../../shared/text.ts";
+import { foreignLanguageTitle, numberInTitle } from "./listing-title.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
@@ -9,7 +10,7 @@ import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
-import { EbayError, EbayAuthenticationError, ebayGet, ebayRateLimited, configuredShippingZip } from "../ebay/api.ts";
+import { EbayError, EbayAuthenticationError, ebayGet, ebayRateLimited, configuredShippingZip, type BrowseStage } from "../ebay/api.ts";
 import { ProviderError, ProviderTimeoutError } from "../lib/http.ts";
 import { getCurrentOfferDetails, getListingDetails, quotedShipping, shippingQuote, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
@@ -38,8 +39,20 @@ export interface SearchItem {
     seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number };
     itemEndDate?: string;
 }
+type PageStage = "prepare" | "cache" | "summaries" | BrowseStage;
+const safeFailureCodes = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND", "ECONNREFUSED",
+    "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
+    "EIO", "EACCES", "EPERM", "EBUSY", "EEXIST", "ENOENT", "ESTALE", "EMFILE", "ENOSPC", "EAGAIN"]);
+function pageFailureCode(error: unknown) {
+    for (let depth = 0; depth < 3 && error instanceof Error; depth++, error = error.cause) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code && safeFailureCodes.has(code)) return code;
+    }
+    return null;
+}
+
 export interface SearchDependencies {
-    search: (parameters: URLSearchParams, signal?: AbortSignal) => Promise<{ itemSummaries?: SearchItem[]; total?: number }>;
+    search: (parameters: URLSearchParams, signal?: AbortSignal, onStage?: (stage: PageStage) => void) => Promise<{ itemSummaries?: SearchItem[]; total?: number }>;
     destination: () => string | null;
     now: () => Date;
     searchId: () => string;
@@ -112,7 +125,6 @@ function wrongForm(title: string, name: string) {
     return FORM_WORDS.some(form => !phrase(name, form) && (phrase(title, `${name} ${form}`) || phrase(title, `${form} ${name}`)))
         || new RegExp(`\\b(?:[a-z]+ s|team rocket s|team rockets|rockets) ${wanted}\\b`).test(normalized);
 }
-const foreignLanguageTitle = (title: string) => /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/.test(plainText(title));
 const nameMatches = (title: string, request: Required<CardSearchRequest>) => phrase(title, request.name)
     && (allowsRelatedForms(request) || !wrongForm(title, request.name));
 function summaryEligible(item: SearchItem, now: number) {
@@ -141,9 +153,6 @@ function editionOf(value: string): CardSearchRequest["edition"] | null {
     if (/\bshadowless\b/.test(normalized)) return "shadowless";
     if (/\bunlimited\b/.test(normalized)) return "unlimited";
     return null;
-}
-function numberInTitle(title: string): string[] {
-    return [...title.matchAll(/\b([a-zA-Z-]*\d+[a-zA-Z]*\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*)\b/g)].map(match => match[1]);
 }
 const normalizedName = (value: string) => plainText(value).replace(/^pokemon /, "");
 function cardNameWithoutNumber(value: string, requestedNumber: string): string {
@@ -432,7 +441,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         pageParameters.set("offset", String(pricePage ? 0 : page * SEARCH_PAGE_SIZE));
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;
-        try { response = await dependencies.search(pageParameters, signal); }
+        let stage: PageStage = "prepare";
+        try { response = await dependencies.search(pageParameters, signal, next => { stage = next; }); }
         catch (error) {
             signal?.throwIfAborted();
             if (!pages) throw error;
@@ -443,7 +453,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
                 error instanceof ProviderError ? "response" : "unknown";
             const status = error instanceof EbayError && Number.isInteger(error.status) &&
                 error.status >= 400 && error.status <= 599 ? error.status : null;
-            console.error("Listing page failed", { page: page + 1, sort: pageParameters.get("sort") === "price" ? "price" : "default", kind, status });
+            console.error("Listing page failed", JSON.stringify({ page: page + 1, sort: pageParameters.get("sort") === "price" ? "price" : "default",
+                stage, kind, status, code: pageFailureCode(error) }));
             partial = true;
             partialReason = error instanceof StorageUnavailableError ? "storage" : ebayRateLimited(error) ? "ebay-rate-limited" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
             break;
@@ -470,14 +481,15 @@ export function ebayReuseHours(): number {
     const minutes = Number(process.env.POKESCOUT_EBAY_REUSE_MINUTES);
     return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 24 * 60) / 60 : 0;
 }
-async function browsePage(parameters: URLSearchParams, signal?: AbortSignal): Promise<BrowsePage> {
+async function browsePage(parameters: URLSearchParams, signal?: AbortSignal, onStage?: (stage: PageStage) => void): Promise<BrowsePage> {
     const reuse = ebayReuseHours(), path = `/buy/browse/v1/item_summary/search?${parameters}`;
-    if (!reuse) { const page = await ebayGet<BrowsePage>(path, { signal }); await rememberSearchSummaries(page.itemSummaries); return page; }
-    const key = `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}`;
-    const saved = await readCache<BrowsePage>(key, reuse);
-    if (saved) { await rememberSearchSummaries(saved.itemSummaries); return saved; }
-    const page = await ebayGet<BrowsePage>(path, { signal });
-    await writeCache(key, page).catch(() => {});
+    const key = reuse ? `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}` : null;
+    if (key) onStage?.("cache");
+    const saved = key ? await readCache<BrowsePage>(key, reuse) : null;
+    onStage?.("prepare");
+    const page = saved ?? await ebayGet<BrowsePage>(path, { signal, onStage });
+    if (key && !saved) await writeCache(key, page).catch(() => {});
+    onStage?.("summaries");
     await rememberSearchSummaries(page.itemSummaries);
     return page;
 }

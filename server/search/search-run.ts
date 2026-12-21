@@ -77,7 +77,13 @@ const defaults: SearchRunDependencies = { search: searchCards, review: reviewLis
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** The user-facing reason a review stopped, and whether it stops only that listing or the whole search. */
+// A deployment may briefly pause all dispatch. No individual offer failed
+// verification, so keep the run resumable with its original budget.
+function pausedSearch() {
+    return new SearchRequestFailure("Live checks are paused. Resume this search in a moment.", "search");
+}
 export function reviewFailure(error: unknown): SearchRequestFailure {
+    if (error instanceof SpendingLeaseError) return pausedSearch();
     if (error instanceof SearchRequestFailure) return error;
     const guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
     if (guard instanceof SearchCostLimitError) return new SearchRequestFailure("The photo review budget has been reached.", "limit");
@@ -92,6 +98,7 @@ export function reviewFailure(error: unknown): SearchRequestFailure {
     return new SearchRequestFailure(message, searchWide ? "search" : "listing");
 }
 function offerFailure(error: unknown): SearchRequestFailure {
+    if (error instanceof SpendingLeaseError) return pausedSearch();
     const budget = ebayBudgetFailure(error);
     if (searchCapReached(error)) return new SearchRequestFailure(budget!.message, "limit");
     const message = error instanceof SearchInputError ? error.message : ebayRateLimited(error) ? rateLimitMessage : budget ? budget.message
@@ -99,6 +106,7 @@ function offerFailure(error: unknown): SearchRequestFailure {
     return new SearchRequestFailure(message, ebayRateLimited(error) || budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing");
 }
 function comparisonFailure(error: unknown): Error {
+    if (error instanceof SpendingLeaseError) return pausedSearch();
     if (aiSpendingFailure(error) instanceof SearchCostLimitError) return new SearchRequestFailure("The remaining search budget could not cover the final comparison.", "limit");
     return new Error(aiSpendingFailure(error) ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
         : "The deal comparison could not finish. Your reviewed listings remain available.");
@@ -117,7 +125,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
                 } catch (error) {
                     signal.throwIfAborted();
-                    if (error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
+                    if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
                         error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
                     // Optional quote failure cannot turn missing delivery into zero.
                     return null;

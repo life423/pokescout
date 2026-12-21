@@ -104,6 +104,16 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
             pattern.test(part) && !/\b(?:no|never|without|not a|not an)\s+(?:matching |visible )?(?:line|mark|scuff|scratch|diagonal)\b/i.test(part)));
     const crossLine = /\b(?:(?:diagonal|long|horizontal|vertical) line|line (?:runs |extends )?(?:across|crosses))\b/i;
     const mark = /\b(?:line|mark|scuff|scratch)\b/i;
+    // A seller may show the same line in a wide shot and a close-up. If
+    // the cited observation still leaves a possible fold open, neither a
+    // normal grade nor a definite damage label is justified.
+    const possibleFold = /\b(?:possible|potential|suspected|may be|might be|could be|cannot rule out|can't rule out)\b[^.;!?]{0,52}\b(?:crease|bend|fold)\b|\b(?:crease|bend|fold) (?:cannot|can't|could not) be ruled out\b/i;
+    if (!findings.some(observedCrease) && findings.some(f => f.photoIndices.length && /\b(?:line|linear mark)\b/i.test(f.detail) &&
+        f.detail.split(/[.!?;]|\bbut\b/i).some(part => possibleFold.test(part) &&
+            !/\b(?:sleeve|holder|toploader|slab|not a|no (?:visible |possible )?|without)\b/i.test(part)))) {
+        return { ...reading, ...noGrades, condition: null, confidence: "low",
+            summary: "A visible line may be a fold. Another angle is needed to check it." };
+    }
     const uncertain = [reading.summary, ...findings.map(f => f.detail)].some(text =>
         /\b(?:glare|reflection|holder|sleeve)\w*\b.*\b(?:obscure\w*|limit\w*|uncertain|may|could|unclear)\b/i.test(text));
     if (uncertain && !findings.some(observedCrease) &&

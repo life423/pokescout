@@ -7,6 +7,7 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
+import { foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 
 /** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
@@ -218,8 +219,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         let detailedId: string | undefined;
         const quoteLimit = 5;
         // A conflicting title is a weaker use of scarce quotes, never proof of the printing.
-        const finishConflict = (row: SearchListing) => criteria.finish === "holo" &&
-            /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title);
+        const quoteConflict = (row: SearchListing) => (criteria.finish === "holo" &&
+            /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title)) ||
+            foreignLanguageTitle(row.title) || titleNumberConflict(numberInTitle(row.title), criteria.number ?? "");
         const disclosed = (row: SearchListing) => listedAsDamaged(row.title) ||
             [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
                 .some(check => check([row.title]));
@@ -239,14 +241,15 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const regular = identities.filter(row => row.total != null);
                     const unknown = identities.concat(standby.splice(0)).filter(row => row.total == null && row.price != null && row.price > 0 &&
                         (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
+                    const conflicts = new Set(unknown.filter(quoteConflict));
                     const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
-                        .sort((a,b) => Number(finishConflict(a)) - Number(finishConflict(b)) || Number(disclosed(a)) - Number(disclosed(b)));
+                        .sort((a,b) => Number(conflicts.has(a)) - Number(conflicts.has(b)) || Number(disclosed(a)) - Number(disclosed(b)));
                     // Keep the two cheapest eligible probes. Give one early chance to a
                     // well-photographed match within the first twenty, before quotes run out.
                     const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
                     if (number && !detailedProbeStarted && candidates.length > quoteLimit - metrics.attempted - pendingProbes) {
                         const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 &&
-                            !disclosed(row) && !finishConflict(row) && matchesPrintingTitle(row, criteria, number))
+                            !disclosed(row) && !conflicts.has(row) && matchesPrintingTitle(row, criteria, number))
                             .sort((a,b) => b.images!.length - a.images!.length)[0];
                         const index = rich ? candidates.indexOf(rich) : -1;
                         detailedId = rich?.id;

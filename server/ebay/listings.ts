@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { DATA_DIR } from "../lib/paths.ts";
 import { withFileLease } from "../lib/file-lease.ts";
+import { createKeyedLock } from "../lib/keyed-lock.ts";
 
 // Preserve the existing cache lifetime and destination-specific keys.
 export const DETAILS_MAX_AGE_HOURS = 24 * 7;
@@ -416,9 +417,39 @@ const summaryKey = (scope: string, id: string) => `${scope}\0${id}`;
 const summaryCacheKey = (scope: string) => `raw-search-summaries:v1:${scope}`;
 const summaryLease = (scope: string) => path.join(DATA_DIR, "summary-leases", `${createHash("sha256").update(scope).digest("hex")}.json`);
 const restoring = new Map<string, Promise<void>>();
+const summaryWrites = createKeyedLock();
+type SummaryPage = Record<string, { details: ListingDetails; at: number }>;
+
+// Page discovery and quote recovery replace the same per-search document.
+// Queue local writers before touching the shared lease. Retry a missing
+// path once, only for storage, never the provider request or a new quote.
+function updateSummaries<T>(scope: string, update: (save: (rows: SummaryPage) => Promise<void>) => Promise<T>, signal?: AbortSignal) {
+    const file = summaryLease(scope);
+    return summaryWrites(file, async () => {
+        let retried = false, entered = false;
+        async function once<R>(phase: "lease" | "save", operation: () => Promise<R>): Promise<R> {
+            try { return await operation(); }
+            catch (error) {
+                if (retried || (phase === "lease" && entered) || (error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+                signal?.throwIfAborted();
+                retried = true;
+                const call = (error as NodeJS.ErrnoException).syscall;
+                console.warn("Retrying listing summary storage", { phase,
+                    operation: call === "rename" || call === "open" || call === "mkdir" ? call : "other" });
+                return operation();
+            }
+        }
+        // A save retry must retain both the lease and the merged snapshot.
+        const acquire = () => withFileLease(file, () => {
+            entered = true;
+            return update(rows => once("save", () => writeCache(summaryCacheKey(scope), rows)));
+        }, { signal, independentWork: true, timeoutError: () => new Error("The search's saved listing summaries are busy.") });
+        return once("lease", acquire);
+    });
+}
 export async function rememberSearchSummaries(items: readonly unknown[] | undefined) {
     const at = Date.now();
-    const scope = summaryScope(), added: Record<string, { details: ListingDetails; at: number }> = {};
+    const scope = summaryScope(), added: SummaryPage = {};
     for (const [id, entry] of searchSummaries) if (at - entry.at > SUMMARY_MAX_AGE_MS) searchSummaries.delete(id);
     for (const item of items ?? []) {
         const value = item as EbayItem;
@@ -432,8 +463,8 @@ export async function rememberSearchSummaries(items: readonly unknown[] | undefi
         } catch { /* a malformed summary keeps the getItem path */ }
     }
     if (!scope || !Object.keys(added).length) return;
-    await withFileLease(summaryLease(scope), async () => {
-        const held = await readCache<Record<string, { details: ListingDetails; at: number }>>(summaryCacheKey(scope), 1) ?? {};
+    await updateSummaries(scope, async save => {
+        const held = await readCache<SummaryPage>(summaryCacheKey(scope), 1) ?? {};
         for (const [id, next] of Object.entries(added)) {
             const prior = held[id];
             if (prior && validRecovery(next.details, prior.details, configuredShippingZip()) &&
@@ -444,9 +475,9 @@ export async function rememberSearchSummaries(items: readonly unknown[] | undefi
                 prior.details.itemGroupType === next.details.itemGroupType && at - prior.at <= SUMMARY_MAX_AGE_MS &&
                 listingSourceFingerprint(prior.details) === listingSourceFingerprint(next.details)) added[id] = prior;
         }
-        await writeCache(summaryCacheKey(scope), { ...held, ...added });
+        await save({ ...held, ...added });
         for (const [id, entry] of Object.entries(added)) searchSummaries.set(summaryKey(scope, id), entry);
-    }, { independentWork: true, timeoutError: () => new Error("The search's saved listing summaries are busy.") });
+    });
 }
 export async function searchSummaryDetails(itemId: string): Promise<ListingDetails | null> {
     const scope = summaryScope(), key = summaryKey(scope, itemId);
@@ -519,16 +550,16 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
     const live = toListingDetails(await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id }));
     signal.throwIfAborted();
     if (!validRecovery(held, live, zip)) return null;
-    return withFileLease(summaryLease(scope), async () => {
-        const rows = await readCache<Record<string, { details: ListingDetails; at: number }>>(summaryCacheKey(scope), 1);
+    return updateSummaries(scope, async save => {
+        const rows = await readCache<SummaryPage>(summaryCacheKey(scope), 1);
         const latest = rows?.[id]?.details;
         if (!rows || !latest || latest.shipping != null || !validRecovery(latest, live, zip)) return null;
         signal.throwIfAborted();
         rows[id] = { details: live, at: Date.now() };
-        await writeCache(summaryCacheKey(scope), rows);
+        await save(rows);
         searchSummaries.set(summaryKey(scope, id), rows[id]);
         return live;
-    }, { signal, independentWork: true, timeoutError: () => new Error("Quote recovery is busy.") });
+    }, signal);
 }
 
 function toListingDetails(item: EbayItem): ListingDetails {

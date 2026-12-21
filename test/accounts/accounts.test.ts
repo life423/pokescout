@@ -43,6 +43,28 @@ test("signing in again with the same Google account reuses one account", async (
     assert.equal((await accounts.find(first.id))?.picture, "https://lh3.googleusercontent.com/a/x");
 });
 
+test("a fresh signed-in search survives unavailable renewal storage and still checks revocation", async t => {
+    let clock = Date.now();
+    const sessions = createSessionStore(path.join(isolatedDataDir, `renew-gate-${Math.random()}.json`), () => clock);
+    const { call, accounts } = await serve(t, { sessions, now: () => clock });
+    const account = await accounts.signIn({ subject: "google-1", email: "andrew@example.com", name: null });
+    const token = await sessions.start(account.id);
+    const ping = () => call("/api/ping", { cookie: "ps_session=" + token });
+    const renew = sessions.renew;
+    sessions.renew = async () => { throw new Error("Session writer unavailable"); };
+    const fresh = await ping();
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.has("set-cookie"), false);
+    clock += 24 * 60 * 60 * 1000;
+    assert.equal((await ping()).status, 503, "a due renewal must still fail closed");
+    sessions.renew = renew;
+    const renewed = await ping();
+    assert.equal(renewed.status, 200);
+    assert.match(renewed.headers.get("set-cookie") ?? "", /ps_session=/);
+    await sessions.end(token);
+    assert.equal((await ping()).status, 401);
+});
+
 async function serve(t: test.TestContext, overrides: Partial<AccountDependencies> = {}) {
     let owner: NodeJS.ProcessEnv = { POKESCOUT_OWNER_EMAIL: "andrew@example.com", POKESCOUT_OWNER_GOOGLE_SUB: "google-1" };
     const accountFile = path.join(isolatedDataDir, `accounts-${t.name.length}-${Math.random()}.json`);

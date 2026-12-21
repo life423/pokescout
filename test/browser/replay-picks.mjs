@@ -17,13 +17,17 @@ test("real raw replay keeps the verified listing IDs and order in desktop and to
     const events = recording.segments.at(-1).events.map(row => row.event);
     const outcome = events.at(-1).outcome;
     assert.equal(outcome?.criteria?.grader, "raw");
+    assert.ok(outcome.evaluation, "This recording never reached a final comparison. It cannot verify pick order.");
+    const lacksStampEvidence = outcome.evaluation.evidence.every(({ listingId }) =>
+        !outcome.reviews[listingId]?.result?.printingAssessment?.observations?.some(item => item.feature === "variant-stamp"));
+    assert.ok(!lacksStampEvidence, "This recording lacks the required variant stamp evidence. Capture a current search for order verification.");
     const expected = outcome.evaluation.recommendations.map(pick => pick.listingId.split("|")[1]);
     assert.ok(expected.length && expected.length <= 5);
     assert.equal(new Set(expected).size, expected.length);
     const server = await fixtureServer(t);
     const root = server.resolvedUrls.local[0];
     const origin = new URL(root).origin;
-    const browser = await chromium.launch({ channel: "chrome", headless: true });
+    const browser = await chromium.launch({ channel: "chrome", headless: process.env.POKESCOUT_HEADED !== "1" });
     t.after(() => browser.close());
     for (const width of [1440, 390]) {
         const page = await browser.newPage({ viewport: { width, height: 920 }, hasTouch: width < 500, serviceWorkers: "block" });
@@ -53,7 +57,18 @@ test("real raw replay keeps the verified listing IDs and order in desktop and to
         await field.fill(recording.criteria.name);
         await field.press("Enter");
         const links = page.locator('a[href*="ebay.com/itm/"]:visible');
-        await links.nth(expected.length - 1).waitFor({ timeout: 12000 });
+        // Finished searches may collapse alternatives. Check each visible
+        // numbered row in place before opening it, then verify the actual links.
+        const rows = page.getByRole("button", { name: /^Copy \d+: .*Show details$/ });
+        await links.or(rows).nth(expected.length - 1).waitFor({ timeout: 12000 });
+        if (await rows.count()) {
+            assert.equal(await rows.count(), expected.length - 1);
+            for (let rank = 2; rank <= expected.length; rank++) {
+                assert.ok((await rows.first().getAttribute("aria-label")).startsWith("Copy " + rank + ": "));
+                await rows.first().click();
+            }
+        }
+        await links.nth(expected.length - 1).waitFor({ timeout: 3000 });
         const ids = await links.evaluateAll(rows => rows.map(row => row.href.match(/\/itm\/(\d+)/)?.[1]));
         assert.deepEqual(ids, expected, "The displayed offers must match the recorded order at " + width + "px");
         assert.deepEqual(errors, []);

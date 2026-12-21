@@ -7,6 +7,14 @@ import { StatusIcon } from "./StatusIcon";
 export const SHIPPING_DESTINATION_SAVED = "pokemon-flipper:shipping-destination-saved";
 export const SHIPPING_DESTINATION_REVISION = "pokemon-flipper:shipping-destination-revision";
 
+/** Saves the ZIP and tells every open page and tab, so the search's pin chip and totals follow at once. */
+export async function persistShippingZip(zip: string): Promise<{ zip: string }> {
+    const value = await saveShippingDestination(zip);
+    window.dispatchEvent(new CustomEvent(SHIPPING_DESTINATION_SAVED, { detail: value }));
+    try { localStorage.setItem(SHIPPING_DESTINATION_REVISION, crypto.randomUUID()); } catch { /* The focus check also catches changes. */ }
+    return value;
+}
+
 export interface ShippingDestinationProps { busy?: boolean; onSaved?: (zip: string) => void }
 
 export function ShippingDestination({ busy = false, onSaved }: ShippingDestinationProps) {
@@ -40,9 +48,7 @@ export function ShippingDestination({ busy = false, onSaved }: ShippingDestinati
         if (!validShippingZip(zip.trim())) { setError("Enter a five-digit US ZIP code, optionally followed by four more digits."); return; }
         setSaving(true); setError(""); setNotice("");
         try {
-            const value = await saveShippingDestination(zip.trim());
-            window.dispatchEvent(new CustomEvent(SHIPPING_DESTINATION_SAVED, { detail: value }));
-            try { localStorage.setItem(SHIPPING_DESTINATION_REVISION, crypto.randomUUID()); } catch { /* The focus check also catches changes. */ }
+            const value = await persistShippingZip(zip.trim());
             setSaved(value.zip); setZip(value.zip); setNotice("Shipping destination saved. Run your search again for updated delivery quotes.");
             onSaved?.(value.zip);
         } catch { setError("Could not save your shipping destination. Try again."); }

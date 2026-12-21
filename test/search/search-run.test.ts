@@ -17,6 +17,9 @@ const data = (ids: string[]) => ({ searchId, query: "Lugia", checkedAt: "2026-12
 test("review failures keep the listing-or-search scope and never expose provider text", () => {
     assert.equal(reviewFailure(new SearchCostLimitError()).scope, "limit");
     assert.equal(reviewFailure(new StorageUnavailableError()).scope, "search");
+    const unavailable = reviewFailure(new SpendingLeaseError());
+    assert.equal(unavailable.scope, "search");
+    assert.doesNotMatch(unavailable.message, /shared data directory/i);
     assert.equal(reviewFailure(new EbayError("Too many requests", 429)).scope, "search");
     const paused = reviewFailure(new AiSpendingError("AI_PAUSED", "secret upstream message"));
     assert.equal(paused.scope, "search"); assert.doesNotMatch(paused.message, /secret/);
