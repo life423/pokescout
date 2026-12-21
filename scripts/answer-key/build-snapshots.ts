@@ -209,7 +209,7 @@ for (const card of AUDIT_CARDS) {
             ids.every(id => listings[id]?.assessments.some(row => row.searchId === run.searchId && Date.parse(row.savedAt) <= Date.parse(answer.savedAt) + 1000)))
             .sort((a, b) => Math.max(...ids.map(id => Date.parse(listings[id]!.assessments.find(row => row.searchId === b.searchId)!.savedAt))) -
                 Math.max(...ids.map(id => Date.parse(listings[id]!.assessments.find(row => row.searchId === a.searchId)!.savedAt))))[0];
-        owner?.comparisonAnswers.push({ savedAt: answer.savedAt, picks });
+        owner?.comparisonAnswers.push({ key: answer.key, savedAt: answer.savedAt, data: answer.data, picks });
     }
     for (const run of runs) run.comparisonAnswers.sort((a, b) => a.savedAt.localeCompare(b.savedAt));
     if (!runs.length) gaps.push("No local search of this card was saved. Hosted (Pixel) runs live in the hosted database and are not in this snapshot.");

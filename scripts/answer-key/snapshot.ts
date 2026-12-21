@@ -56,8 +56,9 @@ export interface SnapshotRun {
     conditionAdmittedIds: string[];
     recordedOutcome: null | { status: string; note: string; recommendations: { listingId: string; total: number }[];
         evaluatedListingIds: string[]; excludedListingIds: string[]; verifiedReviews: ListingReview[]; checkedAt: string | null };
-    /** Saved offer-comparison answers whose picks all belong to this run's reviewed copies, oldest first. */
-    comparisonAnswers: { savedAt: string; picks: { listingId: string; reasonCode: string; findingIndex: number | null; comparisonListingId: string | null }[] }[];
+    /** Saved offer-comparison answers whose picks all belong to this run's reviewed copies, oldest first.
+     * key and data are the saved cache entry, reused only when today's request matches it byte for byte. */
+    comparisonAnswers: { key: string; savedAt: string; data: unknown; picks: { listingId: string; reasonCode: string; findingIndex: number | null; comparisonListingId: string | null }[] }[];
     models: string[];
 }
 

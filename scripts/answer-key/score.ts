@@ -1,0 +1,156 @@
+// Scores the CURRENT pipeline against the answer key. $0 and offline: saved assessments
+// are replayed through today's final comparison with every provider stubbed, and any
+// attempted eBay, OpenAI or other network request fails the run.
+//
+//   npm run answerkey:score -- --version <label> [--sure-only]
+//
+// Writes data/answer-key/reports/<label>-<date>.json and .md.
+import { blockedRequests, removeOfflineData } from "./offline-guard.ts";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { AUDIT_CARDS, REPORT_DIR, argument } from "./config.ts";
+import { photoCheckReason, STALE_STAMP_REASON, unsupportedReason } from "./diagnose.ts";
+import { readLabels, tieHit, type CardLabel } from "./labels.ts";
+import { replay, type ReplayResult } from "./replay.ts";
+import { readSnapshot, type CardSnapshot } from "./snapshot.ts";
+
+type MissKind = "not discovered" | "not reviewed" | "timed out" | "rejected" | "outranked" | "no pick";
+interface CardScore {
+    slug: string; audit: number; name: string; confidence: CardLabel["confidence"]; best: string; ties: string[];
+    scoreable: boolean; winner: string | null; picks: string[]; selection: ReplayResult["selection"];
+    exact: boolean; tie: boolean; prohibitedPick: string | null;
+    miss: null | { kind: MissKind; detail: string };
+    /** Why each replayed copy that did not reach the comparison was left out. */
+    exclusions: Record<string, number>;
+    poolSize: number;
+    runs: { searchId: string; savedAt: string; winner: string | null; exact: boolean; tie: boolean; selection: ReplayResult["selection"]; recordedWinner: string | null }[];
+    error: string | null;
+}
+
+const version = argument("version");
+if (!version || !/^[\w.-]{1,60}$/.test(version)) {
+    console.error("Usage: npm run answerkey:score -- --version <label>   (letters, digits, dot, dash or underscore)");
+    process.exit(2);
+}
+const sureOnly = process.argv.includes("--sure-only");
+const labels = await readLabels();
+if (!labels) { console.error("No labels.json yet. Run npm run answerkey:labels first."); process.exit(2); }
+
+function explainMiss(snapshot: CardSnapshot, label: CardLabel, result: ReplayResult, winner: string | null): CardScore["miss"] {
+    const id = label.best!, listing = snapshot.listings[id];
+    if (!listing) return { kind: "not discovered", detail: "No local run's inventory contains this listing." };
+    const runs = snapshot.runs.filter(run => run.kind === "assessed");
+    const full = listing.assessments.filter(row => row.review.mode === "deep" && row.review.reviewStage === "condition" && row.review.conditionAssessment);
+    if (!full.length) {
+        if (!runs.length) return { kind: "not reviewed", detail: "No local run of this card has saved photo assessments (hosted runs only)." };
+        const latest = [...listing.assessments].sort((a, b) => a.savedAt.localeCompare(b.savedAt)).at(-1);
+        if (latest) {
+            const reason = unsupportedReason(latest.review, parseCardSearch(snapshot.resolvedPrinting));
+            if (latest.review.identityTriage === "rejected" || latest.review.verdict === "conflicting-evidence" || latest.review.preflightExcluded)
+                return { kind: "rejected", detail: `identity stage: ${reason ?? latest.review.verdict ?? "rejected"}` };
+            return { kind: "timed out", detail: `identity read saved but no condition assessment (${latest.summary.reviewStage ?? "stage unknown"})` };
+        }
+        if (runs.some(run => run.conditionAdmittedIds.includes(id) || run.identityAdmittedIds.includes(id))) return { kind: "timed out", detail: "admitted for review but no assessment was saved" };
+        if (runs.some(run => run.identityCandidateIds.includes(id))) return { kind: "not reviewed", detail: "in the analysis queue but never admitted before the review window closed" };
+        return { kind: "not reviewed", detail: "discovered but outside every run's analysis plan" };
+    }
+    const entry = result.pool.find(row => row.listingId === id);
+    if (!entry) return { kind: "rejected", detail: "assessed, but its run kept no frozen eBay details" };
+    const evaluated = result.evaluation?.evaluatedListingIds ?? [];
+    if (!evaluated.includes(id)) {
+        const criteria = parseCardSearch(snapshot.resolvedPrinting);
+        const now = Date.parse(entry.details.retrievedAt ?? "") || Date.now();
+        const reason = unsupportedReason(entry.review, criteria) ?? photoCheckReason(entry.details, entry.review, criteria, now);
+        if (reason) return { kind: "rejected", detail: reason };
+        const final = photoCheckReason(entry.finalDetails, entry.review, criteria, Date.parse(entry.finalDetails.retrievedAt ?? "") || now);
+        if (final) return { kind: "rejected", detail: `final check: ${final}` };
+        return { kind: "rejected", detail: "quote not current (price, shipping, photos or availability changed)" };
+    }
+    if (!winner) return { kind: "no pick", detail: "the comparison returned no recommendation" };
+    const picks = result.evaluation!.recommendations.map(pick => pick.listingId);
+    const rank = picks.indexOf(id);
+    return { kind: "outranked", detail: `by ${winner}${rank >= 0 ? ` (label copy ranked ${rank + 1} of ${picks.length})` : " (label copy not in the five picks)"}` };
+}
+
+const scores: CardScore[] = [];
+for (const card of AUDIT_CARDS) {
+    const label = labels.cards[card.slug];
+    if (!label?.best || (sureOnly && label.confidence !== "sure")) continue;
+    const snapshot = await readSnapshot(card);
+    if (!snapshot) throw new Error(`Snapshot missing for ${card.slug}. Run npm run answerkey:snapshots first.`);
+    const assessedRuns = snapshot.runs.filter(run => run.kind === "assessed");
+    const result = await replay(snapshot, assessedRuns);
+    const picks = result.evaluation?.recommendations.map(pick => pick.listingId) ?? [];
+    const winner = picks[0] ?? null;
+    const runScores: CardScore["runs"] = [];
+    for (const run of assessedRuns) {
+        const single = await replay(snapshot, [run]);
+        const runWinner = single.evaluation?.recommendations[0]?.listingId ?? null;
+        runScores.push({ searchId: run.searchId, savedAt: run.savedAt, winner: runWinner, exact: runWinner === label.best, tie: tieHit(label, runWinner),
+            selection: single.selection, recordedWinner: run.recordedOutcome?.recommendations[0]?.listingId ?? run.comparisonAnswers.at(-1)?.picks[0]?.listingId ?? null });
+    }
+    const exact = winner === label.best, tie = tieHit(label, winner);
+    const criteria = parseCardSearch(snapshot.resolvedPrinting), evaluated = new Set(result.evaluation?.evaluatedListingIds ?? []);
+    const exclusions: Record<string, number> = {};
+    for (const entry of result.pool.filter(row => !evaluated.has(row.listingId))) {
+        const reason = unsupportedReason(entry.review, criteria) ?? photoCheckReason(entry.details, entry.review, criteria, Date.parse(entry.details.retrievedAt ?? "") || Date.now())
+            ?? "quote not current";
+        const rule = reason.replace(/^listing check: .*/, "listing check").replace(/^(identity verdict|printing|review|assessment outcome|unresolved) .*/, "$1");
+        exclusions[rule] = (exclusions[rule] ?? 0) + 1;
+    }
+    scores.push({ slug: card.slug, audit: card.audit, name: card.name, confidence: label.confidence, best: label.best, ties: label.ties,
+        scoreable: assessedRuns.length > 0, winner, picks, exclusions, poolSize: result.pool.length, selection: result.selection, exact, tie,
+        prohibitedPick: picks.find(id => label.prohibited.some(row => row.id === id)) ?? null,
+        miss: tie ? null : explainMiss(snapshot, label, result, winner), runs: runScores, error: result.error });
+    console.log(`${card.slug}: ${tie ? (exact ? "HIT" : "TIE") : "MISS"} winner=${winner ?? "none"} label=${label.best}${tie ? "" : ` (${scores.at(-1)!.miss!.kind}: ${scores.at(-1)!.miss!.detail})`}`);
+}
+if (blockedRequests.length) {
+    console.error(`FAILED: the scorer attempted ${blockedRequests.length} network request(s): ${[...new Set(blockedRequests)].join(", ")}. No report was written.`);
+    removeOfflineData();
+    process.exit(1);
+}
+
+const pct = (part: number, whole: number) => whole ? Math.round(part / whole * 1000) / 10 : 0;
+const summarize = (rows: CardScore[]) => ({
+    labeled: rows.length, exact: rows.filter(row => row.exact).length, tie: rows.filter(row => row.tie).length,
+    exactPercent: pct(rows.filter(row => row.exact).length, rows.length), tiePercent: pct(rows.filter(row => row.tie).length, rows.length),
+    prohibitedPicks: rows.filter(row => row.prohibitedPick).length,
+    misses: Object.fromEntries((["not discovered", "not reviewed", "timed out", "rejected", "outranked", "no pick"] as MissKind[])
+        .map(kind => [kind, rows.filter(row => row.miss?.kind === kind).length])),
+});
+const scoreable = scores.filter(row => row.scoreable);
+let commit = "unknown";
+try { commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch { /* not a checkout */ }
+const date = new Date().toISOString().slice(0, 10);
+const report = { version, date, commit, premiumPercent: labels.premiumPercent, sureOnly, networkRequests: 0,
+    method: "Union of each card's newest saved full assessment per listing across local runs, replayed through today's createDealEvaluator with providers stubbed. " +
+        "The offer comparison reuses a saved answer only when today's request matches it byte for byte; otherwise it uses the pipeline's own replay fallback (highest grade, then lowest delivered total) and the usual ordering code.",
+    all: summarize(scores), scoreable: summarize(scoreable), sure: summarize(scores.filter(row => row.confidence === "sure")),
+    sureScoreable: summarize(scoreable.filter(row => row.confidence === "sure")),
+    staleEvidenceCards: scores.filter(row => row.poolSize && (row.exclusions[STALE_STAMP_REASON] ?? 0) === row.poolSize).map(row => row.slug),
+    exclusions: scores.reduce((all, row) => { for (const [rule, count] of Object.entries(row.exclusions)) all[rule] = (all[rule] ?? 0) + count; return all; }, {} as Record<string, number>),
+    perRun: { runs: scores.flatMap(row => row.runs).length, exact: scores.flatMap(row => row.runs).filter(run => run.exact).length, tie: scores.flatMap(row => row.runs).filter(run => run.tie).length },
+    cards: scores };
+await fs.mkdir(REPORT_DIR, { recursive: true });
+const base = path.join(REPORT_DIR, `${version}-${date}`);
+await fs.writeFile(`${base}.json`, JSON.stringify(report, null, 2) + "\n");
+const line = (name: string, s: ReturnType<typeof summarize>) =>
+    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
+const markdown = [`# Answer key score: ${version} (${date}, ${commit})`, "",
+    `Winner rule premium ${labels.premiumPercent}% per condition step. Offline, $0, ${report.networkRequests} network requests.`, "", report.method, "",
+    "| Set | Labeled | Exact ID | Exact or tie | Prohibited picks | Misses |", "| --- | ---: | ---: | ---: | ---: | --- |",
+    line("All labeled cards", report.all), line("Cards with saved assessments", report.scoreable), line("Sure labels", report.sure), line("Sure, with saved assessments", report.sureScoreable), "",
+    `Per local run (recorded answers where today's request matches): ${report.perRun.exact}/${report.perRun.runs} exact, ${report.perRun.tie}/${report.perRun.runs} exact or tie.`, "",
+    `Labels marked needs-Andrew that the drafter derived from model bands can agree with the pipeline for the wrong reason. Trust the sure rows until Andrew reviews the rest.`, "",
+    `Cards whose every saved assessment predates the stamp check (today's pipeline rejects them all; a fresh local run is needed to score them): ${report.staleEvidenceCards.length ? report.staleEvidenceCards.join(", ") : "none"}.`, "",
+    "Why replayed copies were left out of the comparison (all scored cards):", "",
+    ...Object.entries(report.exclusions).sort((a, b) => b[1] - a[1]).map(([rule, count]) => `- ${rule}: ${count}`), "",
+    "| # | Card | Label | Confidence | Pipeline winner | Comparison | Result |", "| ---: | --- | --- | --- | --- | --- | --- |",
+    ...scores.map(row => `| ${row.audit} | ${row.name} | ${row.best.split("|")[1]} | ${row.confidence} | ${row.winner?.split("|")[1] ?? "none"} | ${row.selection} | ${row.tie ? (row.exact ? "hit" : "tie") : `${row.miss!.kind}: ${row.miss!.detail.replace(/\|/g, "/")}`}${row.prohibitedPick ? " · PROHIBITED PICK" : ""} |`),
+    ""].join("\n");
+await fs.writeFile(`${base}.md`, markdown);
+removeOfflineData();
+console.log(`\nExact ${report.all.exact}/${report.all.labeled} (${report.all.exactPercent}%), exact or tie ${report.all.tie}/${report.all.labeled} (${report.all.tiePercent}%). ` +
+    `With saved assessments: exact ${report.scoreable.exact}/${report.scoreable.labeled}, tie ${report.scoreable.tie}/${report.scoreable.labeled}.\nReport: ${base}.md`);
