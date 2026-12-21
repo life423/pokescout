@@ -124,7 +124,7 @@ const median = (values: number[]) => {
 
 /** The backtest's numbers on settled snapshots: misses and lean as shares of the real price. */
 export function scoreSnapshots(rows: readonly AuctionSnapshot[]) {
-    const done = rows.filter(row => row.status === "settled" && row.final);
+    const done = rows.filter(row => row.status === "settled" && row.final?.saleType === "auction");
     if (!done.length) return { settled: 0, medianMiss: null, within25: null, bias: null, inRange: null };
     const lean = done.map(row => (row.predicted - row.final!.price) / row.final!.price), miss = lean.map(Math.abs);
     const ranged = done.filter(row => row.range);
@@ -136,7 +136,7 @@ export function scoreSnapshots(rows: readonly AuctionSnapshot[]) {
 
 /** Each settled auction with features as a training row for the learned model (first sighting only). */
 export function settledRows(rows: readonly AuctionSnapshot[]): LearnedRow[] {
-    return rows.filter(row => row.status === "settled" && row.final && row.soldValue > 0 && row.features).map(row => ({
+    return rows.filter(row => row.status === "settled" && row.final?.saleType === "auction" && row.soldValue > 0 && row.features).map(row => ({
         features: row.features!, usual: row.soldValue * AUCTION_FACTOR, final: row.final!.price, seenAt: row.seenAt,
     }));
 }

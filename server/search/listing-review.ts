@@ -1,3 +1,4 @@
+import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-assessment.ts";
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -1051,7 +1052,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     identityEvidence: { name: null, number: null, set: null, release: null, edition: null } }),
                     instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
                     images: images.map(image => image.dataUrl) };
-                const output = await readAccepted(request, signal); signal?.throwIfAborted();
+                const key = dependencies.read === runPublicListingAnalysis && !replaySavedAiOnly() && process.env.POKESCOUT_AI_FRESH !== "1"
+                    ? assessmentKey(request, photoEvidence.photos.map(photo => photo.hash), TEXT_MODEL) : undefined;
+                const shared = key ? await sharedAssessment(key, details) : undefined;
+                signal?.throwIfAborted();
+                const output = shared ?? await readAccepted(request, signal); signal?.throwIfAborted();
                 let reading: Extraction;
                 try {
                     if (!object(output) || Object.keys(output).length !== 3 || !Object.hasOwn(output, "conditionAssessment") || !Object.hasOwn(output, "identityConcerns")) throw new ListingReviewError("The full identity response is invalid.");
@@ -1096,6 +1101,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     return finish({ ...identity, summary: "The condition assessment could not be validated. The full-photo identity was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                 }
                 condition.assessment = validateConditionAssessment(condition.assessment, images.length, reading.issues);
+                // Share model evidence only. Each search still reconciles the printing, enforces
+                // damage limits and verifies current seller terms independently.
+                if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);
                 const result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
                 if (condition.concerns.length) {
                     identifiedCopy = false;

@@ -1,3 +1,4 @@
+import { recordPrediction } from "../db/predictions.ts";
 import { inspectListingPreflight, parseCardSearch } from "../search/card-search.ts";
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
@@ -18,7 +19,7 @@ import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionS
 import { boundValue, copyIsPrinting } from "./printing.ts";
 import { auctionStop } from "./stops.ts";
 import { AUCTION_FACTOR, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
-import { CURRENT_METHOD, legacyItemId, snapshotLog, type AuctionSighting, type SoldResult } from "./snapshots.ts";
+import { CURRENT_METHOD, legacyItemId, type AuctionSighting, type SoldResult } from "./snapshots.ts";
 import { learnedModel } from "./learned-model.ts";
 import { predictLearned } from "../../shared/auctions/learned.ts";
 import { auctionFeatures, type RangeModel } from "../../shared/auctions/model.ts";
@@ -41,7 +42,7 @@ export interface AuctionDependencies {
     passes(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean;
     value(request: AuctionRequest, criteria: Required<CardSearchRequest>, signal: AbortSignal): Promise<CardValue | null>;
     /** Prediction snapshots (snapshots.ts): what was shown, settled later from sold sales. Best effort, never stops a search. */
-    snapshots: { record(catalogId: string, sightings: readonly AuctionSighting[]): Promise<void>; settle(catalogId: string, sales: readonly SoldResult[]): Promise<number> };
+    snapshots?: { record(catalogId: string, sightings: readonly AuctionSighting[]): Promise<void>; settle(catalogId: string, sales: readonly SoldResult[]): Promise<number> };
     /** The learned model when it is switched on (it beat ×0.91 on the latest settled auctions), else null. */
     learned(): Promise<RangeModel | null>;
     now(): Date;
@@ -64,7 +65,7 @@ const LIVE: AuctionDependencies = {
             : { kind: "graded" as const, grader: criteria.grader, grade: criteria.grade, qualifier: null };
         return valueCard({ catalogId: request.catalogId, finish: finishOf(criteria.finish), firstEdition: criteria.edition === "first-edition", target }, signal);
     },
-    snapshots: snapshotLog,
+    // SQL joins predictions to paid sales. Do not duplicate marketplace metadata in the permanent file cache.
     async learned() { const fit = await learnedModel.current(); return fit.active ? fit.model : null; },
     now: () => new Date(),
 };
@@ -188,7 +189,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         stopped ??= valueError.stop;
         emit({ type: "market", market: marketOf(value, criteria) });
         // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
-        if (value && request.catalogId) await deps.snapshots.settle(request.catalogId, value.sales).catch(() => 0);
+        if (value && request.catalogId) await deps.snapshots?.settle(request.catalogId, value.sales).catch(() => 0);
         const learned = value ? await deps.learned().catch(() => null) : null;
         const sightings: AuctionSighting[] = [];
 
@@ -213,7 +214,10 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (card && Date.parse(card.endTime) > now) {
                 const { soldValue: _base, method: _method, features: _features, ...auction } = card;
                 const sighting = sightingOf(card, criteria);
-                if (sighting) sightings.push(sighting);
+                if (sighting) {
+                    sightings.push(sighting);
+                    if (request.catalogId) recordPrediction(searchId, request.catalogId, details.seller, sighting);
+                }
                 shown++; emit({ type: "auction", auction });
             }
         };
@@ -232,7 +236,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             }
         };
         await Promise.all(Array.from({ length: Math.min(REVIEW_WORKERS, candidates.length) }, worker));
-        if (request.catalogId) await deps.snapshots.record(request.catalogId, sightings).catch(() => {});
+        if (request.catalogId) await deps.snapshots?.record(request.catalogId, sightings).catch(() => {});
 
         // Nothing to show: say when the next auction for this card ends (one more call, only in this case).
         let nextEndTime: string | null = null;

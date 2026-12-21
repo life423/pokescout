@@ -394,7 +394,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
 }
 
 let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
-/** The comparison request carries today's date and every reviewed copy, so a replay rarely finds its
+/** The comparison request carries every reviewed copy. An older recording may lack the exact
  * saved answer. Saved-answer replay then names the strongest eligible copy itself, and the usual
  * code fills the other picks by grade and delivered price, so replay still reaches its finished screen. */
 const replaySelect: Dependencies["select"] = async (request, signal) => {

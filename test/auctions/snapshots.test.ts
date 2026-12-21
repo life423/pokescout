@@ -117,3 +117,10 @@ test("settled snapshots are scored like the backtest: median miss, within 25%, l
     assert.deepEqual(scoreSnapshots(rows), { settled: 3, medianMiss: 0.2, within25: 1, bias: 0, inRange: 1 / 3 });
     assert.deepEqual(scoreSnapshots([]), { settled: 0, medianMiss: null, within25: null, bias: null, inRange: null });
 });
+
+test("old settled snapshots from a fixed-price sale never score or train an auction model", () => {
+    const legacy: AuctionSnapshot = { ...base, method: "factor-0.91", seenAt: NOW.toISOString(), sightings: 1,
+        status: "settled", final: { price: 250, soldOn: "2026-12-21", saleType: "fixed_price" } };
+    assert.deepEqual(settledRows([legacy]), []);
+    assert.equal(scoreSnapshots([legacy]).settled, 0);
+});

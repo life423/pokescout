@@ -1,12 +1,13 @@
+import { trainingSnapshots } from "../db/predictions.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { fitLearned, type LearnedFit } from "../../shared/auctions/learned.ts";
-import { settledRows, snapshotLog, type AuctionSnapshot } from "./snapshots.ts";
+import { settledRows, type AuctionSnapshot } from "./snapshots.ts";
 
 // The learned model in use (shared/auctions/learned.ts): refit at most once a day from every settled snapshot, saved through the
 // app cache so each server instance doesn't refit on its own, and kept in memory between searches.
 // A search only ever reads it; a failed refit leaves the plain method in place.
 
-export const LEARNED_KEY = "auction-learned:v1";
+export const LEARNED_KEY = "auction-learned:v2";
 export const REFIT_HOURS = 24;
 const MEMORY_MINUTES = 10;
 
@@ -18,7 +19,7 @@ export interface LearnedDeps {
     now(): Date;
 }
 const LIVE: LearnedDeps = {
-    snapshots: () => snapshotLog.all(),
+    snapshots: () => trainingSnapshots(),
     read: () => readCache<SavedFit>(LEARNED_KEY, Infinity),
     write: value => writeCache(LEARNED_KEY, value),
     now: () => new Date(),

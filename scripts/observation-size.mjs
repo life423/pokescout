@@ -16,7 +16,7 @@ try {
         FROM sys.tables t JOIN sys.dm_db_partition_stats p ON p.object_id=t.object_id
         WHERE t.schema_id=SCHEMA_ID('dbo') AND t.name IN (
             'sold_sales','sale_checks','photo_grades_saved','catalog_photo_mismatches',
-            'seller_erasure','grade_erasure','grade_results','listing_verdicts','search_runs','search_decisions','catalog_photo_labels','scan_identifications','value_snapshots','movers_daily','auction_predictions','ai_costs','ebay_listing_history')
+            'shared_assessments','seller_erasure','grade_erasure','grade_results','listing_verdicts','search_runs','search_decisions','catalog_photo_labels','scan_identifications','value_snapshots','movers_daily','auction_predictions','ai_costs','ebay_listing_history')
         GROUP BY t.name;
         SELECT measured_at,table_name,rows_count,reserved_kb,used_kb FROM dbo.observation_storage
         WHERE measured_at IN (@at,(SELECT MIN(measured_at) FROM dbo.observation_storage))
