@@ -114,6 +114,8 @@ export interface ImageRunCounts {
     backupLooked?: number;
     backupFound?: number;
     backupCalls?: number;
+    /** Edition checks that failed (e.g. before this revision may spend): the fill is tried again soon. */
+    editionFailed?: number;
 }
 
 /** One PKMNPrices summary row for a TCGplayer id: one credit at most. */
@@ -251,7 +253,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     for (const [id, set] of unlabeled) {
         const entry = document.entries[id]!;
         try { entry.edition = await label(entry.url!, set) ?? "unknown"; counts.editionChecks++; }
-        catch (error) { console.warn(`Movers photo edition check failed for ${entry.url}: ${error instanceof Error ? error.message : String(error)}`); continue; }
+        catch (error) { counts.editionFailed = (counts.editionFailed ?? 0) + 1; console.warn(`Movers photo edition check failed for ${entry.url}: ${error instanceof Error ? error.message : String(error)}`); continue; }
         // Each printing of this product the photo doesn't show goes on the wrong-edition list (once, when checked).
         const wrong = new Map<PhotoEdition, MoverRow>();
         for (const rows of Object.values(snapshot.lists)) for (const row of rows) {
@@ -265,7 +267,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
         const entry = document.entries[id];
         if (!entry?.backup?.url || entry.backup.edition !== undefined || !rows.some(row => rowEdition(row) && !pictureFor(row, entry))) continue;
         try { entry.backup.edition = await label(entry.backup.url, rows[0]!.set) ?? "unknown"; counts.editionChecks++; }
-        catch (error) { console.warn(`Movers photo edition check failed for ${entry.backup.url}: ${error instanceof Error ? error.message : String(error)}`); }
+        catch (error) { counts.editionFailed = (counts.editionFailed ?? 0) + 1; console.warn(`Movers photo edition check failed for ${entry.backup.url}: ${error instanceof Error ? error.message : String(error)}`); }
     }
     if (counts.found || counts.missed || counts.editionChecks || counts.backupLooked) await cache.save(document);
 

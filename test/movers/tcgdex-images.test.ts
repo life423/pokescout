@@ -94,3 +94,21 @@ test("on two-edition WOTC cards a picture shows only on its own edition's row; a
         backup: async () => { throw new Error("cached"); }, label: async () => { throw new Error("checked once"); }, log: async () => {}, now });
     assert.deepEqual(pictures(again.snapshot), pictures(result.snapshot));
 });
+
+test("a failed edition check (no spending lease yet) makes the scheduler try the fill again soon", async () => {
+    const rows = [row("20", { name: "Vaporeon", set: "Jungle", number: "12/64", printing: "Unlimited Holofoil" })];
+    let saved: MoversSnapshot | null = snap(rows);
+    const store = { async load() { return saved; }, async save(next: MoversSnapshot) { saved = next; } };
+    let refuse = true;
+    const { startMoversSchedule } = await import("../../server/movers/schedule.ts");
+    const schedule = startMoversSchedule({ env: { MOVERS_ENABLED: "true" }, store, now: () => new Date("2026-12-21T20:00:00Z"), checkEveryMs: 3_600_000, retryMs: 20,
+        run: async () => { throw new Error("no scan expected"); },
+        images: { cache: memory().cache, lookup: async () => stock(20), label: async () => { if (refuse) throw new Error("no lease"); return "unlimited"; } },
+        log: { info() {}, warn() {} } });
+    await schedule.check();
+    assert.equal(saved!.lists["7d-up"][0]!.imageUrl, undefined);
+    refuse = false;
+    for (let i = 0; i < 50 && !saved!.lists["7d-up"][0]!.imageUrl; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(saved!.lists["7d-up"][0]!.imageUrl, stock(20));
+    schedule.stop();
+});

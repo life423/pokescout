@@ -22,7 +22,9 @@ export function moversKey(env: NodeJS.ProcessEnv = process.env): string | undefi
 }
 
 export interface RunResult { saved: boolean; stop: ScanStop; requestsUsed: number; cards: number; images?: ImageRunCounts }
-export interface ImageOptions { cache?: ImageCache; lookup?: ImageLookup }
+export interface ImageOptions { cache?: ImageCache; lookup?: ImageLookup; label?: PhotoLabel; backup?: BackupLookup | null }
+import type { PhotoLabel } from "../search/catalog-photo-edition.ts";
+import type { BackupLookup } from "./tcgdex-images.ts";
 
 /** Adds card pictures; a failure keeps the snapshot as it is. */
 async function withImages(snapshot: MoversSnapshot, images: ImageOptions | undefined, now: () => Date) {
@@ -100,7 +102,7 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
     async function fillImages(): Promise<void> {
         const counts = await backfillMoverImages(store, { images: options.images, now }).catch(() => undefined);
         if (counts) log.info(`Movers images: ${imageCountsText(counts)}`);
-        backfilled = counts === null || (counts !== undefined && counts.failed === 0);
+        backfilled = counts === null || (counts !== undefined && counts.failed === 0 && !counts.editionFailed);
         // A fresh revision takes the spending lease within a minute or two: try again soon.
         if (!backfilled && !stopped) { retry = setTimeout(() => { void check(); }, options.retryMs ?? 60_000); retry.unref?.(); }
     }
@@ -129,7 +131,7 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
                 const result = await run();
                 if (result.saved) {
                     everSaved = true;
-                    backfilled = !result.images?.failed;
+                    backfilled = !result.images?.failed && !result.images?.editionFailed;
                     log.info(`Movers: saved today's snapshot (${result.cards} cards, ${result.requestsUsed} requests).`);
                     if (result.images) log.info(`Movers images: ${imageCountsText(result.images)}`);
                 } else log.warn(`Movers: scan stopped early (${result.stop}) after ${result.requestsUsed} requests; keeping the last snapshot.`);
