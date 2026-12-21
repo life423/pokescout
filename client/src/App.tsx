@@ -85,7 +85,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         onSearchSent: () => { void refreshAccount(); },
         admin: Boolean(account.isAdmin),
         resumeQuery,
-        hint: signedOut ? "One free search every day" : balanceText(account.searches),
+        // Signed in, the balance lives in the menu, so the search row stays for the search.
+        hint: signedOut ? "One free search every day" : null,
     } : undefined;
 
     return <div className={styles.shell} data-page={page}>
