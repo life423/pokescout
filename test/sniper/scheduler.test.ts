@@ -49,7 +49,8 @@ test("ceiling, time window, latest shipping, item identity and highest-bidder st
     let override: Partial<SniperQuote> = {};
     const scheduler = createSniperScheduler({ ...services, readQuote: async () => ({ ...quote(), ...override }) });
     await assert.rejects(scheduler.arm({ ...plan, maxBid: 36.777 }), /cents/);
-    await assert.rejects(scheduler.arm({ ...plan, quote: { ...quote(), endTime: new Date(end + 12 * 3600_000).toISOString() } }), /12 hours/);
+    await assert.rejects(scheduler.arm({ ...plan, quote: { ...quote(), endTime: new Date(0).toISOString() } }), /has ended/);
+    await scheduler.arm({ ...plan, quote: { ...quote(), endTime: new Date(end + 3 * 86_400_000).toISOString() } }).then(job => scheduler.cancel(job.id));
     await assert.rejects(createSniperScheduler({ ...services, sandboxBuyerId: async () => null }).arm(plan), /unavailable/);
     for (const [delta, reason] of [
         [{ minimumBid: 36.78 }, /exceeds/], [{ minimumBid: null }, /minimum/], [{ shipping: 4.99 }, /Shipping increased/],
