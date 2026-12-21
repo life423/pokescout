@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { MoverDirection, MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
-import { cardName, detailText, dollars, money, percent, updatedText, WINDOW_LABELS } from "./format.ts";
+import { useState } from "react";
+import type { MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
+import { cardName, dollars, money, percent, WINDOW_LABELS } from "./format.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./CardDetails.module.css";
 
 const WINDOWS: MoverWindow[] = ["24h", "7d", "30d"];
 const WINDOW_DAYS: Record<MoverWindow, number> = { "24h": 1, "7d": 7, "30d": 30 };
-const RANK_WORDS: Record<MoverWindow, string> = { "24h": "today", "7d": "this week", "30d": "this month" };
 const SHORT_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const dayText = (day: string) => SHORT_DAY.format(new Date(day + "T12:00:00Z"));
 function addDays(day: string, count: number): string {
@@ -74,40 +73,28 @@ function PriceChart({ history, shade, up }: { history: NonNullable<MoverRow["his
     </figure>;
 }
 
-export function CardDetails({ rows, index, direction, listWindow, generatedAt, onStep, onClose, onCheckValue, onFind }: {
-    rows: MoverRow[];
-    index: number;
-    direction: MoverDirection;
+/**
+ * A mover's details, opened inside the list under its row: picture, the change over 24 hours,
+ * 7 days or 30 days, a 30-day price chart, the figures the snapshot has, and two small actions.
+ * Nothing here calls a provider; only the two actions leave the page.
+ */
+export function CardDetails({ row, listWindow, generatedAt, id, onClose, onRecentSales, onBuy }: {
+    row: MoverRow;
     listWindow: MoverWindow;
     generatedAt: string | null;
-    onStep: (index: number) => void;
+    /** The region's id, for the row's aria-controls. */
+    id: string;
     onClose: () => void;
-    onCheckValue: (row: MoverRow) => void;
-    onFind?: (row: MoverRow) => void;
+    onRecentSales: (row: MoverRow) => void;
+    onBuy?: (row: MoverRow) => void;
 }) {
-    const row = rows[index]!;
-    const dialog = useRef<HTMLDialogElement>(null);
-    // A window picked here belongs to this card; the next card starts on the list's window.
-    const cardId = row.tcgplayerId + "|" + row.printing;
-    const [picked, setPicked] = useState<{ card: string; window: MoverWindow } | null>(null);
-    const window = picked?.card === cardId ? picked.window : listWindow;
-    const setWindow = (value: MoverWindow) => setPicked({ card: cardId, window: value });
-    const [drag, setDrag] = useState(0);
-    const dragStart = useRef<number | null>(null);
-
-    useEffect(() => {
-        const element = dialog.current;
-        if (element && !element.open) element.showModal();
-    }, []);
-
-    const step = (by: number) => { const next = index + by; if (next >= 0 && next < rows.length) onStep(next); };
+    const [window, setWindow] = useState<MoverWindow>(listWindow);
     const available = WINDOWS.filter(w => moveFor(row, w, listWindow) !== undefined);
     const pct = moveFor(row, window, listWindow) ?? row.changePct;
     const up = pct >= 0;
     const previous = Math.round(row.price / (1 + pct / 100) * 100) / 100;
     const day = generatedAt ? CENTRAL_DAY.format(new Date(generatedAt)) : null;
-    const listWord = direction === "up" ? "rising" : "falling";
-    const history = row.history && day ? row.history : undefined;
+    const history = row.history && day && row.history.prices.filter(p => p !== null).length >= 2 ? row.history : undefined;
     const stats = [
         row.range30 && { label: "30-day low", value: money(row.range30.low) },
         row.range30 && { label: "30-day high", value: money(row.range30.high) },
@@ -117,69 +104,41 @@ export function CardDetails({ rows, index, direction, listWindow, generatedAt, o
         row.moves?.["24h"] !== undefined && { label: "24-hour change", value: percent(row.moves["24h"]), up: row.moves["24h"] >= 0 },
     ].filter((s): s is { label: string; value: string; up?: boolean } => Boolean(s));
 
-    // Phones: drag the sheet's top down to close it.
-    const dragDown = (event: ReactPointerEvent) => { if (event.pointerType !== "mouse") dragStart.current = event.clientY; };
-    const dragMove = (event: ReactPointerEvent) => { if (dragStart.current !== null) setDrag(Math.max(0, event.clientY - dragStart.current)); };
-    const dragEnd = () => { if (dragStart.current === null) return; dragStart.current = null; if (drag > 90) onClose(); setDrag(0); };
-
-    return <dialog ref={dialog} className={styles.panel} data-direction={direction} aria-labelledby="mover-details-name"
-        style={drag ? { transform: `translateY(${drag}px)` } : undefined}
-        onCancel={event => { event.preventDefault(); onClose(); }}
-        onClick={event => { if (event.target === dialog.current) onClose(); }}
-        onKeyDown={event => {
-            if ((event.target as HTMLElement).closest("[data-keys=own]")) return;
-            if (event.key === "ArrowRight") { event.preventDefault(); step(1); }
-            if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); }
-        }}>
-        <div className={styles.sheet}>
-            <div className={styles.top} onPointerDown={dragDown} onPointerMove={dragMove} onPointerUp={dragEnd} onPointerCancel={dragEnd}>
-                <span className={styles.handle} aria-hidden="true" />
-                <span className={styles.rankChip}><Arrow up={direction === "up"} size={10} />No. {index + 1} {listWord} {RANK_WORDS[listWindow]}</span>
-                <div className={styles.stepper}>
-                    <button type="button" aria-label="Previous card" disabled={index === 0} onClick={() => step(-1)}><Icon path="m15 6-6 6 6 6" /></button>
-                    <span aria-live="polite">{index + 1} of {rows.length}</span>
-                    <button type="button" aria-label="Next card" disabled={index === rows.length - 1} onClick={() => step(1)}><Icon path="m9 6 6 6-6 6" /></button>
-                </div>
-                <button type="button" className={styles.close} aria-label="Close" onClick={onClose}><Icon path="M6 6l12 12M18 6 6 18" /></button>
+    return <div className={styles.expand} id={id} role="region" aria-label={`${cardName(row)} details`}>
+        <div className={styles.inner}>
+            <button type="button" className={styles.close} aria-label="Close details" onClick={onClose}><Icon path="m6 15 6-6 6 6" size={18} /></button>
+            <div className={styles.pictureCol}>
+                <Thumb key={row.imageUrl} className={styles.picture} src={row.imageUrl} />
+                <p className={styles.hint}>Tap the row again to close</p>
             </div>
 
-            <div className={styles.body}>
-                <div className={styles.hero}>
-                    <Thumb key={row.imageUrl} className={styles.picture} src={row.imageUrl} />
-                    <div className={styles.facts}>
-                        <h2 id="mover-details-name">{cardName(row)}</h2>
-                        <p className={styles.detail}>{detailText(row)}</p>
-                        <p className={styles.condition}>Near Mint · English</p>
-                        <p className={styles.price}>{money(row.price)}</p>
-                        <p className={styles.move} data-up={up}>
-                            <strong><Arrow up={up} size={11} />{percent(pct)}</strong>
-                            <strong>{dollars(row.price - previous)}</strong>
-                            <span>in {WINDOW_LABELS[window]}</span>
-                        </p>
-                        {day && <p className={styles.was}>was {money(previous)} on {dayText(addDays(day, -WINDOW_DAYS[window]))}</p>}
-                    </div>
-                </div>
-
-                {available.length > 1 && <div className={styles.segment} role="group" aria-label="Change over">
-                    {available.map(w => <button key={w} type="button" aria-pressed={window === w} onClick={() => setWindow(w)}>{WINDOW_LABELS[w]}</button>)}
-                </div>}
-
-                {history && history.prices.filter(p => p !== null).length >= 2 && <section className={styles.chartCard} aria-label="Price chart">
-                    <header><h3>Near Mint price, last 30 days</h3><span>Shaded: last {WINDOW_LABELS[window]}</span></header>
-                    <PriceChart history={history} shade={WINDOW_DAYS[window]} up={up} />
-                </section>}
-
+            <div className={styles.facts}>
+                <p className={styles.move} data-up={up}>
+                    <strong><Arrow up={up} size={11} />{percent(pct)}</strong>
+                    <strong>{dollars(row.price - previous)}</strong>
+                    <span>in {WINDOW_LABELS[window]}</span>
+                </p>
+                {day && <p className={styles.was}>was {money(previous)} on {dayText(addDays(day, -WINDOW_DAYS[window]))}</p>}
+                <p className={styles.sales}>{row.sales7d} sale{row.sales7d === 1 ? "" : "s"} this week · {row.sales30d} in 30 days</p>
                 <dl className={styles.stats} data-count={stats.length}>
                     {stats.map(stat => <div key={stat.label}><dt>{stat.label}</dt><dd data-up={stat.up}>{stat.value}</dd></div>)}
                 </dl>
+            </div>
 
-                <div className={styles.actions}>
-                    <button type="button" className={styles.primary} onClick={() => onCheckValue(row)}>Check full value</button>
-                    {onFind && <button type="button" className={styles.secondary} onClick={() => onFind(row)}>Find a copy to buy</button>}
+            <div className={styles.actions}>
+                <button type="button" onClick={() => onRecentSales(row)}><Icon path="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z M8.5 8.5h.01" size={16} />Recent sales<Icon path="m9 6 6 6-6 6" size={14} /></button>
+                {onBuy && <button type="button" onClick={() => onBuy(row)}><Icon path="M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z m5-1.5 4.5 4.5" size={16} />Buy on eBay<Icon path="m9 6 6 6-6 6" size={14} /></button>}
                 </div>
 
-                <p className={styles.footer}>TCGplayer market price for Near Mint English copies. Sales are Near Mint sales TCGplayer recorded.{generatedAt && ` ${updatedText(generatedAt)}`}</p>
-            </div>
+            {(history || available.length > 1) && <div className={styles.chartCol}>
+                {available.length > 1 && <div className={styles.segment} role="group" aria-label="Change over">
+                    {available.map(w => <button key={w} type="button" aria-pressed={window === w} onClick={() => setWindow(w)}>{WINDOW_LABELS[w]}</button>)}
+                </div>}
+                {history && <section className={styles.chartCard} aria-label="Price chart">
+                    <header><h3>Near Mint price, last 30 days</h3><span>Shaded: last {WINDOW_LABELS[window]}</span></header>
+                    <PriceChart history={history} shade={WINDOW_DAYS[window]} up={up} />
+                </section>}
+            </div>}
         </div>
-    </dialog>;
+    </div>;
 }

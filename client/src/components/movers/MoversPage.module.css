@@ -90,7 +90,11 @@
     background: linear-gradient(90deg, color-mix(in oklch, var(--dir) var(--wash), transparent), transparent 70%); box-shadow: inset 3px 0 0 var(--dir); }
 .row[data-top="1"] { --wash: 14%; }
 /* The card whose details are open. */
-.row[data-selected] { background: var(--surface-hover); box-shadow: inset 3px 0 0 var(--focus); }
+/* The open card: its row and details read as one block, with an edge and a ring in the direction color. */
+.list > li[data-open] { position: relative; background: var(--surface); }
+.list > li[data-open]::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+    box-shadow: inset 3px 0 0 var(--dir), inset 0 0 0 1px color-mix(in oklch, var(--dir) 45%, transparent); }
+.row[data-selected], .row[data-selected]:hover { background: transparent; }
 .row[data-top]:hover { background: linear-gradient(90deg, color-mix(in oklch, var(--dir) var(--wash), transparent), transparent 70%), var(--surface); }
 .row[data-top] .rank { color: var(--dir); font-size: 1.125rem; font-weight: 800; }
 .row[data-top] .thumb { width: 72px; height: 100px; padding: 5px; }
