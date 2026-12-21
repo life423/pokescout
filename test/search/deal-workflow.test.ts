@@ -846,6 +846,73 @@ test("condition assessment overlaps identification while raw workers remain boun
     assert.equal(result.evaluation?.evaluatedListingIds.length, count);
 });
 
+test("raw photo deadline cannot mark a finished review queue partial during final price checks or ranking", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const phase of ["refreshing", "comparing"]) {
+        const f = harness([card(), card()]);
+        let timedOut: boolean | undefined;
+        const original = f.events.phase;
+        f.events.phase = (name, count) => {
+            original(name, count);
+            if (name === phase) t.mock.timers.tick(76_000);
+        };
+        const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal,
+            { audit: (_slots, _skipped, expired) => { timedOut = expired; } });
+        assert.equal(result.evaluation?.evaluatedListingIds.length, 2);
+        assert.ok(f.phases.includes(phase));
+        assert.equal(result.status, "complete", phase);
+        assert.equal(timedOut, false, phase);
+    }
+});
+
+test("tied delivered totals leave the same copy assessed at the deadline after a reversed page", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const reverse of [false, true]) {
+        const f = harness([card(), card()]);
+        const id = f.rows[0]!.id;
+        for (const row of f.rows) row.total = row.price = 20;
+        if (reverse) {
+            f.data.candidates = [...f.rows].reverse();
+            f.data.identityCandidateIds = f.data.candidates.map(r => r.id);
+        }
+        const review = f.services.review;
+        f.services.review = async (...args) => {
+            if (args[2] === "deep") t.mock.timers.tick(75_001);
+            return review(...args);
+        };
+        const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal,
+            { workers: 1 });
+        assert.deepEqual(result.evaluation?.evaluatedListingIds, [id]);
+    }
+});
+
+test("a later page can reach condition review under an extended test window only while admission remains open", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const reviewTimeMs of [75_000, 180_000]) {
+        const f = harness([card(), card(), card()]);
+        const [first, later, last] = f.rows as [SearchListing, SearchListing, SearchListing];
+        const initial = { ...f.data, candidates: [first], identityCandidateIds: [first.id] };
+        let release!: () => void;
+        const ready = new Promise<void>(resolve => { release = resolve; });
+        const original = f.events.reviewed;
+        f.events.reviewed = (id, entry, count) => {
+            original(id, entry, count);
+            if (id === first.id && entry.result?.reviewStage === "condition") release();
+        };
+        async function* incoming() {
+            await ready;
+            t.mock.timers.tick(90_000);
+            yield f.data;
+        }
+        const result = await runDealWorkflow(initial, exact(card()), f.services, f.events, new AbortController().signal,
+            { workers: 1, reviewTimeMs, incoming: incoming() });
+        const expected = reviewTimeMs === 75_000 ? [first.id] : [first.id, later.id, last.id];
+        assert.deepEqual(f.calls.filter(c => c.stage === "deep").map(c => c.id), expected);
+        assert.deepEqual(result.evaluation?.evaluatedListingIds, expected);
+        assert.equal(result.status, reviewTimeMs === 75_000 ? "partial" : "complete");
+    }
+});
+
 test("a raw review deadline compares completed assessments and starts no new reviews", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const f = harness(Array.from({ length: 8 }, () => card()));

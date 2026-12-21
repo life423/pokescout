@@ -65,9 +65,17 @@ function matchesPrintingTitle(row: SearchListing, criteria: CardSearchRequest, n
     return exact && !conflict;
 }
 
+// Keep delivered offers ahead of unknown shipping. For two unquoted offers the
+// item price is a lower bound only. Equal costs cannot depend on arrival order.
+function byTotal(a: SearchListing, b: SearchListing) {
+    return (a.total ?? Infinity) - (b.total ?? Infinity) ||
+        (a.total == null && b.total == null ? (a.price ?? Infinity) - (b.price ?? Infinity) : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
-    const sorted = [...rows].sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
+    const sorted = [...rows].sort(byTotal);
     if (!number) return sorted;
     const relevant: SearchListing[] = [], other: SearchListing[] = [];
     for (const row of sorted) {
@@ -206,7 +214,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         // Saved-answer replay asks what the recording asked, before the ceiling existed.
         return listing.id !== extraReviewId && !replaySavedAiOnly() && rawPriceCeilingReached(listing, all, reviews, criteria);
     };
-    const byTotal = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity);
     const assess = async (queue: SearchListing[], quiet = false) => {
         const pending = [...queue].sort(byTotal).filter(listing => {
             if (failedListings.has(listing.id)) return false;
@@ -261,7 +268,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const unknown = identities.concat(standby.splice(0)).filter(row => row.total == null && row.price != null && row.price > 0 &&
                         (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
                     const conflicts = new Set(unknown.filter(quoteConflict));
-                    const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
+                    const candidates = prioritizeRawListings(unknown, criteria)
                         .sort((a,b) => Number(conflicts.has(a)) - Number(conflicts.has(b)) || Number(disclosed(a)) - Number(disclosed(b)));
                     const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
                     const exact = (row: SearchListing) => !!number && !conflicts.has(row) && !disclosed(row) &&
@@ -531,6 +538,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
         if (!finalists.length) return outcome("no-eligible", "Photo identification finished, but no matching listing could advance to condition assessment.");
         await assess(finalists);
+        // The deadline bounds admission only. Slow offer checks and ranking must
+        // not report lost photo coverage once all reviews have finished.
+        if (timer) clearTimeout(timer);
         signal.throwIfAborted();
         const assessed = finalists.filter(listing => {
             const review = reviews[listing.id]?.result;
