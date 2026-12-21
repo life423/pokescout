@@ -21,6 +21,8 @@ export const MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
 export const LOOKUP_CAP = 150;
 /** The cap while the cache is still mostly empty (the first fill). */
 export const FIRST_FILL_CAP = 700;
+/** Consecutive failures with no answer at all that end a run early. */
+export const STOP_AFTER_FAILURES = 8;
 
 export interface ImageEntry { url: string | null; checkedAt: string }
 export interface ImageCacheDocument { version: 1; entries: Record<string, ImageEntry> }
@@ -129,7 +131,9 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
         const lookup = options.lookup ?? pkmnPricesImageLookup();
         let next = 0;
         const worker = async () => {
-            while (next < batch.length) {
+            // Stop early when the provider refuses every call (e.g. spending not yet enabled on a
+            // fresh revision): failures aren't cached, so the next run tries them all again.
+            while (next < batch.length && !(counts.failed >= STOP_AFTER_FAILURES && counts.found + counts.missed === 0)) {
                 const id = batch[next++]!;
                 counts.looked++;
                 try {
@@ -140,6 +144,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
             }
         };
         await Promise.all(Array.from({ length: Math.min(options.concurrency ?? 4, batch.length) }, worker));
+        counts.deferred += batch.length - counts.looked;
         if (!options.lookup) {
             const summary = await priceResearchSummary(searchId).catch(() => null);
             counts.credits = summary ? summary.reportedCredits || summary.returnedRows : null;

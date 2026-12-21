@@ -81,34 +81,42 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
     let everSaved = false;
     let backfilled = false;
 
+    /** Fill pictures the saved lists lack (no JustTCG calls). Done once a run has no failures; a
+     * fresh revision may not own spending yet, so a failed fill is tried again at the next check. */
+    async function fillImages(): Promise<void> {
+        const counts = await backfillMoverImages(store, { images: options.images, now }).catch(() => undefined);
+        if (counts) log.info(`Movers images: ${imageCountsText(counts)}`);
+        backfilled = counts === null || (counts !== undefined && counts.failed === 0);
+    }
+
     async function check(): Promise<void> {
         if (running) return running;
         const time = now();
         const today = centralDay(time);
-        if (attemptedDay === today) return;
         // Before the run hour, only a first-ever snapshot is worth a scan.
         const early = centralHour(time) < hour;
-        if (early && everSaved) return;
+        if (attemptedDay === today || (early && everSaved)) {
+            if (backfilled) return;
+            running = fillImages().finally(() => { running = null; });
+            return running;
+        }
         running = (async () => {
             try {
                 const latest = await store.load().catch(() => null);
                 if (latest) everSaved = true;
                 if (latest && (early || centralDay(new Date(latest.generatedAt)) === today)) {
                     if (!early) attemptedDay = today;
-                    // Once per boot: fill pictures the saved lists lack (no JustTCG calls).
-                    if (!backfilled) {
-                        backfilled = true;
-                        const counts = await backfillMoverImages(store, { images: options.images, now }).catch(() => null);
-                        if (counts) log.info(`Movers images: ${imageCountsText(counts)}`);
-                    }
+                    if (!backfilled) await fillImages();
                     return;
                 }
                 attemptedDay = today;
                 const result = await run();
-                if (result.saved) everSaved = true;
-                if (result.saved) { backfilled = true; log.info(`Movers: saved today's snapshot (${result.cards} cards, ${result.requestsUsed} requests).`); }
-                if (result.images) log.info(`Movers images: ${imageCountsText(result.images)}`);
-                else log.warn(`Movers: scan stopped early (${result.stop}) after ${result.requestsUsed} requests; keeping the last snapshot.`);
+                if (result.saved) {
+                    everSaved = true;
+                    backfilled = !result.images?.failed;
+                    log.info(`Movers: saved today's snapshot (${result.cards} cards, ${result.requestsUsed} requests).`);
+                    if (result.images) log.info(`Movers images: ${imageCountsText(result.images)}`);
+                } else log.warn(`Movers: scan stopped early (${result.stop}) after ${result.requestsUsed} requests; keeping the last snapshot.`);
             } catch (error) {
                 log.warn("Movers: scan failed; keeping the last snapshot.", error instanceof Error ? error.message : "");
             } finally { running = null; }

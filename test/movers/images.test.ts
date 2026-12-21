@@ -124,3 +124,29 @@ test("the page shows the picture when a row has one, and the placeholder when it
     assert.match(without, /aria-hidden="true"/);
     assert.doesNotMatch(renderToStaticMarkup(createElement(Thumb, { className: "thumb", src: "javascript:alert(1)" })), /<img/);
 });
+
+test("a run stops early when every lookup fails, and the scheduler tries the fill again at its next check", async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => row(i + 1));
+    let calls = 0, refuse = true;
+    const lookup = async (id: string) => { calls++; if (refuse) throw new Error("SPENDING DISABLED"); return image(Number(id)); };
+    const stopped = await resolveMoverImages(snapshot({ "7d-up": rows }), { cache: memoryCache().cache, lookup, now, concurrency: 1 });
+    assert.equal(calls, 8, "eight refusals in a row end the run");
+    assert.equal(stopped.counts.deferred, 32);
+
+    // Started on a fresh revision that doesn't own spending yet: the first check fails, a later one fills.
+    let saved: MoversSnapshot | null = { ...snapshot({ "7d-up": rows }), generatedAt: "2026-12-20T13:00:00.000Z" };
+    const store: MoversStore = { async load() { return saved; }, async save(next) { saved = next; } };
+    const memory = memoryCache();
+    const { startMoversSchedule } = await import("../../server/movers/schedule.ts");
+    const schedule = startMoversSchedule({ env: { MOVERS_ENABLED: "true" }, store, now: () => new Date("2026-12-20T20:00:00Z"), checkEveryMs: 3_600_000,
+        run: async () => { throw new Error("no scan expected: today's snapshot exists"); }, images: { cache: memory.cache, lookup }, log: { info() {}, warn() {} } });
+    await schedule.check();
+    assert.ok(!saved!.lists["7d-up"][0]!.imageUrl);
+    refuse = false;
+    await schedule.check();
+    assert.equal(saved!.lists["7d-up"][0]!.imageUrl, image(1));
+    calls = 0;
+    await schedule.check();
+    assert.equal(calls, 0, "filled: later checks do nothing");
+    schedule.stop();
+});
