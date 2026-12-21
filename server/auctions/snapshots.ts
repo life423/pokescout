@@ -1,15 +1,18 @@
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
+import { AUCTION_FACTOR } from "../../shared/auctions/predict.ts";
+import type { EndgameObservation } from "../../shared/auctions/endgame.ts";
 
 // Auction snapshots: what an auctions search predicted for each auction it showed, and later the price
 // the auction really ended at, so every prediction method can be scored on live auctions with the same
 // numbers as the backtest (median miss, within 25%, lean, range coverage).
 //
-// What is kept is ours, not eBay's: the eBay item number and end time (to find the result), the photo
-// check's grade, the PKMNPrices sold value and the prediction. No seller, title, photo, bid count or
-// current bid is stored: eBay's API License bars using eBay content to model prices, so listing fields
-// stay out of anything a model could be fit on. The final price comes from PKMNPrices' sold sales, which
-// carry the eBay item number, when a later Value lookup of the same card reads them; no extra calls.
+// Kept: the eBay item number and end time (to find the result), the photo check's grade, the PKMNPrices
+// sold value, the prediction, and at each sighting the bidding (current bid, bid count, next bid, minutes
+// left), which the end-game model (shared/auctions/endgame.ts) learns from. Andrew chose on Dec 21 2026 to
+// build that model despite the eBay API License's line on modeling prices from eBay content, pending
+// review. No seller, title, photo or shipping is kept. The final price comes from PKMNPrices' sold sales,
+// which carry the eBay item number, when a later search of the same card reads them; no extra calls.
 //
 // Stored through the app cache (a file locally, the database when hosted), one record per catalog card.
 
@@ -30,32 +33,46 @@ export interface AuctionSnapshot {
     sightings: number;
     /** Which prediction method made `predicted`, so methods can be compared later. */
     method: string;
+    /** The bidding at each sighting, oldest first (at most OBSERVATION_LIMIT). */
+    observations: BiddingObservation[];
     final: { price: number; soldOn: string; saleType: string | null } | null;
     status: "pending" | "settled" | "unmatched";
 }
-export type AuctionSighting = Omit<AuctionSnapshot, "seenAt" | "sightings" | "method" | "final" | "status">;
+export interface Bidding { currentBid: number; bids: number; nextBid: number; minutesLeft: number }
+export interface BiddingObservation extends Bidding { at: string }
+export type AuctionSighting = Omit<AuctionSnapshot, "seenAt" | "sightings" | "method" | "observations" | "final" | "status"> & { bidding: Bidding; method?: string };
 export interface SoldResult { itemId: string | null; price: number; soldOn: string; saleType: string | null }
 
 interface Saved { version: 1; snapshots: AuctionSnapshot[] }
-export interface SnapshotStore { read(key: string): Promise<Saved | null>; write(key: string, value: Saved): Promise<void> }
+interface Index { version: 1; catalogIds: string[] }
+export interface SnapshotStore { read(key: string): Promise<Saved | null>; write(key: string, value: Saved): Promise<void>; readIndex(): Promise<Index | null>; writeIndex(value: Index): Promise<void> }
 
 export const SNAPSHOT_LIMIT = 500;
 /** An auction with no sale this long after its end is left unscored: it went unsold, or PKMNPrices never collected it. */
 export const UNMATCHED_AFTER_DAYS = 21;
 export const CURRENT_METHOD = "factor-0.91";
+export const OBSERVATION_LIMIT = 20;
+/** Every catalog card with a snapshot log, so the end-game model can read them all. */
+export const INDEX_KEY = "auction-snapshots:v1:index";
 const DAY = 86_400_000;
 
 export const snapshotKey = (catalogId: string) => `auction-snapshots:v1:${catalogId}`;
 /** The item number inside a Browse id ("v1|123456789012|0"); variation listings have none. */
 export const legacyItemId = (browseId: string) => /^v1\|(\d{9,15})\|0$/.exec(browseId)?.[1] ?? null;
 
-const cacheStore: SnapshotStore = { read: key => readCache<Saved>(key, Infinity), write: (key, value) => writeCache(key, value) };
+const cacheStore: SnapshotStore = { read: key => readCache<Saved>(key, Infinity), write: (key, value) => writeCache(key, value),
+    readIndex: () => readCache<Index>(INDEX_KEY, Infinity), writeIndex: value => writeCache(INDEX_KEY, value) };
 
 export function createSnapshotLog(store: SnapshotStore = cacheStore, now = () => new Date()) {
     const locked = createKeyedLock();
     const load = async (key: string) => (await store.read(key))?.snapshots ?? [];
     return {
         read: async (catalogId: string) => (await store.read(snapshotKey(catalogId)))?.snapshots ?? null,
+        /** Every snapshot of every card. */
+        async all(): Promise<AuctionSnapshot[]> {
+            const ids = (await store.readIndex())?.catalogIds ?? [];
+            return (await Promise.all(ids.map(id => load(snapshotKey(id))))).flat();
+        },
         /** Adds auctions a search showed. One snapshot per auction: the first prediction shown is the one scored. */
         record(catalogId: string, sightings: readonly AuctionSighting[]): Promise<void> {
             if (!sightings.length) return Promise.resolve();
@@ -63,13 +80,18 @@ export function createSnapshotLog(store: SnapshotStore = cacheStore, now = () =>
             return locked(key, async () => {
                 const rows = await load(key), byItem = new Map(rows.map(row => [row.itemId, row]));
                 const seenAt = now().toISOString();
-                for (const sighting of sightings) {
+                for (const { bidding, method, ...sighting } of sightings) {
+                    const observation = { at: seenAt, ...bidding };
                     const known = byItem.get(sighting.itemId);
-                    if (known) { known.sightings++; continue; }
-                    const row: AuctionSnapshot = { ...sighting, seenAt, sightings: 1, method: CURRENT_METHOD, final: null, status: "pending" };
+                    if (known) { known.sightings++; known.observations = [...known.observations, observation].slice(-OBSERVATION_LIMIT); continue; }
+                    const row: AuctionSnapshot = { ...sighting, seenAt, sightings: 1, method: method ?? CURRENT_METHOD, observations: [observation], final: null, status: "pending" };
                     rows.push(row); byItem.set(row.itemId, row);
                 }
                 await store.write(key, { version: 1, snapshots: rows.slice(-SNAPSHOT_LIMIT) });
+                await locked(INDEX_KEY, async () => {
+                    const index = (await store.readIndex())?.catalogIds ?? [];
+                    if (!index.includes(catalogId)) await store.writeIndex({ version: 1, catalogIds: [...index, catalogId] });
+                });
             });
         },
         /** Fills in the final price of ended auctions from sold sales; returns how many settled. */
@@ -112,4 +134,12 @@ export function scoreSnapshots(rows: readonly AuctionSnapshot[]) {
         settled: done.length, medianMiss: median(miss), within25: miss.filter(value => value <= 0.25 + 1e-12).length / done.length, bias: median(lean),
         inRange: ranged.length ? ranged.filter(row => row.final!.price >= row.range!.low && row.final!.price <= row.range!.high).length / ranged.length : null,
     };
+}
+
+/** Each sighting of a settled auction as a training row for the end-game model. */
+export function settledObservations(rows: readonly AuctionSnapshot[]): EndgameObservation[] {
+    return rows.filter(row => row.status === "settled" && row.final && row.soldValue > 0).flatMap(row => (row.observations ?? []).map(observation => ({
+        usual: row.soldValue * AUCTION_FACTOR, currentBid: observation.currentBid, bids: observation.bids, minutesLeft: observation.minutesLeft,
+        nextBid: observation.nextBid, final: row.final!.price, seenAt: observation.at,
+    })));
 }

@@ -18,7 +18,10 @@ import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionS
 import { boundValue, copyIsPrinting } from "./printing.ts";
 import { auctionStop } from "./stops.ts";
 import { conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
-import { legacyItemId, snapshotLog, type AuctionSighting, type SoldResult } from "./snapshots.ts";
+import { CURRENT_METHOD, legacyItemId, snapshotLog, type AuctionSighting, type SoldResult } from "./snapshots.ts";
+import { endgameModel } from "./endgame-model.ts";
+import { predictEndgame, usualOf } from "../../shared/auctions/endgame.ts";
+import type { RangeModel } from "../../shared/auctions/model.ts";
 import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, type AuctionSummary } from "./search.ts";
 
 // One auctions search: Browse for auctions ending in the window, the same photo checks and buyer
@@ -39,8 +42,12 @@ export interface AuctionDependencies {
     value(request: AuctionRequest, criteria: Required<CardSearchRequest>, signal: AbortSignal): Promise<CardValue | null>;
     /** Prediction snapshots (snapshots.ts): what was shown, settled later from sold sales. Best effort, never stops a search. */
     snapshots: { record(catalogId: string, sightings: readonly AuctionSighting[]): Promise<void>; settle(catalogId: string, sales: readonly SoldResult[]): Promise<number> };
+    /** The end-game model when it is switched on (it beat ×0.91 on the latest settled auctions), else null. */
+    endgame(): Promise<RangeModel | null>;
     now(): Date;
 }
+
+export const ENDGAME_METHOD = "endgame-v1";
 
 const finishOf = (finish: CardSearchRequest["finish"]) => finish === "holo" || finish === "reverse-holo" || finish === "non-holo" ? finish : undefined;
 
@@ -58,6 +65,7 @@ const LIVE: AuctionDependencies = {
         return valueCard({ catalogId: request.catalogId, finish: finishOf(criteria.finish), firstEdition: criteria.edition === "first-edition", target }, signal);
     },
     snapshots: snapshotLog,
+    async endgame() { const fit = await endgameModel.current(); return fit.active ? fit.model : null; },
     now: () => new Date(),
 };
 
@@ -78,7 +86,9 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 
-export function auctionCard(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, value: CardValue | null): (AuctionCard & { soldValue: number | null }) | null {
+type ShownCard = AuctionCard & { soldValue: number | null; method: string };
+export function auctionCard(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, value: CardValue | null,
+    endgame: { model: RangeModel; now: number } | null = null): ShownCard | null {
     if (!details.endTime || details.price === null || !details.url) return null;
     const bids = details.bids ?? 0;
     const currentBid = details.auctionBids?.currentBid ?? details.price;
@@ -90,15 +100,27 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
     return { id: details.id, url: details.url, title: details.title, image: details.images[0] ?? null, endTime: details.endTime,
         currentBid, bids, nextBid: next, shipping: details.shipping, seller: details.seller?.username ?? null,
         sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
-        ...predictEnd(soldValue, next), range: likelyRange(soldValue, next, criteria.grader !== "raw"), soldValue };
+        ...prediction(soldValue, next, criteria, endgame && { ...endgame, currentBid, bids, endTime: details.endTime }), soldValue };
+}
+
+/** The end-game model's prediction when it is on, else the plain ×0.91 with its backtest range. */
+function prediction(soldValue: number | null, next: number, criteria: Required<CardSearchRequest>,
+    endgame: { model: RangeModel; now: number; currentBid: number; bids: number; endTime: string } | null) {
+    if (soldValue !== null && Number.isFinite(soldValue) && soldValue > 0 && endgame) {
+        const minutesLeft = Math.max(0, (Date.parse(endgame.endTime) - endgame.now) / 60_000);
+        const view = predictEndgame(endgame.model, { usual: usualOf(soldValue), currentBid: endgame.currentBid, bids: endgame.bids, minutesLeft, nextBid: next });
+        return { ...view, method: ENDGAME_METHOD };
+    }
+    return { ...predictEnd(soldValue, next), range: likelyRange(soldValue, next, criteria.grader !== "raw"), method: CURRENT_METHOD };
 }
 
 /** What the snapshot log keeps of a shown auction: our prediction and the eBay item number, no listing fields. */
-export function sightingOf(card: AuctionCard & { soldValue: number | null }, criteria: Required<CardSearchRequest>): AuctionSighting | null {
+export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest>, now: number): AuctionSighting | null {
     const itemId = legacyItemId(card.id);
     if (!itemId || card.predicted === null || card.soldValue === null) return null;
     return { itemId, scope: criteria.grader === "raw" ? card.grade : `${criteria.grader} ${criteria.grade}`, grade: card.grade, endTime: card.endTime,
-        soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual };
+        soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual, method: card.method,
+        bidding: { currentBid: card.currentBid, bids: card.bids, nextBid: card.nextBid, minutesLeft: Math.max(0, Math.round((Date.parse(card.endTime) - now) / 60_000)) } };
 }
 
 /** Only eBay facts rule an auction out before the photos: offer type, availability, lots and proxies. */
@@ -158,6 +180,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         emit({ type: "market", market: marketOf(value, criteria) });
         // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
         if (value && request.catalogId) await deps.snapshots.settle(request.catalogId, value.sales).catch(() => 0);
+        const endgame = value ? await deps.endgame().catch(() => null) : null;
         const sightings: AuctionSighting[] = [];
 
         let done = 0, shown = 0, next = 0;
@@ -175,10 +198,11 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             const details = await deps.details(summary.id, signal);
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
-            const card = auctionCard(details, review, criteria, value);
-            if (card && Date.parse(card.endTime) > deps.now().getTime()) {
-                const { soldValue: _base, ...auction } = card;
-                const sighting = sightingOf(card, criteria);
+            const now = deps.now().getTime();
+            const card = auctionCard(details, review, criteria, value, endgame && { model: endgame, now });
+            if (card && Date.parse(card.endTime) > now) {
+                const { soldValue: _base, method: _method, ...auction } = card;
+                const sighting = sightingOf(card, criteria, now);
                 if (sighting) sightings.push(sighting);
                 shown++; emit({ type: "auction", auction });
             }
