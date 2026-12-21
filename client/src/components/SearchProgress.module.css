@@ -1,5 +1,6 @@
 /* The searching panel: a five-stage track, a funnel of live counts and the photos being checked. */
-.panel { position: relative; display: grid; gap: 14px; padding: 20px 22px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
+.panel { position: relative; display: grid; gap: 14px; padding: 20px 22px; border-radius: 20px; background: color-mix(in srgb, var(--verified) 4%, var(--layer-2));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--verified) 20%, transparent), var(--elev-2); }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .track { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -12,7 +13,7 @@
     background: linear-gradient(90deg, transparent, var(--stage), var(--text), var(--stage), transparent); animation: travel 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
 @keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(170%); } }
 .stageLabel { overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; }
-.track li[data-state="active"] .bar { background: color-mix(in oklch, var(--stage) 25%, var(--border-soft)); }
+.track li[data-state="active"] .bar { background: color-mix(in srgb, var(--stage) 25%, var(--border-soft)); }
 .track li[data-state="active"] .stageLabel { color: var(--stage); font-weight: 650; }
 .track li[data-state="done"] .stageLabel { color: var(--stage); }
 
@@ -40,7 +41,7 @@
 /* Active checks inherit their actual task color from data-look. */
 .sheet li[data-verdict="busy"] .thumb { box-shadow: 0 0 0 2px var(--stage); animation: ring 1.6s ease-in-out infinite; }
 .sheet li[data-verdict="busy"] .thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-    background: linear-gradient(160deg, color-mix(in oklch, var(--stage) 22%, transparent), transparent 60%); animation: wash 1.6s ease-in-out infinite; }
+    background: linear-gradient(160deg, color-mix(in srgb, var(--stage) 10%, transparent), transparent 60%); animation: wash 1.6s ease-in-out infinite; }
 .sheet li[data-verdict="busy"] .label { color: var(--stage); }
 .sheet li[data-lensed] .thumb { z-index: 2; transform: translateY(-12px) scale(1.12); box-shadow: 0 0 0 2px var(--stage), 0 14px 32px color-mix(in oklch, var(--stage) 28%, transparent); animation: none; }
 /* Green means kept so far. Only the final winner gets a crown. */

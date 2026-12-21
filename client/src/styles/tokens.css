@@ -72,7 +72,7 @@
     --verified: oklch(81% 0.105 248);
     --stage-find: var(--foil-cyan);
     --stage-search: var(--verified);
-    --stage-confirm: var(--foil-lavender);
+    --stage-confirm: var(--verified);
     --stage-condition: var(--foil-cyan);
     --stage-pick: var(--foil-mint);
 

@@ -76,11 +76,34 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             });
             const progress = page.locator("#progressFixture");
             await progress.getByText("Unsure", { exact: true }).first().waitFor({ timeout: 3000 });
+            const areas = progress.getByRole("complementary", { name: "Inspection lens" }).getByRole("list");
+            assert.equal(await areas.locator('li[aria-current="step"]').count(), 1, "one current scan area");
+            assert.equal(await areas.locator("small").count(), 0, "scan labels stay on a single row without reading subtitles");
+            // Resolve OKLCH and color-mix through the browser. Verify meaning, not exact shades.
             const colors = await progress.evaluate(el => {
-                const read = query => getComputedStyle(el.querySelector(query)).color;
-                return ["busy", "pass", "unchecked"].map(value => read('li[data-verdict="' + value + '"] > span:last-child'));
+                const ctx = document.createElement("canvas").getContext("2d");
+                const rgb = (selector, property = "color") => {
+                    ctx.fillStyle = getComputedStyle(el.querySelector(selector))[property];
+                    ctx.fillRect(0, 0, 1, 1);
+                    return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+                };
+                const label = state => rgb('li' + state + ' > span:last-child');
+                return {
+                    identity: label('[data-verdict="busy"][data-look="identity"]'),
+                    condition: label('[data-verdict="busy"][data-look="condition"]'),
+                    lens: rgb('aside[aria-label="Inspection lens"]', "backgroundColor"),
+                    sweep: rgb('aside[aria-label="Inspection lens"] img + span', "backgroundColor"),
+                    pass: label('[data-verdict="pass"]'),
+                    unsure: label('[data-verdict="unchecked"]'),
+                };
             });
-            assert.equal(new Set(colors).size, 3, "checking, passed and uncertain must remain distinguishable");
+            for (const key of ["identity", "condition", "lens", "sweep"]) {
+                const [r, g, b] = colors[key];
+                assert.ok(b > r && g > r, key + " should use blue or cyan during scanning");
+            }
+            const { pass, unsure } = colors;
+            assert.ok(pass[1] > Math.max(pass[0], pass[2]), "accepted copies use green");
+            assert.ok(unsure[0] >= unsure[1] && unsure[1] > unsure[2], "uncertain copies use amber");
             await progress.getByRole("button", { name: /Ruled out/ }).click({ timeout: 3000 });
             await progress.getByRole("list", { name: "Listings ruled out" }).waitFor({ timeout: 3000 });
             await page.evaluate(() => window.removeProgress());
