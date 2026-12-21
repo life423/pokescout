@@ -3,7 +3,7 @@ import { Router } from "express";
 import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
 import { auctionWindow, type AuctionEvent, type AuctionRequest } from "../../shared/auctions/types.ts";
-import { auditSearch, type AuctionAudit } from "../db/search-audit.ts";
+import { auditSearch, beginAudit, type AuctionAudit } from "../db/search-audit.ts";
 import { findAuctions } from "./run.ts";
 
 // POST /api/auctions/run: one auctions search, streamed as NDJSON events (shared/auctions/types.ts).
@@ -42,7 +42,7 @@ export function auctionsRouter({ access, shutdownSignal, find = findAuctions, au
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(180_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
         res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
         res.flushHeaders();
-        const summary: AuctionAudit = { kind: "auction", searchId, startedAt: performance.now(), shown: 0, status: "interrupted" };
+        const summary: AuctionAudit = { kind: "auction", searchId, revision: beginAudit(), startedAt: performance.now(), shown: 0, status: "interrupted" };
         const send = (event: AuctionEvent) => {
             if (res.destroyed || res.writableEnded) return;
             res.write(JSON.stringify(event) + "\n");

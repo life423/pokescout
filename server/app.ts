@@ -1,3 +1,4 @@
+import { stopCostWorker, wakeCostWorker } from "./db/cost-reconciliation.ts";
 import { flushObservations } from "./db/observations.ts";
 import "dotenv/config";
 import { spendingLeaseSettled, startSpendingLease } from "./lib/spending-lease.ts";
@@ -243,6 +244,7 @@ const ANSWERS_WAIT_MS = 15_000;
 async function stopServer() {
     if (shutdown.signal.aborted) return;
     shutdown.abort();
+    stopCostWorker();
     auctionSniper.stop();
     snipes.stop();
     moversSchedule?.stop();
@@ -301,7 +303,10 @@ server.listen(PORT, LISTEN_HOST, () => {
     }
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
     // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
-    void startDatabase(shutdown.signal).then(db => db && catalogLibrary.refresh());
+    void startDatabase(shutdown.signal).then(ready => {
+        if (ready && !replaying && !shutdown.signal.aborted) wakeCostWorker();
+        return ready && catalogLibrary.refresh();
+    });
     snipes.start();
     keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
     // A no-op unless MOVERS_ENABLED=true, and never in tests or replay.

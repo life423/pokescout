@@ -1,3 +1,4 @@
+import { stageCost, wakeCostWorker } from "./cost-reconciliation.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import sql from "mssql";
@@ -117,27 +118,53 @@ export const countedGap = `CASE WHEN JSON_VALUE(s.payload,'$.kind')='missing-fro
         '$.printing.catalogId',CASE WHEN ${saved("printing.catalogId")} LIKE 'pkmnprices-%' THEN ${saved("printing.catalogId")} ELSE JSON_VALUE(s.payload,'$.printing.catalogId') END)
       ELSE s.payload END`;
 export const newGap = "CASE WHEN JSON_VALUE(s.payload,'$.kind')='missing-front' THEN JSON_MODIFY(s.payload,'$.count',s.seen) ELSE s.payload END";
+export function mergeStatement(t: Table) {
+    const ordered = t === "search_runs" || t === "search_decisions";
+    const revision = (prefix: string) => `COALESCE(TRY_CONVERT(bigint,JSON_VALUE(${prefix}payload,'$.revision')),0)`;
+    const order = ordered ? `${revision("")} DESC, seq DESC` : t === "shared_assessments" ? "seq ASC" : "seq DESC";
+    // Live-run rows share the app's search ID, so each keeps its own slot (schema 011).
+    const kind = (prefix: string) => `COALESCE(JSON_VALUE(${prefix}payload,'$.kind'),'')`;
+    const slot = (prefix: string) => `CASE WHEN ${prefix}search_id IS NULL OR ${kind(prefix)}='live-run' THEN CONCAT('row:',${prefix}row_key) ELSE CONCAT('search:',${prefix}search_id) END`;
+    // They have no revision either: saving one again updates it.
+    const newer = t === "search_decisions" ? ` AND (${kind("s.")}='live-finding' OR ${revision("s.")} > ${revision("target.")})` :
+        ordered ? ` AND (${kind("s.")}='live-run' OR ${revision("s.")} > ${revision("target.")})` : "";
+    // Match legacy random keys by search ID. Move the key only when a newer run
+    // replaces the legacy snapshot, so previous decision joins stay intact.
+    const keyUpdate = t === "search_runs" ? "row_key=s.row_key, " : "";
+    const match = t === "search_runs" ? `target.run_slot=${slot("s.")}` : "target.row_key=s.row_key";
+    const gaps = t === "catalog_photo_labels";
+    const partition = t === "search_runs" ? slot("") : "row_key";
+    return `
+    ;WITH src AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY ${partition} ORDER BY ${order}) AS rn,COUNT(*) OVER(PARTITION BY ${partition}) AS seen FROM #incoming WHERE kind='${t}')
+    MERGE dbo.${t} AS target USING
+    (SELECT * FROM src WHERE rn=1 AND NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=src.seller_key)
+       ${t === "grade_results" ? "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure WHERE grade_key=src.row_key)" : ""}
+       ${t === "search_decisions" ? `AND EXISTS(SELECT 1 FROM dbo.search_runs r WHERE r.search_id=src.search_id AND r.superseded=0 AND ${revision("r.")}=${revision("src.")}
+           AND (${kind("r.")}<>'live-run' OR ${kind("src.")}='live-finding'))` : ""}) AS s
+    ON ${match}
+    ${t === "shared_assessments" || t === "ai_costs" ? "" : `WHEN MATCHED${newer} THEN UPDATE SET ${keyUpdate}payload=${gaps ? countedGap : "s.payload"}, recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key`}
+    WHEN NOT MATCHED THEN INSERT (row_key,search_id,item_id,seller_key,payload) VALUES(s.row_key,s.search_id,s.item_id,s.seller_key,${gaps ? newGap : "s.payload"});`;
+}
+
 export async function persist(rows: Observation[]) {
     const selected = tables.filter(t => rows.some(r => r.table === t));
     if (!selected.length) return;
     const pool = await connection();
-    // Only hard-coded table names become SQL. Last write wins within each
-    // batch. Check erasure under the same transaction as the insert.
-    const statements = selected.map(t => `
-    ;WITH src AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY row_key ORDER BY seq ${t === "shared_assessments" ? "ASC" : "DESC"}) AS rn, COUNT(*) OVER(PARTITION BY row_key) AS seen FROM #incoming WHERE kind='${t}')
-    MERGE dbo.${t} AS target USING
-    (SELECT * FROM src WHERE rn=1 AND NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=src.seller_key)
-       ${t === "grade_results" ? "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure WHERE grade_key=src.row_key)" : ""}) AS s
-    ON target.row_key=s.row_key
-    ${t === "shared_assessments" ? "" : "WHEN MATCHED THEN UPDATE SET payload=" + (t === "catalog_photo_labels" ? countedGap : "s.payload") + ", recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key"}
-    WHEN NOT MATCHED THEN INSERT (row_key,search_id,item_id,seller_key,payload) VALUES(s.row_key,s.search_id,s.item_id,s.seller_key,${t === "catalog_photo_labels" ? newGap : "s.payload"});`).join("\n");
-    await pool.request().input("batch", sql.NVarChar(sql.MAX), JSON.stringify(rows)).query(`
+    const statements = selected.map(mergeStatement).join("\n");
+    const costsChanged = selected.some(t => t === "ai_costs" || t === "search_runs" || t === "grade_results");
+    await pool.request().input("batch", sql.NVarChar(sql.MAX), JSON.stringify(rows.map(stageCost))).query(`
     SELECT CONVERT(int,j.[key]) seq, r.* INTO #incoming FROM OPENJSON(@batch) j CROSS APPLY OPENJSON(j.value)
       WITH(kind varchar(40) '$.table', row_key char(64) '$.key', search_id varchar(128) '$.search',
         item_id varchar(120) '$.item', seller_key char(64) '$.seller', payload nvarchar(max) '$.data' AS JSON) r;
     ${lock}
     ${statements}
+    ${costsChanged ? `MERGE dbo.cost_jobs AS j USING (SELECT DISTINCT search_id FROM #incoming
+      WHERE kind IN ('ai_costs','search_runs','grade_results') AND search_id IS NOT NULL) AS incoming
+    ON j.search_id=incoming.search_id
+    WHEN MATCHED THEN UPDATE SET search_id=incoming.search_id
+    WHEN NOT MATCHED THEN INSERT(search_id) VALUES(incoming.search_id);` : ""}
     COMMIT; DROP TABLE #incoming;`);
+    if (costsChanged) wakeCostWorker();
 }
 
 export function correctScan<T>(scan: { options: T[] }, index: unknown) {
