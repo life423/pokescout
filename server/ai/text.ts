@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
-import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { requireLiveAi } from "../lib/saved-provider-evidence.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { aiSpending, requestTier, type SearchSpendStage } from "./spending.ts";
 import { sqlAiDispatch, createSqlAiDispatch } from "./sql-dispatch.ts";
@@ -227,10 +227,10 @@ export async function saveBatchAnswer(item: DeferredAnalysis, result: any): Prom
 /** The in-person grader: a user's own photos of their own card (front, optional back and close-ups).
  * Private to the account, never sent through publicListingDispatch. */
 export function userPhotoGradeBody(request: VisualRequest): Record<string, unknown> {
-    if (!Array.isArray(request.images) || request.images.length < 1 || request.images.length > 12 || request.images.some(image => {
+    if (!Array.isArray(request.images) || request.images.length < 2 || request.images.length > 12 || request.images.some(image => {
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
-    })) throw new Error("A photo grade needs one to twelve bounded inline photos.");
+    })) throw new Error("A photo grade needs two to twelve bounded inline photos.");
     return { model: TEXT_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 9000,
         // Like the listing condition check, it thinks before answering so its grades follow its findings.
         reasoning: { effort: "low" }, metadata: { app_step: "Grade card photo" }, instructions: request.instructions,
@@ -323,14 +323,19 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             return saved.output;
         }
         active.throwIfAborted();
-        requireLiveProvider("OPENAI");
+        await requireLiveAi();
+        active.throwIfAborted();
         creditGate.check();
         const apiKey = process.env.OPENAI_API_KEY?.trim();
         if (!apiKey) throw new Error(`OpenAI is not configured for ${label.toLowerCase()}.`);
+        let reserveMs = 0;
+        const queuedAt = performance.now();
+        let slotMs = 0;
         let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
         let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
         const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
+            slotMs = Math.round(performance.now() - queuedAt);
             const context = getBudgetContext();
             const tier = requestTier(context, stage);
             const payload = tier === "fast" && wire.service_tier === "default" ? { ...wire, service_tier: "priority" } : wire;
@@ -340,7 +345,9 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 countedTokens = await countInputTokens(wire, apiKey, active);
                 countElapsedMs = Math.round(performance.now() - countStarted);
             }
+            const reserving = performance.now();
             reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
+            reserveMs = Math.round(performance.now() - reserving);
             active.throwIfAborted();
             await beforeSend();
             active.throwIfAborted();
@@ -376,9 +383,15 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             }
             return send(JSON.stringify(payload), 70_000);
         }, active, async (reply, result) => {
+            const received = performance.now();
             await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
                 .catch(() => console.error("AI spending reconciliation retained its reservation."));
-            await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(performance.now() - sentAt), flexElapsedMs, flexFallback,
+            // Response body has been read. Keep the original end-to-end clock for historical comparisons.
+            const settled = performance.now();
+            const processing = reply.headers.get("openai-processing-ms");
+            await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
+                slotMs, reserveMs, responseMs: Math.round(received - sentAt), settlementMs: Math.round(settled - received),
+                ...(processing && /^\d{1,9}$/.test(processing) && { providerMs: Number(processing) }),
                 ...(countElapsedMs !== undefined && { inputTokensPreflight: countedTokens, countElapsedMs }),
                 status: reply.status, tier: result?.service_tier ?? null, usage: result?.usage ?? null });
             onSettled?.({ tier: typeof result?.service_tier === "string" ? result.service_tier : null, usage: result?.usage ?? null, elapsedMs: Math.round(performance.now() - sentAt) });

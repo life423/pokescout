@@ -1,4 +1,5 @@
 import path from "node:path";
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { startSpendingLease, requireSpendingLease } from "../../server/lib/spending-lease.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
@@ -6,7 +7,8 @@ import { createSearchBrowseBudget, EbaySearchCapError } from "../../server/ebay/
 import { reserveDailyBrowseCall } from "../../server/ebay/daily-budget.ts";
 import { createPriceResearchBudget, PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { createAiSpendingGuard, SearchCostLimitError, reserveRawRequestUsd } from "../../server/ai/spending.ts";
-import { requireLiveProvider } from "../../server/lib/saved-provider-evidence.ts";
+import { requireLiveProvider, requireLiveAi } from "../../server/lib/saved-provider-evidence.ts";
+import { loadListingImages } from "../../server/search/listing-images.ts";
 
 globalThis.fetch = async () => { throw new Error("Network forbidden in offline budget tests"); };
 const mode = process.argv[2];
@@ -21,6 +23,7 @@ const ebay = () => browse.reserve(searchId, async () => { await reserveDailyBrow
 
 if (mode === "ephemeral") {
     assert.equal(startSpendingLease(), false);
+    await assert.rejects(requireLiveAi(), /SPENDING DISABLED/);
     assert.throws(() => requireLiveProvider("OPENAI"), /SPENDING DISABLED/);
 } else if (mode === "race") {
     const totals = { ebay: 0, price: 0, ai: 0, usd: reserveRawRequestUsd(body) };
@@ -45,12 +48,20 @@ if (mode === "ephemeral") {
     await assert.rejects(openai(), SearchCostLimitError);
     assert.ok((await ai.summary(searchId)).committedUsd <= 3);
 } else {
+    if (mode === "standby") {
+        const start = once(process, "message");
+        process.send!("ready");
+        assert.equal((await start)[0], "start");
+    }
     const acquired = startSpendingLease();
     if (mode === "standby") {
         assert.equal(acquired, false);
         let calls = 0;
         for (const provider of ["EBAY", "OPENAI", "PKMNPRICES"] as const)
             assert.throws(() => requireLiveProvider(provider), /SPENDING DISABLED/);
+        await assert.rejects(loadListingImages(["https://i.ebayimg.com/images/g/fixture/s-l225.jpg"], undefined, {
+            tolerateFailures: true, fetch: async () => { calls++; throw new Error("unowned photo fetch"); },
+        }), /SPENDING DISABLED/);
         for (const reserve of [ebay, price, openai]) {
             await assert.rejects(async () => { await reserve(); calls++; }, /SPENDING DISABLED/);
         }
@@ -65,8 +76,14 @@ if (mode === "ephemeral") {
         requireSpendingLease();
         process.send!("acquired");
     }
-    process.on("message", message => {
+    process.on("message", async message => {
         if (message !== "check-loss") return process.exit(0);
+        let requests = 0;
+        await Promise.all(Array.from({ length: 22 }, (_, i) => assert.rejects(i % 2 ? requireLiveAi()
+            : loadListingImages(["https://i.ebayimg.com/images/g/fixture/s-l225.jpg"], undefined, {
+                tolerateFailures: true, fetch: async () => { requests++; throw new Error("lost lease"); },
+            }), /SPENDING DISABLED/)));
+        assert.equal(requests, 0);
         assert.throws(requireSpendingLease, /SPENDING DISABLED/);
         assert.equal(startSpendingLease(), false);
         process.send!("disabled");

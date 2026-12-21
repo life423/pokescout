@@ -1,4 +1,4 @@
-import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
+import { requireLiveEbay } from "../lib/saved-provider-evidence.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
 import { createHash } from "node:crypto";
 
@@ -85,7 +85,8 @@ export async function loadListingImages(urls: string[], signal?: AbortSignal,
     const request = providedFetch ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
     const overall = AbortSignal.any([AbortSignal.timeout(maxImages > 6 ? 60_000 : 30_000), ...(signal ? [signal] : [])]);
     async function download(url: string, waiting: AbortSignal): Promise<ListingImage> {
-        requireLiveProvider("EBAY");
+        await requireLiveEbay();
+        waiting.throwIfAborted();
         const active = AbortSignal.any([waiting, AbortSignal.timeout(12_000)]);
         let response: Response;
         try { response = await request(url, { method: "GET", redirect: "error", signal: active, headers: { Accept: "image/jpeg,image/png,image/webp" } }); }

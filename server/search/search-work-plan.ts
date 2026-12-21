@@ -4,6 +4,7 @@ import { SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
+import { queuedWrites } from "../lib/queued-writes.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { parseCardSearch, searchByCardNumber, SearchInputError } from "./card-search.ts";
 import { readReviewContext, reviewCriteriaCompatible } from "./review-context.ts";
@@ -34,6 +35,9 @@ export function createSearchWorkPlans(store: Store = {
     read: cacheKey => readCache<SearchWorkPlan>(cacheKey, 12), write: writeCache, review: readReviewContext,
 }) {
     const locked = createKeyedLock();
+    type Admission = { listingId: string; criteria: Required<CardSearchRequest>; signal?: AbortSignal;
+        stage: "conditionAdmittedIds" | "identityAdmittedIds"; failure?: { error: unknown } };
+    const admissions = queuedWrites<Admission>(32);
     function checked(value: SearchWorkPlan | null, searchId: string): SearchWorkPlan {
         if (!value) throw new SearchInputError("This search is no longer available. Start a new search before reviewing listings.");
         const idsValid = (ids: unknown, max: number): ids is string[] => Array.isArray(ids) && ids.length <= max && ids.every(validListingId) && new Set(ids).size === ids.length;
@@ -53,6 +57,7 @@ export function createSearchWorkPlans(store: Store = {
             identityCandidateIds: ids, identityAdmittedIds: [], conditionAdmittedIds: [] };
         checked(plan, result.searchId);
         if (ids.some(id => !listingIds.has(id))) throw new SearchInputError("The search work plan contains an unavailable listing.");
+        admissions.seal(key(result.searchId));
         await locked(key(result.searchId), async () => {
             const previous = await store.read(key(result.searchId));
             if (previous) {
@@ -71,30 +76,51 @@ export function createSearchWorkPlans(store: Store = {
         if (!validSearchId(body.searchId) || !validListingId(body.listingId) || body.mode !== undefined && !["initial", "deep"].includes(String(body.mode)))
             throw new SearchInputError("Choose a listing from the current search.");
         const searchId = body.searchId, listingId = body.listingId, criteria = parseCardSearch(body.criteria);
-        await locked(key(searchId), async () => {
-            signal?.throwIfAborted();
-            const plan = checked(await store.read(key(searchId)), searchId);
-            if (!plan.identityCandidateIds.includes(listingId)) throw new SearchInputError("This listing is outside the search's automatic analysis plan.");
-            if (usesGradedQueue(plan.criteria))
-                throw new SearchInputError("Continue the graded search to check labels in price order.");
-            const originalCriteria = JSON.stringify(criteria) === JSON.stringify(plan.criteria);
-            const stage = body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
-            // The original identity request is authorized by the saved search
-            // plan. A review is needed only to narrow that target or advance
-            // to condition; avoid a redundant serialized SQL read otherwise.
-            const saved = !originalCriteria || stage === "conditionAdmittedIds" ? await store.review(searchId, listingId) : null;
-            if (!originalCriteria && (!saved || !reviewCriteriaCompatible(plan.criteria, criteria, saved.review, stage === "conditionAdmittedIds")))
-                throw new SearchInputError("The selected card differs from this search. Start a new search for changed filters.");
-            const review = saved?.review;
-            const mayAssess = review && !review.preflightExcluded && review.identityTriage !== "rejected" &&
-                review.identityStatus !== "conflicting" && review.verdict !== "conflicting-evidence" && review.printingStatus !== "conflicting" &&
-                !review.conditionConcerns?.length && (review.identityStatus === "confirmed" || review.identityTriage === "plausible");
-            if (stage === "conditionAdmittedIds" && (!plan.identityAdmittedIds.includes(listingId) || !mayAssess))
-                throw new SearchInputError("Identify this card before assessing its condition.");
-            if (plan[stage].includes(listingId)) return;
-            signal?.throwIfAborted();
-            await store.write(key(searchId), { ...plan, [stage]: [...plan[stage], listingId] });
-        });
+        const stage = body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
+        const item: Admission = { listingId, criteria, stage, signal };
+        signal?.throwIfAborted();
+        const target = key(searchId);
+        await admissions.enqueue(target, item, take => locked(target, async () => {
+            const plan = checked(await store.read(target), searchId);
+            const batch = take();
+            // Validate both stages against the same committed snapshot. A deep
+            // request cannot use an identity first admitted in this batch.
+            await Promise.all(batch.map(row => validate(plan, row).catch(error => { row.failure = { error }; })));
+            const admitted = {
+                identityAdmittedIds: new Set(plan.identityAdmittedIds),
+                conditionAdmittedIds: new Set(plan.conditionAdmittedIds),
+            };
+            for (const row of batch) {
+                if (row.signal?.aborted) row.failure = { error: row.signal.reason };
+                if (!row.failure) admitted[row.stage].add(row.listingId);
+            }
+            if (admitted.identityAdmittedIds.size !== plan.identityAdmittedIds.length ||
+                admitted.conditionAdmittedIds.size !== plan.conditionAdmittedIds.length) {
+                await store.write(target, { ...plan, identityAdmittedIds: [...admitted.identityAdmittedIds],
+                    conditionAdmittedIds: [...admitted.conditionAdmittedIds] });
+            }
+        }));
+        if (item.failure) throw item.failure.error;
+        signal?.throwIfAborted();
+    }
+    async function validate(plan: SearchWorkPlan, { listingId, criteria, stage, signal }: Admission) {
+        signal?.throwIfAborted();
+        if (!plan.identityCandidateIds.includes(listingId)) throw new SearchInputError("This listing is outside the search's automatic analysis plan.");
+        if (usesGradedQueue(plan.criteria))
+            throw new SearchInputError("Continue the graded search to check labels in price order.");
+        const originalCriteria = JSON.stringify(criteria) === JSON.stringify(plan.criteria);
+        // The original identity request is authorized by the saved search
+        // plan. A review is needed only to narrow that target or advance
+        // to condition; avoid a redundant serialized SQL read otherwise.
+        const saved = !originalCriteria || stage === "conditionAdmittedIds" ? await store.review(plan.searchId, listingId) : null;
+        if (!originalCriteria && (!saved || !reviewCriteriaCompatible(plan.criteria, criteria, saved.review, stage === "conditionAdmittedIds")))
+            throw new SearchInputError("The selected card differs from this search. Start a new search for changed filters.");
+        const review = saved?.review;
+        const mayAssess = review && !review.preflightExcluded && review.identityTriage !== "rejected" &&
+            review.identityStatus !== "conflicting" && review.verdict !== "conflicting-evidence" && review.printingStatus !== "conflicting" &&
+            !review.conditionConcerns?.length && (review.identityStatus === "confirmed" || review.identityTriage === "plausible");
+        if (stage === "conditionAdmittedIds" && (!plan.identityAdmittedIds.includes(listingId) || !mayAssess))
+            throw new SearchInputError("Identify this card before assessing its condition.");
     }
     // Only the server's price planner can reserve a batch. Record its IDs once,
     // even if the request is interrupted while the public evidence is saving.
@@ -106,6 +132,7 @@ export function createSearchWorkPlans(store: Store = {
         return plan;
     }
     async function schedule(searchId: string, ids: string[], changed: string[]) {
+        admissions.seal(key(searchId));
         await locked(key(searchId), async () => {
             const plan = await graded(searchId);
             if (!ids.length || ids.length > 4 || ids.some(id => !plan.identityCandidateIds.includes(id)) ||

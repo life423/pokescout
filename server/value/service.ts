@@ -1,12 +1,19 @@
+import { digest, observe, printing as projectPrinting } from "../db/observations.ts";
+import { titleEdition } from "./printing.ts";
+import { justTcgSource, soldSummaries } from "./sold.ts";
+import { replayMode } from "../lib/dev-replay.ts";
+import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { randomUUID } from "node:crypto";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
+import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
+import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { resolveCatalog } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
-import { SearchInterpretationError } from "../search/interpret.ts";
+import { planSearch, SearchInterpretationError } from "../search/interpret.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
@@ -40,7 +47,10 @@ export function variantFor(detail: unknown, finish: Finish, firstEdition = false
     for (const row of detail.prices) {
         if (!object(row) || typeof row.variant !== "string") continue;
         const normalized = row.variant.trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
-        if (FINISH_VARIANTS[finish].test(normalized)) labels.add(row.variant.trim());
+        // Base Set Shadowless commons and uncommons have edition-only non-foil labels.
+        const plain = finish === "non-holo" && object(detail.set) && detail.set.name === "Base Set (Shadowless)"
+            && (detail.rarity === "Common" || detail.rarity === "Uncommon") && /^(1st edition|unlimited)$/.test(normalized);
+        if (plain || FINISH_VARIANTS[finish].test(normalized)) labels.add(row.variant.trim());
     }
     const first = [...labels].filter(label => /\b(?:1st|first)\b/i.test(label));
     if (firstEdition) return first.length === 1 ? first[0]! : null;
@@ -64,7 +74,7 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
     if (!variant) throw new ValueInputError(firstEdition ? "That card has no 1st Edition prices." : "That card has no prices in this finish.");
     const local = String(detail.number ?? "").replace(/^0+(?=\d)/, ""), total = detail.total_set_number ? String(detail.total_set_number) : "";
     return { catalogId: `pkmnprices-${detail.id}`, cardId: detail.id, name: detail.name, number: total ? `${local}/${total}` : local, set: detail.set.name,
-        finish, edition: firstEdition ? "first-edition" : catalogEdition(detail.set.name) ?? null, variant, image: pkmnCatalogImage(detail.image_url) ?? null };
+        finish, edition: firstEdition || titleEdition(variant) === "first-edition" ? "first-edition" : catalogEdition(detail.set.name) ?? null, variant, image: pkmnCatalogImage(detail.image_url) ?? null };
 }
 
 // Each lookup is its own accounting scope: its PKMNPrices reads and AI checks are recorded under a fresh
@@ -88,28 +98,40 @@ const cardId = (catalogId: string) => {
     return Number(match[1]);
 };
 
-export interface ValueRequest { catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
+export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
-export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles }
-const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles };
+export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition }
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
-    const { get, sales: store, read } = { ...LIVE, ...deps };
+    const { get, sales: store, read, label, log } = { ...LIVE, ...deps };
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.value, async () => {
+        const start = performance.now();
         const detail = await get(`/cards/${id}?currency=usd`, 24);
+        const detailDone = performance.now();
         const finishes = finishesOf(detail);
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
+        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
         const tcgplayer = parseConditionPrices(detail, printing.variant);
+        let opinion = null;
+        if (!deps.get && object(detail) && replayMode() === "off") {
+            try {
+                requireSpendingLease();
+                opinion = justTcgSource(detail.tcg_player_id, signal);
+            } catch { /* An unavailable spending lease disables the optional quote. */ }
+        }
         // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
         const unfiltered = hasFirstEdition(detail, finish);
         const { sales, complete } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
         signal?.throwIfAborted();
+        const salesDone = performance.now();
         const asked = needsRead(sales, printing, request.target);
         const { reads } = await read(asked, signal);
         signal?.throwIfAborted();
+        const titlesDone = performance.now();
         const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
         const checked = checkSales(sales.filter(sale => !unread.has(sale.id)), printing, request.target, reads);
         const today = request.today ?? new Date().toISOString().slice(0, 10);
@@ -124,11 +146,24 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         }) : [];
         const estimate = estimateValue(checked, request.target, today, reads);
         if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";
-        return { printing, target: request.target, estimate, sales: checked,
+        const result: CardValue = { printing, target: request.target, estimate, sales: checked,
             ...(request.target.kind === "raw" && request.target.condition !== "any" && {
                 anyConditionSaleIds: anySales.filter(sale => sale.counted).map(sale => sale.id),
             }),
             salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+        result.sold = await soldSummaries(result, null);
+        observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
+            data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
+                price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
+        const primaryDone = performance.now();
+        if (opinion) {
+            request.onPrimary?.(result);
+            result.sold = await soldSummaries(result, opinion);
+        }
+        console.info("value-timing-ms", JSON.stringify({ detail: Math.round(detailDone - start),
+            sales: Math.round(salesDone - detailDone), titles: Math.round(titlesDone - salesDone),
+            primary: Math.round(primaryDone - start), total: Math.round(performance.now() - start), justTcgIncluded: result.sold.some(row => row.source === "justtcg") }));
+        return result;
     });
 }
 
@@ -142,7 +177,7 @@ export function conditionMix(sales: readonly CheckedSale[]): Partial<Record<(typ
 }
 
 /** TCGplayer's prices and the printing, without the eBay sales: one cached catalog read, so the page shows them at once. */
-export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardPrices> {
+export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto, log = logWrongEdition): Promise<CardPrices> {
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.prices, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
@@ -150,6 +185,7 @@ export async function cardPrices(request: Omit<ValueRequest, "target">, signal?:
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
+        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
         return { printing, tcgplayer: parseConditionPrices(detail, printing.variant) };
     });
 }
@@ -211,27 +247,55 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
     return tries.filter(query => { const key = JSON.stringify([query.name.toLowerCase(), query.number, query.set?.toLowerCase() ?? null]); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 4);
 }
 
-/** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately. */
-export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet): Promise<PrintingOption[]> {
+/** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately.
+ * Each choice shows the record's stock photo only when the photo shows that choice's edition. */
+export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto, logWrong: LogWrongEdition = logWrongEdition): Promise<PrintingOption[]> {
+    // A record's printings share one photo and one check: log a wrong edition once per photo and edition.
+    const logged = new Set<string>();
+    const log: LogWrongEdition = async entry => { if (logged.has(entry.url + entry.wanted)) return; logged.add(entry.url + entry.wanted); await logWrong(entry); };
     const records = choices.filter(choice => choice.catalogId.startsWith("pkmnprices-")).slice(0, 8);
+    // Every printing of a record shares its photo: check each photo once.
+    const checks = new Map<string, ReturnType<PhotoLabel>>();
+    const once: PhotoLabel = (url, set, signal) => checks.get(url) ?? checks.set(url, label(url, set, signal)).get(url)!;
     const lists = await Promise.all(records.map(async choice => {
         const detail = await get(`/cards/${cardId(choice.catalogId)}?currency=usd`, 24).catch(() => null);
         const finishes = detail ? finishesOf(detail) : choice.finishes;
-        const base = { catalogId: choice.catalogId, name: choice.name, number: choice.number, set: choice.set, image: choice.image ?? null };
-        return finishes.flatMap(finish => [{ ...base, finish, firstEdition: false, edition: choice.edition ?? null },
-            ...detail && hasFirstEdition(detail, finish) ? [{ ...base, finish, firstEdition: true, edition: "first-edition" as const }] : []]);
+        const base = { catalogId: choice.catalogId, name: choice.name, number: choice.number, set: choice.set };
+        const printings = finishes.flatMap(finish => {
+            const firstOnly = titleEdition(variantFor(detail, finish) ?? "") === "first-edition";
+            const standard = { ...base, finish, firstEdition: firstOnly,
+                edition: firstOnly ? "first-edition" as const : choice.edition ?? null };
+            return detail && hasFirstEdition(detail, finish)
+                ? [standard, { ...base, finish, firstEdition: true, edition: "first-edition" as const }] : [standard];
+        });
+        return Promise.all(printings.map(async option => ({ ...option,
+            image: await photoForPrinting({ ...base, image: choice.image ?? null }, option.edition, { label: once, log }) })));
     }));
     return lists.flat();
 }
 
 // Find a card's own reading of free text (nicknames, misspellings, then one checked AI read of the
 // wording) and its catalog match. Check value skips only the catalog photo check, which it doesn't show.
-const planValueSearch = createSearchPlanner({ photoEditions: async choices => choices });
+const optionEdition = (option: PrintingOption) => option.firstEdition ? "first-edition" : option.edition ?? catalogEdition(option.set) ?? "unlimited";
+const planValueSearch = createSearchPlanner({
+    photoEditions: async choices => choices,
+    interpret: async (...args) => {
+        const start = performance.now();
+        try { return await planSearch(...args); }
+        finally { console.info("value-timing-ms", JSON.stringify({ interpretation: Math.round(performance.now() - start) })); }
+    },
+    catalog: async (...args) => {
+        const start = performance.now();
+        try { return await resolveCatalog(...args); }
+        finally { console.info("value-timing-ms", JSON.stringify({ catalog: Math.round(performance.now() - start) })); }
+    },
+});
 
 export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
 /** "charizard base set holo", "moonbreon psa 10", "1st edition blastoise": the printings it could be, and a grade or condition when one was typed. */
 export async function findCardForValue(input: string, signal?: AbortSignal, deps = { plan: planValueSearch, printings: printingOptions, get: pkmnPricesGet }): Promise<CardFind> {
     return scoped(signal, CREDIT_CAPS.find, async () => {
+        const explicit = titleEdition(input);
         let plan: Awaited<ReturnType<typeof planValueSearch>>;
         try { plan = await deps.plan({ input }, signal); }
         catch (error) {
@@ -239,10 +303,13 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
             // A value lookup can still find the card from the words alone; another language it can't.
             if (!(error instanceof SearchInterpretationError) || error.status >= 500) throw error;
             if (FOREIGN.test(input)) throw new ValueInputError("Values here are for English cards only.");
-            return findByWords(input, signal, deps.printings);
+            const fallback = await findByWords(input, signal, deps.printings);
+            if (explicit) fallback.options = fallback.options.filter(option => optionEdition(option) === explicit);
+            return fallback;
         }
         signal?.throwIfAborted();
-        const criteria = plan.criteria;
+        const catalogDone = performance.now();
+        const criteria = { ...plan.criteria, edition: explicit ?? plan.criteria.edition };
         let options = await printingsFromChoices(plan.choices, deps.get);
         // A match only TCGdex knew (no price record yet in hand) is looked up in the price catalog by name and number.
         if (!options.length) for (const choice of plan.choices.slice(0, 4)) {
@@ -250,6 +317,8 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
             options.push(...found.filter(item => !options.some(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition)));
         }
         if (!options.length) options = await deps.printings({ name: criteria.name, number: criteria.number || null, set: criteria.set || null }, signal);
+        if (!options.length && /^machamp$/i.test(criteria.name) && /^base set$/i.test(criteria.set ?? "") && (!criteria.number || /^0*8(?:\/102)?$/.test(criteria.number)))
+            options = await deps.printings({ name: "Machamp", number: "8/102", set: null }, signal);
         // "Charizard 151": the set printed only a Charizard ex. The catalog wants the full printed name, so try the usual endings.
         if (!options.length && criteria.set && !/\b(?:ex|v|vmax|vstar|gx)\b/i.test(criteria.name))
             for (const ending of ["ex", "V", "VMAX", "VSTAR", "GX"]) {
@@ -257,23 +326,27 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
                 if (options.length) break;
             }
         // PKMNPrices files Base Set 1st Edition under its Shadowless record, so an edition the catalog match
-        // didn't hold is looked up again by the card's number, which finds every record that printed it.
-        const editionTest = criteria.edition === "first-edition" ? (option: PrintingOption) => option.firstEdition
-            : criteria.edition === "shadowless" ? (option: PrintingOption) => /shadowless/i.test(option.set) && !option.firstEdition : null;
-        if (editionTest && !options.some(editionTest)) {
-            const known = options[0];
-            const more = known ? await deps.printings({ name: known.name, number: known.number, set: null }, signal)
-                : criteria.edition === "shadowless" ? await deps.printings({ name: criteria.name, number: criteria.number || null, set: "Base Set (Shadowless)" }, signal) : [];
-            if (more.some(editionTest)) options = more;
+        // missed by a number-only match needs a set lookup. Never substitute another edition.
+        const edition = criteria.edition;
+        if (edition && edition !== "any") {
+            const wanted = (option: PrintingOption) => optionEdition(option) === edition;
+            if (!options.some(wanted)) {
+                const known = options[0];
+                const base = /^base set(?: \(shadowless\))?$/i.test(known?.set || criteria.set || "");
+                const more = base && edition !== "unlimited"
+                    ? await deps.printings({ name: known?.name ?? criteria.name, number: null, set: "Base Set (Shadowless)" }, signal)
+                    : known ? await deps.printings({ name: known.name, number: known.number, set: null }, signal) : [];
+                const number = known?.number || criteria.number;
+                options = more.filter(option => (!number || localNumber(option.number) === localNumber(number))
+                    && (base ? /^base set(?: \(shadowless\))?$/i.test(option.set) : !known || option.set === known.set));
+            }
+            options = options.filter(wanted);
         }
-        const keep = (test: (option: PrintingOption) => boolean) => { if (options.some(test)) options = options.filter(test); };
-        if (criteria.finish && criteria.finish !== "any") keep(option => option.finish === criteria.finish);
-        if (criteria.edition === "first-edition") keep(option => option.firstEdition);
-        else if (criteria.edition === "unlimited" || criteria.edition === "shadowless") keep(option => !option.firstEdition);
-        if (criteria.edition === "shadowless") keep(option => /shadowless/i.test(option.set));
-        else if (criteria.edition === "unlimited") keep(option => !/shadowless/i.test(option.set));
+        if (criteria.finish && criteria.finish !== "any" && options.some(o => o.finish === criteria.finish))
+            options = options.filter(o => o.finish === criteria.finish);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
             : criteria.condition === "near-mint" ? { kind: "raw", condition: "NM" } : criteria.condition === "lightly-played" ? { kind: "raw", condition: "LP" } : null;
+        console.info("value-timing-ms", JSON.stringify({ printings: Math.round(performance.now() - catalogDone) }));
         return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
     });
 }

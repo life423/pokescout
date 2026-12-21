@@ -38,6 +38,12 @@ test("catalog edition checks count their image before reserving the preparation 
             ? Response.json({ object: "response.input_tokens", input_tokens: 1200 }) : reply();
     });
     await runVisualStructured({ ...base, schemaName: "catalog_photo_edition_v3", images: [image] });
+    const usageDir = path.join(directory, "ai-usage");
+    const rows = (await Promise.all((await fs.readdir(usageDir)).map(name => fs.readFile(path.join(usageDir, name), "utf8")))).join("");
+    const receipt = rows.trim().split("\n").map(line => JSON.parse(line)).find(row => row.inputTokensPreflight === 1200);
+    for (const field of ["slotMs", "countElapsedMs", "reserveMs", "responseMs", "settlementMs"]) assert.ok(receipt[field] >= 0, field);
+    assert.ok(Math.abs(receipt.elapsedMs - receipt.responseMs - receipt.settlementMs) <= 1);
+    assert.ok(!rows.includes(image) && !rows.includes(base.prompt) && !rows.includes("offline-photo-transport-fixture"));
     assert.deepEqual(calls, ["https://api.openai.com/v1/responses/input_tokens", "https://api.openai.com/v1/responses"]);
 });
 

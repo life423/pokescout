@@ -29,6 +29,43 @@ test("[critical:photoCrease] explicit photographed card creases cap both estimat
     }
 });
 
+test("[critical:photoCrease] Bellossom: an unresolved bend in a cited line is neither an ordinary grade nor proven damage", () => {
+    const read = (detail: string) => {
+        const source = assessment();
+        return validateConditionAssessment({ ...source, grade: 5, cgcGrade: 5.5, condition: "moderately-played",
+            summary: "Visible back wear includes a pale line. No definite crease is established.",
+            findings: source.findings.map(f => f.area === "back" ? { ...f, detail, severity: "moderate" } : f) }, 4);
+    };
+    const line = "Back visible; a pale line crosses the lower-right area toward the bottom edge. ";
+    for (const text of ["It may be a surface mark or bend; no certain crease identified.", "A fold cannot be ruled out.",
+        "Possible crease near the bottom border."]) {
+        const result = read(line + text);
+        assert.deepEqual([result.condition, result.grade, result.cgcGrade], [null, null, null], text);
+    }
+    assert.equal(read(line + "An angled view confirms a scratch, not a crease.").grade, 5);
+    assert.equal(read(line + "It may be glare. No bend is visible.").grade, 5);
+    assert.equal(read(line + "A crease runs across the card.").grade, 3);
+});
+
+test("[critical:photoCrease] Dark Hypno and Nidoqueen crossing lines require a clear explanation or a confirmed defect", () => {
+    const read = (detail: string, summary = "Back has minor whitening.") => {
+        const source = assessment();
+        return validateConditionAssessment({ ...source, summary, findings: source.findings.map(f => f.area === "front"
+            ? { ...f, detail, severity: "moderate" } : f) }, 4);
+    };
+    const hypno = "Front is visible; several narrow line-like marks cross the upper yellow border and header area.";
+    const pichu = "Holo surface has numerous visible scratches or scuff-like lines across the artwork.";
+    for (const text of [hypno, pichu, "Several pale lines crossing the artwork.", "Multiple linear marks run across the front border."]) {
+        const result = read(text);
+        assert.deepEqual([result.condition, result.grade, result.cgcGrade, result.confidence], [null, null, null, "low"], text);
+    }
+    for (const text of ["No lines cross the artwork.", "Fine scratches cross the artwork.", "Print lines cross the artwork.",
+        "Several pale lines crossing the artwork move with the sleeve reflection in the second photo.",
+        "The sleeve has several lines across the upper border."]) assert.ok(read(text).grade, text);
+    assert.ok(read(hypno, "The lines are print lines confirmed in the second view.").grade);
+    assert.equal(read(hypno + " A crease crosses the front border.").grade, 3);
+});
+
 test("Magneton 198781309643: a line across the front and a reverse mark need resolution before recommending", () => {
     const original = assessment();
     const read = (back: string) => validateConditionAssessment({ ...original, confidence: "medium",

@@ -1,0 +1,101 @@
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import fs from "node:fs/promises";
+import { createAiSpendingGuard, reserveRawRequestUsd } from "../../server/ai/spending.ts";
+import { withSpendingIdentity } from "../../server/accounts/provider-budget.ts";
+
+const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 1000 };
+const receipt = { service_tier: "default", usage: { input_tokens: 1000, output_tokens: 100 } };
+const context = () => ({ searchId: randomUUID(), rawSearch: true });
+
+test("22 concurrent photo workers share durable writes while every hold survives restart exactly once", async t => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
+    const guard = open(), ctx = context();
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    const file = path.join(directory, "ai-spending-v2.json");
+    let writes = 0;
+    const rename = fs.rename;
+    t.mock.method(fs, "rename", async (src, dest) => {
+        await rename(src, dest);
+        if (dest === file) writes++;
+    });
+    const tickets = await Promise.all(Array.from({ length: 22 }, async () => {
+        const ticket = await guard.reserve(body, ctx, "review", undefined, 1000);
+        const saved = JSON.parse(await fs.readFile(file, "utf8")).searches[ctx.searchId];
+        assert.ok(saved.rawSearch && saved.open[ticket.attemptId] > 0);
+        return ticket;
+    }));
+    assert.equal((await open().summary(ctx.searchId)).unsettledAttempts, 22);
+    await Promise.all([...tickets, ...tickets].map(ticket => guard.settle(ticket, receipt)));
+    const state = await open().summary(ctx.searchId);
+    assert.equal(state.heldUsd, 0);
+    assert.equal(state.attempts, 22);
+    assert.equal(state.settledUsd, 0.0066);
+    assert.ok(writes < 22, `A burst of 22 checks took ${writes} separate durable replacements`);
+});
+
+test("[critical:sharedholds] mixed owners, daily caps and the review reserve stay independent in one burst", async t => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+    const ctx = context(), other = context();
+    const big = { ...body, max_output_tokens: 1_200_000 };
+    const amount = reserveRawRequestUsd(big, 1000, "standard");
+    const prior = { ...process.env };
+    t.after(() => {
+        for (const key of ["POKESCOUT_SPENDING_EXEMPT_EMAILS", "POKESCOUT_DAILY_AI_USD", "POKESCOUT_AI_TIER"])
+            if (prior[key] === undefined) delete process.env[key]; else process.env[key] = prior[key];
+    });
+    process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS = "owner";
+    process.env.POKESCOUT_DAILY_AI_USD = String(amount);
+    process.env.POKESCOUT_AI_TIER = "standard";
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    const requests = Array.from({ length: 22 }, (_, i) => withSpendingIdentity(i % 2 ? "ordinary" : "owner",
+        () => guard.reserve(big, i % 2 ? other : ctx, "review", undefined, 1000)));
+    const results = await Promise.allSettled(requests);
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 5);
+    assert.equal(results.filter(r => r.status === "rejected" && r.reason.code === "AI_BUDGET").length, 17);
+    assert.equal((await guard.summary(ctx.searchId)).attempts, 4);
+    assert.equal((await guard.summary(other.searchId)).attempts, 1);
+    assert.equal((await guard.sharedDailyBudget()).committedUsd, amount);
+});
+
+test("a failed ledger replacement releases no authorizations and leaves prior holds intact", async t => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+    const ctx = context();
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    const before = await guard.reserve(body, ctx, "review", undefined, 1000);
+    const rename = fs.rename;
+    const failure = t.mock.method(fs, "rename", async (src, dest) => {
+        if (dest === path.join(directory, "ai-spending-v2.json")) throw new Error("storage unavailable");
+        await rename(src, dest);
+    });
+    const results = await Promise.allSettled([guard.settle(before, receipt),
+        ...Array.from({ length: 22 }, () => guard.reserve(body, ctx, "review", undefined, 1000))]);
+    assert.ok(results.every(r => r.status === "rejected" && r.reason.message === "storage unavailable"));
+    failure.mock.restore();
+    const reopened = createAiSpendingGuard({ directory });
+    const state = await reopened.summary(ctx.searchId);
+    assert.equal(state.attempts, 1);
+    assert.equal(state.unsettledAttempts, 1);
+    await reopened.settle(before, receipt);
+    assert.equal((await reopened.summary(ctx.searchId)).unsettledAttempts, 0);
+});
+
+test("a pause between queued requests and an excessive receipt both block subsequent spending", async () => {
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
+    const ctx = context();
+    const reserve = () => guard.reserve(body, ctx, "review", undefined, 1000);
+    const configure = (paused: boolean) => guard.configure({ paused, perSearchCapUsd: 3 });
+    await configure(false);
+    const [ticket] = await Promise.all([reserve(), configure(true), assert.rejects(reserve(), { code: "AI_PAUSED" })]);
+    await configure(false);
+    await Promise.all([guard.settle(ticket, { ...receipt, usage: { input_tokens: 1000, output_tokens: 100000 } }),
+        assert.rejects(reserve(), { code: "AI_PAUSED" })]);
+    assert.equal((await guard.status()).paused, true);
+    assert.equal((await guard.summary(ctx.searchId)).attempts, 1);
+});

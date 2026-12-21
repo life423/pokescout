@@ -8,6 +8,7 @@ import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
 import type { ValueSuggestion } from "./CardValue";
 import styles from "./ValueLookup.module.css";
+import { ValueLoading } from "./ValueLoading";
 
 // "Check a card's value". Type the card the way you'd say it ("charizard base set holo", "moonbreon",
 // "1st edition blastoise psa 9"): Find a card's own reading turns it into the printings it could be.
@@ -18,8 +19,9 @@ export { canScanCards };
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string };
 
-export function ValueLookup() {
-    const [text, setText] = useState("");
+/** initialQuery opens straight to that search, as when Movers opens a card. */
+export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
+    const [text, setText] = useState(initialQuery ?? "");
     const [typed, setTyped] = useState<Typed | null>(null);
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
@@ -28,6 +30,8 @@ export function ValueLookup() {
     const abort = useRef<AbortController | null>(null);
     const searches = useRef(0);
     useEffect(() => () => abort.current?.abort(), []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once for the query it opened with
+    useEffect(() => { if (initialQuery) void find(initialQuery); }, []);
 
     function restart() {
         abort.current?.abort();
@@ -89,7 +93,7 @@ export function ValueLookup() {
                 placeholder={scanner ? "Or type it: moonbreon, charizard base set…" : "Charizard base set holo, moonbreon, 1st edition Blastoise PSA 9…"} />
         </div>
 
-        {typed?.phase === "finding" && <p className={styles.status} aria-live="polite"><span className={styles.spinner} aria-hidden="true" />Finding “{typed.text}”…</p>}
+        {typed?.phase === "finding" && <ValueLoading query={typed.text} />}
         {typed?.phase === "failed" && <p className={styles.problem} role="alert">{typed.error}</p>}
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
@@ -101,15 +105,15 @@ export function ValueLookup() {
         {scan && <div className={styles.scanned} aria-live="polite">
             {scan.photo && <img src={scan.photo.dataUrl} alt="Your photo of the card" />}
             <div>
-                {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and condition from your photo</p></>
+                {scan.phase === "reading" ? <><p className={styles.reading}>Reading the card…</p><p className={styles.small}>Name, number and printing from your photo</p></>
                     : scan.phase === "failed" ? <><p className={styles.problem} role="alert">{scan.error}</p>
                         <button type="button" className={styles.again} onClick={startScan}>Scan again</button></>
                     : <><p className={styles.reading}>{reading!.name}{reading!.number ? ` · ${reading!.number}` : ""}</p>
-                        <p className={styles.small}>{[reading!.set, reading!.firstEdition && "1st Edition", reading!.slab ? `${reading!.slab.grader} ${reading!.slab.grade ?? ""} slab` : reading!.condition && `Looks ${reading!.condition} from the photo`].filter(Boolean).join(" · ")}</p></>}
+                        <p className={styles.small}>{[reading!.set, reading!.slab && `${reading!.slab.grader} ${reading!.slab.grade ?? ""} slab`].filter(Boolean).join(" · ")}</p></>}
             </div>
         </div>}
         {scanned && (scanned.options.length
-            ? <CardValueLookup key={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} />
+            ? <CardValueLookup key={scanned.id} scanId={scanned.id} card={reading!} preset={scanned.options} suggestions={scanSuggestions} editionFromPhoto={reading!.firstEdition || reading!.shadowless !== null} />
             : <p className={styles.hint}>That card isn't in the price catalog. Try typing its name and set instead.</p>)}
         {idle && <p className={styles.hint}>Want the full grade? <strong>Grade a card</strong> takes the front, back and close-ups.</p>}
     </section>;
@@ -151,6 +155,6 @@ function CardSearchField({ value, onChange, onSearch, busy, placeholder }: { val
                 </li>)}
             </ul>}
         </div>
-        <button type="submit" className={styles.submit} disabled={!value.trim() || busy}>{busy ? "Finding…" : "Check value"}</button>
+        <button type="submit" className={styles.submit} disabled={!value.trim() || busy} aria-busy={busy || undefined}>{busy ? "Finding…" : "Check value"}</button>
     </form>;
 }

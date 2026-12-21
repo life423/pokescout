@@ -1,7 +1,7 @@
 {
   "name": "pokemon-flipper",
   "version": "1.0.0",
-  "description": "Local Pok\u00c3\u00a9mon auction workspace with eBay connection and auction sniper.",
+  "description": "Local PokÃ©mon auction workspace with eBay connection and auction sniper.",
   "main": "server/app.ts",
   "scripts": {
     "ebay:package": "node scripts/package-ebay.mjs",
@@ -18,7 +18,7 @@
     "check:local": "npm run typecheck && npm test -- --test-timeout=120000 && npm run test:gallery && npm run build",
     "hooks:install": "git config --local core.hooksPath .githooks",
     "build": "vite build --config client/vite.config.js",
-    "test:gallery": "node --test --test-concurrency=1 test/browser/gallery-rotation.mjs test/browser/raw-coverage.mjs test/browser/value-grade.mjs",
+    "test:gallery": "node --import tsx --test --test-concurrency=1 test/browser/gallery-rotation.mjs test/browser/raw-coverage.mjs test/browser/value-grade.mjs test/browser/movers-header.mjs test/browser/value-scan-editions.mjs test/scanner/grade-browser-check.mjs test/scanner/browser-check.mjs",
     "typecheck": "tsc -p . && tsc -p client",
     "setup:local": "node --import tsx scripts/init-local-spending.mjs",
     "handoff": "node scripts/handoff.mjs",
@@ -40,6 +40,7 @@
     "mssql": "^12.8.9",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "sharp": "^0.35.6",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
@@ -53,7 +54,6 @@
     "@vitejs/plugin-react": "^4.7.0",
     "esbuild": "^0.25.12",
     "playwright-core": "^1.64.1",
-    "sharp": "^0.35.6",
     "typescript": "^7.0.2",
     "vite": "^6.4.5"
   }

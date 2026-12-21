@@ -1,3 +1,4 @@
+import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -10,11 +11,13 @@ import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk } from "../ebay/card-damage.ts";
+import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
+import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
 import { observedCrease } from "./listing-condition.ts";
+import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
+import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { searchCapReached } from "../ebay/search-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -114,11 +117,9 @@ export function recommendable(review: ListingReview): boolean {
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
-function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number, allowHeldSummary = false): boolean {
-    const { details, review } = candidate, terms = review.refreshedTerms;
-    const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
-    // Development replay judges each saved quote at the moment eBay gave it.
-    const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
+/** The photo and seller checks a copy must pass to be shown, apart from its offer and quote.
+ * The auctions search (server/auctions) shows an auction only when it passes these too. */
+export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
         if (!recommendable(review) || unresolvedEdgeMark(review, details.title, details.cardCondition)) return false;
         // Check the held title before choosing, and repeat on the fresh
@@ -129,12 +130,23 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
         // Check both the held title and the full seller disclosure on refresh.
         // A seller statement can veto an optimistic reading, never set a grade.
         const assessment = review.conditionAssessment;
+        if ((assessment?.condition === "near-mint" || assessment?.condition === "mint") && sellerDisclosesMintConflict(notes)) return false;
         const crease = assessment?.findings.some(observedCrease);
         if ((crease || sellerDisclosesCardCrease(notes)) &&
             (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
         if (sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes)) return false;
     }
-    if (!supportedReview(review, criteria, true) || !terms || details.id !== review.listingId ||
+    if (!supportedReview(review, criteria, true) || details.id !== review.listingId) return false;
+    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity);
+    return !checked.excluded && !unresolvedRefreshReasons(review, checked.reasons).some(reason =>
+        /below 95|disagree|special printing|qualifier|premium grading|availability|printing is not confirmed|requested year is not confirmed/i.test(reason));
+}
+function current(candidate: Candidate, criteria: Required<CardSearchRequest>, destination: string | null, clock: number, allowHeldSummary = false): boolean {
+    const { details, review } = candidate, terms = review.refreshedTerms;
+    const quoteTime = Date.parse(details.retrievedAt ?? terms?.checkedAt ?? "");
+    // Development replay judges each saved quote at the moment eBay gave it.
+    const now = replayIgnoresCacheAge() && Number.isFinite(quoteTime) ? quoteTime : clock;
+    if (!terms ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
         !Number.isFinite(quoteTime) || now - quoteTime > (allowHeldSummary && details.fromSearchSummary ? SUMMARY_MAX_AGE_MS : OFFER_QUOTE_MAX_AGE_MS) || quoteTime > now + 30_000 ||
@@ -142,9 +154,7 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
         !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || !Number.isFinite(terms.total) || terms.price <= 0 || terms.shipping < 0 ||
         Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total * 100) ||
         criteria.minPrice !== null && terms.total < criteria.minPrice || criteria.maxPrice !== null && terms.total > criteria.maxPrice) return false;
-    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity);
-    return !checked.excluded && !unresolvedRefreshReasons(review, checked.reasons).some(reason =>
-        /below 95|disagree|special printing|qualifier|premium grading|availability|printing is not confirmed|requested year is not confirmed/i.test(reason));
+    return passesPhotoChecks(details, review, criteria, now);
 }
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 function qualityLabel(candidate: Candidate): string {
@@ -156,14 +166,16 @@ const cgcGradeOf = (candidate: Candidate): number | null => {
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
 };
 const gradeOf = (candidate: Candidate) => candidate.review.conditionAssessment!.grade!;
-function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number): Candidate[] {
+function strongerOffers(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number,
+    priceRule: "lower" | "upgrade" = "lower"): Candidate[] {
     const better: Candidate[] = [];
     const edition = photographedEdition(candidate.review);
     const printing = edition && marketPrinting({ ...criteria, edition }, candidate.review);
     const feedback = candidate.details.seller?.feedbackPercentage;
     if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return better;
     for (const other of candidates) {
-        if (other.review.refreshedTerms!.total! >= candidate.review.refreshedTerms!.total! || gradeOf(other) < gradeOf(candidate)) continue;
+        const acceptablePrice = priceRule === "upgrade" ? withinUpgradePremium(other, candidate) : centsOf(other) < centsOf(candidate);
+        if (!acceptablePrice || gradeOf(other) < gradeOf(candidate)) continue;
         if (criteria.finish === "holo" && candidate.review.conditionAssessment!.coverage.surface && !other.review.conditionAssessment!.coverage.surface) continue;
         const otherEdition = photographedEdition(other.review);
         const otherPrinting = otherEdition && marketPrinting({ ...criteria, edition: otherEdition }, other.review), otherFeedback = other.details.seller?.feedbackPercentage;
@@ -185,6 +197,59 @@ function strongerLowerPricedCopies(candidate: Candidate, candidates: Candidate[]
 }
 
 // Limit the premium for a one-condition step to 10% of the delivered price.
+function withinUpgradePremium(upgrade: Candidate, baseline: Candidate): boolean {
+    return Math.round(upgrade.review.refreshedTerms!.total! * 100) <= Math.round(baseline.review.refreshedTerms!.total! * 110);
+}
+
+// One medium-confidence photo grade step is weak evidence for a 50%
+// premium. Compare each challenger to the original leader, never in a chain
+// that could silently move several grades down the scale.
+const PREMIUM_PERCENT = 50;
+const centsOf = (row: Candidate) => Math.round(row.review.refreshedTerms!.total! * 100);
+const wear = { "none-visible": 0, minor: 1, moderate: 2, major: 3, unassessable: Infinity };
+function visibleWear(row: Candidate, area: string) {
+    const a = row.review.conditionAssessment!;
+    if (area === "surface" && !a.coverage.surface) return Infinity;
+    const cited = a.findings.filter(f => f.area === area && f.photoIndices.some(i => row.review.photos.some(p => p.index === i)));
+    return cited.length ? Math.max(...cited.map(f => wear[f.severity])) : Infinity;
+}
+
+function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
+    const a = leader.review.conditionAssessment!, edition = photographedEdition(leader.review);
+    const cgc = cgcGradeOf(leader);
+    if (!edition || cgc === null || criteria.finish === "any" || !criteria.set || !criteria.number) return;
+    const leaderSurface = visibleWear(leader, "surface");
+    const options = pool.filter(row => {
+        const b = row.review.conditionAssessment!, otherCgc = cgcGradeOf(row);
+        if (row === leader || photographedEdition(row.review) !== edition ||
+            (row.details.seller?.feedbackPercentage ?? 0) < MIN_SELLER_FEEDBACK ||
+            (a.confidence === "high" && b.confidence !== "high") ||
+            gradeOf(row) < gradeOf(leader) - 1 || otherCgc === null || otherCgc < cgc - 1 ||
+            b.findings.some(f => f.severity === "major")) return false;
+        const surface = visibleWear(row, "surface");
+        if (!Number.isFinite(surface)) return false;
+        // A clear view can resolve a close tie even at a small premium.
+        if (criteria.finish === "holo" && !a.coverage.surface) {
+            const overpriced = a.condition === "lightly-played" && b.condition === "moderately-played" &&
+                !withinUpgradePremium(leader, row) && surface === 0;
+            return (a.condition === b.condition || overpriced) && centsOf(row) * 100 <= centsOf(leader) * 105;
+        }
+        const perimeter = ["corners", "edges"];
+        if (!perimeter.every(area => Number.isFinite(visibleWear(row, area)))) return false;
+        // At nearly the same price, a stronger second estimate and less
+        // surface wear can break a PSA tie without sacrificing edge quality.
+        if (a.condition === b.condition && gradeOf(row) === gradeOf(leader) && otherCgc > cgc &&
+            surface < leaderSurface && centsOf(row) * 100 <= centsOf(leader) * 105 &&
+            perimeter.every(area => visibleWear(row, area) <= visibleWear(leader, area))) return true;
+        return a.confidence === "medium" && centsOf(leader) * 100 >= centsOf(row) * (100 + PREMIUM_PERCENT) &&
+            conditionOrder[b.condition!] >= Math.max(conditionOrder["moderately-played"], conditionOrder[a.condition!] - 1) &&
+            surface <= Math.min(leaderSurface, wear.minor);
+    });
+    return options.sort((x, y) => gradeOf(y) - gradeOf(x) || cgcGradeOf(y)! - cgcGradeOf(x)! ||
+        visibleWear(x, "surface") - visibleWear(y, "surface") || centsOf(x) - centsOf(y) ||
+        x.details.id.localeCompare(y.details.id))[0];
+}
+
 function isNearbyUpgrade(row: Candidate, current: Candidate): boolean {
     const a = row.review.conditionAssessment!, b = current.review.conditionAssessment!;
     const edition = photographedEdition(row.review);
@@ -193,7 +258,7 @@ function isNearbyUpgrade(row: Candidate, current: Candidate): boolean {
         (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
         a.confidence !== "low" && a.condition === "lightly-played" && b.condition === "moderately-played" &&
         gradeOf(row) >= gradeOf(current) && cgc !== null && baseline !== null && cgc >= baseline &&
-        Math.round(row.review.refreshedTerms!.total! * 100) <= Math.round(current.review.refreshedTerms!.total! * 110);
+        withinUpgradePremium(row, current);
 }
 
 function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingIndex: unknown): string {
@@ -283,11 +348,19 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
     const byQuality = (a: Candidate, b: Candidate) => gradeOf(b) - gradeOf(a) ||
         a.review.refreshedTerms!.total! - b.review.refreshedTerms!.total! || a.details.id.localeCompare(b.details.id);
     const ordered: DealRecommendation[] = [], placed = new Set<string>();
+    let checkedLeader = false;
     const place = (candidate: Candidate) => {
         if (placed.has(candidate.details.id) || ordered.length >= count) return;
-        const stronger = strongerLowerPricedCopies(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria, count);
+        const stronger = strongerOffers(candidate, candidates.filter(row => !placed.has(row.details.id)), criteria, count);
         for (const other of stronger.sort(byQuality)) place(other);
-        if (ordered.length >= count) return;
+        // A stronger, lower-priced copy may have taken the lead. Compare
+        // the actual front once, before any remaining slots are filled.
+        if (!checkedLeader) {
+            checkedLeader = true;
+            const challenger = valueChallenger(candidate, candidates, criteria);
+            if (challenger) place(challenger);
+        }
+        if (ordered.length >= count || placed.has(candidate.details.id)) return;
         placed.add(candidate.details.id);
         const total = candidate.review.refreshedTerms!.total!;
         ordered.push(selected.get(candidate.details.id) ?? { listingId: candidate.details.id, label: "good-deal",
@@ -307,26 +380,12 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
             break;
         }
     }
-    // Prefer evidence over a small apparent grade advantage in a near tie.
-    // Only compare like printings and conditions, without rewriting grades.
-    const leader = choices[0], assessment = leader?.review.conditionAssessment;
-    if (leader && criteria.finish === "holo" && assessment && !assessment.coverage.surface) {
-        const edition = photographedEdition(leader.review);
-        const cents = (row: Candidate) => Math.round(row.review.refreshedTerms!.total! * 100);
-        const clearer = candidates.filter(row => {
-            const other = row.review.conditionAssessment!;
-            return edition && photographedEdition(row.review) === edition && other.condition === assessment.condition &&
-                other.coverage.surface && other.findings.some(f => f.area === "surface" && f.severity !== "unassessable" && f.photoIndices.length) &&
-                (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
-                gradeOf(row) >= gradeOf(leader) - 1 && cgcGradeOf(row) !== null && cgcGradeOf(leader) !== null &&
-                cgcGradeOf(row)! >= cgcGradeOf(leader)! - 1 && cents(row) * 100 <= cents(leader) * 105;
-        }).sort(byQuality)[0];
-        if (clearer) place(clearer);
-    }
+    choices.sort((a, b) => Number(a.review.conditionAssessment!.condition === "damaged") -
+        Number(b.review.conditionAssessment!.condition === "damaged"));
     for (const choice of choices) place(choice);
     if (ordered.length < count) {
         const remaining = candidates.filter(row => !placed.has(row.details.id)).map(row => ({
-            row, beatenBy: strongerLowerPricedCopies(row, candidates, criteria, count).length,
+            row, beatenBy: strongerOffers(row, candidates, criteria, count).length,
         }));
         remaining.sort((a, b) => a.beatenBy - b.beatenBy || byQuality(a.row, b.row));
         for (const { row } of remaining) place(row);
@@ -335,7 +394,7 @@ function recommendations(value: unknown, candidates: Candidate[], criteria: Requ
 }
 
 let gradeVerifier: ReturnType<typeof createListingReviewer> | undefined;
-/** The comparison request carries today's date and every reviewed copy, so a replay rarely finds its
+/** The comparison request carries every reviewed copy. An older recording may lack the exact
  * saved answer. Saved-answer replay then names the strongest eligible copy itself, and the usual
  * code fills the other picks by grade and delivered price, so replay still reaches its finished screen. */
 const replaySelect: Dependencies["select"] = async (request, signal) => {
@@ -379,7 +438,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                             signal?.throwIfAborted();
                             // At the search's eBay call cap, a copy without a held result is left out of the comparison.
                             if (searchCapReached(error)) continue;
-                            if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
+                            if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
                             // A removed/unavailable copy must not cancel comparison of other current copies.
                             continue;
                         }
@@ -407,7 +466,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             await Promise.all(Array.from({ length: Math.min(4, listingIds.length) }, worker));
             if (failure) throw failure;
             signal?.throwIfAborted();
-            const candidates = accepted.sort((a, b) => a.details.id.localeCompare(b.details.id));
+            const ambiguous = criteria.grader === "raw" ? ambiguousGalleryIds() : null;
+            const candidates = accepted.filter(row => !ambiguous?.has(row.details.id)).sort((a, b) => a.details.id.localeCompare(b.details.id));
             const result: DealEvaluation = { status: "insufficient-evidence", searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: destination,
                 checkedAt: now.toISOString(), basis: "current-offer-comparison", recommendations: [],
                 ...(gradedOffers.length && { gradedOffers }),
@@ -452,7 +512,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 let hasContextOnly = false;
                 const offers = pool.map(candidate => {
                     const { details, review } = candidate;
-                    const better = strongerLowerPricedCopies(candidate, pool, criteria, targetCount);
+                    const better = strongerOffers(candidate, pool, criteria, targetCount);
                     const [stronger] = better;
                     if (better.length === targetCount) {
                         hasContextOnly = true;
@@ -478,7 +538,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
                 const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS +
                     (hasContextOnly ? "\nNever select contextOnly copies. At least five cheaper equivalent offers rank ahead of each." : ""),
-                    prompt: JSON.stringify({ criteria, currency: "USD", asOfDate: now.toISOString().slice(0, 10), priceBasis: "current item plus quoted destination shipping before tax",
+                    prompt: JSON.stringify({ criteria, currency: "USD", priceBasis: "current item plus quoted destination shipping before tax",
                         candidates: offers }) }, signal);
                 signal?.throwIfAborted();
                 return recommendations(output, pool, criteria);
@@ -493,8 +553,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             let pool = candidates;
             // Measurement overrides; the defaults are the December 18 decision.
             const frontCount = !STRONGER_VERIFY ? 0 : Number(process.env.POKESCOUT_VERIFY_FRONT) || VERIFY_FRONT_COUNT, maxCopies = Number(process.env.POKESCOUT_VERIFY_MAX) || VERIFY_MAX_COPIES;
-            const front = () => [...pool].map(candidate => ({ candidate, beaten: strongerLowerPricedCopies(candidate, pool, criteria, frontCount).length }))
-                .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total!)
+            const front = () => [...pool].map(candidate => ({ candidate, beaten: strongerOffers(candidate, pool, criteria, frontCount).length }))
+                .sort((a, b) => a.beaten - b.beaten || a.candidate.review.refreshedTerms!.total! - b.candidate.review.refreshedTerms!.total! ||
+                    a.candidate.details.id.localeCompare(b.candidate.details.id))
                 .slice(0, frontCount).map(({ candidate }) => candidate.details.id);
             let selected: Awaited<ReturnType<typeof choose>> | null = null;
             for (let round = 0; deps.verifyEnabled && round < VERIFY_ROUNDS && !budget.aborted && checked.size < maxCopies; round++) {
@@ -557,6 +618,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     return pick;
                 } catch (error) {
                     signal?.throwIfAborted();
+                    if (error instanceof SpendingLeaseError) {
+                        finalReadsBlocked = true;
+                        throw error;
+                    }
                     if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
                     if (ebayBudgetFailure(error) || ebayRateLimited(error)) finalReadsBlocked = true;
                     return null;
@@ -567,17 +632,25 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // when two live, comparable copies each cost less than half as much.
             // Apply only after verification, never to prune photo reviews.
             const redundant = new Set<string>();
-            const excessivePremium = (pick: DealRecommendation) => {
+            const redundantOffer = (pick: DealRecommendation) => {
                 const candidate = pool.find(row => row.details.id === pick.listingId)!;
                 const assessment = candidate.review.conditionAssessment!;
+                // Use the existing 10% upgrade allowance for a verified sound
+                // equivalent. Never trade away a copy on an unverified quote.
+                if (assessment.findings.some(observedCrease)) {
+                    const sound = pool.filter(row => row.review.conditionAssessment!.condition !== "damaged" &&
+                        !row.review.conditionAssessment!.findings.some(observedCrease) &&
+                        checkedPicks.some(other => other?.listingId === row.details.id));
+                    if (strongerOffers(candidate, sound, criteria, 1, "upgrade").length) return true;
+                }
                 const cheaper = pool.filter(row =>
                     checkedPicks.some(other => other?.listingId === row.details.id && other.total * 2 < pick.total) &&
                     (assessment.confidence !== "high" || row.review.conditionAssessment!.confidence === "high"));
-                return strongerLowerPricedCopies(candidate, cheaper, criteria, 2).length === 2;
+                return strongerOffers(candidate, cheaper, criteria, 2).length === 2;
             };
             if (criteria.grader === "raw") {
                 for (const [index, pick] of checkedPicks.entries()) {
-                    if (!pick || !excessivePremium(pick)) continue;
+                    if (!pick || !redundantOffer(pick)) continue;
                     redundant.add(pick.listingId);
                     checkedPicks[index] = null;
                 }
@@ -587,7 +660,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             if (lostFinalist && criteria.grader === "raw") {
                 const remaining = pool.filter(row => !attemptedFinalists.has(row.details.id));
                 const backups = remaining.map(row => ({
-                    row, beaten: strongerLowerPricedCopies(row, remaining, criteria, 5).length,
+                    row, beaten: strongerOffers(row, remaining, criteria, 5).length,
                 })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
                     a.row.review.refreshedTerms!.total! - b.row.review.refreshedTerms!.total!);
                 let filled = 0;
@@ -597,7 +670,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
                         sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text });
-                    if (verified && excessivePremium(verified)) redundant.add(verified.listingId);
+                    if (verified && redundantOffer(verified)) redundant.add(verified.listingId);
                     else if (verified) { checkedPicks.push(verified); filled++; }
                 }
                 console.info("raw-finalists", { vacancies, filled });
@@ -609,9 +682,30 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 const passed = (id: string) => !attemptedFinalists.has(id) || confirmedIds.has(id) || redundant.has(id);
                 result.evaluatedListingIds = result.evaluatedListingIds.filter(passed);
                 result.evidence = result.evidence.filter(item => passed(item.listingId));
-                result.excludedListingIds.push(...[...attemptedFinalists].filter(id => !passed(id)));
+                const dropped = [...attemptedFinalists].filter(id => !passed(id));
+                droppedFinalists.set(result, dropped);
+                result.excludedListingIds.push(...dropped);
             }
-            result.recommendations = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null)
+            const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
+            const verified = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null);
+            // A replacement may be sound even if an earlier pick is damaged.
+            // Preserve value order within each group, including all-damaged searches.
+            if (criteria.grader === "raw") {
+                const damaged = (pick: DealRecommendation) => assessments.get(pick.listingId)!.condition === "damaged";
+                verified.sort((a, b) => Number(damaged(a)) - Number(damaged(b)));
+                // If the winner disappeared, give its replacement the same
+                // price check, using only offers that passed the live read.
+                if (verified.length && verified[0]!.listingId !== selected.picks[0]?.listingId) {
+                    const survivors = pool.filter(row => confirmedIds.has(row.details.id));
+                    const leader = survivors.find(row => row.details.id === verified[0]!.listingId)!;
+                    const challenger = valueChallenger(leader, survivors, criteria);
+                    if (challenger) {
+                        const index = verified.findIndex(pick => pick.listingId === challenger.details.id);
+                        verified.unshift(...verified.splice(index, 1));
+                    }
+                }
+            }
+            result.recommendations = verified
                 .map((pick, index) => {
                     const comparedId = selected.comparisons[pick.listingId];
                     if (!lostFinalist && (!comparedId || confirmedIds.has(comparedId))) return { ...pick, label: index === 0 ? "best-overall" : "good-deal" };
@@ -623,6 +717,12 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         label: index === 0 ? "best-overall" : "good-deal",
                         reason: `${citedCondition(candidate, null).text}. ${qualityLabel(candidate)} at ${dollars(pick.total)} delivered.` };
                 });
+            // Compare against the actual winner, after withdrawals, verification and backfills.
+            const winner = result.recommendations[0];
+            if (winner) for (const pick of result.recommendations) {
+                Object.assign(pick, pickWording(assessments.get(pick.listingId)!, dollars(pick.total),
+                    pick === winner ? undefined : assessments.get(winner.listingId)));
+            }
             result.checkedAt = finalAt.toISOString();
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;
             result.status = result.recommendations.length ? "complete" : "insufficient-evidence";

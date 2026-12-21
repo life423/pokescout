@@ -6,7 +6,7 @@ import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
+import { cleanupYield, sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
 import { createCacheStore } from "../../server/lib/cache.ts";
 import { deletionPath, deletionReceiver } from "../../server/ebay/account-deletion.ts";
 
@@ -104,6 +104,102 @@ test("verified duplicates coalesce, restart drains pending work and stale reads 
     const files = await fs.readdir(directory);
     for (const file of files) assert.doesNotMatch(await fs.readFile(path.join(directory, file), "utf8"),
         /exampleseller|test-token|test-user-id|unique-test-event/i);
+});
+
+test("overlapping seller saves share the deletion check, keeping notice order and same-file ordering", async t => {
+    const { directory, cache, privacy } = await fixture(t);
+    const seller = { username: "ExampleSeller" };
+    const writes = t.mock.method(fs, "writeFile");
+    const first = cache.write("same", { index: -1, seller });
+    const notice = privacy.accept("erase", { username: seller.username });
+    const batch = Array.from({ length: 12 }, (_, index) => cache.write("row" + index, { index, seller }));
+    await Promise.all([first, notice, ...batch, cache.write("same", { index: 1, seller }), cache.write("same", { index: 2, seller })]);
+    assert.deepEqual(await cache.read("same", 1), { index: 2, seller: null });
+    for (let i = 0; i < batch.length; i++) assert.deepEqual(await cache.read("row" + i, 1), { index: i, seller: null });
+    const files = await fs.readdir(directory);
+    for (const file of files) assert.doesNotMatch(await fs.readFile(path.join(directory, file), "utf8"), /exampleseller/i);
+    assert.ok(writes.mock.calls.filter(c => c.arguments[0] === path.join(directory, ".ebay-deletions.lock")).length <= 5,
+        "distinct files in a burst must not acquire the global file lease once per copy");
+});
+
+test("a corrupt deletion journal blocks the entire burst and one broken destination cannot cancel its siblings", async t => {
+    const { directory, privacy } = await fixture(t);
+    const journal = path.join(directory, ".ebay-deletions");
+    const file = path.join(directory, "saved.json");
+    const write = (target: string) => privacy.write(target, { savedAt: new Date().toISOString(), data: { seller: { username: "keep" } } });
+    await fs.writeFile(journal, "broken");
+    await Promise.all([file, file + ".other"].map(target => assert.rejects(write(target), /Cannot verify/)));
+    assert.deepEqual(await fs.readdir(directory), [".ebay-deletions"]);
+    await fs.writeFile(journal, "[]");
+    await fs.mkdir(file + ".dir");
+    await Promise.all([assert.rejects(write(file + ".dir")), write(file)]);
+    assert.equal(JSON.parse(await fs.readFile(file, "utf8")).data.seller.username, "keep");
+});
+
+test("an active search can pause expiry, while new deletion notices still scrub immediately", async t => {
+    const { directory, privacy, cache } = await fixture(t);
+    await cache.write("before", { seller: { username: "remove" }, price: 65 });
+    const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const routine = privacy.sweep(3600_000, signal, () => { paused.resolve(); return resume.promise; });
+    await paused.promise;
+    try {
+        await cache.write("during", { seller: { username: "remove" }, price: 80 });
+        await privacy.accept("live-deletion", { username: "remove" });
+        assert.deepEqual(await cache.read("before", 1), { seller: null, price: 65 });
+        const urgent = await privacy.sweep(0, signal, () => { throw new Error("must not pause deletion"); });
+        assert.equal(urgent.removed, 2);
+        assert.equal(urgent.processed, 1);
+    } finally { resume.resolve(); }
+    assert.equal((await routine).files, 2);
+    assert.deepEqual(await sellerPrivacy(directory).sweep(), { files: 2, removed: 0, processed: 0, skipped: 0 });
+});
+
+test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {
+    const tick = Promise.withResolvers<void>();
+    let time = 0, busy = true;
+    const pause = cleanupYield(() => busy, new AbortController().signal, async () => {
+        await tick.promise;
+        time += 30_000;
+    }, () => time);
+    const first = pause(), second = pause();
+    assert.ok(first && second);
+    busy = false;
+    tick.resolve();
+    await Promise.all([first, second]);
+    assert.equal(time, 30_000);
+    assert.equal(pause(), undefined);
+    busy = true;
+    await pause();
+    assert.equal(time, 120_000);
+    assert.equal(pause(), undefined);
+});
+
+test("a deployment interrupts background cleanup without acknowledging an unfinished deletion", async t => {
+    const { directory, privacy } = await fixture(t);
+    const file = (i: number) => path.join(directory, i.toString(16).padStart(40, "0") + ".json");
+    const entry = { savedAt: new Date().toISOString(), data: { seller: { username: "removed" }, price: 65 } };
+    for (let i = 0; i < 140; i++) await fs.writeFile(file(i), JSON.stringify(entry));
+    await privacy.accept("during-rollout", { username: "removed" });
+    const controller = new AbortController();
+    const read = fs.readFile;
+    let interrupted = false;
+    const hook = t.mock.method(fs, "readFile", async (name, ...args) => {
+        if (String(name).endsWith(".json") && !interrupted) {
+            interrupted = true;
+            controller.abort();
+        }
+        return read(name, ...args);
+    });
+    await assert.rejects(privacy.sweep(3600_000, controller.signal), { name: "AbortError" });
+    hook.mock.restore();
+    const restarted = sellerPrivacy(directory);
+    const result = await restarted.sweep();
+    assert.equal(result.processed, 1);
+    assert.equal(result.files, 140);
+    assert.ok(result.removed > 0);
+    for (let i = 0; i < 140; i++)
+        assert.deepEqual(JSON.parse(await read(file(i), "utf8")).data, { seller: null, price: 65 });
 });
 
 test("seven-day cleanup also covers legacy cache entries, expired copies and failed work", async t => {

@@ -7,6 +7,7 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
+import { foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 
 /** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
 export const PRICE_CEILING_COPIES = 5, PRICE_CEILING_GRADE = 7;
@@ -64,9 +65,17 @@ function matchesPrintingTitle(row: SearchListing, criteria: CardSearchRequest, n
     return exact && !conflict;
 }
 
+// Keep delivered offers ahead of unknown shipping. For two unquoted offers the
+// item price is a lower bound only. Equal costs cannot depend on arrival order.
+function byTotal(a: SearchListing, b: SearchListing) {
+    return (a.total ?? Infinity) - (b.total ?? Infinity) ||
+        (a.total == null && b.total == null ? (a.price ?? Infinity) - (b.price ?? Infinity) : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
-    const sorted = [...rows].sort((a, b) => (a.total ?? Infinity) - (b.total ?? Infinity));
+    const sorted = [...rows].sort(byTotal);
     if (!number) return sorted;
     const relevant: SearchListing[] = [], other: SearchListing[] = [];
     for (const row of sorted) {
@@ -78,6 +87,24 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
         if (other[i]) ordered.push(other[i]!);
     }
     return ordered;
+}
+
+// A small item-price difference is weak evidence before shipping is known.
+// Keep the existing exact-match slots, preferring fuller photos within each
+// 5% band. Anchor each band at its lowest price so near ties cannot cascade.
+function prioritizeQuoteGalleries(rows: SearchListing[], eligible: (row: SearchListing) => boolean) {
+    const slots = rows.flatMap((row, i) => eligible(row) ? [i] : []);
+    const at = (i: number) => rows[slots[i]!]!;
+    const cents = (i: number) => Math.round(at(i).price! * 100);
+    for (let start = 0; start < slots.length;) {
+        let end = start + 1;
+        while (end < slots.length && cents(end) * 100 <= cents(start) * 105) end++;
+        const band = slots.slice(start, end).map(slot => rows[slot]!);
+        const detailed = (row: SearchListing) => Number(row.images!.length >= 6);
+        band.sort((a, b) => detailed(b) - detailed(a));
+        band.forEach((row, i) => { rows[slots[start + i]!] = row; });
+        start = end;
+    }
 }
 
 /** Maximum reviews one search can keep in flight. */
@@ -109,7 +136,7 @@ export interface WorkflowEvents {
  */
 export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
     services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
-    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse>; workers?: number; reviewTimeMs?: number } = {}): Promise<WorkflowOutcome> {
+    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse>; workers?: number; reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
     const workers = Math.max(1, Math.min(options.workers ?? 4,
         !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_REVIEW_WORKERS : SEARCH_REVIEW_WORKERS));
@@ -143,6 +170,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const outcome = (status: WorkflowStatus, note = "", groups: PrintingGroup[] = []): WorkflowOutcome => {
+        options.audit?.(metrics, [...ceilingSkipped, ...ceilingSkippedFirstLook], reviewTimedOut, reviewLimited);
         if (!graded) console.info("raw-review-slots", metrics);
         if ((ceilingSkipped.size || ceilingSkippedFirstLook.size) && status !== "needs-selection")
             console.info(`Price ceiling skipped ${ceilingSkippedFirstLook.size} first looks and ${ceilingSkipped.size} full checks beyond the 20% band after five cheaper PSA ${PRICE_CEILING_GRADE}+ copies.`);
@@ -186,7 +214,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         // Saved-answer replay asks what the recording asked, before the ceiling existed.
         return listing.id !== extraReviewId && !replaySavedAiOnly() && rawPriceCeilingReached(listing, all, reviews, criteria);
     };
-    const byTotal = (a: SearchListing, b: SearchListing) => (a.total ?? Infinity) - (b.total ?? Infinity);
     const assess = async (queue: SearchListing[], quiet = false) => {
         const pending = [...queue].sort(byTotal).filter(listing => {
             if (failedListings.has(listing.id)) return false;
@@ -218,8 +245,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         let detailedId: string | undefined;
         const quoteLimit = 5;
         // A conflicting title is a weaker use of scarce quotes, never proof of the printing.
-        const finishConflict = (row: SearchListing) => criteria.finish === "holo" &&
-            /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title);
+        const quoteConflict = (row: SearchListing) => (criteria.finish === "holo" &&
+            /\bnon[\s-]*holo(?:foil|graphic)?\b/i.test(row.title)) ||
+            foreignLanguageTitle(row.title) || titleNumberConflict(numberInTitle(row.title), criteria.number ?? "");
         const disclosed = (row: SearchListing) => listedAsDamaged(row.title) ||
             [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
                 .some(check => check([row.title]));
@@ -239,14 +267,16 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const regular = identities.filter(row => row.total != null);
                     const unknown = identities.concat(standby.splice(0)).filter(row => row.total == null && row.price != null && row.price > 0 &&
                         (criteria.maxPrice == null || row.price <= criteria.maxPrice) && (row.images?.length ?? 0) >= 2);
-                    const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
-                        .sort((a,b) => Number(finishConflict(a)) - Number(finishConflict(b)) || Number(disclosed(a)) - Number(disclosed(b)));
-                    // Keep the two cheapest eligible probes. Give one early chance to a
-                    // well-photographed match within the first twenty, before quotes run out.
+                    const conflicts = new Set(unknown.filter(quoteConflict));
+                    const candidates = prioritizeRawListings(unknown, criteria)
+                        .sort((a,b) => Number(conflicts.has(a)) - Number(conflicts.has(b)) || Number(disclosed(a)) - Number(disclosed(b)));
                     const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
+                    const exact = (row: SearchListing) => !!number && !conflicts.has(row) && !disclosed(row) &&
+                        matchesPrintingTitle(row, criteria, number);
+                    prioritizeQuoteGalleries(candidates, exact);
+                    // Also allow one detailed gallery from outside the opening price band.
                     if (number && !detailedProbeStarted && candidates.length > quoteLimit - metrics.attempted - pendingProbes) {
-                        const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 &&
-                            !disclosed(row) && !finishConflict(row) && matchesPrintingTitle(row, criteria, number))
+                        const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 && exact(row))
                             .sort((a,b) => b.images!.length - a.images!.length)[0];
                         const index = rich ? candidates.indexOf(rich) : -1;
                         detailedId = rich?.id;
@@ -508,6 +538,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const finalists = rankOffers(data, reviews, criteria, false).provisional.filter(listing => !selectedCandidates || selectedCandidates.has(listing.id));
         if (!finalists.length) return outcome("no-eligible", "Photo identification finished, but no matching listing could advance to condition assessment.");
         await assess(finalists);
+        // The deadline bounds admission only. Slow offer checks and ranking must
+        // not report lost photo coverage once all reviews have finished.
+        if (timer) clearTimeout(timer);
         signal.throwIfAborted();
         const assessed = finalists.filter(listing => {
             const review = reviews[listing.id]?.result;

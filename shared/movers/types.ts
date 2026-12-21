@@ -1,0 +1,63 @@
+// Biggest movers: one daily snapshot of the Near Mint English cards whose
+// TCGplayer market price moved most. Shared by the server job, its router and
+// the Movers page.
+
+export const MOVER_WINDOWS = ["24h", "7d", "30d"] as const;
+export const MOVER_DIRECTIONS = ["up", "down"] as const;
+export type MoverWindow = typeof MOVER_WINDOWS[number];
+export type MoverDirection = typeof MOVER_DIRECTIONS[number];
+export type MoverListKey = `${MoverWindow}-${MoverDirection}`;
+
+export interface MoverRow {
+    /** TCGplayer product id: the key Check value opens. */
+    tcgplayerId: string;
+    name: string;
+    set: string;
+    number: string | null;
+    printing: string;
+    /** Near Mint market price now, in dollars. */
+    price: number;
+    /** Near Mint market price at the start of the window, in dollars. */
+    previousPrice: number;
+    /** Percent change over the window, e.g. 12.5 for +12.5%. */
+    changePct: number;
+    /** Dollar change over the window (price - previousPrice). */
+    changeUsd: number;
+    /** Near Mint sales in the last 7 and 30 days. */
+    sales7d: number;
+    sales30d: number;
+    /** Optional 30-day price line, oldest first. */
+    spark?: number[];
+    /** Card picture from PKMNPrices, resolved during the daily scan. Missing: the page keeps its placeholder. */
+    imageUrl?: string;
+}
+
+export type MoverLists = Record<MoverListKey, MoverRow[]>;
+
+export interface MoversSnapshot {
+    version: 1;
+    /** ISO time the scan finished. */
+    generatedAt: string;
+    source: "justtcg";
+    lists: MoverLists;
+    requestsUsed: number;
+}
+
+export interface MoversResponse {
+    /** ready: rows come from the latest snapshot. pending: no scan has finished yet. */
+    status: "ready" | "pending";
+    generatedAt: string | null;
+    window: MoverWindow;
+    direction: MoverDirection;
+    minPrice: number;
+    rows: MoverRow[];
+}
+
+export const listKey = (window: MoverWindow, direction: MoverDirection): MoverListKey => `${window}-${direction}`;
+export const isMoverWindow = (value: unknown): value is MoverWindow => MOVER_WINDOWS.includes(value as MoverWindow);
+export const isMoverDirection = (value: unknown): value is MoverDirection => MOVER_DIRECTIONS.includes(value as MoverDirection);
+export function emptyLists(): MoverLists {
+    const lists = {} as MoverLists;
+    for (const window of MOVER_WINDOWS) for (const direction of MOVER_DIRECTIONS) lists[listKey(window, direction)] = [];
+    return lists;
+}

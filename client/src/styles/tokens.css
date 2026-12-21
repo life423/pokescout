@@ -81,7 +81,38 @@
     --lift: 0 12px 28px oklch(0% 0 0 / 0.35);
     --lift-strong: 0 24px 60px oklch(0% 0 0 / 0.6);
     --lift-side: -16px 0 40px oklch(0% 0 0 / 0.45);
+    --lift-up: 0 -16px 32px oklch(0% 0 0 / 0.35);
     --scrim: oklch(0% 0 0 / 0.55);
+
+    /* Depth: three surface layers, each a step lighter with a stronger edge and shadow.
+       Layer 1 holds quiet support (rails, details), layer 2 the working panels (search, progress, rows),
+       layer 3 only the one thing the screen is about (the pick). */
+    --border-strong: oklch(34% 0.045 278);
+    --layer-1: var(--surface-panel);
+    --layer-2: var(--surface);
+    --layer-3: linear-gradient(180deg, var(--surface-raised), var(--surface));
+    --elev-1: inset 0 0 0 1px var(--border-soft);
+    --elev-2: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--sheen), 0 24px 48px -16px oklch(0% 0 0 / 0.6);
+    --elev-3: inset 0 0 0 1px var(--border-strong), inset 0 1px 0 oklch(100% 0 0 / 0.1), 0 32px 64px -20px oklch(0% 0 0 / 0.72);
+    /* The page is lit, not flat: soft cyan and lavender light at the top, a faint pink glow at the bottom. */
+    --bg-ambient:
+        radial-gradient(70% 520px at 8% -80px, oklch(86.5% 0.115 207 / 0.16), transparent 70%),
+        radial-gradient(60% 600px at 96% -40px, oklch(80.5% 0.09 293 / 0.18), transparent 70%),
+        radial-gradient(50% 500px at 50% 110%, oklch(82.3% 0.11 346 / 0.09), transparent 70%);
+
+    /* Each section owns one foil color, shown only on its active nav item. Pink is kept for the shop. */
+    --section-find: var(--foil-cyan);
+    --section-value: var(--foil-gold);
+    --section-grade: var(--foil-lavender);
+    --section-shop: var(--foil-pink);
+    /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
+    --section-movers: oklch(80% 0.13 50);
+    /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral
+       is lighter and softer than --error so a falling price never reads as a failure. Both pass APCA Lc 60
+       as text, which leaves no room for a lightness gap: deuteranopes see them alike, so every move
+       also carries ▲/▼ and a +/− sign. */
+    --move-up: oklch(82% 0.15 148);
+    --move-down: oklch(80% 0.13 27);
     --scrim-strong: oklch(0% 0 0 / 0.86);
 
     --font: Archivo, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

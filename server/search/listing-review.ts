@@ -1,3 +1,5 @@
+import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-assessment.ts";
+import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { variantStampState } from "../../shared/listing-review.ts";
@@ -147,7 +149,17 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     const ignoredFields = new Set<IdentityField>();
     const observations = value.observations.map((entry): Reading | null => {
         if (!object(entry) || Object.keys(entry).length !== 5 || !FIELDS.includes(entry.field as IdentityField) || !SOURCES.includes(entry.source as any) ||
-            !short(entry.value, 100) || !short(entry.evidence, 200)) return fail();
+            !short(entry.evidence, 200)) return fail();
+        // Sometimes an unreadable seller field is also returned as an empty
+        // observation. It supplies no evidence. Never discard a photo claim.
+        if (entry.value === "" && entry.photoIndex === null && (entry.source === "title" || entry.source === "item-specifics") &&
+            (entry.field === "year" || entry.field === "grade") && (value.unreadableFields as IdentityField[]).includes(entry.field)) return null;
+        if (discardUnverifiedSellerClaims && entry.field === "grade" && entry.value === "" &&
+            entry.source === "title" && entry.photoIndex === null && /^no (?:numeric )?grade (?:stated|listed|provided)$/.test(norm(entry.evidence))) {
+            ignoredFields.add("grade");
+            return null;
+        }
+        if (!short(entry.value, 100)) return fail();
         const r = { ...entry } as unknown as Reading;
         // One canonical value for a raw card; the holder description stays in the evidence.
         if (r.field === "grader" && normalizedValue("grader", r.value) === "raw") r.value = "raw";
@@ -247,6 +259,21 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     if (Object.hasOwn(value, "photoIdentity")) for (const field of ["name", "number"] as const)
         if (!frontReadings.some(item => item.field === field)) ignoredFields.add(field);
     const declaredUnreadable = (value.unreadableFields as IdentityField[]).filter(field => !frontReadings.some(item => item.field === field));
+    // A photo reader can copy the collector fraction into an explicitly
+    // unreadable grade while explaining that it isn't a grade. Only discard
+    // the duplicate if that same photo independently identifies a raw card.
+    if (declaredUnreadable.includes("grade") && !observations.some(r => r.field === "grader" && r.value !== "raw")) {
+        const grades = observations.filter(r => r.field === "grade");
+        const grade = grades[0];
+        if (grades.length === 1 && grade?.source === "photo" && /^\d+\s*\/\s*\d+$/.test(grade.value) &&
+            (/\bnot (?:a |an )?(?:grading label|(?:numeric |certified |slab )?grade)\b/.test(norm(grade.evidence)) ||
+                norm(grade.evidence) === norm("Printed collector number " + grade.value))) {
+            const samePhoto = observations.filter(r => r.source === "photo" && r.photoIndex === grade.photoIndex);
+            if (samePhoto.some(r => r.field === "grader" && r.value === "raw") &&
+                samePhoto.some(r => r.field === "number" && r.value === grade.value))
+                observations.splice(observations.indexOf(grade), 1);
+        }
+    }
     const unreadableFields = [...declaredUnreadable, ...[...ignoredFields].filter(field =>
         !declaredUnreadable.includes(field) && !observations.some(item => item.field === field))];
     for (const field of FIELDS) {
@@ -675,7 +702,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
+        return withReviewCost(() => withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
             const details = mode === "verify" && criteria.grader === "raw"
                 ? await withProviderContext({ rawVerification: true }, () => dependencies.details(listingId, signal, false))
@@ -796,10 +823,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const qualitySupported = graded ? Boolean(result.slabLabel) : assessment.condition !== null && Number.isInteger(assessment.grade) &&
                     assessment.grade! >= 1 && assessment.grade! <= 10 && typeof assessment.cgcGrade === "number" && assessment.cgcGrade >= 1 && assessment.cgcGrade <= 10 && Number.isInteger(assessment.cgcGrade * 2) && assessment.findings.some(finding => finding.severity !== "unassessable");
                 const reviewedPhotoCount = result.photos.length;
-                const allPhotosReviewed = reviewedPhotoCount === availablePhotoCount && photoCoverage.failed === 0 && photoCoverage.omitted === 0;
                 const identityConfirmed = result.verdict === "likely-match" && ["supported", "not-required"].includes(result.printingStatus ?? "") && !result.unresolvedFields?.length;
                 const complete = analysisOutcome === "assessed" && identityConfirmed && (reviewStage === "identity" || resultMode === "deep" && qualitySupported && reviewedPhotoCount > 0);
-                const partialReason = resultMode === "deep" && analysisOutcome === "assessed" && photoCoverage.attempted > 0 && !allPhotosReviewed
+                // The pre-dispatch identity snapshot may cite no photos even
+                // when the entire gallery loaded. Only the loader knows failures.
+                const partialReason = resultMode === "deep" && analysisOutcome === "assessed" && photoCoverage.failed > 0
                     ? "Some seller photos could not be loaded. The assessment uses the available photos." : null;
                 const remainingQuestions = [...new Set([...(result.remainingQuestions ?? []), ...(partialReason ? [partialReason] : [])])];
                 const review: ListingReview = { ...result, listingSnapshot, refreshedTerms: freshTerms, mode: resultMode, sourceFingerprint, availablePhotoCount, reviewedPhotoCount,
@@ -813,6 +841,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ...(identityConfirmed && identifiedCard && { resolvedCriteria }),
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
                     needsFullReview: !preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
+                observe(() => listingRows(details, review, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
                 const saved = analysisOutcome === "assessed" ? await dependencies.save(searchId, criteria, review, photoEvidence) : review;
                 return saved === review ? review : { ...saved, listingSnapshot, refreshedTerms: freshTerms };
             };
@@ -994,7 +1023,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (identityTriage === "plausible" && priorIdentity.verdict === "conflicting-evidence") priorIdentity.verdict = "unclear";
                 // Persist byte-change invalidation before dispatch. A failed new
                 // request retains usable unchanged evidence, never a stale grade.
-                const prior = await finish(priorIdentity);
+                // An accepted first pass has no grade to invalidate. Replacing it
+                // with a blank identity from larger renditions loses its evidence
+                // if the full request fails. Never reuse it as condition evidence.
+                const initial = savedContext?.review;
+                const keepInitial = initial?.mode === "initial" && initial.reviewStage === "identity" &&
+                    initial.conditionStatus === "not-reviewed" && initial.identityTriage === "plausible" &&
+                    initial.conditionAssessment?.grade == null && initial.conditionAssessment?.cgcGrade == null &&
+                    !initial.preflightExcluded && !initial.conditionConcerns?.length && identityTriage !== "rejected" &&
+                    initial.sourceFingerprint === sourceFingerprint && JSON.stringify(savedContext?.criteria) === JSON.stringify(criteria);
+                const prior = keepInitial ? initial : await finish(priorIdentity);
                 const selectedAfterPlausibleTriage = savedContext?.review.identityTriage === "plausible" &&
                     savedContext.review.sourceFingerprint === sourceFingerprint &&
                     savedContext.review.identityAnalysis !== "full-photo-assessment" &&
@@ -1014,7 +1052,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     identityEvidence: { name: null, number: null, set: null, release: null, edition: null } }),
                     instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
                     images: images.map(image => image.dataUrl) };
-                const output = await readAccepted(request, signal); signal?.throwIfAborted();
+                const key = dependencies.read === runPublicListingAnalysis && !replaySavedAiOnly() && process.env.POKESCOUT_AI_FRESH !== "1"
+                    ? assessmentKey(request, photoEvidence.photos.map(photo => photo.hash), TEXT_MODEL) : undefined;
+                const shared = key ? await sharedAssessment(key, details) : undefined;
+                signal?.throwIfAborted();
+                const output = shared ?? await readAccepted(request, signal); signal?.throwIfAborted();
                 let reading: Extraction;
                 try {
                     if (!object(output) || Object.keys(output).length !== 3 || !Object.hasOwn(output, "conditionAssessment") || !Object.hasOwn(output, "identityConcerns")) throw new ListingReviewError("The full identity response is invalid.");
@@ -1047,16 +1089,21 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 await dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
                     extraction: reading, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })), identityAnalysis,
                     ...(fullCatalogCard && { identifiedCard: fullCatalogCard }) });
-                await finish(identity);
+                // Publish a successful full reading once, with its grade. The
+                // pre-dispatch invalidation and public identity receipt remain durable.
                 let condition: ReturnType<typeof validateConditionReading>;
                 try {
                     if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) throw new ListingReviewError("The full condition response is invalid.");
                     condition = validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns }, images.length);
                 } catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
+                    await finish(identity);
                     return finish({ ...identity, summary: "The condition assessment could not be validated. The full-photo identity was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                 }
                 condition.assessment = validateConditionAssessment(condition.assessment, images.length, reading.issues);
+                // Share model evidence only. Each search still reconciles the printing, enforces
+                // damage limits and verifies current seller terms independently.
+                if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);
                 const result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
                 if (condition.concerns.length) {
                     identifiedCopy = false;
@@ -1103,7 +1150,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 extraction: reading, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })), identityAnalysis,
                 ...(identifiedCard && { identifiedCard }) });
             return finish(identity, unknownCondition(), valid || rejected ? "assessed" : "invalid-response");
-        })));
+        }))));
     };
     // Replay with saved AI answers only: recordings made before the smaller photo renditions
     // hold answers for full-size photos, so a miss is retried once with full-size photos.

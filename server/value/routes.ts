@@ -1,3 +1,4 @@
+import { confirmScan } from "../db/observations.ts";
 import { Router, type Request, type Response } from "express";
 import { CardScanUnreadable, readCardPhoto, scanForValue } from "./scan.ts";
 import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
@@ -6,7 +7,7 @@ import { aiSpendingFailure } from "../ai/spending.ts";
 import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
-import type { ValueTarget } from "../../shared/market-value.ts";
+import type { CardValue, ValueTarget } from "../../shared/market-value.ts";
 import { cardPrices, cardVolume, conditionHistory, findCardForValue, printingOptions, valueCard, ValueInputError } from "./service.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
@@ -15,7 +16,7 @@ import { SearchInputError } from "../search/card-search.ts";
 // GET  /api/value/prices      ?catalogId&finish&firstEdition                TCGplayer's prices alone, at once, while the sales are read
 // POST /api/value/find        { input }                                    free text read the way Find a card reads it: the printings it could be
 // POST /api/value/printings   { name, number?, set? }                      the printings a card could be
-// POST /api/value/scan         { photo }                                    one front photo read for the card, its printings and condition
+// POST /api/value/scan         { photo }                                    one front photo read for the card and its printings (no condition call)
 // GET  /api/value/volume      ?catalogId&finish&graded&days              daily sale counts for the trend graph
 // GET  /api/value/history     ?catalogId&finish&condition&days           TCGplayer's daily price for one condition, for the trend graph
 
@@ -77,8 +78,22 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const target = parseTarget(req.body?.target), catalogId = req.body?.catalogId;
         if (!target || typeof catalogId !== "string") { res.status(400).json({ error: "Choose a card and a grade or condition." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true, target }, signal)); }
-        catch (error) { failure(res, error, signal); }
+        const stream = req.get("accept") === "application/x-ndjson";
+        const onPrimary = (value: CardValue) => {
+            if (signal.aborted) return;
+            res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+            res.write(JSON.stringify({ value }) + "\n");
+        };
+        try {
+            const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
+                target, ...(stream && { onPrimary }) }, signal);
+            if (signal.aborted) return;
+            if (res.headersSent) res.end(JSON.stringify({ sold: value.sold }) + "\n");
+            else res.json(value);
+        } catch (error) {
+            if (res.headersSent) res.end();
+            else failure(res, error, signal);
+        }
     });
     router.get("/prices", async (req: Request, res: Response) => {
         if (typeof req.query.catalogId !== "string") { res.status(400).json({ error: "Choose a card." }); return; }
@@ -104,6 +119,10 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const signal = abortOnClose(res);
         try { res.json({ options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }); }
         catch (error) { failure(res, error, signal); }
+    });
+    router.post("/scan/choice", (req: Request, res: Response) => {
+        confirmScan(req.body?.id, req.body?.index);
+        res.sendStatus(204);
     });
     router.post("/scan", async (req: Request, res: Response) => {
         let photo: string;

@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
-import { createServer } from "vite";
+import { fixtureServer } from "./fixture-server.mjs";
 
 test("responsive raw results show seller risk, readable shipping prices, safe status inset and partial outcomes", async t => {
-    const server = await createServer({ configFile: false, optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] }, esbuild: { jsx: "automatic" }, logLevel: "error",
-        server: { host: "127.0.0.1", port: 0, hmr: false } });
-    await server.listen();
-    t.after(() => server.close());
+    const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
-    for (const [width, timedOut] of [[360, false], [820, false], [1440, false], [2560, false], [360, true]]) {
+    for (const [width, timedOut, disconnect] of [[360, false], [820, false, true], [1440, false, true], [2560, false], [360, true], [390, false, true]]) {
         const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 1000 });
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
@@ -38,15 +35,19 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const rail = document.body.appendChild(document.createElement("aside"));
             rail.style.margin = "0 16px";
             const listings = Array.from({ length: 50 }, (_, n) => ({ id: String(n), price: 13.95 + n / 10, delivered: false }));
-            createRoot(rail).render(React.createElement(PriceRail, { listings, photos: listings.map(row => ({ ...row, verdict: "pass" })),
+            const railRoot = createRoot(rail);
+            // The first result can arrive before any prices are known.
+            railRoot.render(React.createElement(PriceRail, { listings: [], photos: [], finished: false, remaining: 50 }));
+            window.showPrices = () => railRoot.render(React.createElement(PriceRail, { listings, photos: listings.map(row => ({ ...row, verdict: "pass" })),
                 finished: false, remaining: 3 }));
             document.body.style.minHeight = "200vh";
         });
-        await page.locator("#root").getByText(/Seller flags damage/).waitFor({ timeout: 5000 });
+        await page.locator("#root").getByText(/seller notes damage/i).waitFor({ timeout: 5000 });
+        await page.evaluate(() => window.showPrices());
         assert.deepEqual(errors, []);
         await page.locator("aside").getByText(/\+ ship/).first().waitFor({ timeout: 3000 });
         await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
-        const boxes = await page.locator("aside").getByText(/\+ ship/).evaluateAll(labels =>
+        const boxes = await page.locator("aside [role=img]").getByText(/\+ ship/).evaluateAll(labels =>
             labels.map(label => label.getBoundingClientRect().toJSON()));
         assert.ok(boxes.length > 1);
         for (const a of boxes) for (const b of boxes) if (a !== b && Math.abs(a.top - b.top) < a.height)
@@ -61,7 +62,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         assert.deepEqual(layout, ["fixed", "32px", "none", true, true]);
         // Reattach to a partial run with picks. A populated shortlist must
         // never turn a timed-out review into a complete comparison.
-        await page.evaluate(async timedOut => {
+        await page.evaluate(async ({ timedOut, disconnect }) => {
             const { dealCriteriaKey, dealEvidenceKey } = await import("/shared/deals.ts");
             const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
                 finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
@@ -96,15 +97,24 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 }));
             }
             const original = window.fetch;
+            window.searchRequests = [];
             window.fetch = (url, options) => url !== "/api/card-search/run/continue" ? original(url, options) :
                 Promise.resolve(new Response(new ReadableStream({ start(controller) {
+                    window.searchRequests.push(JSON.parse(options.body).searchId);
                     const send = event => controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n"));
                     const batch = count => send({ type: "batch", criteria, data: { ...data,
                         identityCandidateIds: Array.from({ length: count }, (_, i) => i ? String(i) : id) } });
                     batch(187);
                     send({ type: "phase", phase: "reviewing", total: 187 });
                     batch(549);
-                    window.finishFixture = () => { send({ type: "outcome", outcome }); controller.close(); };
+                    window.finishFixture = () => {
+                        if (disconnect) {
+                            disconnect = false;
+                            controller.error(new TypeError("network error"));
+                            return;
+                        }
+                        send({ type: "outcome", outcome }); controller.close();
+                    };
                 } })));
             sessionStorage.setItem("pokescout.pendingSearch", "offline");
             const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
@@ -112,11 +122,24 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             main.style.cssText = "max-width: 1080px; margin-inline: auto";
             createRoot(main).render(
                 React.createElement(CardSearch, { onShippingSettings() {} }));
-        }, timedOut);
+        }, { timedOut, disconnect });
         await page.getByRole("button", { name: "Resume search" }).click({ timeout: 3000 });
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
         await page.evaluate(() => window.finishFixture());
-        await page.getByText(/Partial results/).waitFor({ timeout: 3000 });
+        if (disconnect) {
+            const alert = page.getByRole("alert");
+            await alert.waitFor({ timeout: 3000 });
+            assert.match(await alert.innerText(), /Connection lost/);
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            assert.equal(await page.getByText(/No matching listing|No matching offers passed|Try search again/).count(), 0);
+            const resume = alert.getByRole("button", { name: "Resume search" });
+            if (width < 500) await resume.tap({ timeout: 3000 });
+            else await resume.press("Enter", { timeout: 3000 });
+            await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+            assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
+            await page.evaluate(() => window.finishFixture());
+        }
+        await page.getByText(/^(Search finished|No recommendation from this search)$/).waitFor({ timeout: 3000 });
         if (timedOut) {
             await page.getByRole("heading", { name: "Search incomplete" }).waitFor({ timeout: 3000 });
             await page.getByText("What was checked").click({ timeout: 3000 });
@@ -126,7 +149,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.close();
             continue;
         }
-        await page.locator("main").getByText(/Seller flags damage/).first().waitFor({ timeout: 3000 });
+        await page.locator("main").getByText(/seller notes damage/i).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same
             // page color as the far right, including once preview popovers can open.
@@ -141,8 +164,11 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const jump = page.getByRole("button", { name: "See 1 checked offer" });
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });
-        assert.ok(await heading.evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 31));
-        await page.getByText(/Partial results/).evaluate(el => el.scrollIntoView({ block: "center" }));
+        // The jump focuses the heading below the status inset; give layout a moment to settle before reading it.
+        await heading.evaluate(el => new Promise((resolve, reject) => { const start = performance.now();
+            const check = () => el === document.activeElement && el.getBoundingClientRect().top >= 31 ? resolve() : performance.now() - start > 2000 ? reject(new Error(`heading not focused below the inset: ${innerWidth} focused=${el === document.activeElement} active=${document.activeElement?.tagName}.${document.activeElement?.className} top=${el.getBoundingClientRect().top} scrollY=${scrollY}`)) : requestAnimationFrame(check);
+            check(); }));
+        await page.getByText("Search finished", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-partial-" + width + ".png" });
         assert.deepEqual(errors, []);

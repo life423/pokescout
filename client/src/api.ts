@@ -91,7 +91,7 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /** Grade one card from the user's own photos: a front, an optional back and close-ups. The photos are kept as training data. */
-export function gradeCardPhotos(photos: { front: string; back?: string; closeUps?: string[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
+export function gradeCardPhotos(photos: { front: string; back: string; notes?: string | null; closeUps?: string[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
     return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos }), signal, cache: "no-store" });
 }
 export function fetchPhotoGradeAllowance(signal?: AbortSignal): Promise<PhotoGradeAllowance> {
@@ -103,8 +103,35 @@ export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorre
 
 export type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume };
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
-export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal): Promise<CardValue> {
-    return request("/api/value", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal, cache: "no-store" });
+export async function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+    const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+        body: JSON.stringify(input), signal, cache: "no-store" });
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new ApiRequestError(body?.error ?? "The value could not be loaded.", body?.code);
+    }
+    if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "", primary: CardValue | undefined;
+    try {
+        while (true) {
+            const chunk = await reader.read();
+            buffer += chunk.value ?? "";
+            const lines = buffer.split("\n");
+            buffer = chunk.done ? "" : lines.pop()!;
+            for (const line of lines) {
+                if (!line.trim()) continue;
+                const event = JSON.parse(line);
+                if (!primary && event.value) { primary = event.value as CardValue; onPrimary?.(primary); }
+                else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold };
+            }
+            if (chunk.done) break;
+        }
+    } catch (error) {
+        if (!primary || signal?.aborted) throw error;
+    } finally { reader.releaseLock(); }
+    if (primary) return primary;
+    throw new ApiRequestError("The value response was interrupted. Try again.");
 }
 export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, signal?: AbortSignal): Promise<{ options: PrintingOption[] }> {
     return request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal, cache: "no-store" });
@@ -129,6 +156,10 @@ export interface CardScanResult {
     id: string; options: PrintingOption[]; target: ValueTarget | null;
 }
 /** One front photo: what the card is, the printings that fit, and the condition or slab grade to open on. */
+export function saveScanChoice(id: string, index: number) {
+    return request("/api/value/scan/choice", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, index }), cache: "no-store" });
+}
 export function scanCardForValue(photo: string, signal?: AbortSignal): Promise<CardScanResult> {
     return request("/api/value/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photo }), signal, cache: "no-store" });
 }

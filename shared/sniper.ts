@@ -34,9 +34,9 @@ export interface SniperJob extends SniperArm {
     updatedAt: string;
 }
 
-export const REMINDER_WINDOW_HOURS = 12;
-export function withinReminderWindow(listing: { buyingOption: string; endTime: string | null }, now = Date.now()): boolean {
+/** An auction that has not ended yet. Snipes can be set any time before the end; the server keeps itself awake for them. */
+export function activeAuction(listing: { buyingOption: string; endTime: string | null }, now = Date.now()): boolean {
     if (listing.buyingOption !== "AUCTION") return false;
     const end = Date.parse(listing.endTime ?? "");
-    return Number.isFinite(end) && end > now && end - now <= REMINDER_WINDOW_HOURS * 3600000;
+    return Number.isFinite(end) && end > now;
 }

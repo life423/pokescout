@@ -6,6 +6,7 @@ import { assessShot, frameChange, SCAN_ISSUE_TEXT, type LumaFrame, type QualityR
 import type { CameraState } from "./GuidedCapture.tsx";
 import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
 import { BackIcon, CheckIcon, TipIcon } from "./icons.tsx";
+import { BLANK_POSTER } from "./video-poster.ts";
 import styles from "./GuidedCapture.module.css";
 
 /** Live checks about six times a second; three passing, still reads in a row (about half a second) take the photo. */
@@ -31,7 +32,7 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
 }) {
     const index = stepIndex(state), step = state.plan[index]!;
     const video = useRef<HTMLVideoElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), shutter = useRef<HTMLButtonElement>(null);
-    const [size, setSize] = useState({ width: 0, height: 0 }), [ready, setReady] = useState(false), [flash, setFlash] = useState(false);
+    const [size, setSize] = useState({ width: 0, height: 0 }), [ready, setReady] = useState(false), [flash, setFlash] = useState(false), [playing, setPlaying] = useState(false);
     const [live, setLive] = useState<QualityReport | null>(null), [error, setError] = useState<string | null>(null), [dragging, setDragging] = useState(false);
     const taken = useRef(false);
     const live_ = camera.status === "live";
@@ -119,7 +120,8 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
         <div className={styles.viewfinder} ref={box} data-dragging={dragging || undefined}
             onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
             onDrop={event => { event.preventDefault(); setDragging(false); void pick(imageFiles(event.dataTransfer.files)); }}>
-            {live_ && <video ref={video} className={styles.video} playsInline muted autoPlay onLoadedMetadata={() => setReady(true)} aria-hidden="true" />}
+            {live_ && <video ref={video} className={styles.video} poster={BLANK_POSTER} data-playing={playing || undefined} playsInline muted autoPlay
+                onLoadedMetadata={() => setReady(true)} onPlaying={() => setPlaying(true)} aria-hidden="true" />}
             {live_ && rect && <div className={styles.guide} data-guide={step.guide} data-locked={locked || undefined} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
                 <span data-corner="tl" /><span data-corner="tr" /><span data-corner="bl" /><span data-corner="br" />
             </div>}

@@ -1,3 +1,4 @@
+import { auditSearch, type RunMetrics } from "../db/search-audit.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
@@ -33,6 +34,7 @@ let workingRuns = 0;
 export const activeSearchRuns = () => workingRuns;
 
 interface Run {
+    metrics: RunMetrics;
     searchId: string;
     events: SearchRunEvent[];
     listeners: Set<(event: SearchRunEvent) => void>;
@@ -77,7 +79,13 @@ const defaults: SearchRunDependencies = { search: searchCards, review: reviewLis
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** The user-facing reason a review stopped, and whether it stops only that listing or the whole search. */
+// A deployment may briefly pause all dispatch. No individual offer failed
+// verification, so keep the run resumable with its original budget.
+function pausedSearch() {
+    return new SearchRequestFailure("Live checks are paused. Resume this search in a moment.", "search");
+}
 export function reviewFailure(error: unknown): SearchRequestFailure {
+    if (error instanceof SpendingLeaseError) return pausedSearch();
     if (error instanceof SearchRequestFailure) return error;
     const guard = aiSpendingFailure(error), budget = ebayBudgetFailure(error);
     if (guard instanceof SearchCostLimitError) return new SearchRequestFailure("The photo review budget has been reached.", "limit");
@@ -92,6 +100,7 @@ export function reviewFailure(error: unknown): SearchRequestFailure {
     return new SearchRequestFailure(message, searchWide ? "search" : "listing");
 }
 function offerFailure(error: unknown): SearchRequestFailure {
+    if (error instanceof SpendingLeaseError) return pausedSearch();
     const budget = ebayBudgetFailure(error);
     if (searchCapReached(error)) return new SearchRequestFailure(budget!.message, "limit");
     const message = error instanceof SearchInputError ? error.message : ebayRateLimited(error) ? rateLimitMessage : budget ? budget.message
@@ -99,6 +108,7 @@ function offerFailure(error: unknown): SearchRequestFailure {
     return new SearchRequestFailure(message, ebayRateLimited(error) || budget || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError ? "search" : "listing");
 }
 function comparisonFailure(error: unknown): Error {
+    if (error instanceof SpendingLeaseError) return pausedSearch();
     if (aiSpendingFailure(error) instanceof SearchCostLimitError) return new SearchRequestFailure("The remaining search budget could not cover the final comparison.", "limit");
     return new Error(aiSpendingFailure(error) ? "Analysis is paused by the app’s spending controls. Your saved results are retained."
         : "The deal comparison could not finish. Your reviewed listings remain available.");
@@ -109,7 +119,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     const deps = { ...defaults, ...dependencies };
     const runs = new Map<string, Run>();
 
-    function services(searchId: string): WorkflowServices {
+    function services(searchId: string, admission: number[], review: number[]): WorkflowServices {
         return {
             ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
                 try {
@@ -117,7 +127,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     return detail ? currentTerms(detail, new Date().toISOString(), configuredShippingZip()) : null;
                 } catch (error) {
                     signal.throwIfAborted();
-                    if (error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
+                    if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || ebayBudgetFailure(error)?.reason === "ACCOUNTING" ||
                         error instanceof EbayAuthenticationError || ebayRateLimited(error)) throw offerFailure(error);
                     // Optional quote failure cannot turn missing delivery into zero.
                     return null;
@@ -126,7 +136,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
             review: async (listing, criteria, mode, signal) => {
                 const body = { listingId: listing.id, searchId, criteria, mode };
-                try { await deps.admit(body, signal); return await deps.review(body, signal); }
+                try {
+                    const start = performance.now();
+                    await deps.admit(body, signal);
+                    const admitted = performance.now();
+                    admission.push(admitted - start);
+                    try { return await deps.review(body, signal); }
+                    finally { review.push(performance.now() - admitted); }
+                }
                 catch (error) { signal.throwIfAborted(); throw reviewFailure(error); }
             },
             refresh: (listing, criteria, signal) => deps.refresh({ listingId: listing.id, searchId, criteria }, signal)
@@ -227,6 +244,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             // The browser sends blank price fields as strings. Use the same
             // normalized bounds for discovery, scheduling and streamed results.
             const criteria = parseCardSearch(job.criteria);
+            run.criteria = criteria;
             const raw = job.criteria as Record<string, unknown>;
             console.info("search-start", { build: build ?? "dev", minType: typeof raw.minPrice, maxType: typeof raw.maxPrice,
                 minimum: criteria.minPrice, maximum: criteria.maxPrice, zipSet: !!configuredShippingZip(), zipSource: shippingSource() });
@@ -269,9 +287,21 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
             preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
         };
-        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId), events, signal,
-            { seed: run.reviews, selected, incoming, workers: deps.workers });
+        const admission: number[] = [], review: number[] = [];
+        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
+            { seed: run.reviews, selected, incoming, workers: deps.workers, audit(slots, skipped, timedOut, limited) {
+                Object.assign(run.metrics, { slots, skipped, timedOut, limited });
+            } });
         await retrieval;
+        if (run.criteria?.grader === "raw" && review.length) {
+            const stats = (times: number[]) => {
+                times.sort((a, b) => a - b);
+                return { count: times.length, p50: Math.round(times[Math.floor(times.length / 2)]!),
+                    p95: Math.round(times[Math.floor(times.length * 0.95)]!) };
+            };
+            run.metrics.timing = { admission: stats(admission), review: stats(review) };
+            console.info("review-timing-ms", JSON.stringify(run.metrics.timing));
+        }
         if (build) outcome.build = build;
         emit(run, { type: "outcome", outcome });
     }
@@ -307,7 +337,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const controller = new AbortController();
             const stop = () => controller.abort();
             shutdownSignal?.addEventListener("abort", stop, { once: true });
-            const run: Run = { searchId, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
+            const run: Run = { searchId, metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
                 data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
                 times: [], startedAt: performance.now(), replaySource: previous?.replaySource };
             const recording = deps.recordings && deps.record!() ? deps.recordings : null;
@@ -324,6 +354,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     }
                 }).finally(() => {
                 run.done = true; run.listeners.clear(); workingRuns--;
+                if (!run.replaySource) void auditSearch(run).catch(() => {});
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();

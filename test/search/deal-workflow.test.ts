@@ -713,6 +713,26 @@ test("a full assessment outside the requested condition is excluded while the ot
     assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[1]!.id]);
 });
 
+test("Dark Gyarados single-photo matches never take a second review slot or turn an otherwise complete search partial", async () => {
+    const f = harness([card(), card()]), review = f.services.review;
+    const single = f.rows[0]!, other = f.rows[1]!;
+    single.images = [single.image!];
+    f.services.review = async (...args) => {
+        const value = await review(...args);
+        if (args[0].id === single.id && args[2] === "deep") return { ...value, analysisOutcome: "no-usable-photos",
+            reviewStatus: "insufficient-evidence", conditionStatus: "failed", eligibleForComparison: false, conditionAssessment: undefined };
+        if (args[2] !== "initial") return value;
+        const availablePhotoCount = args[0].images!.length;
+        return { ...value, availablePhotoCount, reviewedPhotoCount: 1,
+            photoCoverage: { attempted: 1, failed: 0, omitted: availablePhotoCount - 1, duplicates: 0 } };
+    };
+    const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
+    assert.equal(result.status, "complete");
+    assert.deepEqual(f.calls.filter(c => c.id === single.id).map(c => c.stage), ["initial"]);
+    assert.deepEqual(result.evaluation?.evaluatedListingIds, [other.id]);
+    assert.deepEqual(result.evaluation?.recommendations.map(r => r.listingId), [other.id]);
+});
+
 test("an unusable per-card assessment excludes that listing without stopping other cards or buying a repair", async () => {
     for (const failure of ["invalid-response", "no-usable-photos"] as const) {
         const f = harness([card(), card()]), review = f.services.review;
@@ -824,6 +844,73 @@ test("condition assessment overlaps identification while raw workers remain boun
     assert.equal(f.calls.filter(call => call.stage === "initial").length, count);
     assert.equal(f.calls.filter(call => call.stage === "deep").length, count);
     assert.equal(result.evaluation?.evaluatedListingIds.length, count);
+});
+
+test("raw photo deadline cannot mark a finished review queue partial during final price checks or ranking", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const phase of ["refreshing", "comparing"]) {
+        const f = harness([card(), card()]);
+        let timedOut: boolean | undefined;
+        const original = f.events.phase;
+        f.events.phase = (name, count) => {
+            original(name, count);
+            if (name === phase) t.mock.timers.tick(76_000);
+        };
+        const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal,
+            { audit: (_slots, _skipped, expired) => { timedOut = expired; } });
+        assert.equal(result.evaluation?.evaluatedListingIds.length, 2);
+        assert.ok(f.phases.includes(phase));
+        assert.equal(result.status, "complete", phase);
+        assert.equal(timedOut, false, phase);
+    }
+});
+
+test("tied delivered totals leave the same copy assessed at the deadline after a reversed page", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const reverse of [false, true]) {
+        const f = harness([card(), card()]);
+        const id = f.rows[0]!.id;
+        for (const row of f.rows) row.total = row.price = 20;
+        if (reverse) {
+            f.data.candidates = [...f.rows].reverse();
+            f.data.identityCandidateIds = f.data.candidates.map(r => r.id);
+        }
+        const review = f.services.review;
+        f.services.review = async (...args) => {
+            if (args[2] === "deep") t.mock.timers.tick(75_001);
+            return review(...args);
+        };
+        const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal,
+            { workers: 1 });
+        assert.deepEqual(result.evaluation?.evaluatedListingIds, [id]);
+    }
+});
+
+test("a later page can reach condition review under an extended test window only while admission remains open", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const reviewTimeMs of [75_000, 180_000]) {
+        const f = harness([card(), card(), card()]);
+        const [first, later, last] = f.rows as [SearchListing, SearchListing, SearchListing];
+        const initial = { ...f.data, candidates: [first], identityCandidateIds: [first.id] };
+        let release!: () => void;
+        const ready = new Promise<void>(resolve => { release = resolve; });
+        const original = f.events.reviewed;
+        f.events.reviewed = (id, entry, count) => {
+            original(id, entry, count);
+            if (id === first.id && entry.result?.reviewStage === "condition") release();
+        };
+        async function* incoming() {
+            await ready;
+            t.mock.timers.tick(90_000);
+            yield f.data;
+        }
+        const result = await runDealWorkflow(initial, exact(card()), f.services, f.events, new AbortController().signal,
+            { workers: 1, reviewTimeMs, incoming: incoming() });
+        const expected = reviewTimeMs === 75_000 ? [first.id] : [first.id, later.id, last.id];
+        assert.deepEqual(f.calls.filter(c => c.stage === "deep").map(c => c.id), expected);
+        assert.deepEqual(result.evaluation?.evaluatedListingIds, expected);
+        assert.equal(result.status, reviewTimeMs === 75_000 ? "partial" : "complete");
+    }
 });
 
 test("a raw review deadline compares completed assessments and starts no new reviews", async t => {
@@ -1219,6 +1306,74 @@ test("Ditto holo quotes favor compatible titles over explicit non-holo titles wi
     await runDealWorkflow(f.data, exact(ditto), f.services, f.events, new AbortController().signal);
     assert.equal(probes.includes(target.id), true, "the matching holo missed its shipping check");
     assert.equal(probes.length, 5);
+});
+
+for (const suspect of ["Pichu 39/108 Neo Genesis", "Japanese Pichu No. 172 Neo Genesis"]) {
+    test("Pichu reserves scarce shipping reads for matching titles before " + suspect, async () => {
+        const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
+        const f = harness(Array.from({ length: 6 }, () => pichu));
+        const target = f.rows[5]!;
+        for (const [i, row] of f.rows.entries()) {
+            row.title = i === 0 ? suspect : "Pichu 012/111 Neo Genesis Unlimited Holo";
+            row.price = [7, 38, 46, 54, 60, 65][i]!;
+            row.shipping = row.total = null;
+            if (i >= 4) row.images = Array.from({ length: i === 4 ? 15 : 12 }, (_, j) => row.image + "?n=" + j);
+        }
+        const read = f.services.review;
+        f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: args[0].images!.length });
+        const quotes: string[] = [];
+        f.services.recover = async id => {
+            quotes.push(id);
+            return id === target.id ? { price: 65, shipping: 8.95, total: 73.95, availability: "ACTIVE", shippingDestination: zip, checkedAt: at } : null;
+        };
+        await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
+        assert.equal(quotes.length, 5);
+        assert.ok(f.calls.some(call => call.stage === "deep" && call.id === target.id), "expected condition review of the $73.95 copy");
+        assert.ok(!quotes.includes(f.rows[0]!.id));
+    });
+}
+
+test("a late two-photo copy just below a well photographed Pichu cannot crowd it out of the five quotes", async () => {
+    const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
+    const f = harness(Array.from({ length: 7 }, () => pichu));
+    for (const [i, row] of f.rows.entries()) {
+        row.title = "Pichu 012/111 Neo Genesis Unlimited Holo";
+        row.price = [38, 46, 54.74, 60, 65, 99, 63.86][i]!;
+        row.shipping = row.total = null;
+        row.images = Array.from({ length: [2, 3, 3, 15, 12, 17, 2][i]! }, (_, j) => row.image + "?n=" + j);
+    }
+    const target = f.rows[4]!, late = f.rows[6]!;
+    const quotes: string[] = [];
+    const read = f.services.review;
+    f.services.review = async (...args) => {
+        const report = await read(...args);
+        if (args[0] === f.rows[0]) report.identityTriage = "rejected";
+        return { ...report, availablePhotoCount: args[0].images!.length };
+    };
+    f.services.recover = async id => {
+        quotes.push(id);
+        return id === target.id ? { price: 65, shipping: 8.95, total: 73.95, availability: "ACTIVE", shippingDestination: zip, checkedAt: at } : null;
+    };
+    const first = { ...f.data, candidates: f.rows.slice(0, -1), identityCandidateIds: f.rows.slice(0, -1).map(row => row.id) };
+    async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
+    await runDealWorkflow(first, exact(pichu), f.services, f.events, new AbortController().signal, { workers: 22, incoming: later() });
+    assert.equal(quotes.length, 5);
+    assert.ok(quotes.includes(f.rows[1]!.id), "the cheaper matching copy still gets a quote");
+    assert.ok(!quotes.includes(late.id), "the two-photo listing should not displace the 12-photo listing");
+    assert.ok(f.calls.some(call => call.stage === "deep" && call.id === target.id), "the $73.95 copy reaches condition review");
+});
+
+test("an incorrect title alone cannot prevent a photographed Pichu from recovering shipping", async () => {
+    const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
+    const f = harness([pichu]);
+    const row = f.rows[0]!;
+    row.title = "Pichu 39/108 Neo Genesis";
+    row.total = row.shipping = null;
+    const read = f.services.review;
+    f.services.review = async (...args) => ({ ...await read(...args), availablePhotoCount: 2 });
+    f.services.recover = async () => ({ price: row.price, shipping: 3, total: row.price! + 3, availability: "ACTIVE", shippingDestination: zip, checkedAt: at });
+    await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
+    assert.ok(f.calls.some(call => call.stage === "deep" && call.id === row.id));
 });
 
 test("Dragonite with 17 photos gets a chance beside the cheapest unknown shipping copies", async () => {

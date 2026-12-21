@@ -85,7 +85,19 @@ export interface DailyPrice { date: string; price: number }
 /** Our eBay estimate for one raw condition (or every condition mixed), for the price-by-condition table. */
 export interface ConditionEstimate { condition: ConditionCode | "any"; price: number | null; estimated: boolean; salesUsed: number }
 
+export interface SoldSummary {
+    source: "pkmnprices" | "justtcg";
+    cents: number | null;
+    estimated: boolean;
+    salesUsed: number;
+    /** Zero when no sold window applies. */
+    windowDays: number;
+    periods?: { days: number; sales: number | null; changePct: number | null }[];
+    change24hCents?: number | null;
+}
+
 export interface CardValue {
+    sold?: SoldSummary[];
     printing: CardPrinting;
     target: ValueTarget;
     estimate: ValueEstimate;

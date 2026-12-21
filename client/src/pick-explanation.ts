@@ -2,20 +2,6 @@ import type { SearchListing } from "../../shared/card-search.ts";
 import type { DealRecommendation } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 
-/** One copy in a pick's side-by-side: the pick itself, the cheapest copy that passed every check, or the next-best pick. */
-export interface ComparedCopy {
-    id: string;
-    role: "pick" | "cheapest" | "best" | "next";
-    label: string;
-    /** "AI est. PSA 7" for a raw copy, "PSA 9" for a slab label. */
-    grade: string | null;
-    condition: string | null;
-    total: number | null;
-    image: string | null;
-    url: string | null;
-    /** True when this pick is also the cheapest copy that passed. */
-    cheapest?: boolean;
-}
 export interface PickExplanation {
     /** "Best value of 412 copies checked": the card's headline. */
     headline: string;
@@ -25,7 +11,7 @@ export interface PickExplanation {
     checked: number;
     /** Copies that passed every check and were compared on quality for the money. */
     compared: number;
-    copies: ComparedCopy[];
+    /** Up to three plain points about this copy alone: no other listings, counts or hedges. */
     notes: string[];
 }
 
@@ -38,13 +24,6 @@ const GRADED_RANK: Record<NonNullable<DealRecommendation["alternative"]>, string
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const conditionName = (value: string | null | undefined) => value ? value.replace(/-/g, " ").replace(/^./, letter => letter.toUpperCase()) : null;
 
-function gradeOf(review: ListingReview | undefined): string | null {
-    if (!review) return null;
-    if (review.slabLabel) return `${review.slabLabel.grader} ${review.slabLabel.grade}`;
-    const grade = review.conditionAssessment?.grade;
-    if (typeof grade !== "number") return null;
-    return Object.hasOwn(review.conditionAssessment ?? {}, "cgcGrade") ? `AI est. PSA ${grade}` : `AI est. grade ${grade}`;
-}
 /** The full verdict phrase, spelled out for the one line people read first. */
 function verdictGrade(review: ListingReview | undefined): string | null {
     if (!review) return null;
@@ -56,25 +35,21 @@ function verdictGrade(review: ListingReview | undefined): string | null {
     return condition ? `${label}, ${condition}` : label;
 }
 
-/** Short condition notes from the photo assessment summary: one clause per bullet, at most three. */
+/** Photo limits and hedges are for us, not the buyer: "Why this pick" never shows them. */
+const HEDGE = /glare|reflection|obscur|hidden|unclear|partly|not visible|limit|confiden|uncertain|\bmay\b|\bmight\b|possibl|cannot|can't|could not/i;
+
+/** Short condition notes from the photo assessment summary: one plain clause per bullet, at most three. */
 export function conditionNotes(review: ListingReview | undefined): string[] {
     const assessment = review?.slabLabel ? undefined : review?.conditionAssessment;
     if (!assessment?.summary) return [];
     const clauses = assessment.summary.split(/(?<=[.!?])\s+|;\s*/).map(text => text.trim().replace(/[.!?]+$/, "")).filter(Boolean)
         .map(text => text[0]!.toUpperCase() + text.slice(1));
-    const notes = [...new Set(clauses)].slice(0, 3);
-    if (assessment.confidence === "low") notes.push("Assessment confidence is low");
-    return notes;
-}
-
-function copyOf(listing: SearchListing, review: ListingReview | undefined, role: ComparedCopy["role"], label: string): ComparedCopy {
-    return { id: listing.id, role, label, grade: gradeOf(review), condition: review?.slabLabel ? null : conditionName(review?.conditionAssessment?.condition),
-        total: listing.total, image: listing.image, url: listing.url };
+    return [...new Set(clauses)].filter(text => !HEDGE.test(text)).slice(0, 3);
 }
 
 /**
  * Builds each pick's "Why this pick" from the finished comparison: a verdict that counts the whole
- * search, then this pick beside the cheapest copy that passed every check and the next-best pick.
+ * search and plain notes about this copy. It never shows other listings beside the pick.
  * Only call it once the search is finished; before then nothing may be called best or a deal.
  */
 export function explainPicks(picks: PickInput[], pool: SearchListing[], reviews: Record<string, { result?: ListingReview } | undefined>, checked: number): Map<string, PickExplanation> {
@@ -87,20 +62,12 @@ export function explainPicks(picks: PickInput[], pool: SearchListing[], reviews:
         const listing = pick.listing, review = reviews[listing.id]?.result;
         const grade = verdictGrade(review);
         if (!grade || listing.total === null) return;
-        const lowest = Math.min(...priced.map(row => row.total!));
-        const cheapest = listing.total <= lowest ? listing
-            : priced.filter(row => row.total === lowest).sort((a, b) => a.id.localeCompare(b.id))[0];
         const rank = graded && pick.alternative ? GRADED_RANK[pick.alternative] : RANK[index] ?? "Good value";
         const count = Math.max(checked, compared);
-        const copies: ComparedCopy[] = [{ ...copyOf(listing, review, "pick", "This pick"), ...(cheapest === listing && compared > 1 && { cheapest: true }) }];
-        if (cheapest && cheapest !== listing) copies.push(copyOf(cheapest, reviews[cheapest.id]?.result, "cheapest", "Cheapest that passed"));
-        const other = index === 0 ? picks[1]?.listing : picks[0]?.listing;
-        if (other && other.id !== listing.id && other.id !== cheapest?.id)
-            copies.push(copyOf(other, reviews[other.id]?.result, index === 0 ? "next" : "best", index === 0 ? "Next best" : "Best value"));
         const headline = `${rank} of ${count.toLocaleString("en-US")} ${count === 1 ? "copy" : "copies"} checked`;
         explanations.set(listing.id, {
             headline, verdict: `${headline}: ${grade} for ${dollars(listing.total)} delivered`,
-            checked: count, compared, copies, notes: conditionNotes(review),
+            checked: count, compared, notes: conditionNotes(review),
         });
     });
     return explanations;

@@ -8,11 +8,12 @@ import { spawn } from "node:child_process";
 // Only these tagged behavior checks gate a deploy. Verify actual passes so a
 // renamed, deleted or skipped test cannot silently turn its gate green.
 const critical = process.argv.includes("--critical");
-const gates = ["sharedcaps", "lease", "auth", "session", "allowlist", "denied", "ebay", "recovery", "verification", "credits", "openai", "crease", "photoCrease", "structural", "creaseTitle", "mint", "ink", "peel", "damage", "disclosure", "packing", "rawDisclosure"];
+const gates = ["sharedholds", "sharedcaps", "lease", "auth", "session", "allowlist", "denied", "ebay", "recovery", "verification", "credits", "openai", "crease", "photoCrease", "structural", "creaseTitle", "mint", "ink", "peel", "damage", "disclosure", "packing", "rawDisclosure",
+    "auction-ai", "auction-ebay", "auction-credits", "auction-notes", "auction-stop", "auction-catalog", "auction-wording"];
 const args = critical ? ["--test-reporter=tap", "--test-timeout=30000", "--test-name-pattern=^\\[critical:",
-    "test/lib/spending-lease.test.ts", "test/app.test.ts", "test/accounts/accounts.test.ts", "test/ebay/search-budget.test.ts",
+    "test/ai/ledger-burst.test.ts", "test/lib/spending-lease.test.ts", "test/app.test.ts", "test/accounts/accounts.test.ts", "test/ebay/search-budget.test.ts",
     "test/pricing/research-budget.test.ts", "test/search/interpret.test.ts", "test/search/raw-live-regressions.test.ts",
-    "test/search/deal-evaluation.test.ts", "test/search/listing-condition.test.ts"] : [...process.argv.slice(2), "test/**/*.test.*"];
+    "test/search/deal-evaluation.test.ts", "test/search/listing-condition.test.ts", "test/auctions/safety.test.ts"] : [...process.argv.slice(2), "test/**/*.test.*"];
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pokemon-test-suite-"));
 try {
     // Each test file starts a TypeScript worker and several suites spawn more
@@ -31,7 +32,7 @@ try {
         child.once("close", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
     });
     if (critical) {
-        const passes = new Set([...report.matchAll(/^ok \d+ - \[critical:(\w+)\].*$/gm)]
+        const passes = new Set([...report.matchAll(/^ok \d+ - \[critical:([\w-]+)\].*$/gm)]
             .filter(match => !/# (SKIP|TODO)/i.test(match[0])).map(match => match[1]));
         for (const gate of gates) if (!passes.has(gate)) {
             console.error("Missing passing critical check:", gate);

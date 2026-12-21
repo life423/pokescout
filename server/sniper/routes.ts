@@ -1,6 +1,6 @@
 import { Router, type ErrorRequestHandler, type Request, type Response } from "express";
 import { parseAuctionLink } from "../../shared/listing-link.ts";
-import { withinReminderWindow } from "../../shared/sniper.ts";
+import { activeAuction } from "../../shared/sniper.ts";
 import { cents } from "../../shared/money.ts";
 import { DEFAULT_SNIPER_LEAD_SECONDS, type SniperCapabilities, type SniperMode, type SniperQuote } from "../../shared/sniper.ts";
 import { EbayError } from "../ebay/api.ts";
@@ -57,8 +57,8 @@ export function sniperRoutes(
             throw error;
         }
         requestSignal.throwIfAborted();
-        if (quote.itemId !== id || !withinReminderWindow({ buyingOption: "AUCTION", endTime: quote.endTime })) {
-            throw new SniperError("Choose an active auction ending within the next 12 hours.", 409);
+        if (quote.itemId !== id || !activeAuction({ buyingOption: "AUCTION", endTime: quote.endTime })) {
+            throw new SniperError("Choose an auction that hasn’t ended.", 409);
         }
         if (!arm) { res.json({ quote }); return; }
         if (mode === "sandbox" && (!quote.buyerConnectionId || buyerConnectionId !== quote.buyerConnectionId)) {

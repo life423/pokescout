@@ -64,7 +64,7 @@ import { getFinalistDetails, rememberSearchSummaries, recoverFinalistQuote, sear
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { pageQuoteStats } from "../../server/search/card-search.ts";
 
-test("unknown totals recover once across duplicate pages and final validation, but changed evidence fails closed", async t => {
+async function checkRecovery(t: import("node:test").TestContext, shipping: number) {
     offlineEbayCredentials(t);
     const original = process.env.EBAY_SHIP_TO_ZIP;
     t.after(() => { if (original == null) delete process.env.EBAY_SHIP_TO_ZIP; else process.env.EBAY_SHIP_TO_ZIP = original; });
@@ -83,20 +83,21 @@ test("unknown totals recover once across duplicate pages and final validation, b
         return Response.json(live);
     });
     const signal = new AbortController().signal;
-    for (const [index, change] of [{}, { price: usd("13") }, { additionalImages: [photo("back"), photo("extra")] },
-        { shippingOptions: [] }, { estimatedAvailabilities: [{ estimatedAvailabilityStatus: "OUT_OF_STOCK" }] }].entries()) {
+    const cases = [{}, { price: usd("13") }, { additionalImages: [photo("back"), photo("extra")] },
+        { shippingOptions: [] }, { estimatedAvailabilities: [{ estimatedAvailabilityStatus: "OUT_OF_STOCK" }] }];
+    for (const [index, change] of cases.entries()) {
         const id = "v1|12345678901" + index + "|0";
         const item = { ...base, itemId: id };
-        live = { ...item, shippingOptions: [{ shippingCost: usd("3") }], estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK" }], ...change };
+        live = { ...item, shippingOptions: [{ shippingCost: usd(String(shipping)) }], estimatedAvailabilities: [{ estimatedAvailabilityStatus: "IN_STOCK" }], ...change };
         await rememberSearchSummaries([item]);
         const held = (await searchSummaryDetails(id))!;
         assert.equal(held.shipping, null);
         const recovered = await recoverFinalistQuote(id, listingSourceFingerprint(held), signal);
         await rememberSearchSummaries([item]);
         if (!index) {
-            assert.equal(recovered?.shipping, 3);
-            assert.equal((await searchSummaryDetails(id))?.shipping, 3);
-            assert.equal((await getFinalistDetails(id, signal)).shipping, 3);
+            assert.equal(recovered?.shipping, shipping);
+            assert.equal((await searchSummaryDetails(id))?.shipping, shipping);
+            assert.equal((await getFinalistDetails(id, signal)).shipping, shipping);
             const script = `
                 import { withProviderContext } from "./server/lib/provider-context.ts";
                 import { searchSummaryDetails } from "./server/ebay/listings.ts";
@@ -106,7 +107,7 @@ test("unknown totals recover once across duplicate pages and final validation, b
             `;
             const restored = await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval",
                 script, getProviderContext().searchId!, id], { env: { ...process.env, POKEMON_FLIPPER_STORAGE: "file" } });
-            assert.deepEqual(JSON.parse(restored.stdout.trim()), [3, 12, "ACTIVE"]);
+            assert.deepEqual(JSON.parse(restored.stdout.trim()), [shipping, 12, "ACTIVE"]);
             await rememberSearchSummaries([{ ...item, price: usd("15") }]);
             assert.equal((await searchSummaryDetails(id))?.shipping, null);
         } else {
@@ -115,7 +116,10 @@ test("unknown totals recover once across duplicate pages and final validation, b
         }
         assert.equal(calls, index + 1);
     }
-});
+}
+
+test("unknown totals recover once across duplicate pages and final validation, but changed evidence fails closed", t => checkRecovery(t, 3));
+test("confirmed free shipping replaces unknown delivery and survives duplicate pages, final validation and restart", t => checkRecovery(t, 0));
 
 test("shipping counters distinguish masked, mismatched and unconfirmed calculated estimates without destination data", () => {
     const items = ["1****", "90001", undefined, "*****", "10001-1234"].map(postalCode => ({

@@ -1,3 +1,6 @@
+import { observe, gradeRow } from "../db/observations.ts";
+import { savedGrades } from "./saved-grades.ts";
+import { cleanNoteAnswers } from "../../shared/scanner/grade-notes.ts";
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { aiSpending, aiSpendingFailure, STAGE_CEILINGS } from "../ai/spending.ts";
@@ -13,7 +16,7 @@ import { parseCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from
 import { createPhotoGrader, parsePhotos, photoGradeResult, PhotoGradeInputError, validPhotoGradeOutput, type CardPhotos } from "./photo-grade.ts";
 import { createTrainingData, type TrainingData } from "./training-data.ts";
 
-// POST   /api/photo-grade                     grade one card from a front photo, an optional back and up to 10 close-ups
+// POST   /api/photo-grade                     grade one card from a front photo, a back and up to 10 close-ups
 // GET    /api/photo-grade/allowance           photo grades left for this account
 // POST   /api/photo-grade/:id/correction      the owner's correction of a saved grade
 //
@@ -28,6 +31,7 @@ interface Dependencies {
     grade: ReturnType<typeof createPhotoGrader>;
     balance: Pick<BalanceStore, "photoGradeStatus" | "chargePhotoGrade">;
     training: TrainingData;
+    history: Pick<ReturnType<typeof savedGrades>, "save">;
     required: () => boolean;
     daily: () => Promise<{ committedUsd: number; limitUsd: number }>;
     vpn: (ip: string | null | undefined) => Promise<boolean>;
@@ -38,7 +42,7 @@ const NEXT_FREE = "Your next free search, worth a new pack of photo grades, is r
 
 export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = {
-        grade: createPhotoGrader(), balance: createBalanceStore(), training: createTrainingData(),
+        grade: createPhotoGrader(), history: savedGrades(), balance: createBalanceStore(), training: createTrainingData(),
         required: () => true, daily: aiSpending.sharedDailyBudget, vpn: createVpnCheck(),
         cost: async gradeId => (await aiSpending.summary(gradeId)).committedUsd, ...overrides,
     };
@@ -113,6 +117,15 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             const result: PhotoGradeResult = { ...shown, reused: run.reused, savedForTraining,
                 costUsd: user.admin ? (run.reused ? 0 : await deps.cost(id).catch(() => null)) : null,
                 allowance: await allowance(req, res).catch(() => null) };
+            result.noteAnswers = photos.notes ? cleanNoteAnswers((run.output as { noteAnswers?: unknown } | null)?.noteAnswers) : [];
+            result.savedToGrades = false;
+            if (result.status === "graded" && user.account) {
+                try {
+                    await deps.history.save(user.id, result, photos.notes ?? null, photos.images[0]!);
+                    result.savedToGrades = true;
+                } catch { console.error("Could not save a personal grade."); }
+            }
+            observe(() => gradeRow(user.id, result, photos.notes ?? null, photos.images));
             res.json(result);
         } catch (error) {
             if (abort.signal.aborted) return;

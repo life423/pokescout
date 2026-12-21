@@ -74,6 +74,9 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     assert.equal(await page.getByRole("button", { name: "Skip" }).count(), 0, "the front can't be skipped");
     const shutter = page.getByRole("button", { name: /Take the front photo/ });
     await assertEnabled(shutter);
+    // No grey placeholder before the first frame (Android WebView paints one without a poster).
+    assert.match(await page.locator("video").getAttribute("poster"), /^data:image\/gif/);
+    await page.locator("video[data-playing]").waitFor();
     await audit(page, "2-front");
     await shutter.click();
     await page.getByText("Back · 2 of 7").waitFor();

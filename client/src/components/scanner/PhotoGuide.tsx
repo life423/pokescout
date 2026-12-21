@@ -34,11 +34,12 @@ export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
  * small drawing of which part to shoot, and a thumbnail with Retake once taken. On a phone the
  * steps open the guided camera; on a computer they open the file picker, and photos can be dropped.
  */
-export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles }: {
+export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles, onRemove }: {
     /** Taken photos by step, as image URLs. */
     photos: Partial<Record<ShotKind, string>>;
     /** True on a phone or tablet with a camera: steps say Take and the main button starts the guide. */
     camera: boolean;
+    onRemove?: (kind: ShotKind) => void;
     onStep: (kind: ShotKind) => void;
     /** The main button: start (or continue) the guided camera on a phone, choose photos on a computer. */
     onStart: () => void;
@@ -78,6 +79,8 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles 
                                 </span>
                                 <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Retake</> : camera ? "Take" : "Add"}</span>
                             </button>
+                            {photo && onRemove && <button type="button" className={styles.remove} aria-label={"Remove " + step.spoken}
+                                onClick={() => onRemove(step.kind)}>Remove</button>}
                         </li>;
                     })}
                 </ol>

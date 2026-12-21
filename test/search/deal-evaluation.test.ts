@@ -6,10 +6,11 @@ import { parseCardSearch } from "../../server/search/card-search.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { dealEvidenceKey, supportedReview } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
-import { sellerDescriptionNotes, type ListingDetails } from "../../server/ebay/listings.ts";
-import { getProviderContext } from "../../server/lib/provider-context.ts";
+import { rememberSearchSummaries, sellerDescriptionNotes, type ListingDetails } from "../../server/ebay/listings.ts";
+import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
+import { SpendingLeaseError } from "../../server/lib/spending-lease.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
@@ -97,7 +98,28 @@ test("a short answer fills the last spot by value rather than a costly duplicate
     const conditions = ["lightly-played", "heavily-played", "damaged", "moderately-played", "moderately-played", "damaged"];
     rows.forEach((row, i) => { f.reviews.get(row.id)!.conditionAssessment!.condition = conditions[i]; });
     const result = await f.evaluate(request(rows.map(row => row.id)));
-    assert.deepEqual(result.recommendations.map(row => row.total), [2299, 1767, 1205, 2325, 1330]);
+    assert.deepEqual(result.recommendations.map(row => row.total), [2299, 1767, 2325, 1205, 1330]);
+});
+
+test("Bellossom: a verified lightly played replacement precedes a damaged raw pick even when it costs more", async () => {
+    const rows = [15.13, 26.49, 28.50].map((price, i) => listing(i + 1, price));
+    const checked: string[] = [];
+    const f = fixture(rows, [1, 6, 6], {
+        select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+        finalist: async (listingId: string) => {
+            checked.push(listingId);
+            return { ...rows.find(row => row.id === listingId)!, retrievedAt: at,
+                availability: listingId === id(2) ? "OUT_OF_STOCK" : "ACTIVE" };
+        },
+    });
+    const damaged = f.reviews.get(id(1))!.conditionAssessment!;
+    damaged.condition = "damaged";
+    damaged.summary = "Large patch of paper missing at the upper right.";
+    damaged.findings.unshift({ area: "back", detail: damaged.summary, severity: "major", photoIndices: [2] });
+    for (const i of [2, 3]) f.reviews.get(id(i))!.conditionAssessment!.condition = "lightly-played";
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(checked.sort(), rows.map(row => row.id));
+    assert.deepEqual(result.recommendations.map(row => [row.total, row.label]), [[28.50, "best-overall"], [15.13, "good-deal"]]);
 });
 
 test("all cheaper, better equivalents precede a selected copy even when they trade grade for price", async () => {
@@ -200,12 +222,14 @@ test("[critical:damage] a damaged condition in fresh seller notes cannot be hidd
     const row = listing();
     // Moltres 198864371648 used a dash in the seller's explicit condition field.
     for (const note of ["Seller description: Condition - DAMAGED", "Condition – DMG", "This is in Heavily Played/Damaged Condition", "The card is in damaged condition",
-        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte"]) {
+        "Significant edgewear, multiple creases and surface grime", "A surface crease below the artwork", "Starke Knicke", "Knick in der Karte",
+        "Forte sgualcitura", "Leggera sgualcitura", "Pieghe sulla carta"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 0, note);
     }
     for (const note of ["Sleeve condition - DAMAGED", "Condition - not damaged", "The sleeve is in damaged condition", "This is not in damaged condition",
-        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung"]) {
+        "Condition guide: cards in damaged condition may have scratches", "Ships protected against damage", "Keine Knicke", "Versand ohne Knicke", "Starke Knicke in der Verpackung",
+        "Nessuna sgualcitura", "Senza pieghe", "Forte sgualcitura sulla confezione", "Leggera scoloritura"]) {
         const f = fixture([row], [6], { finalist: async () => ({ ...row, conditionNotes: [note] }) });
         assert.equal((await f.evaluate(request([row.id]))).recommendations.length, 1, note);
     }
@@ -268,6 +292,21 @@ test("a finalist accounting failure stops comparison instead of being treated as
     const f = fixture([row], [8], { finalist: async () => { throw new EbayBudgetError("Accounting unavailable", "ACCOUNTING"); },
         select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
     await assert.rejects(f.evaluate(request([row.id])), { code: "EBAY_BUDGET_ACCOUNTING" });
+});
+
+test("Skarmory: losing the spending lease at final verification cannot turn a valid offer into no matches", async () => {
+    const row = listing();
+    let ready = false;
+    const f = fixture([row], [8], {
+        finalist: async () => {
+            if (!ready) throw new SpendingLeaseError();
+            return { ...row, retrievedAt: at };
+        },
+    });
+    await assert.rejects(f.evaluate(request([row.id])), SpendingLeaseError);
+    ready = true;
+    const result = await f.evaluate(request([row.id]));
+    assert.deepEqual(result.recommendations.map(pick => pick.listingId), [row.id]);
 });
 
 test("final price checks are limited to the five selected candidates", async () => {
@@ -568,7 +607,7 @@ test("recent sales are returned for display but never sent to the deal picker", 
             order.push("select"); const prompt = JSON.parse(request.prompt);
             assert.deepEqual(order, ["market", "select"]);
             assert.equal(prompt.recordedSales, undefined, "sales are context for the buyer, not ranking input");
-            assert.equal(prompt.asOfDate, "2026-11-27");
+            assert.equal(prompt.asOfDate, undefined);
             assert.ok(prompt.candidates.every((candidate: any) => candidate.gradeBasis === "photo estimate"));
             return { picks: [pick(id(2), "quality-for-price", id(1))] };
         },
@@ -669,13 +708,28 @@ test("a $420.63 grade 4 cannot beat the same-printing $406.98 grade 5 because se
     assert.equal(JSON.stringify(accepted), before, "Retain the original model response rather than silently replacing its winner");
 });
 
-test("why this pick starts with the supported buying benefit, includes the comparison context, then explains wear", async () => {
+test("raw picks separate short buyer copy from detailed comparison evidence", async () => {
     const rows = [listing(1, 420.63), listing(2, 406.98)];
     rows[0]!.seller = { username: "totalvirus", feedbackPercentage: 100, feedbackScore: 17 };
     rows[1]!.seller = { username: "relic_auctions", feedbackPercentage: 99.9, feedbackScore: 6016 };
     const f = fixture(rows, [4, 5]);
-    for (const saved of f.reviews.values()) saved.conditionAssessment!.condition = "moderately-played";
+    for (const saved of f.reviews.values()) {
+        const assessment = saved.conditionAssessment!;
+        assessment.condition = "moderately-played";
+        assessment.summary = "AI confidence medium. Reflections might hide scratches. Possibly worth $999.";
+        assessment.findings.push({ area: "surface", severity: "unassessable", photoIndices: [1], detail: "Glare may obscure the surface." });
+    }
+    f.reviews.get(id(1))!.conditionAssessment!.findings[0]!.severity = "major";
     const result = await f.evaluate(request());
+    const [best, second] = result.recommendations;
+    assert.equal(best!.headline, "Moderately played with worn edges for $406.98 delivered.");
+    assert.deepEqual(best!.points, ["Front and back both shown"]);
+    assert.equal(best!.difference, undefined);
+    assert.equal(second!.difference, "More edge wear");
+    for (const row of result.recommendations) {
+        assert.ok(row.headline!.length <= 70 && row.points!.length <= 3 && row.points!.every(point => point.length <= 48));
+        assert.doesNotMatch([row.headline, ...row.points!, row.difference].join(" "), /\b(?:AI|confidence|glare|reflections?|may|might|possibly|cheapest|another|checks)\b|999/i);
+    }
     assert.match(result.recommendations[0]!.reason, /^A higher estimated PSA grade \(5\/10 versus 4\/10\) for \$13\.65 less than another reviewed copy .*\$420\.63 delivered/);
     assert.doesNotMatch(result.recommendations[0]!.reason, /worth|profit|resale|guarantee/i);
 });
@@ -948,6 +1002,9 @@ test("Zapdos replaces two lost finalists only after verifying backup prices and 
     });
     const result = await f.evaluate(request(rows.map(row => row.id)));
     assert.deepEqual(result.recommendations.map(p => p.listingId), [2,3,4,6,7].map(i => rows[i]!.id));
+    assert.match(result.recommendations[0]!.headline!, /\$120\.00 delivered/);
+    assert.equal(result.recommendations[0]!.difference, undefined);
+    assert.ok(result.recommendations.slice(1).every(p => p.difference === "Same condition rating"));
     assert.equal(checked.length, new Set(checked).size);
     assert.deepEqual(new Set(result.excludedListingIds), new Set([0,1,5].map(i => rows[i]!.id)));
 });
@@ -1011,6 +1068,7 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         ["Damaged or incorrect items", 1], ["If this card is damaged, contact us", 1],
         ["Rarity Rare Condition Damaged Set Team Rocket", 0], ["Condition Damaged during shipping", 1], ["Condition: DMG", 0], ["Small tear on the back", 0], ["Tearing on top left corner", 0], ["Water damage on the card", 0],
         [Array.from({length: 9}, (_,i) => "Minor scratch " + i + ". ").join("") + "Card has a crease.", 0],
+        ["Crease across lower text box.", 0], ["Shipping box is creased", 1], ["No crease across the text box", 1],
         ["No dents, creases or scratches", 1], ["No returns for shipping damage.", 1],
         ["Card shipped in sleeve to prevent bending.", 1], ["Torn sleeve, card is clean", 1],
     ] as const;
@@ -1021,6 +1079,167 @@ test("[critical:rawDisclosure] raw seller HTML keeps card defects separate from 
         if ((await f.evaluate(request([row.id]))).recommendations.length !== expected) incorrect.push(description);
     }
     assert.deepEqual(incorrect, []);
+});
+
+test("a confirmed crease leads the buyer wording even with other wear and a noisy summary", async () => {
+    const f = fixture([listing(1, 10.91)], [3]);
+    const a = f.reviews.get(id(1))!.conditionAssessment!;
+    a.condition = "damaged";
+    a.summary = "Glare might hide other wear. AI confidence high.";
+    a.findings.push({ area: "front", severity: "minor", detail: "A crease crosses the artwork.", photoIndices: [1] },
+        { area: "surface", severity: "major", detail: "This may be a reflection.", photoIndices: [1] },
+        { area: "corners", severity: "major", detail: "Heavy corner wear", photoIndices: [2] },
+        { area: "back", severity: "minor", detail: "Scuff on back", photoIndices: [2] });
+    const [best] = (await f.evaluate(request([id(1)]))).recommendations;
+    assert.equal(best!.headline, "Damaged with a visible crease for $10.91 delivered.");
+    assert.deepEqual(best!.points, ["Heavy corner wear", "Worn edges", "Light wear on the back"]);
+});
+
+test("[critical:damage] Dark Golbat and Dark Gyarados seller wear contradicts a near-mint finalist without changing its grade", async () => {
+    for (const [note, reject] of [
+        ["Card shows wear whitening on the back edges (top/bottom) (see pictures 4 5) - overall card is solid", true],
+        ["Light surface/holo wear with minor back-edge whitening", true],
+        ["This card has some edge wear around the back as well as some surface scratching", true],
+        ["Edge wear and surface scratching on the holder, card looks good", false],
+        ["This card has no surface scratching or edge wear", false],
+        ["No whitening on back edges", false], ["Check the back and edges for whitening", false],
+        ["Whitening on the sleeve edges", false], ["May have edge whitening", false],
+        ["LP or MP", false], ["No creases but whitening along the edges", true],
+    ] as const) {
+        const rows = [listing(1, 24.99), listing(2, 23.8)];
+        const f = fixture(rows, [8, 6], {
+            select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+            finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, conditionNotes: ["Seller description: " + note] }),
+        });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(reject ? 2 : 1), note);
+        assert.equal(f.reviews.get(id(1))!.conditionAssessment!.condition, "near-mint");
+        assert.ok(result.recommendations.some(row => row.listingId === id(2)));
+    }
+});
+
+test("[critical:damage] a creased Dark Golbat at the same price as a sound copy yields its slot only after verification", async () => {
+    for (const sold of [false, true]) {
+        const rows = [23.80, 19.99, 19.99, 24.99, 29.99, 30.24].map((price, i) => listing(i + 1, price));
+        const f = fixture(rows, [6, 5, 2, 6, 6, 7], {
+            select: async () => ({ picks: [1,2,3,4,5].map(i => pick(id(i))) }),
+            finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, ...(sold && key === id(2) && { price: 999 }) }),
+        });
+        const a = f.reviews.get(id(3))!.conditionAssessment!;
+        a.condition = "damaged";
+        a.findings.push({ area: "front", severity: "major", photoIndices: [1], detail: "Diagonal crease across the lower text area." });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        const offered = result.recommendations.map(row => row.listingId);
+        assert.equal(offered.includes(id(3)), sold);
+        assert.ok(offered.includes(id(6)));
+        assert.equal(offered.length, 5);
+    }
+});
+
+test("Pichu: strong evidence in both estimates beats a large one-point premium across the whole pool", async () => {
+    // The sixth offer is missing from the model's five. Shipping is part of the comparison.
+    const rows = [117.47, 72.99, 149.99, 106.67, 98.70, 65].map((price, i) => listing(i + 1, price));
+    rows[5]!.shipping = 8.95;
+    const model = [1, 2, 3, 4, 5].map(i => pick(id(i)));
+    const f = fixture(rows, [6, 5, 6, 5, 5, 5], { select: async () => ({ picks: model }) });
+    const target = f.reviews.get(id(6))!;
+    Object.assign(target.refreshedTerms!, { shipping: 8.95, total: 73.95 });
+    for (const r of f.reviews.values()) {
+        const a = r.conditionAssessment!;
+        a.confidence = "medium";
+        a.cgcGrade = r.listingId === id(2) ? 5 : a.grade! + 0.5;
+        if (a.grade === 5) a.condition = "moderately-played";
+        a.findings.push({ area: "corners", detail: "Small nicks", severity: "minor", photoIndices: [2] },
+            { area: "surface", detail: "Visible wear", severity: r.listingId === id(2) ? "moderate" :
+                r.listingId === id(3) ? "none-visible" : "minor", photoIndices: [1] });
+    }
+    const ids = rows.map(row => row.id);
+    for (const inputs of [ids, [...ids].reverse()]) {
+        const result = await f.evaluate(request(inputs));
+        assert.equal(result.recommendations[0]?.listingId, target.listingId);
+        assert.equal(result.recommendations[0]?.total, 73.95);
+        assert.equal(new Set(result.recommendations.map(p => p.listingId)).size, 5);
+    }
+    assert.equal(target.conditionAssessment!.grade, 5);
+    assert.equal(model[0]!.listingId, id(1));
+    // Neither a weak cheap pick nor a pricier equivalent chosen first should
+    // bypass the same comparison. The seller terms and evidence stay fixed.
+    for (const first of [2, 3]) {
+        model.unshift(...model.splice(model.findIndex(p => p.listingId === id(first)), 1));
+        const result = await f.evaluate(request(ids));
+        assert.equal(result.recommendations[0]!.listingId, id(6), "model led with " + first);
+    }
+});
+
+test("one point does not make a bargain when the cheaper surface is worse or the better grade is well supported", async () => {
+    for (const scenario of ["Jumpluff", "Slowking", "strong grade", "hidden", "major wear", "small premium", "lower CGC", "sold"] as const) {
+        const rows = [listing(1, scenario === "small premium" ? 50.63 : 71.53), listing(2, 42.83)];
+        const f = fixture(rows, [7, 6], {
+            select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+            finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, ...(scenario === "sold" && key === id(2) && { price: 400 }) }),
+        });
+        const a = f.reviews.get(id(1))!.conditionAssessment!, b = f.reviews.get(id(2))!.conditionAssessment!;
+        a.condition = "near-mint";
+        a.confidence = scenario === "strong grade" ? "high" : "medium";
+        b.confidence = "medium";
+        if (scenario === "lower CGC") b.cgcGrade = 5.5;
+        if (scenario === "hidden") b.coverage.surface = false;
+        for (const c of [a,b]) c.findings.push(
+            { area: "corners", severity: c === b && scenario === "major wear" ? "major" : "minor", detail: "Corner wear", photoIndices: [2] },
+            { area: "surface", severity: c === b && scenario === "Slowking" ? "moderate" : "none-visible", detail: "Holo visible", photoIndices: [1] });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(scenario === "Jumpluff" ? 2 : 1), scenario);
+        if (scenario === "sold") assert.equal(result.recommendations.length, 1);
+    }
+});
+
+test("a sold first choice cannot leave a high premium unchallenged at the front", async () => {
+    const rows = [40, 117.47, 73.95].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [8, 6, 5], {
+        select: async () => ({ picks: rows.map(row => pick(row.id)) }),
+        finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, availability: key === id(1) ? "OUT_OF_STOCK" : "ACTIVE" }),
+    });
+    for (const i of [2, 3]) {
+        const a = f.reviews.get(id(i))!.conditionAssessment!;
+        a.confidence = "medium";
+        a.findings.push({ area: "corners", severity: "minor", detail: "Small nicks", photoIndices: [2] },
+            { area: "surface", severity: "minor", detail: "Fine scratches", photoIndices: [1] });
+    }
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(p => p.total), [73.95, 117.47]);
+});
+
+test("[critical:photoCrease] Pichu: a sound, verified copy within 10% can displace a creased bargain", async () => {
+    const rows = [67.31, 72.99, 90.49, 98.70, 117.47, 120].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [2, 5, 5, 5, 6, 7], { select: async () => ({ picks: [2,3,4,5,1].map(i => pick(id(i))) }) });
+    const damaged = f.reviews.get(id(1))!.conditionAssessment!;
+    damaged.condition = "damaged";
+    damaged.findings.push({ area: "front", severity: "major", photoIndices: [1,2], detail: "Horizontal crease across both faces." });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.recommendations.length, 5);
+    assert.ok(!result.recommendations.some(p => p.listingId === id(1)));
+    assert.ok(result.recommendations.some(p => p.listingId === id(6)));
+});
+
+test("Meganium: an obscured holo cannot command a large premium on a one-point estimate alone", async () => {
+    for (const [premium, hidden, wear, expected] of [
+        [80, true, "none-visible", 2], [80, false, "none-visible", 1],
+        [80, true, "moderate", 1], [50.63, true, "none-visible", 1],
+    ] as const) {
+        const rows = [listing(1, premium), listing(2, 46.03)];
+        const f = fixture(rows, [6, 5], { select: async () => ({ picks: [pick(id(1), "quality-for-price", id(2))] }) });
+        const a = f.reviews.get(id(1))!.conditionAssessment!, b = f.reviews.get(id(2))!.conditionAssessment!;
+        a.confidence = b.confidence = "medium";
+        a.cgcGrade = 6.5; b.cgcGrade = 5.5;
+        b.condition = "moderately-played";
+        a.coverage.surface = !hidden;
+        a.findings.push({ area: "surface", severity: hidden ? "unassessable" : "none-visible",
+            detail: hidden ? "Glare hides the holo" : "Holo looks clean", photoIndices: [1] });
+        b.findings.push({ area: "surface", severity: wear, detail: wear === "moderate" ? "Holo scratches" : "No visible scratches", photoIndices: [1] });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(expected));
+        assert.deepEqual([a.grade, b.grade, b.condition], [6, 5, "moderately-played"]);
+    }
 });
 
 test("Kangaskhan: a visible surface wins a close price tie without changing either grade", async () => {
@@ -1121,4 +1340,46 @@ test("Slowking skips a $765 duplicate when two verified LP copies under $82 have
         if (scenario === "backup") assert.equal(totals.length, 4);
         assert.ok(result.evaluatedListingIds.includes(id(5)), "the high price is still a valid comparison");
     }
+});
+
+test("Typhlosion: a second offer with the same full gallery invalidates either pick, even when only one reached review", async () => {
+    const copy = listing(81, 107.69), twin = listing(82, 101.32);
+    const scope = "f9779716-d5bc-40c5-b108-631b969c5521";
+    const add = (row: ListingDetails, images: string[]) => withProviderContext({ searchId: scope }, () =>
+        rememberSearchSummaries([{ itemId: row.id, itemWebUrl: row.url, title: row.title,
+            image: { imageUrl: images[0] }, additionalImages: images.slice(1).map(imageUrl => ({ imageUrl })),
+            price: { value: String(row.price), currency: "USD" }, buyingOptions: ["FIXED_PRICE"] }]));
+    const check = async (row: ListingDetails, search = scope) => {
+        const f = fixture([row], [6], { summary: () => row });
+        return (await f.evaluate({ ...request([row.id]), searchId: search })).recommendations.length;
+    };
+    await add(copy, copy.images);
+    await add(copy, copy.images);
+    assert.equal(await check(copy), 1, "another page of the same listing is harmless");
+    await add(twin, [copy.images[0]!, copy.images[1]!.replace("/back/", "/other-back/")]);
+    assert.equal(await check(copy), 1, "one shared photo is insufficient");
+    await add(twin, [...copy.images].reverse().map(url => url.replace("1600.jpg", "500.webp")));
+    assert.equal(await check(copy), 0);
+    assert.equal(await check(twin), 0);
+    assert.equal(await check(copy, searchId), 1, "another search has its own evidence");
+});
+
+test("identical current evidence produces the same comparison and five ordered picks across dates and arrival orders", async () => {
+    const rows = [4, 2, 6, 3, 1, 5].map(n => listing(n, 32));
+    const prompts: string[] = [];
+    const expected = [1, 2, 3, 4, 5].map(id);
+    for (const [i, order] of [rows, [...rows].reverse()].entries()) {
+        const f = fixture(order, order.map(() => 7), {
+            now: () => new Date(Date.parse(at) + i * 86400000),
+            select: async ({ prompt }: { prompt: string }) => {
+                prompts.push(prompt);
+                return { picks: JSON.parse(prompt).candidates.slice(0, 5).map((row: { listingId: string }) => pick(row.listingId)) };
+            },
+        });
+        for (const row of f.reviews.values()) row.refreshedTerms!.checkedAt = new Date(Date.parse(at) + i * 86400000).toISOString();
+        const result = await f.evaluate(request(order.map(row => row.id)));
+        assert.deepEqual(result.recommendations.map(row => row.listingId), expected);
+    }
+    assert.ok(prompts.length >= 2);
+    assert.equal(new Set(prompts).size, 1);
 });

@@ -26,6 +26,7 @@ FROM ${RUNTIME_IMAGE}
 # The commit this image was built from, shown by /healthz so a deploy can tell its build is live.
 ARG POKESCOUT_VERSION=dev
 ENV POKESCOUT_VERSION=${POKESCOUT_VERSION} \
+    UV_THREADPOOL_SIZE=16 \
     NODE_ENV=production \
     PORT=3019 \
     POKESCOUT_LISTEN_HOST=0.0.0.0 \
@@ -43,6 +44,7 @@ COPY shared ./shared
 COPY scripts/start.mjs ./scripts/start.mjs
 COPY client/src/popular-cards.json ./client/src/popular-cards.json
 COPY --from=build /app/client/dist ./client/dist
+RUN ["/nodejs/bin/node", "--import", "tsx", "--input-type=module", "-e", "await import('./server/grading/saved-grades.ts')"]
 # Marks a container for listenHost (the cloud has no /.dockerenv).
 COPY --from=deps /app/.container ./.container
 # Saved data (accounts, sessions, grader photos, caches, spend ledgers) lives on a volume.

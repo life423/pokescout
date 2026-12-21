@@ -83,7 +83,7 @@ const distance = (a: Rgb, b: Rgb) => Math.hypot(...oklab(a).map((v, i) => (v - o
 const surfaces = ["bg", "surface-panel", "surface", "surface-raised"];
 // Body copy wants APCA Lc 75; secondary text, links and status text Lc 60 (both well past WCAG AA).
 const bodyText = ["text"];
-const secondaryText = ["text-soft", "text-muted", "quiet-action", "link", "focus", "deal", "warning", "error-text", "grade-text", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"];
+const secondaryText = ["text-soft", "text-muted", "quiet-action", "link", "focus", "deal", "warning", "error-text", "grade-text", "move-up", "move-down", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"];
 
 test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
     for (const background of surfaces) {
@@ -112,7 +112,7 @@ test("control outlines and signal colors reach 3:1 against the surfaces they sit
 
 test("the verified deal is the most chromatic color in the interface", () => {
     const deal = lch("deal")[1];
-    for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"]) {
+    for (const name of ["warning", "error", "error-text", "focus", "link", "grade", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint", "move-up", "move-down"]) {
         assert.ok(lch(name)[1] < deal, `--${name} chroma ${lch(name)[1]} must stay below the deal's ${deal}`);
     }
 });
@@ -131,6 +131,21 @@ test("deal, warning and error stay apart for color-blind viewers", () => {
         // About 10 or more reads as clearly different; status shapes (✓ ▲ ✕) back it up regardless.
         assert.ok(closest >= 12, `${kind}: closest pair is ΔE ${closest.toFixed(1)}`);
     }
+});
+
+test("Movers up and down stay apart for color-blind viewers", () => {
+    const [up, down] = ["move-up", "move-down"].map(name => linear(lch(name)));
+    // Green and red text that both pass APCA Lc 60 on these dark surfaces can't also differ in lightness
+    // enough for deuteranopia (no pair does). There the ▲/▼ arrows and +/− signs carry direction, and
+    // the page names the list (Rising / Falling). Every other kind of vision must see the colors apart.
+    for (const [kind, matrix] of [["typical vision", undefined], ...Object.entries(deficiencies).filter(([kind]) => kind !== "deuteranopia")] as Array<[string, number[][] | undefined]>) {
+        const gap = distance(simulate(up, matrix), simulate(down, matrix));
+        assert.ok(gap >= 12, `${kind}: up and down are ΔE ${gap.toFixed(1)} apart`);
+    }
+    const page = fs.readFileSync(path.join(root, "client/src/components/movers/MoversPage.tsx"), "utf8");
+    assert.match(page, /<Arrow direction=\{direction\}/, "every move shows its ▲/▼ arrow");
+    assert.ok(lch("move-up")[0] < lch("deal")[0], "rising green stays darker than the deal");
+    assert.ok(lch("move-down")[0] > lch("error")[0] && lch("move-down")[1] < lch("error")[1], "falling coral stays lighter and softer than the error red");
 });
 
 test("components use tokens instead of their own colors", () => {

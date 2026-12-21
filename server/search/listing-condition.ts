@@ -104,12 +104,32 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
             pattern.test(part) && !/\b(?:no|never|without|not a|not an)\s+(?:matching |visible )?(?:line|mark|scuff|scratch|diagonal)\b/i.test(part)));
     const crossLine = /\b(?:(?:diagonal|long|horizontal|vertical) line|line (?:runs |extends )?(?:across|crosses))\b/i;
     const mark = /\b(?:line|mark|scuff|scratch)\b/i;
+    // A seller may show the same line in a wide shot and a close-up. If
+    // the cited observation still leaves a possible fold open, neither a
+    // normal grade nor a definite damage label is justified.
+    const possibleFold = /\b(?:possible|potential|suspected|may be|might be|could be|cannot rule out|can't rule out)\b[^.;!?]{0,52}\b(?:crease|bend|fold)\b|\b(?:crease|bend|fold) (?:cannot|can't|could not) be ruled out\b/i;
+    if (!findings.some(observedCrease) && findings.some(f => f.photoIndices.length && /\b(?:line|linear mark)\b/i.test(f.detail) &&
+        f.detail.split(/[.!?;]|\bbut\b/i).some(part => possibleFold.test(part) &&
+            !/\b(?:sleeve|holder|toploader|slab|not a|no (?:visible |possible )?|without)\b/i.test(part)))) {
+        return { ...reading, ...noGrades, condition: null, confidence: "low",
+            summary: "A visible line may be a fold. Another angle is needed to check it." };
+    }
     const uncertain = [reading.summary, ...findings.map(f => f.detail)].some(text =>
         /\b(?:glare|reflection|holder|sleeve)\w*\b.*\b(?:obscure\w*|limit\w*|uncertain|may|could|unclear)\b/i.test(text));
     if (uncertain && !findings.some(observedCrease) &&
         (sideMark("front", crossLine) && sideMark("back", mark) || sideMark("back", crossLine) && sideMark("front", mark)))
         return { ...reading, ...noGrades, condition: null, confidence: "low",
             summary: "A line on one face and a mark on the other may indicate a fold. Reflections prevent confirmation." };
+    // Repeated lines crossing artwork or a border can be folds even without a
+    // matching back mark. Keep identified print lines and reflections separate.
+    const crossing = /\b(?:lines|(?:line[- ]like|linear) marks)\s+(?:(?:run|extend|running|extending) )?(?:cross(?:ing)?|across)\b[^.!?;]{0,70}\b(?:artwork|illustration|border|header|card face)\b/i;
+    const resolved = /\b(?:lines|marks) (?:are|were|confirmed as) (?:clearly )?(?:print lines|scratches|reflections?|glare)\b|\bmove with (?:the )?(?:(?:sleeve|holder) )?(?:reflection|glare)\b/i;
+    if (!findings.some(observedCrease) && !resolved.test(reading.summary) && findings.some(f =>
+        (f.area === "front" || f.area === "surface" || f.area === "back") && f.photoIndices.length &&
+        !resolved.test(f.detail) && f.detail.split(/[.!?;]/).some(part => crossing.test(part) &&
+            !/\b(?:(?:no|without) (?:visible |clear |pale )?(?:lines|marks|linear marks)|print(?:ed|ing)? lines|on the sleeve|on the holder|(?:sleeve|holder) (?:has|shows))\b/i.test(part))))
+        return { ...reading, ...noGrades, condition: null, confidence: "low",
+            summary: "Several lines cross the card. Another angle is needed to tell whether they are folds." };
     // Prose without supporting photo evidence is a conflict, not a numeric grade.
     if (structuralDamage(reading.summary) && !findings.some(observedCrease))
         return { ...reading, ...noGrades, condition: null, confidence: "low" };

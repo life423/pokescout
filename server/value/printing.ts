@@ -4,7 +4,7 @@ import { namesNumber } from "./clean.ts";
 // Which printing each sale is: our own call, because PKMNPrices labels a sale's printing only when its
 // title named one. On a card that also has a 1st Edition that leaves most sales unlabeled (137 of 200
 // Dark Charizard rows), and they are overwhelmingly Unlimited copies. Each sale ends with one answer:
-//  - the title names an edition: that edition, whatever the label says;
+//  - 1st Edition requires an explicit, uncontradicted title. Otherwise follow the title first;
 //  - otherwise PKMNPrices' label, when it has one;
 //  - otherwise (unlabeled, title silent) Unlimited, since sellers name the premium printing; unless its price
 //    sits nearer the 1st Edition's (or Shadowless) sales than Unlimited's, which makes it unclear.
@@ -53,6 +53,12 @@ export function decidePrintings(sales: readonly SoldSale[], printing: CardPrinti
     for (const sale of sales) {
         // First, is it this card at all: PKMNPrices pinned it to this card, or the title names its name or number.
         if (!isThisCard(sale, printing)) { calls.set(sale.id, { ok: false, reason: "wrong-card" }); continue; }
+        // A premium quote requires explicit title evidence, even on a provider-labeled row.
+        if (own(printing) === "first-edition" && (titleEdition(sale.title) !== "first-edition"
+            || /\b(?:unlimited|shadowless|no[\s-]shadow|(?:not|non)[\s-]*(?:1st|first))\b/i.test(sale.title))) {
+            calls.set(sale.id, { ok: false, reason: "wrong-card" });
+            continue;
+        }
         const said = named(sale);
         // The title names an edition: that settles it, but a label of another finish is still another card.
         if (said) { calls.set(sale.id, matches(said, printing) && (!sale.variant || sameFinish(sale.variant, printing.variant)) ? { ok: true, from: "title" } : { ok: false, reason: "wrong-card" }); continue; }

@@ -23,6 +23,8 @@ export interface AreaNote { area: GradeArea; severity: AreaSeverity | null; note
 export interface PhotoGradeAllowance { unlimited: boolean; gradesLeft: number; gradesPerSearch: number; canOpenPack: boolean; nextFreeAt: string | null }
 
 export interface PhotoGradeResult {
+    noteAnswers?: import("./scanner/grade-notes.ts").NoteAnswer[];
+    savedToGrades?: boolean;
     id: string;
     status: "graded" | "retake" | "ungradable";
     /** Present when the photos cannot be graded: what was wrong, and which photo (numbered from 1 in the order sent) to retake. */

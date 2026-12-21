@@ -1,3 +1,4 @@
+import { flushObservations } from "./db/observations.ts";
 import "dotenv/config";
 import { startSpendingLease } from "./lib/spending-lease.ts";
 import http from "node:http";
@@ -15,7 +16,9 @@ import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
-import { readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
+import { zipPlaceRoutes } from "./ebay/zip-places.ts";
+import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
+import { createSnipes } from "./snipes/index.ts";
 import { createSniperScheduler } from "./sniper/scheduler.ts";
 import { keepAwakeWhileArmed } from "./sniper/keep-awake.ts";
 import { sniperRoutes } from "./sniper/routes.ts";
@@ -33,9 +36,13 @@ import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
+import { gradeHistoryRoutes } from "./grading/saved-grades.ts";
 import { photoGradeRoutes } from "./grading/routes.ts";
 import { valueRoutes } from "./value/routes.ts";
 import { trainingRoutes } from "./training/routes.ts";
+import { createMoversRouter } from "./movers/router.ts";
+import { startMoversSchedule, type MoversSchedule } from "./movers/schedule.ts";
+import { auctionsRouter } from "./auctions/router.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -112,6 +119,7 @@ if (replaying) {
     });
 }
 app.use("/api/shipping-destination", shippingDestinationRoutes());
+app.use("/api/zip", zipPlaceRoutes());
 app.use("/api", async (_req, res, next) => {
     try { await withShippingDestination(next); }
     catch {
@@ -125,7 +133,12 @@ const auctionSniper = createSniperScheduler({
     submitSandbox: submitSandboxBid,
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
+app.use("/api/my-grades", gradeHistoryRoutes());
 app.use("/api/value", valueRoutes());
+// Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
+app.use("/api/movers", createMoversRouter());
+let moversSchedule: MoversSchedule | null = null;
+app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal }));
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
@@ -139,6 +152,8 @@ app.use("/api/sniper", (req, res, next) => {
     next();
 });
 app.use("/api/sniper", sniperRoutes(auctionSniper, sniperCapabilities, readSniperQuote, () => shutdown.signal));
+const snipes = createSnipes({ scheduler: auctionSniper, readBidding: readSandboxBidding });
+app.use("/api/snipes", accounts.requireAdmin, snipes.router);
 const ebayConnection = ebayConnectionRoutes(buyerConnection, () => auctionSniper.reconcileBuyerJobs(),
     req => req.hostname === publicOrigin()?.hostname ? "h" : "l" + PORT);
 app.use("/api/ebay/connection", (req, res, next) => {
@@ -206,6 +221,8 @@ async function stopServer() {
     if (shutdown.signal.aborted) return;
     shutdown.abort();
     auctionSniper.stop();
+    snipes.stop();
+    moversSchedule?.stop();
     server.close();
     if (secondaryServer?.listening) secondaryServer.close();
     const timeoutMs = 120_000;
@@ -216,7 +233,7 @@ async function stopServer() {
     if (complete) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            await Promise.race([Promise.all([closeDatabase(), stopDatabase()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
+            await Promise.race([Promise.all([closeDatabase(), flushObservations().then(stopDatabase)]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
         } catch { console.error("Saved evidence storage did not close cleanly."); }
         finally { clearTimeout(timer); }
     }
@@ -242,7 +259,7 @@ startSpendingLease();
 for (const warning of ownerWarnings()) console.warn(warning);
 server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {
-        scheduleSellerCleanup(shutdown.signal);
+        scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0);
         void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));
     }
     const address = server.address();
@@ -258,5 +275,8 @@ server.listen(PORT, LISTEN_HOST, () => {
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
     // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
     void startDatabase(shutdown.signal);
+    snipes.start();
     keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
+    // A no-op unless MOVERS_ENABLED=true, and never in tests or replay.
+    if (!process.env.NODE_TEST_CONTEXT && !replaying) moversSchedule = startMoversSchedule();
 });

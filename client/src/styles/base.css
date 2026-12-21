@@ -26,7 +26,8 @@ html {
 
 body {
     margin: 0;
-    background: var(--bg);
+    background: var(--bg-ambient), var(--bg);
+    background-attachment: fixed;
     color: var(--text);
     font: 400 var(--text-md) / 1.5 var(--font);
 }

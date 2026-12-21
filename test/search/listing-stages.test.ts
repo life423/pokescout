@@ -445,6 +445,36 @@ test("one-photo galleries skip the paid condition check; two or more use only th
     }
 });
 
+test("Dark Slowbro preserves a full photo reading when absent year and grade are repeated as blank seller fields", async () => {
+    const reading = identity();
+    reading.observations.push(
+        { field: "year", value: "", source: "title", photoIndex: null, evidence: "No year stated" },
+        { field: "grade", value: "", source: "item-specifics", photoIndex: null, evidence: "No grade stated" });
+    const extraction = validateListingReading(reading, details, 3, true);
+    assert.deepEqual(extraction.observations, identity().observations);
+    assert.deepEqual(extraction.unreadableFields, reading.unreadableFields);
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), read: async () => fullOutput(reading) });
+    const result = await reviewer({ ...input, mode: "deep" });
+    assert.equal(result.eligibleForComparison, true);
+    assert.equal(result.conditionAssessment?.grade, 8);
+    assert.equal(result.conditionAssessment?.cgcGrade, 8.5);
+    assert.throws(() => validateListingReading({ ...reading, unreadableFields: ["set", "grader"] }, details, 3, true));
+    reading.observations.at(-1)!.source = "photo";
+    assert.throws(() => validateListingReading(reading, details, 3, true));
+});
+
+test("a failed assessment after all photos load does not report a seller photo download failure", async () => {
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), save: saveReviewContext, readSaved: readReviewContext,
+        read: async () => { throw new Error("Assessment unavailable"); } });
+    const local = { ...input, searchId: "cf003a6a-0323-442a-bd36-e57d5bed6015", mode: "deep" };
+    await assert.rejects(reviewer(local), /Assessment unavailable/);
+    const saved = await readReviewContext(local.searchId, local.listingId);
+    assert.equal(saved?.review.photoCoverage?.failed, 0);
+    assert.equal(saved?.review.photoCoverage?.attempted, 3);
+    assert.equal(saved?.review.eligibleForComparison, false);
+    assert.doesNotMatch(saved!.review.warnings.join(" "), /could not be loaded/i);
+});
+
 test("a failed combined response preserves accepted triage and never dispatches an AI repair", async () => {
     for (const failure of ["transport", "invalid", "cancel"]) {
         const local = { ...input, searchId: failure === "transport" ? "a13e726a-0323-442a-bd36-e57d5bed6015" : failure === "invalid" ? "a23e726a-0323-442a-bd36-e57d5bed6015" : "a33e726a-0323-442a-bd36-e57d5bed6015" };
@@ -464,6 +494,24 @@ test("a failed combined response preserves accepted triage and never dispatches 
         assert.equal(saved?.review.identityStatus, initial.identityStatus); assert.equal(saved?.review.conditionAssessment?.grade, null);
         assert.equal(calls, 2);
     }
+});
+
+test("publish a successful full-photo reading and its grade together without exposing a half-finished review", async () => {
+    const local = { ...input, searchId: "4070e2c6-0e8b-4049-a70c-676273065329" };
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput() : identity());
+    const published: ListingReview[] = [];
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, readSaved: readReviewContext,
+        save: async (...args) => {
+            const review = await saveReviewContext(...args);
+            if (review.identityAnalysis === "full-photo-assessment") published.push(review);
+            return review;
+        } });
+    await reviewer(local);
+    const final = await reviewer({ ...local, mode: "deep" });
+    assert.equal(final.eligibleForComparison, true);
+    assert.deepEqual(published.map(r => [r.reviewStage, r.conditionAssessment?.grade]), [["condition", 8]]);
+    const saved = await readReviewContext(local.searchId, details.id);
+    assert.equal(saved?.review.conditionAssessment?.cgcGrade, final.conditionAssessment?.cgcGrade);
 });
 
 test("full identity survives invalid condition output without inventing a second company grade", async () => {
@@ -508,6 +556,35 @@ test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reus
     at = "2026-11-27T23:00:01.000Z";
     assert.equal((await reviewer({ ...local, mode: "deep" })).conditionStatus, "complete");
     assert.equal(cache.calls.filter(call => call.schemaName === "listing_full_assessment_v2").length, 2);
+});
+
+test("a failed full-gallery read keeps the original thumbnail identity, but invalidates a changed prior grade", async () => {
+    const local = { ...input, searchId: "a83e726a-0323-442a-bd36-e57d5bed6025" };
+    const cache = analysisCache();
+    let fail = true, revision = 0;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        async read(request, ...args) {
+            if (fail && request.schemaName === "listing_full_assessment_v2") throw new Error("Grade unavailable");
+            return cache.read(request, ...args);
+        },
+        images: async (urls, _signal, options) => urls.map(url => {
+            const actual = options?.rendition ? url.replace("s-l1600", "s-l" + options.rendition) : url;
+            return { url: actual, dataUrl: "bytes:" + actual + ":" + revision };
+        }),
+    });
+    const first = await reviewer(local);
+    assert.equal(first.identityStatus, "confirmed");
+    const saved = () => readReviewContext(local.searchId, details.id);
+    const before = await saved();
+    await assert.rejects(reviewer({ ...local, mode: "deep" }), /Grade unavailable/);
+    assert.deepEqual(await saved(), before);
+    fail = false;
+    const full = await reviewer({ ...local, mode: "deep" });
+    assert.equal(full.conditionAssessment?.grade, 8);
+    revision++;
+    fail = true;
+    await assert.rejects(reviewer({ ...local, mode: "deep" }), /Grade unavailable/);
+    assert.equal((await saved())?.review.conditionAssessment?.grade, null);
 });
 
 test("a full-size saved condition review reuses its own photo rendition", async () => {
