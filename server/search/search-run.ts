@@ -12,6 +12,7 @@ import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { searchCapReached } from "../ebay/search-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
+import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -68,6 +69,8 @@ export interface SearchRunDependencies {
     graded: typeof selectGradedOffers;
     inventory: typeof loadSearchInventory;
     workers?: number;
+    /** Internal benchmark dependency only. Never accept a window from a request. */
+    reviewTimeMs?: number;
     /** Development recordings; null turns recording and replay sources off. */
     recordings?: SearchRecordings | null;
     replay?: () => ReplayMode;
@@ -289,7 +292,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         };
         const admission: number[] = [], review: number[] = [];
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
-            { seed: run.reviews, selected, incoming, workers: deps.workers, audit(slots, skipped, timedOut, limited) {
+            { seed: run.reviews, selected, incoming, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
                 Object.assign(run.metrics, { slots, skipped, timedOut, limited });
             } });
         await retrieval;
@@ -344,7 +347,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             if (recording && job.kind === "new") run.retrieved = { batches: [] };
             runs.set(searchId, run);
             workingRuns++;
-            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => execute(run, job)).then(
+            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () =>
+                deps.reviewTimeMs === undefined ? execute(run, job) :
+                    withAiUsageContext({ searchId, learning: true, rawSearch: true }, () => execute(run, job))).then(
                 () => {},
                 error => {
                     if (controller.signal.aborted) emit(run, { type: "stopped" });

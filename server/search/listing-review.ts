@@ -12,7 +12,7 @@ import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, searc
 import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { withAiUsageContext } from "../ai/usage-context.ts";
+import { getBudgetContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
@@ -600,10 +600,10 @@ function selectDistinctPhotos(urls: string[], limit: number): string[] {
     for (let i = 1; i <= limit - 2; i++) indices.add(1 + Math.round(i * (photos.length - 2) / (limit - 2)));
     return [...indices].sort((a, b) => a - b).map(index => photos[index]!);
 }
-/** Ten distinct photos (the first two, then evenly spread to the last) cover the front, back and close-ups; more angles cost tokens without new evidence. */
+/** Measure full corner coverage only under the tighter learning budget. */
 const CONDITION_PHOTO_LIMIT = 10;
 export function selectReviewPhotos(urls: string[], mode: ListingReviewMode): string[] {
-    return selectDistinctPhotos(urls, mode === "initial" ? 1 : CONDITION_PHOTO_LIMIT);
+    return selectDistinctPhotos(urls, mode === "initial" ? 1 : getBudgetContext().learning ? 12 : CONDITION_PHOTO_LIMIT);
 }
 
 function reviewInput(input: unknown, allowMode = true) {

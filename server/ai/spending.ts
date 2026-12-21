@@ -86,7 +86,8 @@ const TOKENS_PER_IMAGE = 3000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
-interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean }
+const LEARNING_CAP_USD = 0.40;
+interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean }
 interface DailyBudget { day: string; committedUsd: number }
 interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
 export interface AiReservation { searchId: string; attemptId: string; model: string; stage?: SearchSpendStage; budgetDay?: string; bounded?: boolean }
@@ -309,7 +310,12 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 Math.abs(holds.reduce((sum, value) => sum + value, 0) - current.heldUsd) > 0.000001)
                 return accounting("The search's AI spending records are invalid. No paid request was sent.");
             if (current.rawSearch !== undefined && typeof current.rawSearch !== "boolean") return accounting("The search's AI spending scope is invalid.");
-            if (context.rawSearch && !current.rawSearch) {
+            if (current.learning !== undefined && typeof current.learning !== "boolean") return accounting("Invalid learning scope.");
+            if (context.learning && !current.learning) {
+                current.learning = true;
+                edit.dirty = true;
+            }
+            if ((context.rawSearch || current.learning) && !current.rawSearch) {
                 // Persist the classification even if the next reservation is
                 // refused, so later chat or another process cannot bypass it.
                 current.rawSearch = true;
@@ -325,7 +331,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const processing = (body as { service_tier?: string }).service_tier === "default" ? requestTier(context, stage) : aiTier();
             const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
-            const rawCap = stage === "review" || stage === "verify" ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+            const rawCap = current.learning ? LEARNING_CAP_USD : stage === "review" || stage === "verify" ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
             if ((raw || stage === "prepare") && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
                 throw new SearchCostLimitError();
@@ -373,7 +379,9 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const accounts = searchId ? records.searches[searchId] ? [records.searches[searchId]] : [] : Object.values(records.searches);
             const spent = accounts.reduce((sum, item) => sum + item.spentUsd, 0), held = accounts.reduce((sum, item) => sum + item.heldUsd, 0);
             const configuredCap = settings?.perSearchCapUsd ?? null;
-            const cap = searchId && records.searches[searchId]?.rawSearch ? Math.min(configuredCap ?? RAW_SEARCH_HARD_CAP_USD, RAW_SEARCH_HARD_CAP_USD) : configuredCap;
+            const account = searchId ? records.searches[searchId] : undefined;
+            const ceiling = account?.learning ? LEARNING_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+            const cap = account?.rawSearch ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
             return { configured: Boolean(settings), paused: settings?.paused ?? true, searchId: searchId ?? null, capUsd: cap,
                 committedUsd: money(spent + held), settledUsd: money(spent), heldUsd: money(held),
                 remainingUsd: searchId && cap !== null ? money(Math.max(0, cap - spent - held)) : null,

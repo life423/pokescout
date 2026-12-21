@@ -156,6 +156,16 @@ const observedHoloScratch = (item: ConditionAssessment["findings"][number]) => i
 const severeWear = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
     item.severity !== "none-visible" && item.severity !== "unassessable" && !/\b(?:sleeve|holder|case|toploader|possibly|uncertain)\b/i.test(item.detail) &&
     affirmative(item.detail, /\b(?:paper loss|water damage|peeling|(?:extensive|severe|heavy) (?:edge )?whitening)\b/i);
+// Separate repeated corner whitening from edge loss on both faces.
+// A single mark mentioned twice, glare or marks on a holder do not qualify.
+function distributedWear(findings: ConditionAssessment["findings"]) {
+    const cited = findings.filter(f => f.photoIndices.length && (f.severity === "minor" || f.severity === "moderate") &&
+        !/\b(?:sleeve|holder|toploader|case|reflection|glare|unclear)\b/i.test(f.detail));
+    return cited.some(f => f.area === "corners" &&
+        affirmative(f.detail, /^(?=.*\bwhiten\w*\b)(?=.*\b(?:multiple|several|many|all|three|four)\s+(?:back\s+)?corners\b)/i)) &&
+        cited.some(f => f.area === "edges" && affirmative(f.detail,
+            /^(?=.*\b(?:chips|nicks|chipping)\b)(?=.*\bfront\b)(?=.*\b(?:back|reverse)\b)/i));
+}
 /** Conservative product ceiling from the assessment's own area findings.
  * Multiple independently cited worn areas reduce confidence in a high grade;
  * this is an app safeguard, not an official grading-company formula. */
@@ -168,7 +178,7 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     if (wear.filter(level => level >= 1).length >= 2) ceiling = 7;
     if (wear.every(level => level >= 1)) ceiling = 6;
     if (wear.some(level => level === 2)) ceiling = 6;
-    if (wear.filter(level => level >= 2).length >= 2) ceiling = 5;
+    if (wear.filter(level => level >= 2).length >= 2 || distributedWear(findings)) ceiling = 5;
     if (findings.some(observedHoloScratch)) ceiling = Math.min(ceiling, 6);
     if (findings.some(severeWear) || [...wear, ...sides].some(level => level === 3)) ceiling = 4;
     // An explicitly observed crease is more severe than a generic major mark.
@@ -187,7 +197,7 @@ export function conditionFromFindings(findings: ConditionAssessment["findings"])
         item.severity !== "none-visible" && item.severity !== "unassessable");
     if (findings.some(observedCrease)) return "damaged";
     if (findings.some(severeWear) || wear.some(item => item.severity === "major")) return "heavily-played";
-    if (wear.some(item => item.severity === "moderate" || item.area === "edges" &&
+    if (distributedWear(findings) || wear.some(item => item.severity === "moderate" || item.area === "edges" &&
         affirmative(item.detail, /\b(?:several|multiple|many|both|all)\b.*\bwhiten\w*\b|\bwhiten\w*\b.*\b(?:several|multiple|many|both|all)\b/i) ||
         observedHoloScratch(item))) return "moderately-played";
     if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";

@@ -334,3 +334,17 @@ test("[critical:photoCrease] Hitmonlee line beyond both edges is inconclusive wi
     const confirmed = validateConditionAssessment(input, 4);
     assert.deepEqual([confirmed.condition, confirmed.grade, confirmed.cgcGrade], ["damaged", 3, 3]);
 });
+
+test("multiple whitened back corners plus nicks on both faces are distributed wear even if called minor", () => {
+    const evidence = assessment();
+    const corners = evidence.findings.find(f => f.area === "corners")!;
+    const edges = evidence.findings.find(f => f.area === "edges")!;
+    Object.assign(corners, { severity: "minor", detail: "Slight rounding/whitening at several corners, more evident along back corners.", photoIndices: [2, 3, 4] });
+    Object.assign(edges, { severity: "minor", detail: "Light whitening and small nicks along portions of the yellow front edge and blue back edge.", photoIndices: [1, 2] });
+    const result = validateConditionAssessment({ ...evidence, grade: 7, cgcGrade: 7.5 }, 4);
+    assert.deepEqual([result.condition, result.grade, result.cgcGrade], ["moderately-played", 5, 5.5]);
+    for (const detail of ["One small nick on the back edge.", "No nicks on the front and back edges.", "Nicks on the sleeve at front and back."]) {
+        const unchanged = evidence.findings.map(f => f.area === "edges" ? { ...f, detail } : f);
+        assert.ok(findingsCeiling(unchanged) > 5, detail);
+    }
+});

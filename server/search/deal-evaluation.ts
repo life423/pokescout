@@ -1,3 +1,4 @@
+import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -43,6 +44,9 @@ export class DealEvaluationError extends Error {}
 type Candidate = { details: ListingDetails; review: ListingReview };
 interface SelectionRequest { prompt: string; instructions: string; schemaName: string; schema: Record<string, unknown> }
 interface Dependencies {
+    /** Only the paired benchmark supplies a frozen sales snapshot. */
+    rawBands?: readonly SaleBand[];
+    rawReferences?: Parameters<typeof rankRaw>[3];
     ready(): Promise<void>;
     context(searchId: string, listingId: string): Promise<ReviewContext | null>;
     details(listingId: string, signal?: AbortSignal): Promise<ListingDetails>;
@@ -130,7 +134,13 @@ export function passesPhotoChecks(details: ListingDetails, review: ListingReview
         // Check both the held title and the full seller disclosure on refresh.
         // A seller statement can veto an optimistic reading, never set a grade.
         const assessment = review.conditionAssessment;
-        if ((assessment?.condition === "near-mint" || assessment?.condition === "mint") && sellerDisclosesMintConflict(notes)) return false;
+        if (assessment?.condition === "near-mint" || assessment?.condition === "mint") {
+            if (sellerDisclosesMintConflict(notes)) return false;
+            // Two flat views cannot resolve a large discrepancy with a
+            // specific seller disclosure. Withhold the claim, never regrade.
+            if (review.photos.length <= 2 && /\b(?:MP|HP|(?:moderately|heavily)[ -]played)\s*$/i.test(details.title) &&
+                !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\d\s*HP\s*$|\//i.test(details.title.replace(/\d+\s*\/\s*\d+/g, ""))) return false;
+        }
         const crease = assessment?.findings.some(observedCrease);
         if ((crease || sellerDisclosesCardCrease(notes)) &&
             (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
@@ -207,11 +217,26 @@ function withinUpgradePremium(upgrade: Candidate, baseline: Candidate): boolean 
 const PREMIUM_PERCENT = 50;
 const centsOf = (row: Candidate) => Math.round(row.review.refreshedTerms!.total! * 100);
 const wear = { "none-visible": 0, minor: 1, moderate: 2, major: 3, unassessable: Infinity };
-function visibleWear(row: Candidate, area: string) {
+function visibleWear(row: Pick<Candidate, "review">, area: string) {
     const a = row.review.conditionAssessment!;
     if (area === "surface" && !a.coverage.surface) return Infinity;
     const cited = a.findings.filter(f => f.area === area && f.photoIndices.some(i => row.review.photos.some(p => p.index === i)));
     return cited.length ? Math.max(...cited.map(f => wear[f.severity])) : Infinity;
+}
+
+/** Called only on the same pool that passed the regular eligibility checks. */
+export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.seller?.username): RawOffer | null {
+    const a = review.conditionAssessment, t = review.refreshedTerms;
+    if (!seller || !a?.condition || !a.grade || !a.cgcGrade || !t?.price || !t.total || t.shipping == null ||
+        !recommendable(review) || a.findings.some(observedCrease) || a.condition === "damaged") return null;
+    const band = ({ "near-mint": "NM", mint: "NM", "lightly-played": "LP", "moderately-played": "MP", "heavily-played": "HP" } as const)[a.condition];
+    const level = (area: string) => {
+        const value = visibleWear({ review }, area);
+        return Number.isFinite(value) ? value : null;
+    };
+    return { id: review.listingId, seller: seller.toLowerCase(), price: t.price, shipping: t.shipping, total: t.total,
+        band, psa: a.grade, cgc: a.cgcGrade, limitedViews: !a.coverage.surface ||
+            (a.confidence !== "high" && review.photos.length <= 2), surface: level("surface"), corners: level("corners"), edges: level("edges") };
 }
 
 function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
@@ -504,7 +529,21 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 return result;
             }
             // Phase 3: choose the picks from a pool of assessed copies.
+            const deterministic = criteria.grader === "raw" && deps.rawBands !== undefined;
+            const ranked = (pool: Candidate[]) => {
+                const rows = new Map(pool.map(row => [row.details.id, row]));
+                const offers = pool.flatMap(row => rawOffer(row.review, row.details.seller?.username) ?? []);
+                return rankRaw(offers, deps.rawBands ?? [], pool.length, deps.rawReferences).map(item => rows.get(item.id)!);
+            };
             const choose = async (pool: Candidate[]) => {
+                if (deterministic) {
+                    const picks: DealRecommendation[] = ranked(pool).slice(0, 5).map((row, i) => ({
+                        listingId: row.details.id, total: row.review.refreshedTerms!.total!,
+                        sourceFingerprint: row.review.sourceFingerprint!, reason: citedCondition(row, null).text,
+                        label: i === 0 ? "best-overall" : "good-deal",
+                    }));
+                    return { picks, omittedAlternatives: 0, comparisons: {} as Record<string, string> };
+                }
                 const targetCount = Math.min(5, pool.length);
                 // Keep every assessed copy in the comparison. Once five strictly cheaper
                 // equivalents outrank a copy, only its price and grade are needed for context.
@@ -648,7 +687,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     (assessment.confidence !== "high" || row.review.conditionAssessment!.confidence === "high"));
                 return strongerOffers(candidate, cheaper, criteria, 2).length === 2;
             };
-            if (criteria.grader === "raw") {
+            if (!deterministic && criteria.grader === "raw") {
                 for (const [index, pick] of checkedPicks.entries()) {
                     if (!pick || !redundantOffer(pick)) continue;
                     redundant.add(pick.listingId);
@@ -659,7 +698,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const lostFinalist = vacancies > 0;
             if (lostFinalist && criteria.grader === "raw") {
                 const remaining = pool.filter(row => !attemptedFinalists.has(row.details.id));
-                const backups = remaining.map(row => ({
+                const backups = deterministic ? ranked(remaining).map(row => ({ row })) : remaining.map(row => ({
                     row, beaten: strongerOffers(row, remaining, criteria, 5).length,
                 })).sort((a,b) => a.beaten - b.beaten || gradeOf(b.row) - gradeOf(a.row) ||
                     a.row.review.refreshedTerms!.total! - b.row.review.refreshedTerms!.total!);
@@ -670,7 +709,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const total = row.review.refreshedTerms!.total!;
                     const verified = await verifyPick({ listingId: row.details.id, label: "good-deal",
                         sourceFingerprint: row.review.sourceFingerprint!, total, reason: citedCondition(row, null).text });
-                    if (verified && redundantOffer(verified)) redundant.add(verified.listingId);
+                    if (!deterministic && verified && redundantOffer(verified)) redundant.add(verified.listingId);
                     else if (verified) { checkedPicks.push(verified); filled++; }
                 }
                 console.info("raw-finalists", { vacancies, filled });
@@ -690,7 +729,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             const verified = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null);
             // A replacement may be sound even if an earlier pick is damaged.
             // Preserve value order within each group, including all-damaged searches.
-            if (criteria.grader === "raw") {
+            if (deterministic) {
+                const order = ranked(pool.filter(row => confirmedIds.has(row.details.id))).map(row => row.details.id);
+                verified.sort((a,b) => order.indexOf(a.listingId) - order.indexOf(b.listingId));
+            } else if (criteria.grader === "raw") {
                 const damaged = (pick: DealRecommendation) => assessments.get(pick.listingId)!.condition === "damaged";
                 verified.sort((a, b) => Number(damaged(a)) - Number(damaged(b)));
                 // If the winner disappeared, give its replacement the same

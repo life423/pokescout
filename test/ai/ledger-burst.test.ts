@@ -99,3 +99,20 @@ test("a pause between queued requests and an excessive receipt both block subseq
     assert.equal((await guard.status()).paused, true);
     assert.equal((await guard.summary(ctx.searchId)).attempts, 1);
 });
+
+test("learning searches share one 40 cent OpenAI ceiling across concurrent checks, selection and restart", async () => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
+    const guard = open(), ctx = { ...context(), learning: true };
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    const big = { ...body, max_output_tokens: 450_000 };
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => guard.reserve(big, ctx, "review", undefined, 1000)));
+    const state = await open().summary(ctx.searchId);
+    assert.equal(state.capUsd, 0.40);
+    assert.ok(state.committedUsd > 0 && state.committedUsd <= 0.40);
+    assert.ok(results.some(r => r.status === "rejected"));
+    await assert.rejects(open().reserve(big, { searchId: ctx.searchId }, "compare", undefined, 1000), { code: "AI_BUDGET" });
+    const ordinary = context();
+    await guard.reserve(body, ordinary, "review", undefined, 1000);
+    assert.equal((await guard.summary(ordinary.searchId)).capUsd, 3);
+});

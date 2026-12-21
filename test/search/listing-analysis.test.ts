@@ -1,3 +1,4 @@
+import { withAiUsageContext } from "../../server/ai/usage-context.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
@@ -271,4 +272,13 @@ test("final refresh keeps solved metadata gaps solved and saves fresh trusted te
     await refresh(input);
     assert.equal((saved as unknown as ReviewContext).review.eligibleForComparison, false);
     assert.match((saved as unknown as ReviewContext).review.remainingQuestions!.join(" "), /evidence changed/);
+});
+
+test("under the learning cap a twelve-view gallery retains each of the front and back corner closeups", () => {
+    const views = urls.slice(0, 12);
+    withAiUsageContext({ learning: true }, () => withAiUsageContext({ learning: false }, () => {
+        assert.deepEqual(selectReviewPhotos(views, "deep"), views);
+        assert.deepEqual(selectReviewPhotos(views, "initial"), views.slice(0, 1));
+    }));
+    assert.equal(selectReviewPhotos(views, "deep").length, 10);
 });

@@ -1383,3 +1383,27 @@ test("identical current evidence produces the same comparison and five ordered p
     assert.ok(prompts.length >= 2);
     assert.equal(new Set(prompts).size, 1);
 });
+
+test("[critical:damage] a two-photo Hitmonchan with an explicit MP title cannot win as near mint", async () => {
+    for (const [suffix, veto] of [["Holo MP", true], ["Moderately Played", true], ["LP or MP", false], ["70 HP", false], ["Holo", false]] as const) {
+        const copy = listing(1, 13.24);
+        copy.title += " " + suffix;
+        const f = fixture([copy], [9]);
+        const result = await f.evaluate(request([copy.id]));
+        assert.equal(result.recommendations.length, veto ? 0 : 1, suffix);
+        assert.equal(f.reviews.get(copy.id)!.conditionAssessment!.grade, 9);
+    }
+});
+
+test("deterministic selection skips a repriced winner, promotes verified replacements and needs no selector", async () => {
+    const rows = Array.from({ length: 7 }, (_, index) => listing(index + 1, 10 + index));
+    for (const ordered of [rows, [...rows].reverse()]) {
+        const f = fixture(ordered, rows.map(() => 8), {
+            rawBands: [], verifyEnabled: false,
+            select: async () => assert.fail("paid selector called"),
+            finalist: async (key: string) => key === id(1) ? { ...rows[0]!, price: 40 } : rows.find(row => row.id === key)!,
+        });
+        const result = await f.evaluate(request(ordered.map(row => row.id)));
+        assert.deepEqual(result.recommendations.map(r => r.listingId), [2, 3, 4, 5, 6].map(id));
+    }
+});
