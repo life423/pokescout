@@ -16,6 +16,7 @@ import { observedCrease } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
+import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { searchCapReached } from "../ebay/search-budget.ts";
 import { configuredShippingZip, withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -390,7 +391,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                             signal?.throwIfAborted();
                             // At the search's eBay call cap, a copy without a held result is left out of the comparison.
                             if (searchCapReached(error)) continue;
-                            if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
+                            if (error instanceof SpendingLeaseError || error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayRateLimited(error) || ebayBudgetFailure(error)) throw error;
                             // A removed/unavailable copy must not cancel comparison of other current copies.
                             continue;
                         }
@@ -569,6 +570,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     return pick;
                 } catch (error) {
                     signal?.throwIfAborted();
+                    if (error instanceof SpendingLeaseError) {
+                        finalReadsBlocked = true;
+                        throw error;
+                    }
                     if (error instanceof StorageUnavailableError || error instanceof EbayAuthenticationError || ebayBudgetFailure(error)?.reason === "ACCOUNTING") throw error;
                     if (ebayBudgetFailure(error) || ebayRateLimited(error)) finalReadsBlocked = true;
                     return null;

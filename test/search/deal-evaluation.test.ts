@@ -10,6 +10,7 @@ import { rememberSearchSummaries, sellerDescriptionNotes, type ListingDetails } 
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
+import { SpendingLeaseError } from "../../server/lib/spending-lease.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { EbayError } from "../../server/ebay/api.ts";
 import { EbayBudgetError } from "../../server/ebay/daily-budget.ts";
@@ -270,6 +271,21 @@ test("a finalist accounting failure stops comparison instead of being treated as
     const f = fixture([row], [8], { finalist: async () => { throw new EbayBudgetError("Accounting unavailable", "ACCOUNTING"); },
         select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
     await assert.rejects(f.evaluate(request([row.id])), { code: "EBAY_BUDGET_ACCOUNTING" });
+});
+
+test("Skarmory: losing the spending lease at final verification cannot turn a valid offer into no matches", async () => {
+    const row = listing();
+    let ready = false;
+    const f = fixture([row], [8], {
+        finalist: async () => {
+            if (!ready) throw new SpendingLeaseError();
+            return { ...row, retrievedAt: at };
+        },
+    });
+    await assert.rejects(f.evaluate(request([row.id])), SpendingLeaseError);
+    ready = true;
+    const result = await f.evaluate(request([row.id]));
+    assert.deepEqual(result.recommendations.map(pick => pick.listingId), [row.id]);
 });
 
 test("final price checks are limited to the five selected candidates", async () => {
