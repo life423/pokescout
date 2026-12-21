@@ -26,10 +26,11 @@ function review(id: string, condition: "near-mint" | "lightly-played" = "near-mi
         conditionAssessment: { condition, grade: 7, summary: "", confidence: "medium", coverage: { front: true, back: true, surface: true }, findings: [] },
         ...extra } as ListingReview;
 }
-const value = { target: { kind: "raw", condition: "any" }, estimate: { price: 300, salesUsed: 60, windowDays: 90 },
+const printing = { catalogId: "pkmnprices-12927", cardId: 12927, name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo", edition: "unlimited", variant: "", image: null };
+const value = { printing, target: { kind: "raw", condition: "any" }, estimate: { price: 300, salesUsed: 60, windowDays: 90 },
     conditions: [{ condition: "any", price: 300, estimated: false, salesUsed: 60 }, { condition: "NM", price: 318, estimated: false, salesUsed: 41 },
         { condition: "LP", price: 262, estimated: false, salesUsed: 12 }, { condition: "MP", price: null, estimated: false, salesUsed: 0 }] } as unknown as CardValue;
-const request: AuctionRequest = { criteria: { name: "Dark Charizard", number: "4/82", set: "Team Rocket" }, catalogId: "pkmnprices-12927", windowHours: 10 };
+const request: AuctionRequest = { criteria: { name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo", edition: "unlimited" }, catalogId: "pkmnprices-12927", windowHours: 10 };
 
 function fakes(listings: ListingDetails[], overrides: Partial<AuctionDependencies> = {}) {
     const byId = new Map(listings.map(row => [row.id, row]));

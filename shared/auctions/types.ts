@@ -48,10 +48,14 @@ export interface AuctionMarket {
     others: { label: string; price: number }[];
 }
 
+/** Why a search stopped before checking every auction it found: eBay's limits, the search's AI budget,
+ * or a run-wide failure (sign-in, storage, spending records). Never shown as "nothing found". */
+export type AuctionStop = "ebay-limit" | "spending-limit" | "interrupted";
+
 export type AuctionEvent =
     | { type: "started"; searchId: string; found: number }
     | { type: "market"; market: AuctionMarket | null }
     | { type: "checking"; total: number; done: number }
     | { type: "auction"; auction: AuctionCard }
-    | { type: "done"; shown: number; checked: number; nextEndTime: string | null; stopped: "ebay-limit" | "spending-limit" | null }
+    | { type: "done"; shown: number; checked: number; nextEndTime: string | null; stopped: AuctionStop | null }
     | { type: "error"; message: string; code?: "NO_SEARCHES_LEFT" | "EBAY_LIMIT" | "INPUT" };

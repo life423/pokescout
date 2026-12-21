@@ -2,17 +2,21 @@ import { inspectListingPreflight, parseCardSearch } from "../search/card-search.
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
 import { ebayGet, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
+import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { getListingDetails, rememberSearchSummaries, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { searchCapReached } from "../ebay/search-budget.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
-import { aiSpendingFailure } from "../ai/spending.ts";
+import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
-import { valueCard } from "../value/service.ts";
+import { withPriceResearchSignal } from "../pricing/research-budget.ts";
+import { CREDIT_CAPS, valueCard } from "../value/service.ts";
 import { CONDITION_NAMES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
-import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest } from "../../shared/auctions/types.ts";
+import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
+import { boundValue, copyIsPrinting } from "./printing.ts";
+import { auctionStop } from "./stops.ts";
 import { conditionCode, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, type AuctionSummary } from "./search.ts";
 
@@ -27,7 +31,7 @@ export interface AuctionDependencies {
     browse(parameters: URLSearchParams, signal: AbortSignal): Promise<{ itemSummaries?: (AuctionSummary & Record<string, unknown>)[]; total?: number }>;
     remember(items: readonly unknown[]): Promise<void>;
     summary(id: string): Promise<ListingDetails | null>;
-    /** Full details for a slab after its label check (already read and saved by the check). */
+    /** The full listing (getItem, or this search's saved read): seller notes and item specifics a search result lacks. */
     details(id: string, signal: AbortSignal): Promise<ListingDetails>;
     review(input: { criteria: CardSearchRequest; listingId: string; searchId: string; mode: "initial" | "deep" }, signal: AbortSignal): Promise<ListingReview>;
     passes(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean;
@@ -80,7 +84,8 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
     const grade = code ?? `${review.slabLabel?.grader ?? criteria.grader} ${review.slabLabel?.grade ?? criteria.grade}`;
     return { id: details.id, url: details.url, title: details.title, image: details.images[0] ?? null, endTime: details.endTime,
         currentBid, bids, nextBid: next, shipping: details.shipping, seller: details.seller?.username ?? null,
-        sellerFeedback: details.seller?.feedbackPercentage ?? null, grade, ...predictEnd(soldValueFor(value, code), next) };
+        sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
+        ...predictEnd(value && copyIsPrinting(review, value.printing, criteria) ? soldValueFor(value, code) : null, next) };
 }
 
 /** Only eBay facts rule an auction out before the photos: offer type, availability, lots and proxies. */
@@ -90,24 +95,35 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
     overrides: Partial<AuctionDependencies> = {}): Promise<void> {
     const deps = { ...LIVE, ...overrides };
     const criteria = parseCardSearch(request.criteria);
-    // Prices load beside the eBay work; a failed price lookup only leaves predictions out.
-    const valued = deps.value(request, criteria, signal).catch(() => null);
     await withShippingDestination(() => withProviderContext({ searchId, listingType: "auction", browseMode: "interactive-card-search" }, async () => {
         const started = deps.now();
-        let stopped: "ebay-limit" | "spending-limit" | null = null;
+        let stopped: AuctionStop | null = null;
+        // Prices load beside the eBay work, inside this search's own accounting: Value's PKMNPrices
+        // credits are capped at its usual 121 under this search ID, and its AI title reads share the
+        // search's ledger entry (raw: the $3 ceiling) instead of opening a second one.
+        const valueError = { stop: null as AuctionStop | null };
+        const valued = withProviderContext({ creditCap: CREDIT_CAPS.value }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" },
+            () => withPriceResearchSignal(signal, () => deps.value(request, criteria, signal))))
+            .then(value => boundValue(value, request.catalogId, criteria))
+            .catch(error => {
+                // A credit cap or a missing price only leaves predictions out. Spending records, storage
+                // or a raw search's used-up AI budget stop the search before any photo check.
+                const stop = auctionStop(error);
+                valueError.stop = stop === "spending-limit" && criteria.grader !== "raw" ? null : stop;
+                return null;
+            });
         const items: AuctionSummary[] = [];
         for (let page = 0; page < AUCTION_PAGES; page++) {
             let response: Awaited<ReturnType<AuctionDependencies["browse"]>>;
             try { response = await deps.browse(auctionParameters(criteria, started, request.windowHours, page), signal); }
             catch (error) {
                 signal.throwIfAborted();
-                if (page && searchCapReached(error)) { stopped = "ebay-limit"; break; }
-                if (!page) {
+                if (page) { stopped = searchCapReached(error) ? "ebay-limit" : auctionStop(error) ?? "interrupted"; break; }
+                {
                     emit({ type: "error", code: "EBAY_LIMIT", message: ebayRateLimited(error) || searchCapReached(error) ? rateLimitMessage
                         : "eBay couldn't be reached for auctions right now. Try again in a minute." });
                     return;
                 }
-                break;
             }
             const summaries = response.itemSummaries ?? [];
             await deps.remember(summaries);
@@ -123,6 +139,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         const candidates = byTitleHint(eligible, criteria).slice(0, AUCTION_REVIEW_LIMIT);
         emit({ type: "started", searchId, found: candidates.length });
         const value = await valued;
+        stopped ??= valueError.stop;
         emit({ type: "market", market: marketOf(value, criteria) });
 
         let done = 0, shown = 0, next = 0;
@@ -131,10 +148,14 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             const input = { criteria, listingId: summary.id, searchId };
             const ruledOut = (review: ListingReview) => review.preflightExcluded || review.identityTriage === "rejected" || review.identityStatus === "conflicting";
             let review = await deps.review({ ...input, mode: "initial" }, signal);
-            if (ruledOut(review)) return;
+            if (ruledOut(review) || stopped) return;
             if (criteria.grader === "raw") review = await deps.review({ ...input, mode: "deep" }, signal);
-            if (ruledOut(review)) return;
-            const details = criteria.grader === "raw" ? summary : await deps.details(summary.id, signal);
+            if (ruledOut(review) || stopped) return;
+            // Every copy is judged on its full listing, so the seller's own condition notes (ink, creases,
+            // damage) can veto it as in Buy now. A listing whose title or photos changed since its photo
+            // check is not the copy that was checked, so it is left out.
+            const details = await deps.details(summary.id, signal);
+            if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
             const card = auctionCard(details, review, criteria, value);
             if (card && Date.parse(card.endTime) > deps.now().getTime()) { shown++; emit({ type: "auction", auction: card }); }
@@ -145,10 +166,10 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
                 try { await check(summary); }
                 catch (error) {
                     signal.throwIfAborted();
-                    if (searchCapReached(error)) stopped = "ebay-limit";
-                    // The search's AI limit, or the app's spending controls: stop and keep what passed.
-                    else if (aiSpendingFailure(error)) stopped = "spending-limit";
-                    // Any other failure leaves that one auction out; the rest still get checked.
+                    // eBay's limits, the search's AI budget, or a run-wide failure (sign-in, storage, spending
+                    // records): no new check starts; what already passed stays. Any other failure leaves
+                    // that one auction out and the rest are still checked.
+                    stopped ??= auctionStop(error);
                 }
                 emit({ type: "checking", total: candidates.length, done: ++done });
             }

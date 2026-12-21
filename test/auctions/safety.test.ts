@@ -1,0 +1,239 @@
+import { isolatedDataDir } from "../fixtures/isolated-data.ts";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { findAuctions, type AuctionDependencies } from "../../server/auctions/run.ts";
+import { createAiSpendingGuard, reserveRawRequestUsd, AiSpendingError } from "../../server/ai/spending.ts";
+import { getBudgetContext as aiBudgetContext } from "../../server/ai/usage-context.ts";
+import { getProviderContext, getBudgetContext } from "../../server/lib/provider-context.ts";
+import { reservePriceRequest, PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
+import { createSearchBrowseBudget, EBAY_SEARCH_CALL_CAP } from "../../server/ebay/search-budget.ts";
+import { EbayError, EbayAuthenticationError } from "../../server/ebay/api.ts";
+import { StorageUnavailableError } from "../../server/storage/config.ts";
+import { SpendingLeaseError } from "../../server/lib/spending-lease.ts";
+import { sellerDisclosesCardInk } from "../../server/ebay/card-damage.ts";
+import type { ListingDetails } from "../../server/ebay/listings.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
+import type { CardValue } from "../../shared/market-value.ts";
+import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
+
+// Offline regressions for the four auction safety fixes (Dec 21 review): one spending scope
+// with the search, seller notes before a raw copy is shown, the catalog ID bound to the exact
+// printing, and a stop on run-wide failures. Synthetic data only.
+
+const NOW = new Date("2026-12-21T00:00:00.000Z");
+const at = (hours: number) => new Date(NOW.getTime() + hours * 3_600_000).toISOString();
+const idOf = (n: number) => `v1|${200000000000 + n}|0`;
+const photo = (n: number) => `https://i.ebayimg.com/images/g/a${n}/s-l1600.jpg`;
+
+function details(n: number, extra: Partial<ListingDetails> = {}): ListingDetails {
+    return { id: idOf(n), title: `Dark Charizard 4/82 Team Rocket Holo ${n}`, url: `https://www.ebay.com/itm/${200000000000 + n}`,
+        images: [photo(n)], price: 150, shipping: 4.99, buyingOption: "AUCTION", bestOffer: false, bids: 9, endTime: at(1 + n / 10),
+        auctionBids: { currentBid: 150, minimumBid: 152.5 }, availability: "ACTIVE", seller: { username: `seller${n}`, feedbackPercentage: 99.8, feedbackScore: 500 },
+        aspects: {}, conditionNotes: [], cardCondition: null, condition: "Ungraded", authenticityGuarantee: false, retrievedAt: NOW.toISOString(),
+        shippingDestination: "78701", fromSearchSummary: true, ...extra } as unknown as ListingDetails;
+}
+function review(id: string, extra: Partial<ListingReview> = {}): ListingReview {
+    return { listingId: id, checkedAt: NOW.toISOString(), verdict: "likely-match", summary: "", observations: [], warnings: [], limitations: "",
+        photos: [{ index: 1, url: "", observations: [] }], identityStatus: "confirmed", identityTriage: "plausible",
+        conditionAssessment: { condition: "near-mint", grade: 7, summary: "", confidence: "medium", coverage: { front: true, back: true, surface: true }, findings: [] },
+        ...extra } as unknown as ListingReview;
+}
+const printing = { catalogId: "pkmnprices-12927", cardId: 12927, name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo", edition: "unlimited", variant: "", image: null };
+const value = (extra: Partial<CardValue["printing"]> = {}) => ({ printing: { ...printing, ...extra }, target: { kind: "raw", condition: "any" },
+    estimate: { price: 300, salesUsed: 60, windowDays: 90 }, conditions: [{ condition: "NM", price: 318, estimated: false, salesUsed: 41 }] }) as unknown as CardValue;
+const request: AuctionRequest = { criteria: { name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo", edition: "unlimited" }, catalogId: "pkmnprices-12927", windowHours: 10 };
+
+function fakes(rows: ListingDetails[], overrides: Partial<AuctionDependencies> = {}, full = new Map<string, ListingDetails>()) {
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const calls = { reviews: [] as string[], details: [] as string[] };
+    const deps: AuctionDependencies = {
+        async browse() { return { itemSummaries: rows.map(row => ({ itemId: row.id, title: row.title, buyingOptions: ["AUCTION"], itemEndDate: row.endTime! })) }; },
+        async remember() {}, async summary(id) { return byId.get(id) ?? null; },
+        async details(id) { calls.details.push(id); return full.get(id) ?? { ...byId.get(id)!, fromSearchSummary: false }; },
+        async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId); },
+        passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
+    };
+    return { deps, calls };
+}
+async function run(deps: AuctionDependencies, input = request, searchId = randomUUID()) {
+    const events: AuctionEvent[] = [];
+    await findAuctions(input, searchId, event => events.push(event), new AbortController().signal, deps);
+    return events;
+}
+const shown = (events: AuctionEvent[]) => events.flatMap(event => event.type === "auction" ? [event.auction] : []);
+const done = (events: AuctionEvent[]) => events.find(event => event.type === "done") as Extract<AuctionEvent, { type: "done" }> | undefined;
+
+// 1. One spending scope.
+test("[critical:auction-ai] Value's title reads share the search's raw $3 ledger: from $2.99 spent, reads stop before $3", async () => {
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
+    await guard.configure({ paused: false, perSearchCapUsd: 3 });
+    const searchId = randomUUID();
+    process.env.POKESCOUT_AI_TIER = "standard";
+    // Earlier work of this search: $2.99 held on its raw ledger entry.
+    const seed = (max: number) => ({ model: "gpt-6-luna", service_tier: "default", max_output_tokens: max });
+    let tokens = 1;
+    for (let low = 1, high = 100_000_000; low <= high;) {
+        const mid = Math.floor((low + high) / 2);
+        if (reserveRawRequestUsd(seed(mid), 1000, "standard") <= 2.99) { tokens = mid; low = mid + 1; } else high = mid - 1;
+    }
+    await guard.reserve(seed(tokens), { searchId, rawSearch: true }, "compare", undefined, 1000);
+    const before = (await guard.summary(searchId)).committedUsd;
+    assert.ok(before >= 2.989 && before <= 2.99, String(before));
+    let reads = 0, refused: unknown = null, scope: unknown = null;
+    const { deps, calls } = fakes([details(1)], {
+        async value() {
+            scope = { ai: aiBudgetContext(), provider: getProviderContext() };
+            // Sale-title reads (3,000 output tokens each, as in ai/text.ts) until the ledger refuses one.
+            try { for (let i = 0; i < 50; i++) { await guard.reserve(seed(3000), aiBudgetContext(), "titles", undefined, 1000); reads++; } }
+            catch (error) { refused = error; throw error; }
+            return value();
+        },
+    });
+    const events = await run(deps, request, searchId);
+    delete process.env.POKESCOUT_AI_TIER;
+    assert.deepEqual((scope as { ai: unknown }).ai, { searchId, listingId: undefined, rawSearch: true }, "title reads are charged to this search, as a raw search");
+    assert.equal((scope as { provider: { creditCap?: number } }).provider.creditCap, 121);
+    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the read that would pass $3 is refused");
+    const after = (await guard.summary(searchId)).committedUsd;
+    assert.ok(reads > 0 && after <= 3 && after > before, `${reads} reads took the search from $${before} to $${after}`);
+    assert.equal(done(events)?.stopped, "spending-limit");
+    assert.deepEqual(calls.reviews, [], "no photo check starts once the search's AI budget is used up");
+});
+
+test("[critical:auction-credits] Value spends at most 121 PKMNPrices credits under the search: credit 122 is refused, auctions still show", async t => {
+    // Reservations only; nothing is sent. A placeholder key selects the local credit ledger.
+    const prior = process.env.PKMNPRICES_API_KEY;
+    t.after(() => { if (prior === undefined) delete process.env.PKMNPRICES_API_KEY; else process.env.PKMNPRICES_API_KEY = prior; });
+    process.env.PKMNPRICES_API_KEY = "offline-test-placeholder";
+    const searchId = randomUUID();
+    let granted = 0, refusal: unknown = null;
+    const { deps } = fakes([details(1)], {
+        async value() {
+            assert.equal(getBudgetContext().searchId, searchId);
+            try { for (let i = 0; i < 122; i++) { await reservePriceRequest("/cards/12927"); granted++; } }
+            catch (error) { refusal = error; throw error; }
+            return value();
+        },
+    });
+    const events = await run(deps, request, searchId);
+    assert.equal(granted, 121);
+    assert.ok(refusal instanceof PriceResearchBudgetError && refusal.reason === "LIMIT");
+    assert.equal(shown(events).length, 1, "a capped price lookup only leaves the predictions out");
+    assert.equal(shown(events)[0]!.predicted, null);
+    assert.equal(done(events)?.stopped, null);
+});
+
+test("[critical:auction-ebay] the 31st eBay call is never sent; the checks stop and keep what passed", async () => {
+    const budget = createSearchBrowseBudget({ directory: path.join(isolatedDataDir, randomUUID()) });
+    const searchId = randomUUID();
+    let sent = 0, startedAfterCap = 0, capped = false;
+    const call = async () => { await budget.reserve(getBudgetContext().searchId, async () => {}); sent++; };
+    const rows = Array.from({ length: 16 }, (_, i) => details(i + 1));
+    const { deps } = fakes(rows, {
+        async browse() { await call(); return { itemSummaries: rows.map(row => ({ itemId: row.id, title: row.title, buyingOptions: ["AUCTION"], itemEndDate: row.endTime! })) }; },
+        async review(input) {
+            if (capped) startedAfterCap++;
+            try { await call(); await call(); } catch (error) { capped = true; throw error; }
+            return review(input.listingId);
+        },
+        async details(id) { await call(); return { ...rows.find(row => row.id === id)!, fromSearchSummary: false }; },
+    });
+    const events = await run(deps, request, searchId);
+    assert.equal(sent, EBAY_SEARCH_CALL_CAP);
+    assert.equal((await budget.status(searchId))!.used, EBAY_SEARCH_CALL_CAP);
+    assert.equal(done(events)?.stopped, "ebay-limit");
+    assert.ok(startedAfterCap <= 3, `only checks already running may finish (${startedAfterCap} started after the cap)`);
+});
+
+// 2. Seller notes.
+test("[critical:auction-notes] a raw copy is shown only after its full listing is read: a seller-disclosed ink mark keeps it out", async () => {
+    assert.ok(sellerDisclosesCardInk(["Small ink mark on the back."]));
+    const full = new Map([[idOf(1), details(1, { conditionNotes: ["Small ink mark on the back."], fromSearchSummary: false })], [idOf(2), details(2, { fromSearchSummary: false })]]);
+    const seen: ListingDetails[] = [];
+    const { deps, calls } = fakes([details(1), details(2)], { passes: (row) => { seen.push(row); return !sellerDisclosesCardInk(row.conditionNotes); } }, full);
+    const events = await run(deps);
+    assert.deepEqual(shown(events).map(row => row.id), [idOf(2)]);
+    assert.deepEqual(calls.details.sort(), [idOf(1), idOf(2)]);
+    assert.ok(seen.every(row => row.fromSearchSummary === false), "the photo and seller checks see the full listing, never the search result");
+});
+
+test("a raw copy whose title or photos changed since its photo check is not shown", async () => {
+    const full = new Map([[idOf(1), details(1, { images: [photo(99)], fromSearchSummary: false })]]);
+    const { deps } = fakes([details(1)], {}, full);
+    assert.equal(shown(await run(deps)).length, 0);
+});
+
+// 3. Catalog binding.
+test("[critical:auction-catalog] a catalog ID for another edition never prices the auctions", async () => {
+    const { deps } = fakes([details(1)], { async value() { return value({ edition: "first-edition" }); } });
+    const events = await run(deps);
+    assert.equal((events.find(event => event.type === "market") as Extract<AuctionEvent, { type: "market" }>).market, null);
+    assert.equal(shown(events)[0]!.predicted, null);
+});
+
+test("a catalog ID for another card, set, number or finish never prices the auctions", async () => {
+    for (const extra of [{ name: "Charizard" }, { set: "Base Set" }, { number: "4/102" }, { finish: "non-holo" as const }]) {
+        const { deps } = fakes([details(1)], { async value() { return value(extra); } });
+        assert.equal(shown(await run(deps))[0]!.predicted, null, JSON.stringify(extra));
+    }
+});
+
+test("with any edition asked, a copy is priced only when its photos show the catalog printing's edition", async () => {
+    const photographed = (edition: string) => review("", { resolvedIdentity: [{ field: "edition", value: edition, source: "photo", evidence: "stamp", photoIndices: [1] }] } as Partial<ListingReview>);
+    const { deps } = fakes([details(1), details(2)], {
+        async review(input) { return { ...(input.listingId === idOf(1) ? photographed("unlimited") : photographed("1st edition")), listingId: input.listingId }; },
+    });
+    const events = await run(deps, { ...request, criteria: { ...request.criteria, edition: "any" } });
+    const byId = Object.fromEntries(shown(events).map(row => [row.id, row.predicted]));
+    assert.equal(byId[idOf(1)], 289);
+    assert.equal(byId[idOf(2)], null);
+});
+
+// 4. Stops.
+for (const [label, error, reason] of [
+    ["an eBay rate limit", new EbayError("Too many requests", 429), "ebay-limit"],
+    ["an OpenAI rate limit", new Error("Card photo check provider returned HTTP 429."), "interrupted"],
+    ["lost spending authorization", new AiSpendingError("AI_ACCOUNTING", "records unreadable", { scope: "search" }), "interrupted"],
+    ["a lost spending lease", new SpendingLeaseError(), "interrupted"],
+    ["an eBay sign-in failure", new EbayAuthenticationError("token"), "interrupted"],
+    ["a storage failure", new StorageUnavailableError("down"), "interrupted"],
+] as const) {
+    test(`[critical:auction-stop] ${label} mid-run stops new checks`, async () => {
+        const rows = Array.from({ length: 10 }, (_, i) => details(i + 1));
+        let thrown = false, startedAfter = 0;
+        const { deps, calls } = fakes(rows, {
+            async review(input) {
+                calls.reviews.push(`${input.mode}:${input.listingId}`);
+                if (thrown) startedAfter++;
+                if (input.listingId === idOf(1) && input.mode === "initial") { thrown = true; throw error; }
+                await new Promise(resolve => setTimeout(resolve, 15));
+                return review(input.listingId);
+            },
+        });
+        const events = await run(deps);
+        assert.equal(done(events)?.stopped, reason);
+        // Workers already inside a check may finish it (each raw copy is two looks); nothing new starts.
+        assert.ok(startedAfter <= 6, `${startedAfter} checks started after the failure`);
+        assert.ok(calls.reviews.filter(call => call.startsWith("initial")).length <= 4);
+    });
+}
+
+test("one listing's own failure skips only that listing", async () => {
+    const { deps } = fakes([details(1), details(2)], {
+        async review(input) { if (input.listingId === idOf(1)) throw new Error("This listing's photos could not be read."); return review(input.listingId); },
+    });
+    const events = await run(deps);
+    assert.deepEqual(shown(events).map(row => row.id), [idOf(2)]);
+    assert.equal(done(events)?.stopped, null);
+});
+
+test("[critical:auction-wording] an interrupted check is never described as no matches", async () => {
+    const { auctionView } = await import("../../client/src/components/auctions/view.ts");
+    const base = { request, total: 9, checked: 3, market: null, auctions: [], nextEndTime: null, error: null };
+    assert.equal(auctionView({ ...base, status: "done", stopped: "interrupted" }, NOW.getTime()), "stopped");
+    assert.equal(auctionView({ ...base, status: "done", stopped: "ebay-limit" }, NOW.getTime()), "stopped");
+    assert.equal(auctionView({ ...base, status: "done", stopped: "spending-limit" }, NOW.getTime()), "stopped");
+    assert.equal(auctionView({ ...base, status: "done", stopped: null }, NOW.getTime()), "none");
+});

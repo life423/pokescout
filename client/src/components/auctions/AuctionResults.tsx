@@ -4,6 +4,7 @@ import { AUCTION_FACTOR } from "../../../../shared/auctions/predict.ts";
 import { armSnipe, previewSnipe } from "../../api.ts";
 import type { AuctionRunState } from "./useAuctionRun.ts";
 import { endingSoon, endsAt, money, timeLeft, wholeDollars } from "./format.ts";
+import { auctionView } from "./view.ts";
 import styles from "./AuctionResults.module.css";
 
 export interface AuctionResultsProps {
@@ -31,8 +32,8 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
     const working = state.status === "finding" || state.status === "checking";
     // Only auctions still running are shown; one that ends while the page is open drops off.
     const live = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
-    const limited = state.status === "done" && !live.length && state.stopped;
-    const none = state.status === "done" && !live.length && !state.stopped;
+    const view = auctionView(state, now);
+    const limited = view === "stopped", none = view === "none";
     const [headline, subline] = working ? [`Finding auctions ending in the next ${hours} hours`, state.total ? `${state.total} found, soonest first.` : "Looking on eBay, soonest first."]
         : live.length ? [`${live.length} ${live.length === 1 ? "auction" : "auctions"} ending in the next ${hours} hours`, "Soonest first. Every copy passed our photo check."]
         : none ? ["Nothing ending soon", `${cardLabel}, next ${hours} hours.`]
@@ -76,8 +77,9 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
                 </div>}
                 {(state.status === "error" || limited) && <div className={styles.error} role="alert">
                     <h3><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>
-                        {state.error?.code === "NO_SEARCHES_LEFT" ? "No searches left right now" : state.error?.code === "EBAY_LIMIT" || state.stopped === "ebay-limit" ? "eBay is limiting listing checks right now" : "The auction check stopped"}</h3>
-                    <p>{state.error?.message ?? (state.stopped === "ebay-limit" ? "Photos already checked are saved, so trying again later costs less." : "This search reached its checking limit. Try again in a little while.")}</p>
+                        {state.error?.code === "NO_SEARCHES_LEFT" ? "No searches left right now" : state.error?.code === "EBAY_LIMIT" || state.stopped === "ebay-limit" ? "eBay is limiting listing checks right now" : "The auction check stopped before it finished"}</h3>
+                    <p>{state.error?.message ?? (state.stopped === "ebay-limit" ? "Photos already checked are saved, so trying again later costs less."
+                        : state.stopped === "spending-limit" ? "This search reached its checking limit. Try again in a little while." : "Something on our side stopped the checks. Try again in a moment.")}</p>
                     {state.error?.code !== "NO_SEARCHES_LEFT" && state.error?.code !== "INPUT" && <button type="button" className={styles.primary} onClick={onRetry}>Try again</button>}
                 </div>}
             </div>

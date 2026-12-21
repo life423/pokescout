@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest } from "../../../../shared/auctions/types.ts";
+import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../../../shared/auctions/types.ts";
 import { ApiRequestError } from "../../api.ts";
 import { streamAuctions } from "./api.ts";
 
@@ -13,7 +13,7 @@ export interface AuctionRunState {
     /** Soonest ending first. */
     auctions: AuctionCard[];
     nextEndTime: string | null;
-    stopped: "ebay-limit" | "spending-limit" | null;
+    stopped: AuctionStop | null;
     error: { message: string; code?: string } | null;
 }
 
