@@ -16,16 +16,20 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
 }) {
     const rail = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(800);
+    const axis = priceAxis(listings.map(listing => listing.price));
+    const visible = axis.ticks.length > 0;
     useLayoutEffect(() => {
         const element = rail.current;
         if (!element) return;
+        // A batch can start with no prices and therefore no rail element.
+        // Measure the first real axis before painting its shipping labels.
+        setWidth(element.getBoundingClientRect().width || 800);
         const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width || 800));
         observer.observe(element);
         return () => observer.disconnect();
-    }, []);
+    }, [visible]);
     const byId = new Map(photos.map(photo => [photo.id, photo]));
-    const axis = priceAxis(listings.map(listing => listing.price));
-    if (!axis.ticks.length) return null;
+    if (!visible) return null;
     const points = listings.map(listing => ({ listing, photo: byId.get(listing.id), state: railState(byId.get(listing.id)), x: railPosition(listing.price, axis) }));
     const kept = points.filter(point => point.state === "kept");
     // Reserve space for the shipping suffix, including on narrow phones.
