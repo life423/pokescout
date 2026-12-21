@@ -68,6 +68,11 @@
 
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0; border-radius: var(--radius-card); overflow: hidden; background: var(--border-soft); box-shadow: inset 0 0 0 1px var(--border-soft); }
 .stats > div { padding: 14px var(--space-4); background: var(--surface); }
+/* Only the figures the snapshot has: two across for 1, 2 or 4 tiles, three for 3 or 6, and a
+   wide last tile for 5, so no cell is ever left blank. */
+.stats[data-count="1"], .stats[data-count="2"], .stats[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stats[data-count="1"] > div { grid-column: 1 / -1; }
+.stats[data-count="5"] > div:last-child { grid-column: span 2; }
 .stats dt { font-size: .8125rem; color: var(--text-muted); }
 .stats dd { margin: 4px 0 0; font-size: 1.1875rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .stats dd[data-up="true"] { color: var(--up); }

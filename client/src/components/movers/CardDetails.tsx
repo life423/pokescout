@@ -169,7 +169,7 @@ export function CardDetails({ rows, index, direction, listWindow, generatedAt, o
                     <PriceChart history={history} shade={WINDOW_DAYS[window]} up={up} />
                 </section>}
 
-                <dl className={styles.stats}>
+                <dl className={styles.stats} data-count={stats.length}>
                     {stats.map(stat => <div key={stat.label}><dt>{stat.label}</dt><dd data-up={stat.up}>{stat.value}</dd></div>)}
                 </dl>
 

@@ -40,6 +40,13 @@ test("Movers card details: a tap opens the panel, arrows step, Esc and Back clos
     const rows = list.locator("li > button");
     const dialog = page.getByRole("dialog");
     const search = () => new URL(page.url()).searchParams;
+    // The stats grid is always filled: its tiles cover it with no blank cell.
+    const statsFilled = () => page.evaluate(() => {
+        const grid = document.querySelector("dialog dl"), box = grid.getBoundingClientRect();
+        const tiles = [...grid.children].map(tile => tile.getBoundingClientRect());
+        const area = tiles.reduce((sum, r) => sum + r.width * r.height, 0);
+        return { count: tiles.length, filled: area / (box.width * box.height) > 0.97 };
+    });
 
     // A tap opens the details: no Check value, no Find search, no request.
     await rows.nth(0).click();
@@ -50,6 +57,7 @@ test("Movers card details: a tap opens the panel, arrows step, Esc and Back clos
     assert.match(await dialog.innerText(), /1 of 12/);
     assert.match(await dialog.innerText(), /\+59%\s*\+\$\d+\.\d\d\s*in 7 days/);
     assert.match(await dialog.innerText(), /30-day low\s*\$41\.00/);
+    assert.deepEqual(await statsFilled(), { count: 6, filled: true });
     assert.match(await dialog.getByRole("img").getAttribute("aria-label"), /^Near Mint price from \$41\.00 on Nov 21 to \$71\.00 today/);
     assert.equal(await rows.nth(0).getAttribute("data-selected"), "true");
     // Desktop: a 640px panel on the right.
@@ -106,7 +114,8 @@ test("Movers card details: a tap opens the panel, arrows step, Esc and Back clos
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
         const { MoversPage } = await import("/client/src/components/movers/MoversPage.tsx");
-        const row = n => ({ tcgplayerId: String(1000 + n), name: `Card ${n}`, set: "Fixture Set", number: `${n}/100`, printing: "Holofoil", price: 70, previousPrice: 50, changePct: 40, changeUsd: 20, sales7d: 9, sales30d: 30 });
+        const row = n => ({ tcgplayerId: String(1000 + n), name: `Card ${n}`, set: "Fixture Set", number: `${n}/100`, printing: "Holofoil", price: 70, previousPrice: 50, changePct: 40, changeUsd: 20, sales7d: 9, sales30d: 30,
+            ...n === 7 ? { moves: { "24h": 3.5 } } : {} });
         const load = async query => ({ status: "ready", generatedAt: "2026-12-21T13:03:00Z", window: query.window, direction: query.direction, minPrice: query.minPrice, rows: Array.from({ length: 8 }, (_, i) => row(i + 1)) });
         createRoot(document.querySelector("main")).render(React.createElement(MoversPage, { load, onOpenCard() {} }));
     });
@@ -117,6 +126,12 @@ test("Movers card details: a tap opens the panel, arrows step, Esc and Back clos
     assert.equal(await dialog.getByRole("group", { name: "Change over" }).count(), 0);
     assert.equal(await dialog.getByRole("button", { name: "Find a copy to buy" }).count(), 0);
     assert.match(await dialog.innerText(), /Sales, 7 days\s*9/);
+    assert.deepEqual(await statsFilled(), { count: 2, filled: true }, "only the two sales tiles, side by side");
+    // Sales plus the 24-hour change: three tiles, still no blank cell.
+    await dialog.getByRole("button", { name: "Next card" }).click();
+    assert.equal(await dialog.getByRole("heading", { level: 2 }).innerText(), "Card 7");
+    assert.match(await dialog.innerText(), /24-hour change\s*\+3\.5%/);
+    assert.deepEqual(await statsFilled(), { count: 3, filled: true });
 
     assert.deepEqual(apiCalls, [], "opening details makes no requests");
     assert.deepEqual(errors, []);
