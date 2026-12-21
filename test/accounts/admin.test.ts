@@ -23,6 +23,12 @@ test("daily spending is shared across sessions and processes, survives restart, 
     let at = Date.parse("2026-12-02T05:59Z");
     const open = () => createAiSpendingGuard({ directory, now: () => at });
     const a = open(), b = open();
+    const previous = process.env.POKESCOUT_DAILY_AI_USD;
+    process.env.POKESCOUT_DAILY_AI_USD = "3";
+    t.after(() => {
+        if (previous === undefined) delete process.env.POKESCOUT_DAILY_AI_USD;
+        else process.env.POKESCOUT_DAILY_AI_USD = previous;
+    });
     const prior = process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS;
     process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS = "first-owner,second-owner";
     t.after(() => {
@@ -39,7 +45,7 @@ test("daily spending is shared across sessions and processes, survives restart, 
     assert.equal(pair.filter(result => result.status === "rejected" && result.reason.code === "AI_BUDGET").length, 1);
     const reopened = open();
     await assert.rejects(reserve(reopened), { code: "AI_BUDGET" });
-    for (const owner of ["FIRST-OWNER", "second-owner"]) await reserve(reopened, owner);
+    for (const owner of ["FIRST-OWNER", "second-owner"]) await assert.rejects(reserve(reopened, owner), { code: "AI_BUDGET" });
     assert.equal((await reopened.sharedDailyBudget()).committedUsd, estimateRequestUsd(body));
     await reopened.settle(held.value, { usage: { input_tokens: 0, output_tokens: 100000 } });
     assert.equal((await reopened.sharedDailyBudget()).committedUsd, 0.45);
@@ -51,7 +57,8 @@ test("daily spending is shared across sessions and processes, survives restart, 
 });
 
 test("the daily AI limit stays conservative for older or invalid configurations", () => {
-    assert.equal(dailyAiLimit({}), 3);
+    assert.equal(dailyAiLimit({}), 30);
+    assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "1000" }), 30);
     assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "25" }), 3);
     assert.equal(dailyAiLimit({ POKESCOUT_FREE_DAILY_USD: "1" }), 1);
     assert.equal(dailyAiLimit({ POKESCOUT_DAILY_AI_USD: "2", POKESCOUT_FREE_DAILY_USD: "25" }), 2);
@@ -158,14 +165,14 @@ test("blocked sign-in leaves the last successful sign-in intact", async () => {
     assert.equal(saved.lastSignInAt, original);
 });
 
-test("administrators search without limits and skip the shared daily AI budget", t => {
+test("administrators keep unlimited credits but share the AI budget", t => {
     const prior = process.env.POKESCOUT_ADMIN_EMAILS;
     process.env.POKESCOUT_ADMIN_EMAILS = " Owner@Example.com ,staff@example.com";
     t.after(() => { if (prior === undefined) delete process.env.POKESCOUT_ADMIN_EMAILS; else process.env.POKESCOUT_ADMIN_EMAILS = prior; });
     for (const email of ["owner@example.com", "STAFF@example.com"]) {
         assert.equal(isAdmin(email), true);
         assert.equal(isUnlimited(email), true);
-        assert.equal(exemptFromDailyBudget(email), true);
+        assert.equal(exemptFromDailyBudget(email), false);
     }
     assert.equal(isAdmin("collector@example.com"), false);
     assert.equal(isUnlimited("collector@example.com"), false, "everyone else keeps the normal limits");

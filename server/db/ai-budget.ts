@@ -1,0 +1,34 @@
+import sql from "mssql";
+import { dbSettings } from "./config.ts";
+import { getPool } from "./pool.ts";
+
+export type Allocate = (day: string, need: number, limit: number) => Promise<{ allocated: number; granted: number }>;
+
+// All processes compete for one row. Do not release unused allocations on
+// restart or retry ambiguous commits. A lost response can only strand credit.
+export const allocateDaily: Allocate = async (day, need, limit) => {
+    const settings = dbSettings();
+    if (!settings) throw Error("Shared spending database unavailable");
+    const pool = await getPool(settings);
+    const result = await pool.request().input("day", sql.VarChar(10), day)
+        .input("need", sql.BigInt, need).input("cap", sql.BigInt, limit).query(`
+        SET XACT_ABORT ON;
+        DECLARE @today date = CONVERT(date, SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central Standard Time');
+        IF @day <> CONVERT(varchar(10), @today, 23) THROW 50001, 'Budget day mismatch', 1;
+        DECLARE @used bigint, @grant bigint = 0, @remaining bigint;
+        BEGIN TRANSACTION;
+        SELECT @used = allocated FROM dbo.ai_daily_budget WITH (UPDLOCK, HOLDLOCK) WHERE budget_day = @today;
+        SET @remaining = @cap - COALESCE(@used, 0);
+        IF @need > 0 AND @need <= @remaining
+        BEGIN
+            SET @grant = CASE WHEN @need >= 250000000 THEN @need
+                WHEN @remaining < 250000000 THEN @remaining ELSE 250000000 END;
+            IF @used IS NULL INSERT dbo.ai_daily_budget (budget_day, allocated) VALUES (@today, @grant);
+            ELSE UPDATE dbo.ai_daily_budget SET allocated = allocated + @grant WHERE budget_day = @today;
+        END;
+        COMMIT TRANSACTION;
+        SELECT COALESCE(@used, 0) + @grant AS allocated, @grant AS granted;
+    `);
+    const row = result.recordset[0];
+    return { allocated: Number(row.allocated), granted: Number(row.granted) };
+};

@@ -3,7 +3,6 @@ import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
 import { randomUUID } from "node:crypto";
 import { aiSpending, STAGE_CEILINGS } from "../ai/spending.ts";
 import { createBalanceStore, InvalidPlanError, NoSearchesLeftError, PlanningBusyError, type BalanceStore, type SearchOrigin } from "./balance.ts";
-import { spendingExempt } from "./provider-budget.ts";
 import { createVpnCheck } from "./vpn-check.ts";
 import type { Account } from "./users.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
@@ -56,13 +55,11 @@ export function createSearchAccess({ required = () => true, balance = createBala
         try {
             // Check before either spending on interpretation or debiting a search.
             // The locked reservation is still authoritative for every provider call.
-            if (!spendingExempt()) {
-                const { committedUsd, limitUsd } = await daily();
-                if (!Number.isFinite(committedUsd) || committedUsd < 0 || !Number.isFinite(limitUsd) || limitUsd < 0)
-                    throw new Error("Invalid AI budget");
-                if (committedUsd + headroomUsd > limitUsd) return { status: 402, body: { reason: "budget",
-                    error: "Today's AI budget is used up. Searches resume at midnight Central." } };
-            }
+            const { committedUsd, limitUsd } = await daily();
+            if (!Number.isFinite(committedUsd) || committedUsd < 0 || !Number.isFinite(limitUsd) || limitUsd < 0)
+                throw new Error("Invalid AI budget");
+            if (committedUsd + headroomUsd > limitUsd) return { status: 402, body: { reason: "budget",
+                error: "Today's AI budget is used up. Searches resume at midnight Central." } };
             const status = unlimited ? null : await balance.status(id, origin);
             const vpnBlocked = status?.freeToday && await vpn(origin.ip);
             if (vpnBlocked && !status.paid) return { status: 402, body: { reason: "vpn", error: REFUSALS.vpn } };

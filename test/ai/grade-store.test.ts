@@ -13,7 +13,7 @@ process.env.OPENAI_TEXT_MODEL = "gpt-6-luna";
 delete process.env.OPENAI_API_KEY;
 const { createGradeStore, gradeAnswers, gradeRequestFor, rubricFor } = await import("../../server/ai/grade-store.ts");
 const { GRADE_RUBRICS } = await import("../../server/ai/grade-rubrics.ts");
-const { publicListingAnalysisBody, runPublicListingAnalysis, setBatchCollector, saveBatchAnswer, DeferredForBatch } = await import("../../server/ai/text.ts");
+const { publicListingAnalysisBody, runPublicListingAnalysis, setBatchCollector, reserveBatchItem, saveBatchAnswer, DeferredForBatch } = await import("../../server/ai/text.ts");
 const { aiSpending } = await import("../../server/ai/spending.ts");
 const { withAiUsageContext } = await import("../../server/ai/usage-context.ts");
 const { FULL_ASSESSMENT_INSTRUCTIONS } = await import("../../server/search/listing-review.ts");
@@ -183,7 +183,6 @@ test("listing analysis reuses a grade made under reworded instructions with no p
 test("overnight pre-grading queues an unanswered check, and its batch answer serves the live search", async t => {
     t.mock.method(globalThis, "fetch", () => assert.fail("a queued check is never sent live"));
     const settled: unknown[] = [];
-    t.mock.method(aiSpending, "reserve", async () => ({ ledgerId: "batch", searchId: "batch", attemptId: "batch" }) as any);
     t.mock.method(aiSpending, "settle", async (_reservation: unknown, result: unknown) => { settled.push(result); });
     const image = `data:image/jpeg;base64,${Buffer.from([255, 216, 255, 3]).toString("base64")}`;
     const request = { prompt: JSON.stringify({ listingId: "v1|120000000012|0", sourceFingerprint: "b".repeat(64), listingTitle: "Mewtwo 10/102",
@@ -191,13 +190,22 @@ test("overnight pre-grading queues an unanswered check, and its batch answer ser
         images: [image], instructions: "identity words for the batch", schemaName: "listing_identity_reading_v2", schema: { type: "object" } };
     const queued: any[] = [];
     setBatchCollector(item => queued.push(item));
-    try { await assert.rejects(runPublicListingAnalysis(request), DeferredForBatch); }
+    try { await withAiUsageContext({ searchId: "test-search" }, () => assert.rejects(runPublicListingAnalysis(request), DeferredForBatch)); }
     finally { setBatchCollector(null); }
     assert.equal(queued.length, 1);
     assert.equal(queued[0].step, "Confirm listing identity");
     const usage = { input_tokens: 1000, output_tokens: 100 };
-    assert.equal(await saveBatchAnswer(queued[0], { status: "completed", usage,
+    const reserve = t.mock.method(aiSpending, "reserve", async (_body, context, stage) => {
+        assert.equal(context.searchId, "test-search");
+        assert.equal(context.rawSearch, true);
+        assert.equal(stage, "review");
+        return { searchId: context.searchId, attemptId: "batch", model: "gpt-6-luna" };
+    });
+    const held = await reserveBatchItem(queued[0], 1200);
+    assert.equal(reserve.mock.callCount(), 1, "paid work is reserved before submission");
+    assert.equal(await saveBatchAnswer(held, { status: "completed", usage,
         output: [{ type: "message", content: [{ type: "output_text", text: '{"reading":"Mewtwo"}' }] }] }), true);
+    assert.equal(reserve.mock.callCount(), 1, "batch collection must not reserve again");
     assert.deepEqual(settled, [{ status: "completed", usage, service_tier: "batch",
         output: [{ type: "message", content: [{ type: "output_text", text: '{"reading":"Mewtwo"}' }] }] }], "booked at the batch price");
     assert.deepEqual(await runPublicListingAnalysis(request), { reading: "Mewtwo" }, "the live search reuses the batch answer offline");

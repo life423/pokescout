@@ -1,7 +1,9 @@
 import { digest, observe, recordCharge } from "../db/observations.ts";
 import { requireSpendingLeaseAsync } from "../lib/spending-lease.ts";
 import { centralDay } from "../accounts/balance.ts";
-import { aiLimitsOff, dailyAiLimit, spendingExempt } from "../accounts/provider-budget.ts";
+import { allocateDaily, type Allocate } from "../db/ai-budget.ts";
+import { dailyPool } from "./daily-pool.ts";
+import { aiLimitsOff, dailyAiLimit } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -196,7 +198,11 @@ class WaitForHolds extends Error {}
 // Longer than one request can take: a 65-second Flex attempt plus a 70-second standard retry.
 const HOLD_WAIT_MS = 140_000;
 
-export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, holdWaitMs = HOLD_WAIT_MS }: { directory?: string; now?: () => number; holdWaitMs?: number } = {}) {
+export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
+    allocate = process.env.NODE_TEST_CONTEXT ? undefined : allocateDaily, holdWaitMs = HOLD_WAIT_MS,
+}: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate } = {}) {
+    const pool = allocate && dailyPool(allocate);
+    const unavailable = (error: unknown) => accounting("Shared AI spending could not be verified. No paid request was sent.", error);
     const controlFile = path.join(directory, "ai-spending.json"), bookFile = path.join(directory, "ai-spending-v2.json");
     const serial = createLimiter(1);
     async function read<T>(file: string): Promise<T | null> {
@@ -292,8 +298,6 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
         });
     }
     function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean, countedInputTokens?: number | null): Promise<AiReservation> {
-        // AsyncLocalStorage belongs to the caller, not the first worker in the group.
-        const exempt = spendingExempt();
         return updateLedger(async edit => {
             await edit.authorize();
             if (edit.pause) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused locally.");
@@ -323,7 +327,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             const limited = !aiLimitsOff();
             const raw = current.rawSearch === true;
             // Preparation shares the later search ID before its grader is
-            // known, so even exempt administrators cannot overspend before
+            // known, so no caller can overspend before
             // the raw classification is saved.
             // Only a resolved standard payload can use the smaller hold.
             // Unspecified tiers retain the configured worst-case price.
@@ -347,26 +351,36 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
             }
             // Check the shared budget inside the same queue that persists the hold.
             const daily = await dailyBudget(records);
-            const budgetDay = exempt ? undefined : daily.day;
-            if (budgetDay) {
-                const committed = money(daily.committedUsd + estimate);
-                if (Number.isFinite(committed) && committed > dailyAiLimit() && wait && current.heldUsd > 0 &&
-                    money(daily.committedUsd - current.heldUsd + estimate) <= dailyAiLimit()) throw new WaitForHolds();
-                if (!Number.isFinite(committed) || committed > dailyAiLimit())
-                    throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
-                daily.committedUsd = committed;
-            }
+            const budgetDay = daily.day;
+            const committed = money(daily.committedUsd + estimate);
+            const deny = (): never => {
+                if (wait && current.heldUsd > 0 && money(daily.committedUsd - current.heldUsd + estimate) <= dailyAiLimit())
+                    throw new WaitForHolds();
+                throw new AiSearchAllowanceError("The daily AI budget is used up. Try again after midnight Central.");
+            };
+            if (!Number.isFinite(committed) || committed > dailyAiLimit()) deny();
             const attemptId = randomUUID();
+            const reservation: AiReservation = { searchId: context.searchId, attemptId, stage, budgetDay,
+                model: (body as { model: string }).model, ...(raw || stage === "prepare" ? { bounded: true } : {}) };
+            // The global hold must bound even non-search calls, independent of
+            // the legacy per-stage estimator and the account's credit status.
+            if (pool) {
+                const bound = reserveRawRequestUsd(body, countedInputTokens, processing);
+                if (!await pool.hold(budgetDay, reservation, bound).catch(unavailable)) deny();
+                if (centralDay(now()) !== budgetDay) return accounting("The spending day changed. Please retry.");
+            }
+            daily.committedUsd = committed;
             current.heldUsd = money(current.heldUsd + estimate); current.open[attemptId] = estimate; current.attempts++;
             edit.dirty = true;
-            return { searchId: context.searchId, attemptId, stage, budgetDay, model: (body as { model: string }).model, ...(raw || stage === "prepare" ? { bounded: true } : {}) };
+            return reservation;
         });
     }
     return {
         useOpeningSearches(lookup: typeof openingSearches) { openingSearches = lookup; },
         async sharedDailyBudget() {
             const daily = await dailyBudget(await book());
-            return { ...daily, limitUsd: dailyAiLimit() };
+            const global = pool ? await pool.committed(daily.day).catch(unavailable) : 0;
+            return { ...daily, committedUsd: Math.max(global, daily.committedUsd), limitUsd: dailyAiLimit() };
         },
         async status() {
             const value = await control();
@@ -398,10 +412,10 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 await writeJsonAtomic(controlFile, { version: 1, ...update });
             });
         },
-        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null): Promise<AiReservation> {
+        async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null, waitForHolds = true): Promise<AiReservation> {
             signal?.throwIfAborted();
             const estimate = estimateRequestUsd(body);
-            const deadline = Date.now() + holdWaitMs;
+            const deadline = Date.now() + (waitForHolds ? holdWaitMs : 0);
             for (;;) {
                 try { return await reserveOnce(body, context, estimate, stage, Date.now() < deadline, countedInputTokens); }
                 catch (error) {
@@ -432,6 +446,12 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now, ho
                 edit.dirty = true;
                 if (actual > held * (bounded ? 1 : 1.5)) edit.pause = true;
             });
+            // Reuse credit only after a durable settlement and a complete receipt.
+            // Missing receipts, duplicate settlements and crashes cannot free money.
+            if (charge && pool && ["default", "standard", "priority", "fast", "flex", "batch"].includes(result?.service_tier)) {
+                const paid = boundedReportedUsd(reservation.model, result);
+                if (paid !== null) pool.settle(reservation, paid);
+            }
             if (charge) recordCharge(reservation.model, charge.actual);
             if (charge) observe(() => ({ table: "ai_costs", key: digest(reservation.attemptId), search: reservation.searchId,
                 data: { model: reservation.model, stage: reservation.stage, budgetDay: reservation.budgetDay, ...charge } }));

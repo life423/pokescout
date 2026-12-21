@@ -1,29 +1,18 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { isAdmin } from "./unlimited.ts";
-
-/** One ceiling for all non-exempt AI spending. Never let a legacy free-only
- * setting silently raise the former $3 shared ceiling. Zero pauses spending. */
+/** One hard daily ceiling for every Pokescout OpenAI caller. Legacy
+ * settings can only tighten their former $3 ceiling. Zero pauses spending. */
 export function dailyAiLimit(env: NodeJS.ProcessEnv = process.env) {
     const configured = env.POKESCOUT_DAILY_AI_USD;
     const raw = configured ?? env.POKESCOUT_FREE_DAILY_USD;
-    if (raw === undefined) return 3;
+    if (raw === undefined) return 30;
     const value = Number(raw);
     if (!Number.isFinite(value) || value < 0) return 0;
-    return configured === undefined ? Math.min(3, value) : value;
+    return configured === undefined ? Math.min(3, value) : Math.min(30, value);
 }
 /** POKESCOUT_AI_LIMITS=off lifts legacy stage ceilings for other work. The raw
  * search hard cap, shared daily budget and local pause switch still apply. */
 export const aiLimitsOff = (env: NodeJS.ProcessEnv = process.env) => env.POKESCOUT_AI_LIMITS?.trim().toLowerCase() === "off";
-const exemptRequest = new AsyncLocalStorage<boolean>();
 
-/** Administrators and POKESCOUT_SPENDING_EXEMPT_EMAILS skip the shared daily AI budget. */
-export function exemptFromDailyBudget(email?: string | null) {
-    return !!email && (isAdmin(email) || (process.env.POKESCOUT_SPENDING_EXEMPT_EMAILS ?? "").split(",")
-        .some(entry => entry.trim().toLowerCase() === email.trim().toLowerCase()));
-}
-
-export function withSpendingIdentity<T>(email: string | undefined, run: () => T) {
-    return exemptRequest.run(exemptFromDailyBudget(email), run);
-}
-
-export const spendingExempt = () => exemptRequest.getStore() === true;
+/** Compatibility for local audit scripts. Identity never affects provider spend. */
+export const spendingExempt = () => false;
+export const exemptFromDailyBudget = (_email?: string | null) => false;
+export function withSpendingIdentity<T>(_email: string | undefined, run: () => T) { return run(); }

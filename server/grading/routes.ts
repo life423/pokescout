@@ -8,7 +8,6 @@ import { aiSpending, aiSpendingFailure, STAGE_CEILINGS } from "../ai/spending.ts
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { TEXT_MODEL } from "../ai/text.ts";
 import { createBalanceStore, NoSearchesLeftError, photoGradesPerSearch, type BalanceStore } from "../accounts/balance.ts";
-import { spendingExempt } from "../accounts/provider-budget.ts";
 import { isAdmin, isUnlimited } from "../accounts/unlimited.ts";
 import { createVpnCheck } from "../accounts/vpn-check.ts";
 import { cookieValue, DEVICE_COOKIE } from "../accounts/cookies.ts";
@@ -79,11 +78,9 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         res.once("close", () => { if (!res.writableFinished) abort.abort(); });
         try {
             // Admit only while the shared daily AI budget has room for one grade.
-            if (!spendingExempt()) {
-                const { committedUsd, limitUsd } = await deps.daily();
-                if (committedUsd + STAGE_CEILINGS.grade > limitUsd) {
-                    res.status(402).json({ reason: "budget", error: "Today's AI budget is used up. Grading resumes at midnight Central." }); return;
-                }
+            const { committedUsd, limitUsd } = await deps.daily();
+            if (committedUsd + STAGE_CEILINGS.grade > limitUsd) {
+                res.status(402).json({ reason: "budget", error: "Today's AI budget is used up. Grading resumes at midnight Central." }); return;
             }
             let freeAllowed = true;
             if (!user.unlimited) {

@@ -18,8 +18,9 @@ import "dotenv/config";
 import { DATA_DIR } from "../server/lib/paths.ts";
 import { prepareCardSearch } from "../server/search/plan.ts";
 import { withAiUsageContext } from "../server/ai/usage-context.ts";
-import { aiSpending } from "../server/ai/spending.ts";
-import { setBatchCollector, saveBatchAnswer, type DeferredAnalysis } from "../server/ai/text.ts";
+import { countInputTokens } from "../server/ai/token-count.ts";
+import { SearchCostLimitError } from "../server/ai/spending.ts";
+import { setBatchCollector, reserveBatchItem, saveBatchAnswer, type DeferredAnalysis, type ReservedAnalysis } from "../server/ai/text.ts";
 import { createSearchRuns } from "../server/search/search-run.ts";
 import type { PrintingGroup } from "../shared/search-pipeline.ts";
 
@@ -35,7 +36,6 @@ const cards: { text: string; pick?: string }[] = named.length ? named.map(text =
     : JSON.parse(await fs.readFile(path.join(DATA_DIR, "overnight-cards.json"), "utf8"));
 const started = Date.now();
 const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
-const ledgerId = `overnight-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 8)}`;
 
 const queued = new Map<string, DeferredAnalysis>();
 setBatchCollector(item => { queued.set(item.key, item); });
@@ -78,16 +78,30 @@ async function runBatches(items: DeferredAnalysis[]) {
         if (bytes + line.length > BATCH_FILE_BYTES && chunks.at(-1)!.length) { chunks.push([]); bytes = 0; }
         chunks.at(-1)!.push(item); lines.set(item.key, line); bytes += line.length + 1;
     }
-    const batches: { id: string; items: Map<string, DeferredAnalysis> }[] = [];
+    const batches: { id: string; items: Map<string, ReservedAnalysis> }[] = [];
+    const full = new Set<string>();
     for (const chunk of chunks) {
+        const held = new Map<string, ReservedAnalysis>();
+        for (const item of chunk) {
+            const id = item.context.searchId;
+            if (!id || full.has(id)) continue;
+            try {
+                const tokens = await countInputTokens(item.body, apiKey!);
+                held.set(item.key, await reserveBatchItem(item, tokens));
+            } catch (error) {
+                if (!(error instanceof SearchCostLimitError)) throw error;
+                full.add(id);
+            }
+        }
+        if (!held.size) continue;
         const form = new FormData();
         form.append("purpose", "batch");
-        form.append("file", new Blob([chunk.map(item => lines.get(item.key)).join("\n") + "\n"], { type: "application/jsonl" }), "overnight.jsonl");
+        form.append("file", new Blob([[...held.keys()].map(key => lines.get(key)).join("\n") + "\n"], { type: "application/jsonl" }), "overnight.jsonl");
         const file: any = await (await api("files", { method: "POST", body: form })).json();
         const batch: any = await (await api("batches", { method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ input_file_id: file.id, endpoint: "/v1/responses", completion_window: "24h", metadata: { app: "pokescout-overnight" } }) })).json();
-        console.log(`[${elapsed()}] Batch ${batch.id}: ${chunk.length} checks sent.`);
-        batches.push({ id: batch.id, items: new Map(chunk.map(item => [item.key, item])) });
+        console.log(`[${elapsed()}] Batch ${batch.id}: ${held.size} checks sent.`);
+        batches.push({ id: batch.id, items: held });
     }
     let saved = 0, unusable = 0, failed = 0;
     for (const batch of batches) {
@@ -106,19 +120,17 @@ async function runBatches(items: DeferredAnalysis[]) {
         }
         if (!state.output_file_id) continue;
         const output = await (await api(`files/${state.output_file_id}/content`)).text();
-        await withAiUsageContext({ searchId: ledgerId }, async () => {
-            for (const line of output.split("\n").filter(Boolean)) {
-                const row = JSON.parse(line), item = batch.items.get(row.custom_id);
-                if (!item) continue;
-                if (row.response?.status_code !== 200) { failed++; continue; }
-                (await saveBatchAnswer(item, row.response.body)) ? saved++ : unusable++;
-            }
-        });
+        for (const line of output.split("\n").filter(Boolean)) {
+            const row = JSON.parse(line), item = batch.items.get(row.custom_id);
+            if (!item) continue;
+            if (row.response?.status_code !== 200) { failed++; continue; }
+            (await withAiUsageContext(item.context, () => saveBatchAnswer(item, row.response.body))) ? saved++ : unusable++;
+        }
     }
     console.log(`[${elapsed()}] Saved ${saved} answers, ${unusable} unusable, ${failed} failed.`);
 }
 
-console.log(`Overnight pre-grading of ${cards.length} card${cards.length === 1 ? "" : "s"}; spending ledger ${ledgerId}.`);
+console.log(`Overnight pre-grading of ${cards.length} card${cards.length === 1 ? "" : "s"}.`);
 for (let round = 1; round <= MAX_ROUNDS; round++) {
     queued.clear();
     console.log(`[${elapsed()}] Round ${round}: searching`);
@@ -129,5 +141,4 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     await runBatches([...queued.values()]);
 }
 setBatchCollector(null);
-const ledger = await aiSpending.summary(ledgerId);
-console.log(`Done in ${elapsed()}. Batch spending: $${ledger.settledUsd.toFixed(4)} (${ledger.attempts} answers).`);
+console.log(`Done in ${elapsed()}. Batch costs are recorded against each original search.`);

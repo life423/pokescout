@@ -38,7 +38,7 @@ test("22 concurrent photo workers share durable writes while every hold survives
     assert.ok(writes < 22, `A burst of 22 checks took ${writes} separate durable replacements`);
 });
 
-test("[critical:sharedholds] mixed owners, daily caps and the review reserve stay independent in one burst", async t => {
+test("[critical:sharedholds] owners and ordinary users compete for the same last daily hold", async t => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
     const ctx = context(), other = context();
@@ -56,10 +56,10 @@ test("[critical:sharedholds] mixed owners, daily caps and the review reserve sta
     const requests = Array.from({ length: 22 }, (_, i) => withSpendingIdentity(i % 2 ? "ordinary" : "owner",
         () => guard.reserve(big, i % 2 ? other : ctx, "review", undefined, 1000)));
     const results = await Promise.allSettled(requests);
-    assert.equal(results.filter(r => r.status === "fulfilled").length, 5);
-    assert.equal(results.filter(r => r.status === "rejected" && r.reason.code === "AI_BUDGET").length, 17);
-    assert.equal((await guard.summary(ctx.searchId)).attempts, 4);
-    assert.equal((await guard.summary(other.searchId)).attempts, 1);
+    assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+    assert.equal(results.filter(r => r.status === "rejected" && r.reason.code === "AI_BUDGET").length, 21);
+    assert.equal((await guard.summary(ctx.searchId)).attempts, 1);
+    assert.equal((await guard.summary(other.searchId)).attempts, 0);
     assert.equal((await guard.sharedDailyBudget()).committedUsd, amount);
 });
 

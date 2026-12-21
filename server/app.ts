@@ -28,7 +28,6 @@ import { cardSearchRoutes } from "./search/routes.ts";
 import { activeSearchRuns } from "./search/search-run.ts";
 import { accountRoutes, defaultAccountDependencies } from "./accounts/routes.ts";
 import { createSearchAccess } from "./accounts/search-access.ts";
-import { exemptFromDailyBudget, withSpendingIdentity } from "./accounts/provider-budget.ts";
 import { adminRoutes } from "./accounts/admin.ts";
 import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
@@ -100,15 +99,14 @@ app.use("/api/photo-grade", express.json({ limit: "34mb" }));
 app.use("/api/value/scan", express.json({ limit: "6mb" }));
 app.use(express.json());
 aiSpending.useOpeningSearches(async day => {
-    const [ledger, users] = await Promise.all([balance.snapshot(), dependencies.accounts.snapshot()]);
+    const ledger = await balance.snapshot();
     return Object.entries(ledger.searches).filter(([, charge]) =>
-        charge.day === day && !exemptFromDailyBudget(users.accounts[charge.accountId]?.email)).map(([id]) => id);
+        charge.day === day).map(([id]) => id);
 });
 app.use("/api/account", accounts.api);
 app.use("/api/admin", accounts.requireAdmin, adminRoutes(balance, dependencies.accounts, dependencies.sessions));
 // The owner's training-photo review: administrators only, and only where the training folder is (his computer).
 app.use("/api/training", accounts.requireAdmin, trainingRoutes());
-app.use("/api", (_req, res, next) => withSpendingIdentity(res.locals.account?.email, next));
 // Development replay (never in production): no eBay API calls, and paid
 // providers answer only from saved evidence unless POKESCOUT_REPLAY_AI=live.
 const replaying = replayMode() !== "off";
