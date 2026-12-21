@@ -1,3 +1,4 @@
+import { confirmScan } from "../db/observations.ts";
 import { Router, type Request, type Response } from "express";
 import { CardScanUnreadable, readCardPhoto, scanForValue } from "./scan.ts";
 import { pkmnPricesCreditsLeft } from "../lib/provider-usage.ts";
@@ -118,6 +119,10 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const signal = abortOnClose(res);
         try { res.json({ options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }); }
         catch (error) { failure(res, error, signal); }
+    });
+    router.post("/scan/choice", (req: Request, res: Response) => {
+        confirmScan(req.body?.id, req.body?.index);
+        res.sendStatus(204);
     });
     router.post("/scan", async (req: Request, res: Response) => {
         let photo: string;

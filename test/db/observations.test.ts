@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { batchWriter, listingRows, gradeRow, decision, historyEnabled, type Observation } from "../../server/db/observations.ts";
+import { batchWriter, withReviewCost, recordCharge, correctScan, listingRows, gradeRow, decision, historyEnabled, type Observation } from "../../server/db/observations.ts";
 import { identifiers } from "../../server/ebay/deletion-notice.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -58,4 +58,20 @@ test("a SQL failure never reaches callers or strands later batches", async () =>
     queue.add(rows()[0]!);
     await queue.flush();
     assert.deepEqual(writes.map(batch => batch.length), [18, 1]);
+});
+
+test("concurrent photo checks never inherit another listing's price or model", async () => {
+    const costs = await Promise.all([0.03, 0.04].map(usd => withReviewCost(async () => {
+        recordCharge("review", usd);
+        await Promise.resolve();
+        return rows()[0]!.data.costUsd;
+    })));
+    assert.deepEqual(costs, [0.03, 0.04]);
+    assert.equal(rows()[0]!.data.costUsd, 0);
+});
+
+test("a scan correction can choose only a server-provided printing on that scan", () => {
+    const scan = { options: [{ catalogId: "base", edition: "unlimited" }, { catalogId: "base", edition: "shadowless" }] };
+    assert.equal(correctScan(scan, 1)?.edition, "shadowless");
+    for (const i of [-1, 2, 0.5, "0", null]) assert.equal(correctScan(scan, i), undefined);
 });

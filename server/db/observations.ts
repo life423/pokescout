@@ -125,6 +125,27 @@ export async function persist(rows: Observation[]) {
     COMMIT; DROP TABLE #incoming;`);
 }
 
+export function correctScan<T>(scan: { options: T[] }, index: unknown) {
+    if (typeof index === "number" && Number.isSafeInteger(index) && index >= 0) return scan.options[index];
+}
+type ScanOption = ReturnType<typeof printing>;
+interface Scan { photoHash: string; reading: ScanOption; options: ScanOption[]; resolved: ScanOption; correction?: ScanOption }
+const scans = new Map<string, { expires: number; scan: Scan }>();
+export function rememberScan(id: string, scan: Scan) {
+    while (scans.size >= 512) scans.delete(scans.keys().next().value!);
+    scans.set(id, { expires: Date.now() + 30 * 60_000, scan });
+    return { table: "scan_identifications" as const, key: digest(id), search: id, data: { ...scan } };
+}
+export function confirmScan(id: unknown, index: unknown) {
+    if (typeof id !== "string") return;
+    const entry = scans.get(id);
+    if (!entry || Date.now() >= entry.expires) return;
+    const correction = correctScan(entry.scan, index);
+    if (!correction || correction === entry.scan.correction) return;
+    entry.scan.correction = correction;
+    observe(() => ({ table: "scan_identifications", key: digest(id), search: id, data: { ...entry.scan } }));
+}
+
 const queue = batchWriter(persist);
 export const flushObservations = queue.flush;
 export function observe(project: () => Observation | Observation[]) {

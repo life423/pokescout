@@ -156,6 +156,10 @@ export interface CardScanResult {
     id: string; options: PrintingOption[]; target: ValueTarget | null;
 }
 /** One front photo: what the card is, the printings that fit, and the condition or slab grade to open on. */
+export function saveScanChoice(id: string, index: number) {
+    return request("/api/value/scan/choice", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, index }), cache: "no-store" });
+}
 export function scanCardForValue(photo: string, signal?: AbortSignal): Promise<CardScanResult> {
     return request("/api/value/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photo }), signal, cache: "no-store" });
 }

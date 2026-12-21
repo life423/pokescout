@@ -1,3 +1,4 @@
+import { saveScanChoice } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
@@ -31,12 +32,16 @@ const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowle
 
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ card, finish, suggestions = [], preset, more = false, editionFromPhoto = false }: {
+export function CardValueLookup({ scanId, card, finish, suggestions = [], preset, more = false, editionFromPhoto = false }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[];
-    preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean;
+    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean;
 }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
     const [chosen, setChosen] = useState<PrintingOption | null>(null);
+    function select(option: PrintingOption) {
+        setChosen(option);
+        if (scanId && preset) void saveScanChoice(scanId, preset.indexOf(option)).catch(() => {});
+    }
     const [picking, setPicking] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const lookupKey = JSON.stringify([card.name, card.number, card.set, finish]);
@@ -78,7 +83,7 @@ export function CardValueLookup({ card, finish, suggestions = [], preset, more =
             <div className={styles.options} role="group" aria-label="Printings">{cards.map(group => {
                 const first = group[0]!, editionsHere = EDITIONS.filter(([edition]) => group.some(option => editionOf(option) === edition)).map(([, label]) => label);
                 return <button key={cardKey(first)} type="button" className={styles.option}
-                    aria-pressed={chosen ? group.some(option => optionKey(option) === optionKey(chosen)) : false} onClick={() => { setChosen(first); setPicking(false); }}>
+                    aria-pressed={chosen ? group.some(option => optionKey(option) === optionKey(chosen)) : false} onClick={() => { select(first); setPicking(false); }}>
                     {first.image ? <img src={first.image} alt="" loading="lazy" /> : <span className={styles.noArt} aria-hidden="true" />}
                     <span className={styles.optionText}><strong>{first.name}</strong><span>{setName(first)}</span>
                         <small>{first.number} · {FINISH_NAMES[first.finish]}{group.length > 1 ? ` · ${editionsHere.join(", ")}` : first.firstEdition ? " · 1st Edition" : ""}</small></span>
@@ -90,7 +95,7 @@ export function CardValueLookup({ card, finish, suggestions = [], preset, more =
             <p className={styles.editionTitle} id="value-edition">Edition</p>
             <div className={styles.editions} role="group" aria-labelledby="value-edition">{editionChoices.map(([edition, label]) => {
                 const option = editions.find(item => editionOf(item) === edition)!;
-                return <button key={edition} type="button" className={styles.edition} aria-pressed={editionOf(chosen) === edition} onClick={() => setChosen(option)}>{label}</button>;
+                return <button key={edition} type="button" className={styles.edition} aria-pressed={editionOf(chosen) === edition} onClick={() => select(option)}>{label}</button>;
             })}</div>
             <p className={styles.editionNote}>{guessed ? "Picked from your photo. " : ""}{editionChoices.some(([edition]) => edition === "shadowless")
                 ? "Shadowless cards have no drop shadow along the right side of the art box. 1st Edition has the round stamp below the art, on the left."
