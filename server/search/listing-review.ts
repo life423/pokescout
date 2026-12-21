@@ -1020,7 +1020,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (identityTriage === "plausible" && priorIdentity.verdict === "conflicting-evidence") priorIdentity.verdict = "unclear";
                 // Persist byte-change invalidation before dispatch. A failed new
                 // request retains usable unchanged evidence, never a stale grade.
-                const prior = await finish(priorIdentity);
+                // An accepted first pass has no grade to invalidate. Replacing it
+                // with a blank identity from larger renditions loses its evidence
+                // if the full request fails. Never reuse it as condition evidence.
+                const initial = savedContext?.review;
+                const keepInitial = initial?.mode === "initial" && initial.reviewStage === "identity" &&
+                    initial.conditionStatus === "not-reviewed" && initial.identityTriage === "plausible" &&
+                    initial.conditionAssessment?.grade == null && initial.conditionAssessment?.cgcGrade == null &&
+                    !initial.preflightExcluded && !initial.conditionConcerns?.length && identityTriage !== "rejected" &&
+                    initial.sourceFingerprint === sourceFingerprint && JSON.stringify(savedContext?.criteria) === JSON.stringify(criteria);
+                const prior = keepInitial ? initial : await finish(priorIdentity);
                 const selectedAfterPlausibleTriage = savedContext?.review.identityTriage === "plausible" &&
                     savedContext.review.sourceFingerprint === sourceFingerprint &&
                     savedContext.review.identityAnalysis !== "full-photo-assessment" &&

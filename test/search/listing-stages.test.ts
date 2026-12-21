@@ -558,6 +558,35 @@ test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reus
     assert.equal(cache.calls.filter(call => call.schemaName === "listing_full_assessment_v2").length, 2);
 });
 
+test("a failed full-gallery read keeps the original thumbnail identity, but invalidates a changed prior grade", async () => {
+    const local = { ...input, searchId: "a83e726a-0323-442a-bd36-e57d5bed6025" };
+    const cache = analysisCache();
+    let fail = true, revision = 0;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        async read(request, ...args) {
+            if (fail && request.schemaName === "listing_full_assessment_v2") throw new Error("Grade unavailable");
+            return cache.read(request, ...args);
+        },
+        images: async (urls, _signal, options) => urls.map(url => {
+            const actual = options?.rendition ? url.replace("s-l1600", "s-l" + options.rendition) : url;
+            return { url: actual, dataUrl: "bytes:" + actual + ":" + revision };
+        }),
+    });
+    const first = await reviewer(local);
+    assert.equal(first.identityStatus, "confirmed");
+    const saved = () => readReviewContext(local.searchId, details.id);
+    const before = await saved();
+    await assert.rejects(reviewer({ ...local, mode: "deep" }), /Grade unavailable/);
+    assert.deepEqual(await saved(), before);
+    fail = false;
+    const full = await reviewer({ ...local, mode: "deep" });
+    assert.equal(full.conditionAssessment?.grade, 8);
+    revision++;
+    fail = true;
+    await assert.rejects(reviewer({ ...local, mode: "deep" }), /Grade unavailable/);
+    assert.equal((await saved())?.review.conditionAssessment?.grade, null);
+});
+
 test("a full-size saved condition review reuses its own photo rendition", async () => {
     const local = { ...input, searchId: "a83e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(), sizes: (number | undefined)[] = [];
