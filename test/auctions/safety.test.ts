@@ -1,4 +1,7 @@
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
+import { valueCard } from "../../server/value/service.ts";
+import { passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
+import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -53,7 +56,7 @@ function fakes(rows: ListingDetails[], overrides: Partial<AuctionDependencies> =
         async remember() {}, async summary(id) { return byId.get(id) ?? null; },
         async details(id) { calls.details.push(id); return full.get(id) ?? { ...byId.get(id)!, fromSearchSummary: false }; },
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId); },
-        passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
+        snapshots: undefined, async learned() { return null; }, passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
     };
     return { deps, calls };
 }
@@ -66,21 +69,21 @@ const shown = (events: AuctionEvent[]) => events.flatMap(event => event.type ===
 const done = (events: AuctionEvent[]) => events.find(event => event.type === "done") as Extract<AuctionEvent, { type: "done" }> | undefined;
 
 // 1. One spending scope.
-test("[critical:auction-ai] Value's title reads share the search's raw $3 ledger: from $2.99 spent, reads stop before $3", async () => {
+test("[critical:auction-ai] Value's title reads share the search's 25-cent ledger: from 24 cents spent, reads stop before 25 cents", async () => {
     const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
     await guard.configure({ paused: false, perSearchCapUsd: 3 });
     const searchId = randomUUID();
     process.env.POKESCOUT_AI_TIER = "standard";
-    // Earlier work of this search: $2.99 held on its raw ledger entry.
+    // Earlier work of this search: 24 cents held on its raw ledger entry.
     const seed = (max: number) => ({ model: "gpt-6-luna", service_tier: "default", max_output_tokens: max });
     let tokens = 1;
     for (let low = 1, high = 100_000_000; low <= high;) {
         const mid = Math.floor((low + high) / 2);
-        if (reserveRawRequestUsd(seed(mid), 1000, "standard") <= 2.99) { tokens = mid; low = mid + 1; } else high = mid - 1;
+        if (reserveRawRequestUsd(seed(mid), 1000, "standard") <= 0.24) { tokens = mid; low = mid + 1; } else high = mid - 1;
     }
     await guard.reserve(seed(tokens), { searchId, rawSearch: true }, "compare", undefined, 1000);
     const before = (await guard.summary(searchId)).committedUsd;
-    assert.ok(before >= 2.989 && before <= 2.99, String(before));
+    assert.ok(before >= 0.239 && before <= 0.24, String(before));
     let reads = 0, refused: unknown = null, scope: unknown = null;
     const { deps, calls } = fakes([details(1)], {
         async value() {
@@ -95,14 +98,14 @@ test("[critical:auction-ai] Value's title reads share the search's raw $3 ledger
     delete process.env.POKESCOUT_AI_TIER;
     assert.deepEqual((scope as { ai: unknown }).ai, { searchId, listingId: undefined, rawSearch: true }, "title reads are charged to this search, as a raw search");
     assert.equal((scope as { provider: { creditCap?: number } }).provider.creditCap, 121);
-    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the read that would pass $3 is refused");
+    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the read that would pass 25 cents is refused");
     const after = (await guard.summary(searchId)).committedUsd;
-    assert.ok(reads > 0 && after <= 3 && after > before, `${reads} reads took the search from $${before} to $${after}`);
+    assert.ok(reads > 0 && after <= 0.25 && after > before, `${reads} reads took the search from $${before} to $${after}`);
     assert.equal(done(events)?.stopped, "spending-limit");
     assert.deepEqual(calls.reviews, [], "no photo check starts once the search's AI budget is used up");
 });
 
-test("[critical:auction-ai] a graded auction search has the same limits: photo checks stop at $2.75 and the search at $3", async () => {
+test("[critical:auction-ai] a graded auction search has the same limits: photo checks stop at 20 cents and the search at 25 cents", async () => {
     const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
     // A $5 configured cap: without the raw limits a graded search could spend up to it.
     await guard.configure({ paused: false, perSearchCapUsd: 5 });
@@ -127,10 +130,10 @@ test("[critical:auction-ai] a graded auction search has the same limits: photo c
     const events = await run(deps, graded, searchId);
     delete process.env.POKESCOUT_AI_TIER;
     assert.ok(contexts.length > 0 && contexts.every(context => (context as { rawSearch?: boolean }).rawSearch === true), "every photo check is charged as a raw-limited search");
-    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the check that would pass $2.75 is refused");
+    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the check that would pass 20 cents is refused");
     const spent = (await guard.summary(searchId)).committedUsd;
-    assert.ok(spent > 0 && spent <= 2.75, `graded auction photo checks committed ${spent} dollars`);
-    assert.equal((await guard.summary(searchId)).capUsd, 3);
+    assert.ok(spent > 0 && spent <= 0.20, `graded auction photo checks committed ${spent} dollars`);
+    assert.equal((await guard.summary(searchId)).capUsd, 0.25);
     assert.equal(done(events)?.stopped, "spending-limit");
 });
 
@@ -277,4 +280,92 @@ test("a throttled lookahead cannot masquerade as a completed empty search", asyn
         return { itemSummaries: [] };
     } });
     assert.equal(done(await run(deps))?.stopped, "ebay-limit");
+});
+
+function checkedAuction(row = details(1), refreshed = row, mp = false, edition = "unlimited") {
+    const { deps, calls } = fakes([row], { passes: passesPhotoChecks }, new Map([[row.id, { ...refreshed, fromSearchSummary: false }]]));
+    const base = deps.review;
+    deps.review = async (input, signal) => {
+        const result = await base(input, signal);
+        return { ...result, mode: "deep", reviewStage: "condition", reviewStatus: "complete", conditionStatus: "complete",
+            analysisOutcome: "assessed", eligibleForComparison: true, reviewedPhotoCount: 1, unresolvedFields: [],
+            photos: [{ index: 1, url: row.images[0]! }], sourceFingerprint: listingSourceFingerprint(row),
+            printingStatus: "not-required", printingAssessment: { release: "other", edition: null, confidence: "high",
+                observations: [{ feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "Clear stamp area" }] },
+            resolvedIdentity: edition ? [{ field: "edition", value: edition, source: "photo", evidence: "Stamp area", photoIndices: [1] }] : [],
+            conditionAssessment: { ...result.conditionAssessment!, grade: mp ? 5 : 7, condition: mp ? "moderately-played" : "near-mint",
+                findings: [{ area: "edges", detail: "Edge wear", severity: mp ? "moderate" : "minor", photoIndices: [1] }] } };
+    };
+    return { deps, calls };
+}
+
+const filtered = (criteria: Partial<AuctionRequest["criteria"]>) => ({ ...request, criteria: { ...request.criteria, ...criteria } });
+
+test("real photo gate excludes grade 5 MP only when Near Mint is requested", async () => {
+    const { deps } = checkedAuction(undefined, undefined, true);
+    assert.equal(shown(await run(deps))[0]?.grade, "MP");
+    const near = filtered({ condition: "near-mint" });
+    assert.equal(shown(await run(deps, near)).length, 0);
+    assert.equal(shown(await run(checkedAuction().deps, near))[0]?.grade, "NM");
+});
+
+test("maximum includes next bid and shipping before reviews and on refresh", async () => {
+    for (const maxPrice of [50, 157.48, 157.49]) {
+        const { deps, calls } = checkedAuction();
+        const admitted = maxPrice === 157.49;
+        assert.equal(shown(await run(deps, filtered({ maxPrice }))).length, Number(admitted));
+        assert.equal(calls.reviews.length, admitted ? 2 : 0);
+    }
+    const limit = filtered({ maxPrice: 157.49 });
+    for (const shipping of [4.99, 5, null]) {
+        const { deps, calls } = checkedAuction(details(1, { shipping: 0 }), details(1, { shipping }));
+        assert.equal(shown(await run(deps, limit)).length, Number(shipping === 4.99));
+        assert.equal(calls.details.length, 1);
+    }
+    const unknown = checkedAuction(details(1, { shipping: null }));
+    assert.equal(shown(await run(unknown.deps, limit)).length, 0);
+    assert.equal(unknown.calls.reviews.length, 0);
+});
+
+test("minimum uses predicted ending cost including shipping only when known", async () => {
+    const minimum = (minPrice: number) => filtered({ minPrice });
+    assert.equal(shown(await run(checkedAuction().deps, minimum(293.99))).length, 1);
+    assert.equal(shown(await run(checkedAuction().deps, minimum(294))).length, 0);
+    assert.equal(shown(await run(checkedAuction(details(1, { shipping: null })).deps, minimum(294))).length, 1);
+    assert.equal(shown(await run({ ...checkedAuction().deps, async value() { return null; } }, minimum(294))).length, 1);
+});
+
+test("null catalog edition requires Unlimited photo evidence on Team Rocket but not a single-edition set", async () => {
+    for (const edition of ["1st edition", "shadowless", "", "unlimited"]) {
+        const { deps } = checkedAuction(undefined, undefined, false, edition);
+        deps.value = async () => value({ edition: null });
+        const [card] = shown(await run(deps, filtered({ edition: "any" })));
+        assert.equal(card?.predicted, edition === "unlimited" ? 289 : null, edition);
+        if (edition !== "unlimited") assert.equal(card?.range, null);
+    }
+    const single = { name: "Charizard", number: "4/130", set: "Base Set 2" };
+    const { deps } = checkedAuction(details(1, { title: "Charizard 4/130 Base Set 2 Holo" }), undefined, false, "");
+    deps.value = async () => value({ ...single, edition: null });
+    assert.equal(shown(await run(deps, filtered({ ...single, edition: "any" })))[0]?.predicted, 289);
+});
+
+test("condition window follows the Near Mint sales from Value to the market row", async () => {
+    const sales = Array.from({ length: 45 }, (_, id) => ({
+        id, title: "Dark Charizard 4/82 Team Rocket Unlimited Holo " + (id < 40 ? "LP" : "NM"),
+        soldOn: id < 40 ? "2026-12-17" : "2026-08-01", price: 200 + id, currency: "USD", saleType: "auction",
+        grader: null, grade: null, qualifier: null, variant: "Holofoil", attribution: "exact",
+        sellerCountry: "US", url: null, itemId: String(200000000000 + id),
+    }));
+    const result = await valueCard({ catalogId: printing.catalogId, target: { kind: "raw", condition: "any" }, today: "2026-12-21" },
+        undefined, {
+            async get() { return { id: printing.cardId, name: printing.name, number: "4", total_set_number: 82, set: { name: printing.set },
+                prices: [{ source: "tcgplayer", currency: "USD", variant: "Holofoil", condition: "Near Mint", market_price: 240 }] }; },
+            sales: { async load() { return { sales, complete: true }; } },
+            async read() { return { reads: new Map(), failed: false }; }, async label() { return null; }, async log() {},
+        });
+    assert.equal(result.estimate.windowDays, 30);
+    const events = await run({ ...checkedAuction().deps, async value() { return result; } });
+    const market = events.find(event => event.type === "market")?.market;
+    assert.equal(market?.salesUsed, 5);
+    assert.equal(market?.windowDays, 180);
 });

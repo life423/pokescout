@@ -652,8 +652,8 @@ test("a search reaching its real raw budget still compares completed copies", as
         const context = { searchId: f.data.searchId, rawSearch: true }, originalReview = f.services.review, originalCompare = f.services.compare;
         f.services.review = async (...args) => {
             try {
-                const held = await guard.reserve({ model: "gpt-6-luna", max_output_tokens: 100_000 }, context, "review");
-                await guard.settle(held, { service_tier: "priority", usage: { input_tokens: 0, output_tokens: 100_000 } });
+                const held = await guard.reserve({ model: "gpt-6-luna", max_output_tokens: 7_000 }, context, "review");
+                await guard.settle(held, { service_tier: "priority", usage: { input_tokens: 0, output_tokens: 7_000 } });
                 return await originalReview(...args);
             } catch (error) {
                 if (error instanceof SearchCostLimitError) throw new SearchRequestFailure("Review budget reached", "limit");
@@ -668,7 +668,7 @@ test("a search reaching its real raw budget still compares completed copies", as
         const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal, { workers: 1 });
         assert.equal(outcome.status, "limited");
         assert.ok(outcome.evaluation?.recommendations.length, "already completed reviews become picks");
-        assert.ok((await guard.summary(context.searchId)).committedUsd <= 3);
+        assert.ok((await guard.summary(context.searchId)).committedUsd <= 0.25);
     } finally {
         if (previous === undefined) delete process.env.POKESCOUT_AI_TIER; else process.env.POKESCOUT_AI_TIER = previous;
         await fs.rm(directory, { recursive: true, force: true });

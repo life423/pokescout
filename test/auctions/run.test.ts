@@ -29,7 +29,7 @@ function review(id: string, condition: "near-mint" | "lightly-played" = "near-mi
 }
 const printing = { catalogId: "pkmnprices-12927", cardId: 12927, name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo", edition: "unlimited", variant: "", image: null };
 const value = { printing, target: { kind: "raw", condition: "any" }, estimate: { price: 300, salesUsed: 60, windowDays: 90 },
-    conditions: [{ condition: "any", price: 300, estimated: false, salesUsed: 60 }, { condition: "NM", price: 318, estimated: false, salesUsed: 41 },
+    conditions: [{ condition: "any", price: 300, estimated: false, salesUsed: 60 }, { condition: "NM", price: 318, estimated: false, salesUsed: 41, windowDays: 180 },
         { condition: "LP", price: 262, estimated: false, salesUsed: 12 }, { condition: "MP", price: null, estimated: false, salesUsed: 0 }] } as unknown as CardValue;
 const request: AuctionRequest = { criteria: { name: "Dark Charizard", number: "4/82", set: "Team Rocket", finish: "holo", edition: "unlimited" }, catalogId: "pkmnprices-12927", windowHours: 10 };
 
@@ -59,7 +59,7 @@ test("auctions that pass the photo checks come back with a prediction from their
     const { deps, calls } = fakes([details(1, 0.6), details(2, 2.2, { shipping: null })]);
     const events = await run(deps);
     assert.deepEqual(events[0], { type: "started", searchId: SEARCH, found: 2 });
-    assert.deepEqual(events[1], { type: "market", market: { label: "Near Mint", price: 318, salesUsed: 41, windowDays: 90, others: [{ label: "Lightly Played", price: 262 }] } });
+    assert.deepEqual(events[1], { type: "market", market: { label: "Near Mint", price: 318, salesUsed: 41, windowDays: 180, others: [{ label: "Lightly Played", price: 262 }] } });
     const shown = auctions(events).sort((a, b) => a.endTime.localeCompare(b.endTime));
     assert.equal(shown.length, 2);
     assert.deepEqual({ grade: shown[0]!.grade, predicted: shown[0]!.predicted, nextBid: shown[0]!.nextBid, aboveUsual: shown[0]!.aboveUsual }, { grade: "NM", predicted: 289, nextBid: 152.5, aboveUsual: false });

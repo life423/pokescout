@@ -1,3 +1,4 @@
+import { printingEdition } from "../../shared/catalog-photo.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { photographedEdition } from "../search/listing-printing.ts";
 import { compareCardNumbers } from "../../shared/card-number.ts";
@@ -32,7 +33,11 @@ function photographedFinish(review: ListingReview): CardPrinting["finish"] | nul
 /** True when this copy is the value's printing: always when the search named the finish and edition,
  * otherwise only when the photos show the same ones. */
 export function copyIsPrinting(review: ListingReview, printing: CardPrinting, criteria: Required<CardSearchRequest>): boolean {
-    if (criteria.edition === "any" && printing.edition !== null && photographedEdition(review) !== printing.edition) return false;
+    if (criteria.edition === "any") {
+        const expected = printing.edition ?? printingEdition(printing.set, null);
+        const observed = photographedEdition(review);
+        if (expected ? observed !== expected : observed && observed !== "unlimited") return false;
+    }
     if (criteria.finish === "any" && photographedFinish(review) !== printing.finish) return false;
     return true;
 }

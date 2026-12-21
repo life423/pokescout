@@ -83,7 +83,7 @@ export interface DailyVolume { date: string; sales: number; median: number | nul
 export interface DailyPrice { date: string; price: number }
 
 /** Our eBay estimate for one raw condition (or every condition mixed), for the price-by-condition table. */
-export interface ConditionEstimate { condition: ConditionCode | "any"; price: number | null; estimated: boolean; salesUsed: number }
+export interface ConditionEstimate { condition: ConditionCode | "any"; price: number | null; estimated: boolean; salesUsed: number; windowDays: number | null }
 
 export interface SoldSummary {
     source: "pkmnprices" | "justtcg";

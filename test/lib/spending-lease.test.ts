@@ -22,7 +22,7 @@ test("[critical:sharedcaps] two OS processes cannot split the search ledgers or 
     const [a, b] = (await Promise.all([run("race"), run("race")])).map(r => JSON.parse(r.stdout));
     assert.equal(a.ebay + b.ebay, 30);
     assert.equal(a.price + b.price, 121);
-    assert.equal(a.ai + b.ai, Math.floor(3 / a.usd));
+    assert.equal(a.ai + b.ai, Math.floor(0.25 / a.usd));
     assert.ok(a.ai + b.ai > 0);
     await run("restart");
     assert.equal((await fs.readdir(path.join(dir, "ebay-daily-budget"))).filter(f => f.endsWith(".json")).length, 1);

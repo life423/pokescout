@@ -5,7 +5,7 @@ import { getAiUsageContext, withAiUsageContext, getAiDispatchSignal, withAiDispa
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createAiSpendingGuard, estimateRequestUsd, reportedUsd, SearchCostLimitError } from "../../server/ai/spending.ts";
+import { createAiSpendingGuard, estimateRequestUsd, reserveRawRequestUsd, reportedUsd, SearchCostLimitError } from "../../server/ai/spending.ts";
 
 const reading = (changes: Record<string, unknown> = {}) => ({ name: "Charizard", set: null, number: null, year: null,
     finish: null, edition: null, grader: null, grade: null, condition: null, unsupported: [], ...changes });
@@ -222,21 +222,21 @@ test("POKESCOUT_AI_LIMITS=off lifts stage ceilings and the per-search cap but ke
     }
 });
 
-test("ungraded searches bypass the old stage ceiling but retain a stricter configured cap", async () => {
+test("a configured cap can tighten the hard ungraded search budget", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
     try {
         const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
-        await guard.configure({ paused: false, perSearchCapUsd: 1 });
+        await guard.configure({ paused: false, perSearchCapUsd: 0.12 });
         const raw = { searchId: "5d9e2c41-0f3b-4a7e-8c6d-2b1a0e9f8d7c", rawSearch: true };
-        const body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
-        for (let i = 0; i < 3; i++) await guard.reserve(body(500000), raw, "review");
-        assert.ok((await guard.summary(raw.searchId)).committedUsd > 0.25);
-        await assert.rejects(guard.reserve(body(500000), raw, "review"), /spending cap/);
+        const body = (output: number) => ({ model: "gpt-6-luna", service_tier: "default", max_output_tokens: output });
+        for (let i = 0; i < 3; i++) await guard.reserve(body(68_000), raw, "review");
+        assert.ok((await guard.summary(raw.searchId)).committedUsd > 0.10);
+        await assert.rejects(guard.reserve(body(68_000), raw, "review"), /spending cap/);
         await assert.rejects(guard.reserve(body(600000), { searchId: "6e0f3d52-1a4c-4b8f-9d7e-3c2b1f0a9e8d" }, "review"), SearchCostLimitError);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 
-test("[critical:openai] the raw $3 cap survives restart and applies even with administrator-style limit exemptions", async () => {
+test("[critical:openai] the raw 25 cent cap survives restart and applies even with administrator-style limit exemptions", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "raw-cost-"));
     const previous = { limits: process.env.POKESCOUT_AI_LIMITS, daily: process.env.POKESCOUT_DAILY_AI_USD, tier: process.env.POKESCOUT_AI_TIER };
     process.env.POKESCOUT_AI_LIMITS = "off"; process.env.POKESCOUT_DAILY_AI_USD = "100"; process.env.POKESCOUT_AI_TIER = "fast";
@@ -245,15 +245,15 @@ test("[critical:openai] the raw $3 cap survives restart and applies even with ad
         await guard.configure({ paused: false, perSearchCapUsd: null });
         const searchId = "a1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7c";
         const raw = { searchId, rawSearch: true }, body = (output: number) => ({ model: "gpt-6-luna", max_output_tokens: output });
-        await guard.reserve(body(1_000_000), raw, "review");
-        await guard.reserve(body(1_000_000), raw, "review");
-        await assert.rejects(guard.reserve(body(1_000_000), raw, "review"), SearchCostLimitError, "leave room to finish the comparison");
+        await guard.reserve(body(80_000), raw, "review");
+        await guard.reserve(body(80_000), raw, "review");
+        await assert.rejects(guard.reserve(body(80_000), raw, "review"), SearchCostLimitError, "leave room to finish the comparison");
         const reopened = createAiSpendingGuard({ directory, holdWaitMs: 0 });
-        await reopened.reserve(body(500_000), { searchId }, "compare");
-        await assert.rejects(reopened.reserve(body(600_000), { searchId }, "chat"), SearchCostLimitError, "later work cannot bypass the persisted raw cap");
-        assert.ok((await reopened.summary(searchId)).committedUsd <= 3);
-        await reopened.configure({ paused: false, perSearchCapUsd: 0.2 });
-        await assert.rejects(reopened.reserve(body(500_000), { searchId: "c1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7c", rawSearch: true }, "review"), /spending cap/, "a lower configured cap still applies");
+        await reopened.reserve(body(55_000), { searchId }, "compare");
+        await assert.rejects(reopened.reserve(body(45_000), { searchId }, "chat"), SearchCostLimitError, "later work cannot bypass the persisted raw cap");
+        assert.ok((await reopened.summary(searchId)).committedUsd <= 0.25);
+        await reopened.configure({ paused: false, perSearchCapUsd: 0.10 });
+        await assert.rejects(reopened.reserve(body(120_000), { searchId: "c1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7c", rawSearch: true }, "review"), /spending cap/, "a lower configured cap still applies");
     } finally {
         for (const [key, value] of [["POKESCOUT_AI_LIMITS", previous.limits], ["POKESCOUT_DAILY_AI_USD", previous.daily], ["POKESCOUT_AI_TIER", previous.tier]] as const)
             if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -283,10 +283,10 @@ test("concurrent raw requests share one review budget across guard instances", a
         await a.configure({ paused: false, perSearchCapUsd: null });
         const context = { searchId: "d1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7c", rawSearch: true };
         const results = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => (index % 2 ? a : b).reserve(
-            { model: "gpt-6-luna", max_output_tokens: 1_000_000 }, context, "review")));
+            { model: "gpt-6-luna", max_output_tokens: 80_000 }, context, "review")));
         assert.equal(results.filter(result => result.status === "fulfilled").length, 2);
         assert.ok(results.filter(result => result.status === "rejected").every(result => result.reason instanceof SearchCostLimitError));
-        assert.ok((await a.summary(context.searchId)).committedUsd <= 2.75);
+        assert.ok((await a.summary(context.searchId)).committedUsd <= 0.20);
     } finally {
         for (const [key, value] of [["POKESCOUT_AI_LIMITS", previous.limits], ["POKESCOUT_DAILY_AI_USD", previous.daily], ["POKESCOUT_AI_TIER", previous.tier]] as const)
             if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -306,13 +306,10 @@ test("raw image workers reserve the full documented context bound before dispatc
             input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==", detail: "high" }] };
         const results = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => (index % 2 ? a : b).reserve(body, context, "review")));
         const accepted = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-        assert.equal(accepted.length, 2);
+        assert.equal(accepted.length, 0, "an uncounted image could exceed the entire allowance");
         assert.ok(results.filter(result => result.status === "rejected").every(result => result.reason instanceof SearchCostLimitError));
-        assert.equal((await a.summary(context.searchId)).capUsd, 3);
-        await Promise.all(accepted.map(reservation => a.settle(reservation, { service_tier: "priority", usage: {
-            input_tokens: 1_050_000, output_tokens: 9000, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 1_050_000,
-                cache_write_tokens_details: { ttl_30m_tokens: 0, ttl_12h_tokens: 1_050_000 } } } })));
-        assert.ok((await a.summary(context.searchId)).settledUsd <= 3);
+        assert.equal((await a.summary(context.searchId)).capUsd, 0.25);
+        assert.equal((await a.summary(context.searchId)).committedUsd, 0);
         await assert.rejects(a.reserve(body, context, "review"), SearchCostLimitError);
         const comparison = await a.reserve({ model: "gpt-6-luna", max_output_tokens: 900 }, context, "compare");
         assert.ok(comparison, "the final comparison can still use its reserved budget");
@@ -330,7 +327,7 @@ test("raw reservations retain their hold if the receipt omits its billing tier",
         await guard.configure({ paused: false, perSearchCapUsd: null });
         const context = { searchId: "d1e2c341-0f3b-4a7e-8c6d-2b1a0e9f8d7e", rawSearch: true };
         const reservation = await guard.reserve({ model: "gpt-6-luna", max_output_tokens: 9000,
-            input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] }, context, "review");
+            input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] }, context, "review", undefined, 1000);
         const held = (await guard.summary(context.searchId)).heldUsd;
         await guard.settle(reservation, { usage: { input_tokens: 1, output_tokens: 1 } });
         assert.equal((await guard.summary(context.searchId)).settledUsd, held);
@@ -361,7 +358,7 @@ test("a request that fits once other holds settle waits for them instead of endi
 test("raw image workers wait for their own in-flight daily reservations to settle", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "raw-daily-holds-"));
     const previous = { daily: process.env.POKESCOUT_DAILY_AI_USD, tier: process.env.POKESCOUT_AI_TIER };
-    process.env.POKESCOUT_DAILY_AI_USD = "1.5";
+    process.env.POKESCOUT_DAILY_AI_USD = "0.018";
     process.env.POKESCOUT_AI_TIER = "fast";
     try {
         const guard = createAiSpendingGuard({ directory, holdWaitMs: 5000 });
@@ -369,15 +366,15 @@ test("raw image workers wait for their own in-flight daily reservations to settl
         const context = { searchId: "6b1f1d2e-7a55-4c3b-9d0e-1f2a3b4c5d6e", rawSearch: true };
         const body = { model: "gpt-6-luna", max_output_tokens: 9000,
             input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] };
-        const first = await guard.reserve(body, context, "review");
-        const second = guard.reserve(body, context, "review");
+        const first = await guard.reserve(body, context, "review", undefined, 1000);
+        const second = guard.reserve(body, context, "review", undefined, 1000);
         await new Promise(resolve => setTimeout(resolve, 300));
         await guard.settle(first, { service_tier: "priority", usage: { input_tokens: 1000, output_tokens: 1000,
             input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } } });
         const held = await second;
         assert.ok(held);
-        assert.ok((await guard.sharedDailyBudget()).committedUsd <= 1.5);
-        assert.ok((await guard.summary(context.searchId)).committedUsd <= 3);
+        assert.ok((await guard.sharedDailyBudget()).committedUsd <= 0.018);
+        assert.ok((await guard.summary(context.searchId)).committedUsd <= 0.25);
     } finally {
         for (const [key, value] of [["POKESCOUT_DAILY_AI_USD", previous.daily], ["POKESCOUT_AI_TIER", previous.tier]] as const)
             if (value === undefined) delete process.env[key]; else process.env[key] = value;
@@ -397,13 +394,13 @@ test("concurrent counted image requests cannot reserve or settle beyond the raw 
             input: [{ type: "input_image", image_url: "data:image/jpeg;base64,AA==" }] };
         const results = await Promise.allSettled(Array.from({ length: 500 }, () => guard.reserve(body, context, "review", undefined, 5000)));
         const accepted = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-        assert.ok(accepted.length > 300, "standard raw reviews must not reserve Fast prices");
+        assert.equal(accepted.length, Math.floor(0.20 / reserveRawRequestUsd(body, 5000, "standard")), "standard raw reviews must not reserve Fast prices");
         assert.ok(results.some(result => result.status === "rejected"), "the review budget still stops excess work");
-        assert.ok((await guard.summary(context.searchId)).committedUsd <= 2.75);
+        assert.ok((await guard.summary(context.searchId)).committedUsd <= 0.20);
         await Promise.all(accepted.map(item => guard.settle(item, { service_tier: "default", usage: {
             input_tokens: 9096, output_tokens: 9000, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 9096,
                 cache_write_tokens_details: { ttl_30m_tokens: 0, ttl_12h_tokens: 9096 } } } })));
-        assert.ok((await guard.summary(context.searchId)).settledUsd <= 3);
+        assert.ok((await guard.summary(context.searchId)).settledUsd <= 0.25);
     } finally {
         for (const [key, value] of [["POKESCOUT_DAILY_AI_USD", previous.daily], ["POKESCOUT_AI_TIER", previous.tier]] as const)
             if (value === undefined) delete process.env[key]; else process.env[key] = value;

@@ -1,4 +1,5 @@
-import { observe, gradeRow } from "../db/observations.ts";
+import { auditGrade } from "../db/search-audit.ts";
+import { gradeRow } from "../db/observations.ts";
 import { savedGrades } from "./saved-grades.ts";
 import { cleanNoteAnswers } from "../../shared/scanner/grade-notes.ts";
 import { randomUUID } from "node:crypto";
@@ -125,7 +126,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                     result.savedToGrades = true;
                 } catch { console.error("Could not save a personal grade."); }
             }
-            observe(() => gradeRow(user.id, result, photos.notes ?? null, photos.images));
+            void auditGrade(() => gradeRow(user.id, result, photos.notes ?? null, photos.images));
             res.json(result);
         } catch (error) {
             if (abort.signal.aborted) return;

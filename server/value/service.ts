@@ -142,7 +142,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             const copy = checked.map(sale => ({ ...sale }));
             const each = estimateValue(copy, { kind: "raw", condition }, today, reads);
             if (condition === "any") anySales = copy;
-            return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed };
+            return { condition, price: each.price, estimated: each.estimated, salesUsed: each.salesUsed, windowDays: each.windowDays };
         }) : [];
         const estimate = estimateValue(checked, request.target, today, reads);
         if (!complete && estimate.price !== null) estimate.basis += "; based on a limited saved sample, so older sales may be missing";

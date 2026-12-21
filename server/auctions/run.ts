@@ -83,7 +83,7 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
         return { label: `${criteria.grader} ${criteria.grade}`, price: value.estimate.price, salesUsed: value.estimate.salesUsed, windowDays: value.estimate.windowDays, others: [] };
     const row = (code: ConditionCode) => value.conditions.find(entry => entry.condition === code);
     const nm = row("NM");
-    return { label: CONDITION_NAMES.NM, price: nm?.price ?? null, salesUsed: nm?.salesUsed ?? 0, windowDays: value.estimate.windowDays,
+    return { label: CONDITION_NAMES.NM, price: nm?.price ?? null, salesUsed: nm?.salesUsed ?? 0, windowDays: nm?.windowDays ?? null,
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 
@@ -133,21 +133,32 @@ export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest
         soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual, method: card.method, features: card.features };
 }
 
-/** Only eBay facts rule an auction out before the photos: offer type, availability, lots and proxies. */
-const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) => !inspectListingPreflight(details, criteria, now).excluded;
+const cents = (amount: number) => Math.round(amount * 100);
+
+// The next bid is actionable now. A prediction above the maximum need not rule it out.
+function withinMaximum(details: ListingDetails, maximum: number | null): boolean {
+    if (maximum == null) return true;
+    const currentBid = details.auctionBids?.currentBid ?? details.price;
+    if (currentBid == null || details.shipping == null) return false;
+    const next = nextBid({ currentBid, bids: details.bids ?? 0, minimumBid: details.auctionBids?.minimumBid });
+    return cents(next) + cents(details.shipping) <= cents(maximum);
+}
+
+const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) =>
+    withinMaximum(details, criteria.maxPrice) && !inspectListingPreflight(details, criteria, now).excluded;
 
 export async function findAuctions(request: AuctionRequest, searchId: string, emit: (event: AuctionEvent) => void, signal: AbortSignal,
     overrides: Partial<AuctionDependencies> = {}): Promise<void> {
     const deps = { ...LIVE, ...overrides };
     const criteria = parseCardSearch(request.criteria);
-    // Every auction search, raw or graded, is held to the raw-search AI limits: $3 for the search and
-    // $2.75 for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
+    // Every auction search, raw or graded, is held to the raw-search AI limits of 25 cents for the search and
+    // 20 cents for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
     await withShippingDestination(() => withAiUsageContext({ searchId, rawSearch: true }, () => withProviderContext({ searchId, listingType: "auction", browseMode: "interactive-card-search" }, async () => {
         const started = deps.now();
         let stopped: AuctionStop | null = null;
         // Prices load beside the eBay work, inside this search's own accounting: Value's PKMNPrices
         // credits are capped at its usual 121 under this search ID, and its AI title reads share the
-        // search's ledger entry (the $3 ceiling) instead of opening a second one.
+        // search's ledger entry (the 25-cent ceiling) instead of opening a second one.
         const valueError = { stop: null as AuctionStop | null };
         const valued = withProviderContext({ creditCap: CREDIT_CAPS.value }, () => withAiUsageContext({ searchId, rawSearch: true },
             () => withPriceResearchSignal(signal, () => deps.value(request, criteria, signal))))
@@ -207,10 +218,13 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             // check is not the copy that was checked, so it is left out.
             const details = await deps.details(summary.id, signal);
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
+            if (!withinMaximum(details, criteria.maxPrice)) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
             const now = deps.now().getTime();
             const today = new Date(now).toISOString().slice(0, 10);
             const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
+            if (card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
+                cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice)) return;
             if (card && Date.parse(card.endTime) > now) {
                 const { soldValue: _base, method: _method, features: _features, ...auction } = card;
                 const sighting = sightingOf(card, criteria);
