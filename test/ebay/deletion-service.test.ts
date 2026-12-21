@@ -3,7 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:net";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,12 +13,6 @@ import { setTimeout as wait } from "node:timers/promises";
 test("standalone loopback receiver gets a trusted key and cleans its shared store without the UI running", { timeout: 90000 }, async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pokescout-service-"));
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
-    const reserve = createServer().listen(0, "127.0.0.1");
-    await once(reserve, "listening");
-    const address = reserve.address();
-    assert.ok(address && typeof address !== "string");
-    reserve.close();
-    await once(reserve, "close");
     const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const mock = path.join(dir, "mock-ebay.mjs");
     await fs.writeFile(mock, `
@@ -36,13 +29,13 @@ test("standalone loopback receiver gets a trusted key and cleans its shared stor
     const child = spawn(process.execPath, ["--import", "tsx", "--import", pathToFileURL(mock).href, "scripts/ebay-deletions.ts"], {
         env: { ...process.env, DOTENV_CONFIG_PATH: path.join(dir, ".env"), POKEMON_FLIPPER_DATA_DIR: dir,
             POKEMON_FLIPPER_STORAGE: "file", EBAY_CLIENT_ID: "fixture", EBAY_CLIENT_SECRET: "fixture",
-            EBAY_DELETION_PORT: String(address.port), EBAY_DELETION_ENDPOINT: "https://example.org/ebay/account-deletion",
+            EBAY_DELETION_PORT: "0", EBAY_DELETION_ENDPOINT: "https://example.org/ebay/account-deletion",
             EBAY_DELETION_VERIFICATION_TOKEN: token },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     let logs = "";
-    child.stdout.on("data", data => logs += data);
-    child.stderr.on("data", data => logs += data);
+    child.stdout!.on("data", data => logs += data);
+    child.stderr!.on("data", data => logs += data);
     t.after(() => { if (child.exitCode === null && !child.signalCode) child.kill(); });
     async function until(operation: string, check: () => Promise<boolean>) {
         while (!t.signal.aborted) {
@@ -52,20 +45,17 @@ test("standalone loopback receiver gets a trusted key and cleans its shared stor
         }
         t.signal.throwIfAborted();
     }
-    const url = "http://127.0.0.1:" + address.port + "/ebay/account-deletion";
-    // The child loads TypeScript on a cold start. Only retry a connection
-    // refusal before it listens. An actual failed challenge must fail the test.
-    await until("startup", async () => {
-        try {
-            const challenge = await fetch(url + "?challenge_code=demo", { signal: t.signal });
-            assert.equal(challenge.status, 200);
-            assert.match((await challenge.json()).challengeResponse, /^[a-f0-9]{64}$/);
-            return true;
-        } catch (error) {
-            if (error instanceof TypeError && (error.cause as NodeJS.ErrnoException)?.code === "ECONNREFUSED") return false;
-            throw error;
-        }
-    });
+    // The receiver owns its socket continuously from bind through cleanup.
+    // No port reservation gap, startup polling or dependence on log wording.
+    const [{ port }] = await Promise.race([
+        once(child, "message", { signal: t.signal }),
+        once(child, "exit", { signal: t.signal }).then(() => { throw new Error("Receiver exited before listening"); }),
+    ]);
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+    const url = "http://127.0.0.1:" + port + "/ebay/account-deletion";
+    const challenge = await fetch(url + "?challenge_code=demo", { signal: t.signal });
+    assert.equal(challenge.status, 200);
+    assert.match((await challenge.json()).challengeResponse, /^[a-f0-9]{64}$/);
     const file = path.join(dir, "price-cache", "a".repeat(40) + ".json");
     await fs.writeFile(file, JSON.stringify({ savedAt: new Date().toISOString(), data: { seller: { username: "private-fixture" }, grade: 8 } }));
     const body = JSON.stringify({ metadata: { topic: "MARKETPLACE_ACCOUNT_DELETION", schemaVersion: "1.0" },
