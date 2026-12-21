@@ -442,7 +442,14 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;
         let stage: PageStage = "prepare";
-        try { response = await dependencies.search(pageParameters, signal, next => { stage = next; }); }
+        const timings: Partial<Record<PageStage | "publish", number>> = {};
+        let since = performance.now();
+        const finish = (name: PageStage | "publish") => {
+            const now = performance.now();
+            timings[name] = (timings[name] ?? 0) + Math.round(now - since);
+            since = now;
+        };
+        try { response = await dependencies.search(pageParameters, signal, next => { finish(stage); stage = next; }); }
         catch (error) {
             signal?.throwIfAborted();
             if (!pages) throw error;
@@ -460,6 +467,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             break;
         }
         signal?.throwIfAborted();
+        finish(stage);
         pages++;
         const items = (response.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE);
         if (dependencies.quoteShipping === quotedShipping) {
@@ -469,6 +477,10 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         for (const item of items) if (!unique.has(item.itemId)) unique.set(item.itemId, item);
         if (Number.isSafeInteger(response.total) && response.total! >= 0) totalFound = Math.max(totalFound, response.total!);
         if (onBatch) await onBatch(snapshot());
+        if (dependencies.quoteShipping === quotedShipping) {
+            finish("publish");
+            console.info("browse-page-ms", JSON.stringify({ page: pages, ...timings }));
+        }
         if (items.length < SEARCH_PAGE_SIZE || totalFound > 0 && (page + 1) * SEARCH_PAGE_SIZE >= totalFound) break;
     }
     return snapshot();

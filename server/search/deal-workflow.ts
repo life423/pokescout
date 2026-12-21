@@ -81,6 +81,24 @@ function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): Se
     return ordered;
 }
 
+// A small item-price difference is weak evidence before shipping is known.
+// Keep the existing exact-match slots, preferring fuller photos within each
+// 5% band. Anchor each band at its lowest price so near ties cannot cascade.
+function prioritizeQuoteGalleries(rows: SearchListing[], eligible: (row: SearchListing) => boolean) {
+    const slots = rows.flatMap((row, i) => eligible(row) ? [i] : []);
+    const at = (i: number) => rows[slots[i]!]!;
+    const cents = (i: number) => Math.round(at(i).price! * 100);
+    for (let start = 0; start < slots.length;) {
+        let end = start + 1;
+        while (end < slots.length && cents(end) * 100 <= cents(start) * 105) end++;
+        const band = slots.slice(start, end).map(slot => rows[slot]!);
+        const detailed = (row: SearchListing) => Number(row.images!.length >= 6);
+        band.sort((a, b) => detailed(b) - detailed(a));
+        band.forEach((row, i) => { rows[slots[start + i]!] = row; });
+        start = end;
+    }
+}
+
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
 /** Standard processing took about 32% more total worker time than Fast
@@ -244,12 +262,13 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const conflicts = new Set(unknown.filter(quoteConflict));
                     const candidates = prioritizeRawListings(unknown.sort((a,b) => a.price! - b.price!), criteria)
                         .sort((a,b) => Number(conflicts.has(a)) - Number(conflicts.has(b)) || Number(disclosed(a)) - Number(disclosed(b)));
-                    // Keep the two cheapest eligible probes. Give one early chance to a
-                    // well-photographed match within the first twenty, before quotes run out.
                     const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
+                    const exact = (row: SearchListing) => !!number && !conflicts.has(row) && !disclosed(row) &&
+                        matchesPrintingTitle(row, criteria, number);
+                    prioritizeQuoteGalleries(candidates, exact);
+                    // Also allow one detailed gallery from outside the opening price band.
                     if (number && !detailedProbeStarted && candidates.length > quoteLimit - metrics.attempted - pendingProbes) {
-                        const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 &&
-                            !disclosed(row) && !conflicts.has(row) && matchesPrintingTitle(row, criteria, number))
+                        const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 && exact(row))
                             .sort((a,b) => b.images!.length - a.images!.length)[0];
                         const index = rich ? candidates.indexOf(rich) : -1;
                         detailedId = rich?.id;

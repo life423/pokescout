@@ -6,7 +6,7 @@ import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
+import { cleanupYield, sellerPrivacy } from "../../server/ebay/seller-privacy.ts";
 import { createCacheStore } from "../../server/lib/cache.ts";
 import { deletionPath, deletionReceiver } from "../../server/ebay/account-deletion.ts";
 
@@ -134,6 +134,72 @@ test("a corrupt deletion journal blocks the entire burst and one broken destinat
     await fs.mkdir(file + ".dir");
     await Promise.all([assert.rejects(write(file + ".dir")), write(file)]);
     assert.equal(JSON.parse(await fs.readFile(file, "utf8")).data.seller.username, "keep");
+});
+
+test("an active search can pause expiry, while new deletion notices still scrub immediately", async t => {
+    const { directory, privacy, cache } = await fixture(t);
+    await cache.write("before", { seller: { username: "remove" }, price: 65 });
+    const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const routine = privacy.sweep(3600_000, signal, () => { paused.resolve(); return resume.promise; });
+    await paused.promise;
+    try {
+        await cache.write("during", { seller: { username: "remove" }, price: 80 });
+        await privacy.accept("live-deletion", { username: "remove" });
+        assert.deepEqual(await cache.read("before", 1), { seller: null, price: 65 });
+        const urgent = await privacy.sweep(0, signal, () => { throw new Error("must not pause deletion"); });
+        assert.equal(urgent.removed, 2);
+        assert.equal(urgent.processed, 1);
+    } finally { resume.resolve(); }
+    assert.equal((await routine).files, 2);
+    assert.deepEqual(await sellerPrivacy(directory).sweep(), { files: 2, removed: 0, processed: 0, skipped: 0 });
+});
+
+test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {
+    const tick = Promise.withResolvers<void>();
+    let time = 0, busy = true;
+    const pause = cleanupYield(() => busy, new AbortController().signal, async () => {
+        await tick.promise;
+        time += 30_000;
+    }, () => time);
+    const first = pause(), second = pause();
+    assert.ok(first && second);
+    busy = false;
+    tick.resolve();
+    await Promise.all([first, second]);
+    assert.equal(time, 30_000);
+    assert.equal(pause(), undefined);
+    busy = true;
+    await pause();
+    assert.equal(time, 120_000);
+    assert.equal(pause(), undefined);
+});
+
+test("a deployment interrupts background cleanup without acknowledging an unfinished deletion", async t => {
+    const { directory, privacy } = await fixture(t);
+    const file = (i: number) => path.join(directory, i.toString(16).padStart(40, "0") + ".json");
+    const entry = { savedAt: new Date().toISOString(), data: { seller: { username: "removed" }, price: 65 } };
+    for (let i = 0; i < 140; i++) await fs.writeFile(file(i), JSON.stringify(entry));
+    await privacy.accept("during-rollout", { username: "removed" });
+    const controller = new AbortController();
+    const read = fs.readFile;
+    let interrupted = false;
+    const hook = t.mock.method(fs, "readFile", async (name, ...args) => {
+        if (String(name).endsWith(".json") && !interrupted) {
+            interrupted = true;
+            controller.abort();
+        }
+        return read(name, ...args);
+    });
+    await assert.rejects(privacy.sweep(3600_000, controller.signal), { name: "AbortError" });
+    hook.mock.restore();
+    const restarted = sellerPrivacy(directory);
+    const result = await restarted.sweep();
+    assert.equal(result.processed, 1);
+    assert.equal(result.files, 140);
+    assert.ok(result.removed > 0);
+    for (let i = 0; i < 140; i++)
+        assert.deepEqual(JSON.parse(await read(file(i), "utf8")).data, { seller: null, price: 65 });
 });
 
 test("seven-day cleanup also covers legacy cache entries, expired copies and failed work", async t => {

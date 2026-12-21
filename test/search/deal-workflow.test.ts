@@ -1266,6 +1266,36 @@ for (const suspect of ["Pichu 39/108 Neo Genesis", "Japanese Pichu No. 172 Neo G
     });
 }
 
+test("a late two-photo copy just below a well photographed Pichu cannot crowd it out of the five quotes", async () => {
+    const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
+    const f = harness(Array.from({ length: 7 }, () => pichu));
+    for (const [i, row] of f.rows.entries()) {
+        row.title = "Pichu 012/111 Neo Genesis Unlimited Holo";
+        row.price = [38, 46, 54.74, 60, 65, 99, 63.86][i]!;
+        row.shipping = row.total = null;
+        row.images = Array.from({ length: [2, 3, 3, 15, 12, 17, 2][i]! }, (_, j) => row.image + "?n=" + j);
+    }
+    const target = f.rows[4]!, late = f.rows[6]!;
+    const quotes: string[] = [];
+    const read = f.services.review;
+    f.services.review = async (...args) => {
+        const report = await read(...args);
+        if (args[0] === f.rows[0]) report.identityTriage = "rejected";
+        return { ...report, availablePhotoCount: args[0].images!.length };
+    };
+    f.services.recover = async id => {
+        quotes.push(id);
+        return id === target.id ? { price: 65, shipping: 8.95, total: 73.95, availability: "ACTIVE", shippingDestination: zip, checkedAt: at } : null;
+    };
+    const first = { ...f.data, candidates: f.rows.slice(0, -1), identityCandidateIds: f.rows.slice(0, -1).map(row => row.id) };
+    async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
+    await runDealWorkflow(first, exact(pichu), f.services, f.events, new AbortController().signal, { workers: 22, incoming: later() });
+    assert.equal(quotes.length, 5);
+    assert.ok(quotes.includes(f.rows[1]!.id), "the cheaper matching copy still gets a quote");
+    assert.ok(!quotes.includes(late.id), "the two-photo listing should not displace the 12-photo listing");
+    assert.ok(f.calls.some(call => call.stage === "deep" && call.id === target.id), "the $73.95 copy reaches condition review");
+});
+
 test("an incorrect title alone cannot prevent a photographed Pichu from recovering shipping", async () => {
     const pichu = card({ name: "Pichu", set: "Neo Genesis", number: "12/111", catalogId: "neo1-12" });
     const f = harness([pichu]);
