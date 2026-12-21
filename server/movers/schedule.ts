@@ -2,6 +2,7 @@ import type { MoversSnapshot } from "../../shared/movers/types.ts";
 import { rankMovers } from "./rank.ts";
 import { maxRequestsFromEnv, scanJustTcg, type ScanOptions, type ScanStop } from "./scan.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
+import { imageCountsText, missingImages, resolveMoverImages, type ImageCache, type ImageLookup, type ImageRunCounts } from "./images.ts";
 
 const ZONE = "America/Chicago";
 const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
@@ -19,16 +20,33 @@ export function moversKey(env: NodeJS.ProcessEnv = process.env): string | undefi
     return env.MOVERS_JUSTTCG_API_KEY?.trim() || env.JUSTTCG_API_KEY?.trim() || undefined;
 }
 
-export interface RunResult { saved: boolean; stop: ScanStop; requestsUsed: number; cards: number }
+export interface RunResult { saved: boolean; stop: ScanStop; requestsUsed: number; cards: number; images?: ImageRunCounts }
+export interface ImageOptions { cache?: ImageCache; lookup?: ImageLookup }
+
+/** Adds card pictures; a failure keeps the snapshot as it is. */
+async function withImages(snapshot: MoversSnapshot, images: ImageOptions | undefined, now: () => Date) {
+    try { return await resolveMoverImages(snapshot, { ...images, now }); }
+    catch { return { snapshot, counts: undefined, changed: false }; }
+}
 
 /** One scan: rank and save only when the cursor reached the end. */
-export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date }): Promise<RunResult> {
-    const { store, now = () => new Date(), ...scan } = options;
+export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions }): Promise<RunResult> {
+    const { store, now = () => new Date(), images, ...scan } = options;
     const result = await scanJustTcg({ ...scan, key: options.key ?? moversKey() });
     if (!result.complete) return { saved: false, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length };
-    const snapshot: MoversSnapshot = { version: 1, generatedAt: now().toISOString(), source: "justtcg", lists: rankMovers(result.cards), requestsUsed: result.requestsUsed };
-    await store.save(snapshot);
-    return { saved: true, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length };
+    const ranked: MoversSnapshot = { version: 1, generatedAt: now().toISOString(), source: "justtcg", lists: rankMovers(result.cards), requestsUsed: result.requestsUsed };
+    const pictured = await withImages(ranked, images, now);
+    await store.save(pictured.snapshot);
+    return { saved: true, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length, images: pictured.counts };
+}
+
+/** Boot-time fill: pictures for a saved snapshot, no JustTCG calls. Saves only when a row changed. */
+export async function backfillMoverImages(store: MoversStore, options: { images?: ImageOptions; now?: () => Date } = {}): Promise<ImageRunCounts | null> {
+    const latest = await store.load();
+    if (!latest || !missingImages(latest)) return null;
+    const result = await withImages(latest, options.images, options.now ?? (() => new Date()));
+    if (result.changed) await store.save(result.snapshot);
+    return result.counts ?? null;
 }
 
 export interface ScheduleOptions {
@@ -40,6 +58,8 @@ export interface ScheduleOptions {
     /** How often to check the clock. */
     checkEveryMs?: number;
     log?: Pick<Console, "info" | "warn">;
+    /** Defaults to the PKMNPrices lookup and images.json next to the snapshot. */
+    images?: ImageOptions;
 }
 export interface MoversSchedule { stop(): void; /** Runs one check now; resolves when any run it started ends. */ check(): Promise<void> }
 
@@ -55,10 +75,11 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
     const store = options.store ?? createMoversStore();
     const now = options.now ?? (() => new Date());
     const hour = runHourFromEnv(env.MOVERS_RUN_HOUR_CT);
-    const run = options.run ?? (() => runMoversScan({ store, now, key: moversKey(env), maxRequests: maxRequestsFromEnv(env.MOVERS_MAX_REQUESTS) }));
+    const run = options.run ?? (() => runMoversScan({ store, now, key: moversKey(env), maxRequests: maxRequestsFromEnv(env.MOVERS_MAX_REQUESTS), images: options.images }));
     let attemptedDay: string | null = null;
     let running: Promise<void> | null = null;
     let everSaved = false;
+    let backfilled = false;
 
     async function check(): Promise<void> {
         if (running) return running;
@@ -72,11 +93,21 @@ export function startMoversSchedule(options: ScheduleOptions = {}): MoversSchedu
             try {
                 const latest = await store.load().catch(() => null);
                 if (latest) everSaved = true;
-                if (latest && (early || centralDay(new Date(latest.generatedAt)) === today)) { if (!early) attemptedDay = today; return; }
+                if (latest && (early || centralDay(new Date(latest.generatedAt)) === today)) {
+                    if (!early) attemptedDay = today;
+                    // Once per boot: fill pictures the saved lists lack (no JustTCG calls).
+                    if (!backfilled) {
+                        backfilled = true;
+                        const counts = await backfillMoverImages(store, { images: options.images, now }).catch(() => null);
+                        if (counts) log.info(`Movers images: ${imageCountsText(counts)}`);
+                    }
+                    return;
+                }
                 attemptedDay = today;
                 const result = await run();
                 if (result.saved) everSaved = true;
-                if (result.saved) log.info(`Movers: saved today's snapshot (${result.cards} cards, ${result.requestsUsed} requests).`);
+                if (result.saved) { backfilled = true; log.info(`Movers: saved today's snapshot (${result.cards} cards, ${result.requestsUsed} requests).`); }
+                if (result.images) log.info(`Movers images: ${imageCountsText(result.images)}`);
                 else log.warn(`Movers: scan stopped early (${result.stop}) after ${result.requestsUsed} requests; keeping the last snapshot.`);
             } catch (error) {
                 log.warn("Movers: scan failed; keeping the last snapshot.", error instanceof Error ? error.message : "");

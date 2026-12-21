@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
 import { CHANGE_LABELS, detailText, dollarMoves, dollars, money, percent, ruleText, salesText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
 
 const WINDOWS: MoverWindow[] = ["24h", "7d", "30d"];
@@ -12,10 +13,6 @@ type Load = { state: "loading" } | { state: "error" } | { state: "ready"; data: 
 
 function Arrow({ direction, size = 12 }: { direction: MoverDirection; size?: number }) {
     return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12"><path d={direction === "up" ? UP_ARROW : DOWN_ARROW} fill="currentColor" /></svg>;
-}
-/** A plain card-shaped placeholder until card images are mapped (see docs/claude/movers-wiring.md). */
-function Thumb({ className }: { className: string }) {
-    return <span className={className} aria-hidden="true"><span /></span>;
 }
 function Spark({ values, className }: { values?: number[]; className: string }) {
     const points = sparkPoints(values);
@@ -111,7 +108,7 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                     {rows.slice(0, 5).map((row, i) => <li key={row.tcgplayerId + row.printing} className={i > 2 ? styles.podiumExtra : undefined}>
                         <button type="button" className={styles.podiumCard} onClick={() => open(row)} aria-label={label(row)}>
                             <span className={styles.podiumTop}>
-                                <Thumb className={styles.podiumThumb} />
+                                <Thumb key={row.imageUrl} className={styles.podiumThumb} src={row.imageUrl} />
                                 <span className={styles.podiumName}>
                                     <span className={styles.rankBadge}>No. {i + 1}</span>
                                     <strong>{row.name}</strong>
@@ -139,7 +136,7 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                         {rows.slice(3, showAll ? 100 : 50).map((row, offset) => <li key={row.tcgplayerId + row.printing} className={offset < 2 ? styles.rowNearTop : undefined}>
                             <button type="button" className={styles.row} onClick={() => open(row)} aria-label={`No. ${offset + 4}. ${label(row)}`}>
                                 <span className={styles.rank}>{offset + 4}</span>
-                                <Thumb className={styles.thumb} />
+                                <Thumb key={row.imageUrl} className={styles.thumb} src={row.imageUrl} />
                                 <span className={styles.cardText}>
                                     <strong>{row.name}</strong>
                                     <span className={styles.muted}>{detailText(row)}<span className={styles.inlineSales}> · {salesText(row, period)}</span></span>
@@ -166,7 +163,7 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                     <ol className={styles.dollarList}>
                         {dollarMoves(rows, direction).map(row => <li key={row.tcgplayerId + row.printing}>
                             <button type="button" className={styles.dollarRow} onClick={() => open(row)} aria-label={`${row.name}: ${dollars(row.changeUsd)}, now ${money(row.price)}. See value`}>
-                                <Thumb className={styles.dollarThumb} />
+                                <Thumb key={row.imageUrl} className={styles.dollarThumb} src={row.imageUrl} />
                                 <span className={styles.cardText}><strong>{row.name}</strong><span className={styles.muted}>{money(row.price)}</span></span>
                                 <strong className={styles.change}>{dollars(row.changeUsd)}</strong>
                             </button>
