@@ -92,10 +92,10 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
     // A card opened past No. 50 (from a link or the dollar panel) shows the longer list.
     useEffect(() => { if (openIndex >= 50 && !showAll) setShowAll(true); }, [openIndex, showAll]);
     useEffect(() => {
-        if (openIndex < 0 || scrolled.current) return;
+        if (openIndex < 0 || openIndex >= shown.length || scrolled.current) return;
         scrolled.current = true;
         requestAnimationFrame(() => document.querySelector(`[data-card="${openKey}"]`)?.scrollIntoView({ block: "center" }));
-    }, [openIndex, openKey]);
+    }, [openIndex, openKey, shown.length]);
     const closeDetails = useCallback((focusRow = true) => {
         const key = openKey;
         if (pushed.current) { pushed.current = false; window.history.back(); }
