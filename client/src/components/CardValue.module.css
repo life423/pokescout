@@ -110,11 +110,6 @@
 .sourceBody { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-5) var(--space-4); }
 .source[hidden] { display: none; }
 .sourceNote { color: var(--text-muted); font-size: var(--text-sm); }
-.tcgTable { border-collapse: collapse; width: 100%; font-size: var(--text-sm); }
-.tcgTable th, .tcgTable td { padding: var(--space-2) 0; border-top: 1px solid var(--border-soft); }
-.tcgTable th { text-align: left; font-weight: 500; color: var(--text-soft); }
-.tcgTable td { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
-.tcgTable tr[data-current] th, .tcgTable tr[data-current] td { color: var(--text); font-weight: 800; }
 .sales { list-style: none; margin: 0; padding: 0; display: grid; }
 .relatedSales { border-top: 1px solid var(--border-soft); font-size: var(--text-sm); }
 .relatedSales summary { min-height: var(--tap); padding-block: var(--space-3); color: var(--link); font-weight: 650; cursor: pointer; }
@@ -136,10 +131,28 @@
     .saleTitle { grid-column: 1 / -1; }
     .saleLink { grid-column: 1 / -1; justify-self: start; }
 }
+/* TCGplayer's rows: the same row as a sale, with a condition in place of the date and a total per window. */
+.conditionRow { grid-template-columns: 9.5rem 5.5rem minmax(0, 1fr) minmax(0, 1fr); min-height: var(--tap); }
+.conditionRow[data-totals] { min-height: 3.75rem; }
+.conditionName { color: var(--text-soft); white-space: nowrap; }
+.totalRange { white-space: nowrap; }
+.conditionRow[data-current] .conditionName { color: var(--text); font-weight: 750; }
+.conditionRow .saleTitle { font-variant-numeric: tabular-nums; }
+.saleTitle[data-none] { color: var(--text-muted); }
+.totalWait { height: .875rem; width: min(9rem, 80%); border-radius: var(--radius-control); background: var(--surface-raised); animation: pulse 1.2s ease-in-out infinite alternate; }
+@media (max-width: 40rem) {
+    .conditionRow, .conditionRow[data-totals] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; padding: var(--space-3) 0; align-items: start; }
+    /* The average over its range, so neither breaks mid-price. */
+    .totalDot { display: none; }
+    .totalRange { display: block; }
+    .conditionRow .conditionName { grid-column: 1; grid-row: 1; }
+    .conditionRow .salePrice { grid-column: 2; grid-row: 1; justify-self: end; }
+    .conditionRow .saleTitle { grid-column: auto; }
+}
 .more { min-height: var(--tap); border: 0; background: transparent; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; padding: 0; text-align: left; justify-self: start; }
 
 .chip:focus-visible, .ranges button:focus-visible, .tabs button:focus-visible, .gradeSelect select:focus-visible, .change:focus-visible, .more:focus-visible, .saleLink:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .price { animation: none; background: none; color: var(--text); } .placeholder, .graphWait { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .price { animation: none; background: none; color: var(--text); } .placeholder, .graphWait, .totalWait { animation: none; } }
 
 .marketActivity { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-4); row-gap: var(--space-1); color: var(--text-soft); font-size: var(--text-sm); }
 .marketActivity strong { color: var(--text); }

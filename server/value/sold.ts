@@ -1,4 +1,4 @@
-import { CONDITION_ORDER, mixedPrice, targetLabel, type CardValue, type SoldSummary } from "../../shared/market-value.ts";
+import { CONDITION_ORDER, mixedPrice, targetLabel, type CardValue, type SalesWindow, type SoldSummary } from "../../shared/market-value.ts";
 
 export interface SoldSource {
     summarize(value: CardValue): Promise<SoldSummary | null>;
@@ -22,7 +22,7 @@ export async function soldSummaries(value: CardValue, optional: SoldSource | nul
     return [first];
 }
 
-interface Period { change_pct?: number | null; sales_count?: number | null }
+interface Period { change_pct?: number | null; sales_count?: number | null; avg?: number | null; min?: number | null; max?: number | null }
 interface Market { region: string; currency: string; price: number; price_status: string; change_24h_pct?: number | null; periods?: Record<string, Period> }
 interface Variant { printing: string; condition: string | null; language: string; type: string; markets: Market[];
     grading?: { company: string; grade: number; qualifier: string | null; grade_label: string | null } }
@@ -80,12 +80,13 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
                 periods: [{ days: 90, sales: count(period), changePct: change(period?.change_pct) }] };
         }
         const mix = target.condition === "any" ? value.mix : { [target.condition]: 1 };
-        const selected = CONDITION_ORDER.flatMap(condition => {
-            if (target.condition !== "any" && target.condition !== condition) return [];
+        const all = CONDITION_ORDER.flatMap(condition => {
             const m = market(matching.filter(row => row.type === "raw" && row.condition === targetLabel({ kind: "raw", condition })));
             return m ? [{ condition, m }] : [];
         });
-        if (!selected.length) return null;
+        if (!all.length) return null;
+        const conditions = all.map(({ condition, m }) => ({ condition, windows: [7, 30].map(days => salesWindow(m, days)) }));
+        const selected = target.condition === "any" ? all : all.filter(row => row.condition === target.condition);
         const current = selected.filter(({ m }) => m.price_status === "current" && Number.isFinite(m.price) && m.price > 0);
         const price = mixedPrice(current.map(({ condition, m }) => ({ condition, price: m.price })), mix);
         const previous = (days: number) => mixedPrice(current.flatMap(({ condition, m }) => {
@@ -94,19 +95,25 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
         }), mix);
         const before = previous(1);
         const periods = [7, 30].map(days => {
-            const counts = selected.map(({ m }) => count(m.periods?.[days + "d"]));
+            const counts = selected.map(({ m }) => salesWindow(m, days).sales);
             const old = previous(days);
-            return { days, sales: counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null,
+            return { days, sales: counts.length && counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null,
                 changePct: old && price !== null ? (price / old - 1) * 100 : null };
         });
-        if (price === null && !periods.some(p => p.sales !== null)) return null;
         if (price !== null && before && periods.every(p => p.changePct === null))
             periods.unshift({ days: 1, sales: null, changePct: (price / before - 1) * 100 });
         return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 0, cents: price === null ? null : Math.round(price * 100),
-            periods, change24hCents: before === null || price === null ? null : Math.round((price - before) * 100) };
+            periods, conditions, change24hCents: before === null || price === null ? null : Math.round((price - before) * 100) };
     }};
 }
 
+/** One window's sales. JustTCG leaves out a window with no sales (its counts are never 0), so a missing one means none. */
+function salesWindow(market: Market, days: number): SalesWindow {
+    const period = market.periods?.[days + "d"];
+    const sales = market.periods && !period ? 0 : count(period);
+    const price = (n?: number | null) => sales && typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
+    return { days, sales, average: price(period?.avg), low: price(period?.min), high: price(period?.max) };
+}
 function count(period?: Period) {
     const n = period?.sales_count;
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;

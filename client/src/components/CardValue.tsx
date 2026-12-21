@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
-import { mixedPrice, targetLabel, type CheckedSale } from "../../../shared/market-value.ts";
+import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import styles from "./CardValue.module.css";
 
@@ -101,6 +101,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         : /shadowless/i.test(identity?.set ?? "") || known?.edition === "shadowless" ? "Shadowless"
         : set === "Base Set" || identity?.edition === "unlimited" || known?.edition === "unlimited" || /^unlimited\b/i.test(known?.variant ?? "") ? "Unlimited" : "";
     const quote = current?.sold?.find(row => row.source === "justtcg");
+    const quotePending = waiting.current.has(targetKey(target));
     const loading = !current && !error;
     return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
         <div className={styles.hero}>
@@ -116,7 +117,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         </div>
         {current?.sold && <div className={styles.marketActivity} aria-live="polite">
             <strong>JustTCG</strong>
-            {waiting.current.has(targetKey(target)) ? <span>Loading sales and trends…</span>
+            {quotePending ? <span>Loading sales and trends…</span>
                 : quote?.periods?.some(p => p.sales !== null || p.changePct !== null) ? quote.periods.filter(p => p.sales !== null || p.changePct !== null).map(p => <span key={p.days}>
                     {p.days === 1 ? "24 hours" : p.days + " days"} · {p.sales === null ? "Sales unavailable" : p.sales.toLocaleString() + (p.sales === 1 ? " sale" : " sales")}
                     {p.changePct !== null && <> · Price {p.changePct > 0 ? "+" : ""}{p.changePct.toFixed(1)}%</>}
@@ -128,7 +129,7 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         </div>}
         <Choices target={target} onPick={setTarget} />
         {current && <TrendGraph key={targetKey(current.target)} value={current} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} />}
-        {current && <Sources value={current} tcgplayer={tcgplayer ?? []} />}
+        {current && <Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} />}
     </section>;
 }
 
@@ -495,7 +496,7 @@ function axisMoney(value: number) {
 
 const FIRST_SALES = 8;
 /** The two sources, eBay sales then TCGplayer, as two tabs. */
-function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) {
+function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: Prices; tcgSales: ConditionSales[] | "loading" | null }) {
     const id = useId();
     const graded = value.target.kind === "graded";
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
@@ -515,10 +516,16 @@ function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) 
             <button id={`${id}-tcg-tab`} data-source="tcgplayer" type="button" role="tab" tabIndex={tab === "tcgplayer" ? 0 : -1} aria-controls={`${id}-tcg-panel`} aria-selected={tab === "tcgplayer"} onClick={() => setTab("tcgplayer")}><SourceIcon source="tcgplayer" />TCGplayer</button>
         </div>
         <section id={`${id}-tcg-panel`} className={styles.source} data-source="tcgplayer" hidden={tab !== "tcgplayer"} role="tabpanel" aria-labelledby={`${id}-tcg-tab`}>
-            <div className={styles.sourceHead}><h4>TCGplayer market prices</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices</p></div>
+            <div className={styles.sourceHead}><h4>TCGplayer prices and sales</h4><p className={styles.sourceNote}>By condition{asOf ? ` · ${dayLabel(asOf.slice(0, 10))}` : ""} · via PKMNPrices{Array.isArray(tcgSales) && !graded ? " and JustTCG" : ""}</p></div>
             <div className={styles.sourceBody}>{graded ? <p className={styles.sourceNote}>TCGplayer doesn't price graded cards.</p> : <>
-                {tcgplayer.length ? <table className={styles.tcgTable}><tbody>{tcgplayer.map(row => <tr key={row.condition} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>
-                    <th scope="row">{CONDITION_NAMES[row.condition]}</th><td>{money(row.price)}</td></tr>)}</tbody></table>
+                {tcgplayer.length ? <>
+                    <p className={styles.sourceNote} role="status">{tcgSales === "loading" ? "Loading sale totals…" : tcgSales ? "Market price, then sale totals. TCGplayer's individual sales aren't available." : "Sale totals aren't available for this card right now."}</p>
+                    <ul className={styles.sales}>{tcgplayer.map(row => <li key={row.condition} className={`${styles.sale} ${styles.conditionRow}`} data-totals={tcgSales !== null || undefined} data-current={value.target.kind === "raw" && row.condition === value.target.condition || undefined}>
+                        <span className={styles.conditionName}>{CONDITION_NAMES[row.condition]}</span>
+                        <span className={styles.salePrice}>{money(row.price)}</span>
+                        {tcgSales === "loading" ? [7, 30].map(days => <span key={days} className={styles.totalWait} aria-hidden="true" />)
+                            : tcgSales?.find(item => item.condition === row.condition)?.windows.map(window => <SaleTotal key={window.days} window={window} />)}
+                    </li>)}</ul></>
                     : <p className={styles.sourceNote}>TCGplayer has no prices for this printing.</p>}
             </>}</div>
         </section>
@@ -530,6 +537,13 @@ function Sources({ value, tcgplayer }: { value: CardValue; tcgplayer: Prices }) 
             </div>
         </section>
     </section>;
+}
+
+/** One window's sale total: "10 sales in 30 days" over the average and the range they sold for. */
+function SaleTotal({ window: { days, sales, average, low, high } }: { window: SalesWindow }) {
+    if (sales === null) return null;
+    const range = sales > 1 && low !== null && high !== null && low !== high ? `${money(low)} to ${money(high)}` : null;
+    return <span className={styles.saleTitle} data-none={sales === 0 || undefined}>{sales === 0 ? "No sales" : `${sales.toLocaleString("en-US")} ${sales === 1 ? "sale" : "sales"}`} in {days} days{average !== null && <small>{sales === 1 ? "Sold for" : "Average"} {money(average)}{range && <><span className={styles.totalDot}> · </span><span className={styles.totalRange}>{range}</span></>}</small>}</span>;
 }
 
 function SaleEvidence({ value, counted }: { value: CardValue; counted: CheckedSale[] }) {

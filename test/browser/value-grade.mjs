@@ -9,7 +9,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     const printing = { catalogId: "fixture", name: "Dark Charizard", set: "Team Rocket", number: "4/82", finish: "holo", edition: "first-edition" };
-    const tcgplayer = [{ condition: "LP", price: 433.30 }];
+    const tcgplayer = [{ condition: "LP", price: 433.30 }, { condition: "HP", price: 433.30 }, { condition: "DMG", price: 433.30 }];
     const sales = Array.from({ length: 10 }, (_, i) => ({ id: String(i), counted: true, condition: "LP", title: "Dark Charizard 4/82 Team Rocket Holo 1st Edition",
         price: 550 - i, soldOn: "2026-12-" + (19-i), url: "https://example.invalid/item/" + i }));
     const answer = { printing, tcgplayer, target: { kind: "raw", condition: "any" }, sales: [...sales, { ...sales[0], id: "other", soldOn: "2026-10-21", counted: false, reason: "wrong-card" }],
@@ -31,7 +31,9 @@ test("Value keeps price context through loading and retry, defaults to sales and
                 return route.fulfill({ status: 503, json: { error: "Please retry." } });
             }
             assert.equal(route.request().headers().accept, "application/x-ndjson");
-            const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 12, changePct: 4.2 }, { days: 30, sales: 43, changePct: -1.1 }] }];
+            const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 12, changePct: 4.2 }, { days: 30, sales: 43, changePct: -1.1 }],
+                conditions: [{ condition: "LP", windows: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }] },
+                    { condition: "HP", windows: [{ days: 7, sales: 0, average: null, low: null, high: null }, { days: 30, sales: null, average: null, low: null, high: null }] }] }];
             return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { days: [] } });
@@ -95,7 +97,11 @@ test("Value keeps price context through loading and retry, defaults to sales and
     await audit("sales");
     assert.equal(await page.getByText(/No raw sales to chart/).count(), 0);
     await sold.press("End");
-    await page.getByRole("heading", { name: "TCGplayer market prices" }).waitFor();
+    await page.getByRole("heading", { name: "TCGplayer prices and sales" }).waitFor();
+    const rows = await page.getByRole("tabpanel").getByRole("listitem").evaluateAll(items => items.map(item => item.textContent));
+    assert.deepEqual(rows, ["Lightly Played$433.301 sale in 7 daysSold for $410.00" + "43 sales in 30 daysAverage $431.20 · $380.00 to $1,475",
+        "Heavily Played$433.30No sales in 7 days", "Damaged$433.30"]);
+    await audit("tcgplayer");
     await checkAccent(tabs.last(), "--foil-cyan");
     await tabs.last().press("Home");
     await checkAccent(sold, "--foil-gold");

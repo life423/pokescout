@@ -22,11 +22,13 @@ test("one product request, exact printing, weighted conditions and 24h dollar ch
             { printing: "Holofoil", condition: "Near Mint", price: 12, priceChange24hr: 20 },
             { printing: "Holofoil", condition: "Lightly Played", price: 8, priceChange24hr: -20 }
         ].map(row => ({ ...row, language: "English", type: "raw", markets: [{ region: "US", currency: "USD", price_status: "current",
-            price: row.price, change_24h_pct: row.priceChange24hr, periods: { "7d": { sales_count: 4, change_pct: 0 } } }] }))
+            price: row.price, change_24h_pct: row.priceChange24hr, periods: { "7d": { sales_count: 4, change_pct: 0, avg: 11, min: 10, max: 12 } } }] }))
     }] }));
     const source = justTcgSource(2, undefined, "fixture");
     assert.deepEqual(await soldSummaries(value, source), [primary, {
-        source: "justtcg", cents: 1200, periods: [{ days: 7, sales: 4, changePct: 0 }, { days: 30, sales: null, changePct: null }], change24hCents: 200, estimated: true, salesUsed: 0, windowDays: 0
+        source: "justtcg", cents: 1200, periods: [{ days: 7, sales: 4, changePct: 0 }, { days: 30, sales: 0, changePct: null }],
+        // Every condition comes back whichever one is chosen, and a window JustTCG leaves out had no sales.
+        conditions: ["NM", "LP"].map(condition => ({ condition, windows: [{ days: 7, sales: 4, average: 11, low: 10, high: 12 }, { days: 30, sales: 0, average: null, low: null, high: null }] })), change24hCents: 200, estimated: true, salesUsed: 0, windowDays: 0
     }]);
     const any = { ...value, target: { kind: "raw", condition: "any" }, mix: { NM: .25, LP: .75 } };
     const quote = await justTcgSource(2, undefined, "fixture").summarize(any);
@@ -37,6 +39,16 @@ test("one product request, exact printing, weighted conditions and 24h dollar ch
     assert.equal((await source.summarize({ ...any, mix: { HP: 1 } })).cents, null);
     assert.equal(await source.summarize({ ...value, target: { kind: "graded" } }), null);
     assert.equal(await source.summarize({ ...value, printing: { variant: "1st Edition Holofoil" } }), null);
+});
+
+test("sale totals survive a condition JustTCG doesn't price, and say nothing when it gives no windows", async t => {
+    t.mock.method(globalThis, "fetch", async () => Response.json({ data: [{ external_ids: { tcgplayer: "3" }, variants: [
+        { printing: "Holofoil", condition: "Near Mint", language: "English", type: "raw", markets: [{ region: "US", currency: "USD", price_status: "stale", price: 12 }] },
+    ] }] }));
+    const quote = await justTcgSource(3, undefined, "fixture").summarize({ ...value, target: { kind: "raw", condition: "HP" } });
+    assert.equal(quote.cents, null);
+    assert.ok(quote.periods.every(p => p.sales === null && p.changePct === null));
+    assert.deepEqual(quote.conditions, [{ condition: "NM", windows: [7, 30].map(days => ({ days, sales: null, average: null, low: null, high: null })) }]);
 });
 
 test("Value delivers the primary result before a delayed JustTCG patch on the same response", { timeout: 30000 }, async t => {

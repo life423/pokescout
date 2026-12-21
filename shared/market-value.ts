@@ -85,6 +85,11 @@ export interface DailyPrice { date: string; price: number }
 /** Our eBay estimate for one raw condition (or every condition mixed), for the price-by-condition table. */
 export interface ConditionEstimate { condition: ConditionCode | "any"; price: number | null; estimated: boolean; salesUsed: number; windowDays: number | null }
 
+/** What sold in one window: how many, and at what prices. A null count means the source didn't say. */
+export interface SalesWindow { days: number; sales: number | null; average: number | null; low: number | null; high: number | null }
+/** TCGplayer-side sale totals for one raw condition. No source gives the individual sales. */
+export interface ConditionSales { condition: ConditionCode; windows: SalesWindow[] }
+
 export interface SoldSummary {
     source: "pkmnprices" | "justtcg";
     cents: number | null;
@@ -94,6 +99,8 @@ export interface SoldSummary {
     windowDays: number;
     periods?: { days: number; sales: number | null; changePct: number | null }[];
     change24hCents?: number | null;
+    /** Raw cards: every condition's sale totals, whichever condition is chosen. */
+    conditions?: ConditionSales[];
 }
 
 export interface CardValue {
