@@ -1,4 +1,4 @@
-import { auditSearch, type RunMetrics } from "../db/search-audit.ts";
+import { auditSearch, beginAudit, type RunMetrics } from "../db/search-audit.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { recoverFinalistQuote } from "../ebay/listings.ts";
@@ -38,6 +38,7 @@ export const activeSearchRuns = () => workingRuns;
 
 interface Run {
     benchmark?: BenchmarkEvidence;
+    revision?: Promise<number>;
     metrics: RunMetrics;
     searchId: string;
     events: SearchRunEvent[];
@@ -355,7 +356,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             shutdownSignal?.addEventListener("abort", stop, { once: true });
             const run: Run = { searchId, metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
                 data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
-                times: [], startedAt: performance.now(), replaySource: previous?.replaySource };
+                times: [], startedAt: performance.now(), revision: deps.replay!() === "off" ? beginAudit() : undefined, replaySource: previous?.replaySource };
             const recording = deps.recordings && deps.record!() ? deps.recordings : null;
             if (recording && job.kind === "new") run.retrieved = { batches: [] };
             if (process.env.POKESCOUT_BENCHMARK_EVIDENCE === "1") {

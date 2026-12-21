@@ -198,6 +198,22 @@ class WaitForHolds extends Error {}
 // Longer than one request can take: a 65-second Flex attempt plus a 70-second standard retry.
 const HOLD_WAIT_MS = 140_000;
 
+// Analytics only. A fallback hold and a conservative cache upper bound are
+// both estimates even when they happen to equal the eventual receipt.
+export function chargeBasis(model: string, result: any, bounded: boolean) {
+    if (!["default", "standard", "priority", "fast", "flex", "batch"].includes(result?.service_tier)
+        || reportedUsd(model, result) === null) return "estimated";
+    if (!bounded) return "reported";
+    const details = result.usage.input_tokens_details;
+    const cached = details?.cached_tokens, writes = details?.cache_write_tokens;
+    if (!Number.isSafeInteger(cached) || !Number.isSafeInteger(writes)) return "estimated";
+    const breakdown = details.cache_write_tokens_details;
+    if (writes !== 0 && !(Number.isSafeInteger(breakdown?.ttl_30m_tokens) && breakdown.ttl_30m_tokens >= 0 &&
+        Number.isSafeInteger(breakdown?.ttl_12h_tokens) && breakdown.ttl_12h_tokens >= 0 &&
+        breakdown.ttl_30m_tokens + breakdown.ttl_12h_tokens === writes)) return "estimated";
+    return "reported";
+}
+
 export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
     allocate = process.env.NODE_TEST_CONTEXT ? undefined : allocateDaily, holdWaitMs = HOLD_WAIT_MS,
 }: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate } = {}) {
@@ -446,7 +462,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
         },
         async settle(reservation: AiReservation | null, result: any) {
             if (!reservation) return;
-            let charge: { held: number; actual: number } | undefined;
+            let charge: { held: number; actual: number; attempts: number; bounded: boolean; pendingUsd: number } | undefined;
             await updateLedger(async edit => {
                 const records = edit.records, current = records.searches[reservation.searchId];
                 const held = current?.open[reservation.attemptId];
@@ -457,10 +473,10 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 const actual = bounded ? knownTier ? boundedReportedUsd(reservation.model, result) ?? held : held : reportedUsd(reservation.model, result) ?? held;
                 if (records.daily && records.daily.day === reservation.budgetDay)
                     records.daily.committedUsd = money(Math.max(0, records.daily.committedUsd - held + actual));
-                charge = { held, actual };
                 delete current.open[reservation.attemptId];
                 current.heldUsd = money(Math.max(0, current.heldUsd - held));
                 current.spentUsd = money(current.spentUsd + actual);
+                charge = { held, actual, attempts: current.attempts, bounded: !!bounded, pendingUsd: current.heldUsd };
                 edit.dirty = true;
                 if (actual > held * (bounded ? 1 : 1.5)) edit.pause = true;
             });
@@ -472,7 +488,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             }
             if (charge) recordCharge(reservation.model, charge.actual);
             if (charge) observe(() => ({ table: "ai_costs", key: digest(reservation.attemptId), search: reservation.searchId,
-                data: { model: reservation.model, stage: reservation.stage, budgetDay: reservation.budgetDay, ...charge } }));
+                data: { model: reservation.model, stage: reservation.stage, budgetDay: reservation.budgetDay,
+                    basis: chargeBasis(reservation.model, result, charge!.bounded), ...charge } }));
         },
     };
 }
