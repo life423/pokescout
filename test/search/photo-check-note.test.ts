@@ -5,6 +5,16 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 
 const review = (fields: Partial<ListingReview>) => ({ result: { analysisOutcome: "assessed", verdict: "likely-match", ...fields } as ListingReview });
 
+test("only supported progress gets a green check, even when a review produced a grade", () => {
+    for (const entry of [
+        review({ reviewStage: "identity", identityStatus: "unresolved" }),
+        review({ conditionStatus: "insufficient-evidence" }),
+        review({ reviewStage: "condition", eligibleForComparison: false, conditionStatus: "complete" }),
+    ]) assert.equal(photoCheckNote(entry).verdict, "unchecked");
+    assert.equal(photoCheckNote(review({ reviewStage: "identity", identityStatus: "confirmed" })).verdict, "pass");
+    assert.equal(photoCheckNote(review({ reviewStage: "condition", conditionStatus: "complete", eligibleForComparison: true })).verdict, "pass");
+});
+
 test("the progress strip gives each checked listing a calm, plain reason", () => {
     assert.deepEqual(photoCheckNote({}), { verdict: "unchecked", note: "Skipped" });
     assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: "Skipped" });

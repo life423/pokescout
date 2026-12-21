@@ -597,6 +597,8 @@ test("raw price ceiling keeps the 20% band and requires five cheaper supported c
     const candidate = { ...rows[5]!, price: 120, total: 120 };
     assert.equal(rawPriceCeilingReached(candidate, rows, reviews, criteria), false, "the 20% boundary is included");
     assert.equal(rawPriceCeilingReached({ ...candidate, price: 120.01, total: 120.01 }, rows, reviews, criteria), true);
+    assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, { ...criteria, condition: "mint" }), false,
+        "five near-mint copies cannot hide an unreviewed Mint candidate");
     const firstReview = reviews[rows[0]!.id]!.result!;
     firstReview.backBorderRisk = "interrupted";
     assert.equal(rawPriceCeilingReached({ ...candidate, total: 130 }, rows, reviews, criteria), false,

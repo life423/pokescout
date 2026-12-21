@@ -1,3 +1,4 @@
+import { matchesRawCondition } from "../../shared/card-search.ts";
 import { backBorderRisk } from "./back-border.ts";
 import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-assessment.ts";
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
@@ -149,8 +150,18 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         new Set(value.unreadableFields).size !== value.unreadableFields.length) return fail();
     const ignoredFields = new Set<IdentityField>();
     const observations = value.observations.map((entry): Reading | null => {
-        if (!object(entry) || Object.keys(entry).length !== 5 || !FIELDS.includes(entry.field as IdentityField) || !SOURCES.includes(entry.source as any) ||
-            !short(entry.evidence, 200)) return fail();
+        if (!object(entry) || Object.keys(entry).length !== 5 || !FIELDS.includes(entry.field as IdentityField) || !SOURCES.includes(entry.source as any)) return fail();
+        // An empty grade slot or an explicit absence of a label makes no
+        // grade claim. Preserve unreadable status and all other checks.
+        if (discardUnverifiedSellerClaims && entry.field === "grade" && entry.source === "photo" &&
+            (value.unreadableFields as IdentityField[]).includes("grade")) {
+            if (entry.photoIndex === null && entry.value === "" && entry.evidence === "") return null;
+            if (Number.isInteger(entry.photoIndex) && Number(entry.photoIndex) >= 1 && Number(entry.photoIndex) <= photos &&
+                short(entry.value, 100) && short(entry.evidence, 200) &&
+                /^(?:no numeric grade shown|unreadable)$/i.test(entry.value) &&
+                /^no (?:grading|graded-card) label visible\.?$/i.test(entry.evidence)) return null;
+        }
+        if (!short(entry.evidence, 200)) return fail();
         // Sometimes an unreadable seller field is also returned as an empty
         // observation. It supplies no evidence. Never discard a photo claim.
         if (entry.value === "" && entry.photoIndex === null && (entry.source === "title" || entry.source === "item-specifics") &&
@@ -300,7 +311,7 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
     if (!printing) return fail();
     return { observations, issues: value.issues as Extraction["issues"], printingAssessment: printing,
         unreadableFields: unreadableFields.filter(field => !observations.some(item => item.field === field)),
-        ...(Object.hasOwn(value, "conditionAssessment") && { conditionAssessment: validateConditionAssessment(value.conditionAssessment, photos, value.issues as string[]) }) };
+        ...(Object.hasOwn(value, "conditionAssessment") && { conditionAssessment: validateConditionAssessment(value.conditionAssessment, photos, value.issues as string[], "search") }) };
 }
 
 export function validateConditionReading(value: unknown, photos: number): { assessment: ConditionAssessment; concerns: NonNullable<ListingReview["conditionConcerns"]> } {
@@ -324,7 +335,7 @@ export function validateConditionReading(value: unknown, photos: number): { asse
         /\b(?:not a card view|no card (?:is )?shown)\b/i.test(concern.evidence) &&
         !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)));
     const issues = concerns.flatMap(concern => concern.kind === "stock-photo" ? ["stock-photo"] : concern.kind === "multiple-copies" ? ["multiple-cards"] : []);
-    return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues), concerns };
+    return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues, "search"), concerns };
 }
 
 /** Keep independently valid accepted evidence while a distinct stronger task
@@ -516,8 +527,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const resolvedQuestions: ResolvedListingQuestion[] = [];
     const condition = reading.conditionAssessment;
     const conditionSupported = condition && condition.condition !== null && condition.findings.some(finding => finding.severity !== "unassessable");
-    const conditionMatches = conditionSupported && (criteria.condition === "any" || criteria.condition === "near-mint" && ["mint", "near-mint"].includes(condition.condition ?? "") ||
-        criteria.condition === "lightly-played" && condition.condition === "lightly-played");
+    const conditionMatches = conditionSupported && matchesRawCondition(criteria.condition, condition);
     const unansweredSellerQuestions = inspectDetailsForReview(details, criteria, Date.parse(at)).reasons.filter(question => QUESTION_FIELDS[question]);
     const warnings = [...new Set([...inspected.reasons, ...unansweredSellerQuestions])].filter(question => {
         const field = QUESTION_FIELDS[question];
@@ -1101,7 +1111,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     await finish(identity);
                     return finish({ ...identity, summary: "The condition assessment could not be validated. The full-photo identity was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                 }
-                condition.assessment = validateConditionAssessment(condition.assessment, images.length, reading.issues);
+                condition.assessment = validateConditionAssessment(condition.assessment, images.length, reading.issues, "search");
                 // Share model evidence only. Each search still reconciles the printing, enforces
                 // damage limits and verifies current seller terms independently.
                 if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);

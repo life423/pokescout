@@ -67,12 +67,13 @@
     --foil-mint: oklch(87% 0.13 155);
     --foil: linear-gradient(100deg, var(--foil-cyan), var(--foil-mint) 22%, var(--foil-gold) 42%, var(--foil-pink) 62%, var(--foil-lavender) 80%, var(--foil-cyan));
 
-    /* Search stages walk the foil spectrum clockwise and land on the deal color:
-       cool anticipation first, warmth as the answer gets close, mint when it arrives. */
+    /* Cool tones for work in progress, blue for facts and mint for successful checks.
+       Reserve warning and error colors for unresolved questions and failures. */
+    --verified: oklch(81% 0.105 248);
     --stage-find: var(--foil-cyan);
-    --stage-search: var(--foil-lavender);
-    --stage-confirm: var(--foil-pink);
-    --stage-condition: var(--foil-gold);
+    --stage-search: var(--verified);
+    --stage-confirm: var(--foil-lavender);
+    --stage-condition: var(--foil-cyan);
     --stage-pick: var(--foil-mint);
 
     /* Light and shade carry no hue: pure white sheens and black shadows only. */

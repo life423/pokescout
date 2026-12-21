@@ -4,7 +4,7 @@ import { prioritizeRawListings } from "../../server/search/deal-workflow.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { parseCardSearch, searchListingFromDetails } from "../../server/search/card-search.ts";
 import { findingsCeiling, validateConditionAssessment } from "../../server/search/listing-condition.ts";
-import { sellerDamageWarning } from "../../shared/condition-wording.ts";
+import { sellerDamageWarning, sellerWarningText } from "../../shared/condition-wording.ts";
 import { catalogPhotosForEdition } from "../../shared/catalog-photo.ts";
 import type { SearchListing } from "../../shared/card-search.ts";
 
@@ -162,6 +162,11 @@ test("[critical:crease] Clefable crease and Haunter paper loss remain hard limit
 });
 
 test("seller damage warning is separate from HP stats and negative disclosures", () => {
+    const title = "Dragonair Rare Base Set 018/102 HP";
+    assert.equal(sellerWarningText(title, "Heavily played (Poor)"), "Seller’s condition is “Heavily played (Poor)”.");
+    assert.equal(sellerWarningText(title, "Moderately played"), "Seller’s title says “HP” (heavily played).");
+    assert.equal(sellerWarningText("Dragonair 80 HP", "Moderately played"), null);
+    assert.equal(sellerWarningText("Dragonair Damaged", "Heavily played"), "Seller’s title says “Damaged”.");
     for (const label of ["DMG", "Damaged", "HP", "14/102 HP", "Heavily played (Poor)", "Heavy Play"])
         assert.ok(sellerDamageWarning("Raichu " + label, "Ungraded"));
     for (const title of ["Raichu 80 HP", "Raichu HP 80", "No damage", "Not damaged", "Damaged sleeve", "Holder damaged", "Not heavily played"])

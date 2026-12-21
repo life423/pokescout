@@ -99,6 +99,13 @@ export function validatePrintingAssessment(input: unknown, photoCount: number): 
         if (!Array.isArray(input.observations) || input.observations.length > 12) return null;
         observations = input.observations;
     }
+    // Shadow distinguishes Base Set printings. Off that set, an uncited
+    // unreadable shadow contributes no evidence. Never infer its absence.
+    if (Object.hasOwn(input, "features") && input.release === "other")
+        observations = observations.filter(item => !(object(item) && item.feature === "artwork-shadow" &&
+            item.value === "unreadable" && Array.isArray(item.photoIndices) && !item.photoIndices.length &&
+            typeof item.evidence === "string" && item.evidence.trim() && item.evidence.length <= 220 &&
+            !/[\u0000-\u001f]/.test(item.evidence)));
     for (const item of observations) {
         if (!object(item) || Object.keys(item).length !== 4 || !FULL_FEATURES.includes(item.feature as any) || !["present", "absent", "unreadable"].includes(item.value as any) ||
             typeof item.evidence !== "string" || !item.evidence.trim() || item.evidence.length > 220 || /[\u0000-\u001f]/.test(item.evidence) ||

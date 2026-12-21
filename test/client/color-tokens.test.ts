@@ -83,7 +83,7 @@ const distance = (a: Rgb, b: Rgb) => Math.hypot(...oklab(a).map((v, i) => (v - o
 const surfaces = ["bg", "surface-panel", "surface", "surface-raised"];
 // Body copy wants APCA Lc 75; secondary text, links and status text Lc 60 (both well past WCAG AA).
 const bodyText = ["text"];
-const secondaryText = ["text-soft", "text-muted", "quiet-action", "link", "focus", "deal", "warning", "error-text", "grade-text", "move-up", "move-down", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"];
+const secondaryText = ["text-soft", "text-muted", "quiet-action", "link", "focus", "deal", "warning", "error-text", "grade-text", "verified", "move-up", "move-down", "foil-cyan", "foil-lavender", "foil-pink", "foil-gold", "foil-mint"];
 
 test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
     for (const background of surfaces) {

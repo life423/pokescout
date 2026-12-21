@@ -8,9 +8,9 @@ import styles from "./SearchProgress.module.css";
 
 export type { SearchStage, CheckedPhoto };
 
-function Count({ value, label }: { value: number; label: string }) {
+function Count({ value, label, color }: { value: number; label: string; color: string }) {
     const shown = Math.round(useRolling(value));
-    return <span className={styles.count}><strong>{shown.toLocaleString("en-US")}</strong>{label}</span>;
+    return <span className={styles.count}><strong style={{ color }}>{shown.toLocaleString("en-US")}</strong>{label}</span>;
 }
 
 const HEADLINE: Record<SearchStage, string> = {
@@ -102,18 +102,19 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     // The lens follows the newest card under review; between reviews it holds the last verdict.
     const lensPhoto = useLensPhoto(hasPicks ? [] : photos);
     const prices = new Map(listings.map(listing => [listing.id, listing]));
+    const taskLabel = (photo: CheckedPhoto) => photo.look === "identity" ? "Identify" : photo.look === "label" ? "Label" : "Condition";
     const priceLabel = (photo: CheckedPhoto) => {
-        if (photo.verdict === "busy") return "Checking";
-        if (photo.verdict === "unchecked") return "Unsure";
+        if (photo.verdict === "busy") return taskLabel(photo);
+        if (photo.verdict === "unchecked") return photo.note === "Skipped" ? "Skipped" : "Unsure";
         const listing = prices.get(photo.id);
         return photo.verdict === "pass" && listing ? `${money(listing.price)}${listing.delivered ? "" : " + ship"}` : photo.verdict === "pass" ? "Kept" : photo.note ?? "Ruled out";
     };
     const show = (photo: CheckedPhoto, target: HTMLElement) => {
         const box = target.getBoundingClientRect(), frame = panel.current!.getBoundingClientRect();
         setPreview({ image: largerPhoto(photo.image), original: photo.image, left: Math.max(100, box.left - frame.left + box.width / 2),
-            top: hasPicks ? box.bottom - frame.top + 8 : box.top - frame.top - 8, note: photo.verdict === "busy" ? "Checking photos" : photo.note });
+            top: hasPicks ? box.bottom - frame.top + 8 : box.top - frame.top - 8, note: photo.verdict === "busy" ? taskLabel(photo) : photo.note });
     };
-    const hover = (photo: CheckedPhoto) => ({ tabIndex: 0, "aria-label": photo.verdict === "busy" ? "Checking photos" : photo.note,
+    const hover = (photo: CheckedPhoto) => ({ tabIndex: 0, "aria-label": photo.verdict === "busy" ? taskLabel(photo) : photo.note,
         onMouseEnter: (event: { currentTarget: HTMLElement }) => show(photo, event.currentTarget), onFocus: (event: { currentTarget: HTMLElement }) => show(photo, event.currentTarget),
         onMouseLeave: () => setPreview(null), onBlur: () => setPreview(null) });
     const thumbnail = (photo: CheckedPhoto, size = 44) => <img src={photo.image} alt="" width={size} height={Math.round(size * 60 / 44)} loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
@@ -129,16 +130,16 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
         </ol>
         <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>
         {found > 0 && <p className={styles.funnel}>
-            <Count value={found} label="on eBay" />
-            {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count value={matched} label="possible matches" /></>}
-            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
-            {tray.length > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count value={tray.length} label="ruled out" /></>}
+            <Count color="var(--stage-search)" value={found} label="on eBay" />
+            {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--stage-confirm)" value={matched} label="possible matches" /></>}
+            {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--verified)" value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
+            {tray.length > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--text-muted)" value={tray.length} label="ruled out" /></>}
         </p>}
         {photos.length > 0 && <div className={styles.inspection}>
             <div className={styles.listings}>
                 <ul className={styles.sheet} aria-label="Seller photos being checked">
-                    {sheet.map(photo => <li key={photo.id} {...hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
-                        <span className={styles.thumb}>{thumbnail(photo)}{ruledOut(photo) && <span className={styles.reason}>✕ {photo.note}</span>}</span>
+                    {sheet.map(photo => <li key={photo.id} {...hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
+                        <span className={styles.thumb}>{thumbnail(photo)}{ruledOut(photo) && <span className={styles.reason}>− {photo.note}</span>}</span>
                         <span className={styles.label}>{priceLabel(photo)}</span>
                     </li>)}
                 </ul>
@@ -146,7 +147,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
                     <button type="button" className={styles.trayToggle} aria-expanded={trayOpen} onClick={() => setTrayOpen(!trayOpen)}>
                         <span className={styles.stack} aria-hidden="true">{tray.slice(0, 2).map(photo => <span key={photo.id}>{thumbnail(photo, 30)}</span>)}</span>
                         <span className={styles.trayTitle}>Ruled out · <strong key={tray.length} className={styles.trayCount}>{tray.length.toLocaleString("en-US")}</strong></span>
-                        <span className={styles.chips}>{reasons.slice(0, 3).map(({ note, count }) => <span key={note} className={styles.chip}><span aria-hidden="true">✕</span> {note} <b>{count}</b></span>)}</span>
+                        <span className={styles.chips}>{reasons.slice(0, 3).map(({ note, count }) => <span key={note} className={styles.chip}><span aria-hidden="true">−</span> {note} <b>{count}</b></span>)}</span>
                         <span className={styles.trayAction}>{trayOpen ? "Close tray" : "Open tray"}</span>
                     </button>
                     {trayOpen && <ul className={styles.trayPhotos} aria-label="Listings ruled out">

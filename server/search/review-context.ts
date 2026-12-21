@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CardSearchRequest } from "../../shared/card-search.ts";
+import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
@@ -126,9 +126,8 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);
     if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
-    const conditionAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length);
+    const conditionAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search");
     const condition = conditionAssessment.condition;
-    const matches = parsed.condition === "any" || parsed.condition === "near-mint" && (condition === "mint" || condition === "near-mint") ||
-        parsed.condition === "lightly-played" && condition === "lightly-played";
+    const matches = matchesRawCondition(parsed.condition, conditionAssessment);
     return { ...review, conditionAssessment, eligibleForComparison: review.eligibleForComparison && Boolean(condition) && matches };
 }

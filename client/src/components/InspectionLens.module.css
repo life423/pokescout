@@ -1,5 +1,5 @@
 /* The inspection lens: a side panel holding one lifted card, a scan line and markers in the current stage color
-   (gold while condition is read, pink while identity or a label is read), beside what the check covers. */
+   (cyan for condition, lavender for identity or a label), beside what the check covers. */
 .lens { display: grid; gap: 12px; align-content: start; width: 300px; flex: none; padding: 16px; border-radius: var(--radius-card); background: var(--surface);
     box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--stage) 35%, transparent); }
 .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; color: var(--quiet-action); font-size: var(--text-xs); }
@@ -31,8 +31,11 @@
 .areas [data-state="verdict"] { display: block; color: var(--text); font-weight: 600; }
 .caption { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
-/* The verdict morph, held in the lens between reviews: a keeper gets the foil edge, a ruled-out card fades to grey. */
-.lens[data-verdict="pass"] .card { padding: 2px; background: var(--foil); box-shadow: 0 12px 28px color-mix(in oklch, var(--foil-lavender) 25%, transparent); }
+/* The lens and thumbnail use the same verdict. */
+.lens[data-verdict="pass"] .card { box-shadow: 0 0 0 2px var(--stage-pick); }
+.lens[data-verdict="pass"] .title, .lens[data-verdict="pass"] .areas [data-state="read"] span { color: var(--stage-pick); }
+.lens[data-verdict="unchecked"] .title, .lens[data-verdict="unchecked"] .areas [data-state="verdict"] { color: var(--warning); }
+.lens[data-verdict="unchecked"] .card { box-shadow: 0 0 0 2px var(--warning); }
 .lens[data-verdict="pass"] .card img { border-radius: 7px; }
 .lens[data-verdict="fail"] .card { filter: grayscale(1) brightness(.6); box-shadow: 0 0 0 1px var(--border); }
 

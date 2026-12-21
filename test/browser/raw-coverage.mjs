@@ -42,7 +42,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 finished: false, remaining: 3 }));
             document.body.style.minHeight = "200vh";
         });
-        await page.locator("#root").getByText(/seller notes damage/i).waitFor({ timeout: 5000 });
+        await page.locator("#root").getByText(/Seller’s title says “Damaged”/).waitFor({ timeout: 5000 });
         await page.evaluate(() => window.showPrices());
         assert.deepEqual(errors, []);
         await page.locator("aside").getByText(/\+ ship/).first().waitFor({ timeout: 3000 });
@@ -60,6 +60,31 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 document.documentElement.scrollWidth <= innerWidth];
         });
         assert.deepEqual(layout, ["fixed", "32px", "none", true, true]);
+        if (width === 390 || width === 1440) {
+            await page.evaluate(async () => {
+                const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+                const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
+                const photos = ["busy", "busy", "pass", "unchecked", "fail"].map((verdict, i) => ({
+                    id: String(i), image: "/client/public/favorites/base1-4.png", verdict, look: i ? "condition" : "identity",
+                }));
+                const progress = document.body.appendChild(document.createElement("div"));
+                progress.id = "progressFixture";
+                const root = createRoot(progress);
+                window.removeProgress = () => { root.unmount(); progress.remove(); };
+                root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: 10, planned: 10,
+                    identified: 4, matched: 2, assessed: 1, photos, listings: [], onStop() {} }));
+            });
+            const progress = page.locator("#progressFixture");
+            await progress.getByText("Unsure", { exact: true }).first().waitFor({ timeout: 3000 });
+            const colors = await progress.evaluate(el => {
+                const read = query => getComputedStyle(el.querySelector(query)).color;
+                return ["busy", "pass", "unchecked"].map(value => read('li[data-verdict="' + value + '"] > span:last-child'));
+            });
+            assert.equal(new Set(colors).size, 3, "checking, passed and uncertain must remain distinguishable");
+            await progress.getByRole("button", { name: /Ruled out/ }).click({ timeout: 3000 });
+            await progress.getByRole("list", { name: "Listings ruled out" }).waitFor({ timeout: 3000 });
+            await page.evaluate(() => window.removeProgress());
+        }
         // Reattach to a partial run with picks. A populated shortlist must
         // never turn a timed-out review into a complete comparison.
         await page.evaluate(async ({ timedOut, disconnect }) => {
@@ -88,6 +113,20 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 evidence: [{ listingId: id, key: dealEvidenceKey(review) }], marketComparisons: [], excludedListingIds: [] };
             const outcome = { criteria, evaluation, reviews: { [id]: { result: review, offerChecked: true } },
                 groups: [], status: "partial", note: "Review window ended." };
+            // A time-limited result still uses one expandable row per runner-up.
+            if (!timedOut) {
+                const second = "v1|987654321012|0";
+                const photos = Array.from({ length: 6 }, (_, i) => ({ index: i + 1, url: `https://i.ebayimg.com/images/g/detail${i}/s-l1600.jpg` }));
+                data.candidates.push({ ...listing, id: second, title: "Raichu 14/102 Base Set", images: photos.map(p => p.url), total: 21, price: 21 });
+                const other = { ...review, listingId: second, photos, reviewedPhotoCount: 6, availablePhotoCount: 6,
+                    refreshedTerms: { ...review.refreshedTerms, price: 21, total: 21 },
+                    conditionAssessment: { ...review.conditionAssessment, grade: 4, cgcGrade: 4.5, condition: "heavily-played",
+                        findings: [{ area: "edges", severity: "major", detail: "Extensive whitening and small chips along the back edges.", photoIndices: [1, 2, 3, 4, 5, 6] }] } };
+                outcome.reviews[second] = { result: other, offerChecked: true };
+                evaluation.recommendations.push({ listingId: second, label: "good-deal", reason: "Wear on back edges", total: 21, sourceFingerprint: "fixture" });
+                evaluation.evaluatedListingIds.push(second);
+                evaluation.evidence.push({ listingId: second, key: dealEvidenceKey(other) });
+            }
             if (timedOut) {
                 delete outcome.evaluation;
                 outcome.reviews = Object.fromEntries(Array.from({ length: 189 }, (_, index) => {
@@ -149,7 +188,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.close();
             continue;
         }
-        await page.locator("main").getByText(/seller notes damage/i).first().waitFor({ timeout: 3000 });
+        await page.locator("main").getByText(/Seller’s condition is “Heavily played \(Poor\)”/).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same
             // page color as the far right, including once preview popovers can open.
@@ -161,7 +200,30 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const margin = x => page.screenshot({ clip: { x, y, width: 220, height: 8 }, animations: "disabled" });
             assert.ok((await margin(4)).equals(await margin(width - 240)), "a result painted a stripe in the left margin");
         }
-        const jump = page.getByRole("button", { name: "See 1 checked offer" });
+        await page.getByText("Photo estimates", { exact: true }).first().waitFor({ timeout: 3000 });
+        await page.getByText("PSA 5", { exact: true }).first().waitFor({ timeout: 3000 });
+        await page.getByText("CGC 5.5", { exact: true }).first().waitFor({ timeout: 3000 });
+        assert.equal(await page.getByText(/about a PSA/i).count(), 0);
+        const row = page.getByRole("button", { name: /^Copy 2:.*PSA 4.*CGC 4\.5/ });
+        await row.waitFor({ timeout: 3000 });
+        const best = page.locator("main article[data-why]").first();
+        assert.ok((await row.boundingBox()).y >= (await best.boundingBox()).y + (await best.boundingBox()).height - 1);
+        if (width < 500) await row.tap();
+        else await row.press("Enter");
+        const expanded = page.locator('main article[data-expanded="true"]');
+        await expanded.getByText("Seller photos", { exact: true }).first().waitFor({ timeout: 3000 });
+        assert.equal(await expanded.getByText("Why this pick").count(), 0);
+        const note = expanded.getByText(/Extensive whitening/).first();
+        const pictures = expanded.getByLabel("Photo evidence for edges finding");
+        await pictures.waitFor({ timeout: 3000 });
+        const a = await note.boundingBox(), b = await pictures.boundingBox();
+        assert.ok(a.x + a.width <= b.x + 1 || a.y + a.height <= b.y + 1, "photos overlap the condition note");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await expanded.screenshot({ path: "output/raw-open-" + width + ".png" });
+        await expanded.getByRole("button", { name: /Hide listing details/ }).click();
+        await row.waitFor({ timeout: 3000 });
+        assert.ok(await row.evaluate(button => document.activeElement === button));
+        const jump = page.getByRole("button", { name: "See 2 checked offers" });
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });
         // The jump focuses the heading below the status inset; give layout a moment to settle before reading it.
@@ -170,6 +232,22 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             check(); }));
         await page.getByText("Search finished", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
+        if (process.env.POKESCOUT_UI_AUDIT === "1")
+            await page.locator("main ol").filter({ has: row }).screenshot({ path: "output/raw-rows-" + width + ".png" });
+        const chip = page.getByRole("button", { name: /^Condition.*Any$/ });
+        await chip.click({ timeout: 3000 });
+        const panel = page.locator("#search-option-panel");
+        await panel.getByText(/PSA 9–10/).waitFor({ timeout: 3000 });
+        if (process.env.POKESCOUT_UI_AUDIT === "1") await panel.screenshot({ path: "output/raw-choices-" + width + ".png" });
+        for (const name of ["Mint", "Near mint", "Mint or near mint", "Exclude damaged", "Any condition"]) {
+            const option = panel.getByRole("button", { name, exact: true });
+            if (width < 500) await option.tap({ timeout: 2000 });
+            else await option.press("Enter", { timeout: 2000 });
+            assert.equal(await option.getAttribute("aria-pressed"), "true");
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        await panel.getByRole("button", { name: "Close options" }).click();
+
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-partial-" + width + ".png" });
         assert.deepEqual(errors, []);
         await page.close();

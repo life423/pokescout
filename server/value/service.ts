@@ -345,7 +345,7 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
         if (criteria.finish && criteria.finish !== "any" && options.some(o => o.finish === criteria.finish))
             options = options.filter(o => o.finish === criteria.finish);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
-            : criteria.condition === "near-mint" ? { kind: "raw", condition: "NM" } : criteria.condition === "lightly-played" ? { kind: "raw", condition: "LP" } : null;
+            : criteria.condition?.includes("mint") ? { kind: "raw", condition: "NM" } : criteria.condition === "lightly-played" ? { kind: "raw", condition: "LP" } : null;
         console.info("value-timing-ms", JSON.stringify({ printings: Math.round(performance.now() - catalogDone) }));
         return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
     });

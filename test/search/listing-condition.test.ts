@@ -117,6 +117,45 @@ test("[critical:mint] mint requires positive coverage of both faces, surface, co
     assert.equal(validateConditionAssessment({ ...input, condition: "lightly-played" }, 4).condition, "lightly-played");
 });
 
+test("[critical:mint] ungraded search uses final photo grades for separate and combined bands", () => {
+    const clean = assessment().findings.map(item => ({ ...item, severity: "none-visible" as const, detail: "No visible wear." }));
+    for (const grade of [6, 7, 8, 9, 10]) {
+        const review = { photos: Array(4), eligibleForComparison: true, conditionAssessment: {
+            ...assessment(), grade, cgcGrade: 9, findings: clean,
+        } } as any;
+        for (const condition of ["mint", "near-mint", "mint-or-near-mint", "exclude-damaged"] as const) {
+            const checked = normalizeSavedCondition({ name: "Dragonair", grader: "raw", condition }, review);
+            assert.equal(checked.conditionAssessment?.condition, grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : "lightly-played");
+            assert.equal(checked.eligibleForComparison, condition === "mint" ? grade >= 9 :
+                condition === "near-mint" ? grade === 7 || grade === 8 : condition === "mint-or-near-mint" ? grade >= 7 : true);
+        }
+    }
+});
+
+test("[critical:mint] a minor back defect alone prevents a Mint claim without hiding the supported grade", () => {
+    const original = assessment();
+    const review = { photos: Array(4), eligibleForComparison: true, conditionAssessment: {
+        ...original, grade: 9, cgcGrade: 9, findings: original.findings.filter(f => f.area !== "edges"),
+    } } as any;
+    const saved = normalizeSavedCondition({ name: "Dragonair", grader: "raw", condition: "mint" }, review);
+    assert.deepEqual([saved.conditionAssessment?.grade, saved.conditionAssessment?.condition, saved.eligibleForComparison],
+        [8, "near-mint", false]);
+});
+
+test("[critical:crease] exclude damaged keeps heavy play but rejects a crease after rechecking the photos", () => {
+    const review = { photos: Array(4), eligibleForComparison: true, conditionAssessment: {
+        ...assessment(), findings: assessment().findings.map(f => f.area === "edges" ?
+            { ...f, severity: "major", detail: "Heavy edge wear." } : f),
+    } } as any;
+    const criteria = { name: "Dragonair", grader: "raw", condition: "exclude-damaged" } as const;
+    assert.equal(normalizeSavedCondition(criteria, review).eligibleForComparison, true);
+    review.conditionAssessment.findings[4].detail = "A crease crosses the card.";
+    const checked = normalizeSavedCondition(criteria, review);
+    assert.equal(checked.conditionAssessment?.condition, "damaged");
+    assert.equal(checked.eligibleForComparison, false);
+    assert.equal(normalizeSavedCondition({ ...criteria, condition: "any" }, review).eligibleForComparison, true);
+});
+
 test("saved raw assessments are rechecked against their findings and selected condition", () => {
     const original = assessment();
     original.condition = "near-mint"; original.grade = 7; original.cgcGrade = 7;
