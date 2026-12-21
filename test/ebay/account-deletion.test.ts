@@ -136,6 +136,33 @@ test("a corrupt deletion journal blocks the entire burst and one broken destinat
     assert.equal(JSON.parse(await fs.readFile(file, "utf8")).data.seller.username, "keep");
 });
 
+test("a deployment interrupts background cleanup without acknowledging an unfinished deletion", async t => {
+    const { directory, privacy } = await fixture(t);
+    const file = (i: number) => path.join(directory, i.toString(16).padStart(40, "0") + ".json");
+    const entry = { savedAt: new Date().toISOString(), data: { seller: { username: "removed" }, price: 65 } };
+    for (let i = 0; i < 140; i++) await fs.writeFile(file(i), JSON.stringify(entry));
+    await privacy.accept("during-rollout", { username: "removed" });
+    const controller = new AbortController();
+    const read = fs.readFile;
+    let interrupted = false;
+    const hook = t.mock.method(fs, "readFile", async (name, ...args) => {
+        if (String(name).endsWith(".json") && !interrupted) {
+            interrupted = true;
+            controller.abort();
+        }
+        return read(name, ...args);
+    });
+    await assert.rejects(privacy.sweep(3600_000, controller.signal), { name: "AbortError" });
+    hook.mock.restore();
+    const restarted = sellerPrivacy(directory);
+    const result = await restarted.sweep();
+    assert.equal(result.processed, 1);
+    assert.equal(result.files, 140);
+    assert.ok(result.removed > 0);
+    for (let i = 0; i < 140; i++)
+        assert.deepEqual(JSON.parse(await read(file(i), "utf8")).data, { seller: null, price: 65 });
+});
+
 test("seven-day cleanup also covers legacy cache entries, expired copies and failed work", async t => {
     const { directory, cache, privacy, advance, post } = await fixture(t);
     const seller = { username: "expires" };
