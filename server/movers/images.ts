@@ -8,6 +8,7 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { priceResearchSummary } from "../pricing/research-budget.ts";
 import { pkmnCatalogImage } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, type PhotoLabel } from "../search/catalog-photo-edition.ts";
+import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { isTwoEditionSet, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
@@ -126,7 +127,7 @@ export function rowEdition(row: Pick<MoverRow, "set" | "printing">): PhotoEditio
  * card's failure; a failed lookup is retried next run.
  */
 export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
-    cache?: ImageCache; lookup?: ImageLookup; label?: PhotoLabel; now?: () => Date; concurrency?: number;
+    cache?: ImageCache; lookup?: ImageLookup; label?: PhotoLabel; log?: LogWrongEdition; now?: () => Date; concurrency?: number;
 } = {}): Promise<{ snapshot: MoversSnapshot; counts: ImageRunCounts; changed: boolean }> {
     const cache = options.cache ?? createImageCache();
     const now = options.now ?? (() => new Date());
@@ -183,10 +184,18 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
         const entry = document.entries[row.tcgplayerId];
         if (entry?.url && entry.edition === undefined && shown.has(row.tcgplayerId) && rowEdition(row)) unlabeled.set(row.tcgplayerId, row.set);
     }
+    const log = options.log ?? logWrongEdition;
     for (const [id, set] of unlabeled) {
         const entry = document.entries[id]!;
         try { entry.edition = await label(entry.url!, set) ?? "unknown"; counts.editionChecks++; }
-        catch (error) { console.warn(`Movers photo edition check failed for ${entry.url}: ${error instanceof Error ? error.message : String(error)}`); }
+        catch (error) { console.warn(`Movers photo edition check failed for ${entry.url}: ${error instanceof Error ? error.message : String(error)}`); continue; }
+        // Each printing of this product the photo doesn't show goes on the wrong-edition list (once, when checked).
+        const wrong = new Map<PhotoEdition, MoverRow>();
+        for (const rows of Object.values(snapshot.lists)) for (const row of rows) {
+            const wanted = row.tcgplayerId === id ? rowEdition(row) : null;
+            if (wanted && wanted !== entry.edition && !wrong.has(wanted)) wrong.set(wanted, row);
+        }
+        for (const [wanted, row] of wrong) await log({ url: entry.url!, name: row.name, set: row.set, number: row.number ?? "", tcgplayerId: id, wanted, shows: entry.edition, where: "movers" });
     }
     if (counts.found || counts.missed || counts.editionChecks) await cache.save(document);
 

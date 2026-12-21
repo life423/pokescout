@@ -5,6 +5,7 @@ import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { backupCatalogPhoto } from "./catalog.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
+import { logWrongEdition, type LogWrongEdition, type WrongEdition } from "./wrong-edition-log.ts";
 
 // Catalogs keep one photo per card even when the card was printed in 1st Edition, Unlimited
 // and (Base Set) Shadowless, so the photo can show another edition. One small AI look per
@@ -76,24 +77,30 @@ export type PhotoLabel = (url: string, set: string, signal?: AbortSignal) => Pro
 export const labelCatalogPhoto: PhotoLabel = async (url, set, signal) => photoEdition(await readPhoto(url, signal), set);
 
 /** The stock photo for one exact printing (Check value), or null when none is confirmed to show it.
- * A set printed once needs no check; on a two-edition set the photo is checked once (saved forever). */
-export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null },
-    edition: Edition | null | undefined, signal?: AbortSignal, label: PhotoLabel = labelCatalogPhoto): Promise<string | null> {
+ * A set printed once needs no check; on a two-edition set the photo is checked once (saved forever),
+ * and each time it shows another edition (or can't be read) that is logged for our own photo table. */
+export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null; catalogId?: string },
+    edition: Edition | null | undefined, options: { signal?: AbortSignal; label?: PhotoLabel; log?: LogWrongEdition; where?: WrongEdition["where"] } = {}): Promise<string | null> {
+    const { signal, label = labelCatalogPhoto, log = logWrongEdition, where = "check-value" } = options;
     const known = printingPhoto(card, edition);
-    if (known || !card.image || !printingEdition(card.set, edition)) return known;
-    try { return printingPhoto({ ...card, imageEdition: await label(card.image, card.set, signal) ?? undefined }, edition); }
+    const wanted = printingEdition(card.set, edition);
+    if (known || !card.image || !wanted) return known;
+    let shows: Edition | null;
+    try { shows = await label(card.image, card.set, signal); }
     catch (error) {
         if (signal?.aborted) throw error;
         console.warn(`Catalog photo edition check failed for ${card.image}: ${error instanceof Error ? error.message : String(error)}`);
         return null;
     }
+    if (shows !== wanted) void log({ url: card.image, name: card.name, set: card.set, number: card.number, ...(card.catalogId && { catalogId: card.catalogId }), wanted, shows: shows ?? "unknown", where });
+    return printingPhoto({ ...card, imageEdition: shows ?? undefined }, edition);
 }
 
 /** Labels each catalog photo of a multi-edition card with the edition it shows. A failed check
  * leaves the photo unlabeled, and an unlabeled photo is never shown for a specific edition. */
 export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?: AbortSignal,
     read: (url: string, signal?: AbortSignal) => Promise<PhotoReading | null> = readPhoto,
-    edition?: string, backup = backupCatalogPhoto): Promise<CatalogChoice[]> {
+    edition?: string, backup = backupCatalogPhoto, log: LogWrongEdition = logWrongEdition): Promise<CatalogChoice[]> {
     const label = async (set: string, url?: string) => {
         if (!url) return null;
         try { return photoEdition(await read(url, signal), set); } catch (error) {
@@ -110,6 +117,8 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
         const imageEdition = card.imageEdition ?? await label(card.set, card.image);
         signal?.throwIfAborted();
         if (imageEdition === edition) return { ...card, imageEdition };
+        if (card.image) void log({ url: card.image, name: card.name, set: card.set, number: card.number, catalogId: card.catalogId,
+            wanted: edition as Edition, shows: imageEdition ?? "unknown", where: "find" });
         // The primary scan may be missing, unreadable, or show another edition.
         // Reuse any exact fallback already acquired for a year or finish query.
         const fallbackImage = card.fallbackImage ?? (card.provider === "PKMNPrices" && !card.metadataSourceUrl

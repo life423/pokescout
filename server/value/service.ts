@@ -9,6 +9,7 @@ import { getProviderContext, withProviderContext } from "../lib/provider-context
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
+import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { resolveCatalog } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
 import { planSearch, SearchInterpretationError } from "../search/interpret.ts";
@@ -98,11 +99,11 @@ const cardId = (catalogId: string) => {
 
 export interface ValueRequest { onPrimary?: (value: CardValue) => void; catalogId: string; finish?: Finish; firstEdition?: boolean; target: ValueTarget; today?: string }
 
-export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel }
-const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto };
+export interface ValueDeps { get: typeof pkmnPricesGet; sales: ReturnType<typeof createSalesStore>; read: typeof readTitles; label: PhotoLabel; log: LogWrongEdition }
+const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitles, label: labelCatalogPhoto, log: logWrongEdition };
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
-    const { get, sales: store, read, label } = { ...LIVE, ...deps };
+    const { get, sales: store, read, label, log } = { ...LIVE, ...deps };
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.value, async () => {
         const start = performance.now();
@@ -112,7 +113,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
-        printing.image = await photoForPrinting(printing, printing.edition, signal, label);
+        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         let opinion = null;
         if (!deps.get && object(detail) && replayMode() === "off") {
@@ -172,7 +173,7 @@ export function conditionMix(sales: readonly CheckedSale[]): Partial<Record<(typ
 }
 
 /** TCGplayer's prices and the printing, without the eBay sales: one cached catalog read, so the page shows them at once. */
-export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto): Promise<CardPrices> {
+export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto, log = logWrongEdition): Promise<CardPrices> {
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.prices, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
@@ -180,7 +181,7 @@ export async function cardPrices(request: Omit<ValueRequest, "target">, signal?:
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
-        printing.image = await photoForPrinting(printing, printing.edition, signal, label);
+        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
         return { printing, tcgplayer: parseConditionPrices(detail, printing.variant) };
     });
 }
@@ -244,7 +245,10 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
 
 /** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately.
  * Each choice shows the record's stock photo only when the photo shows that choice's edition. */
-export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto): Promise<PrintingOption[]> {
+export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto, logWrong: LogWrongEdition = logWrongEdition): Promise<PrintingOption[]> {
+    // A record's printings share one photo and one check: log a wrong edition once per photo and edition.
+    const logged = new Set<string>();
+    const log: LogWrongEdition = async entry => { if (logged.has(entry.url + entry.wanted)) return; logged.add(entry.url + entry.wanted); await logWrong(entry); };
     const records = choices.filter(choice => choice.catalogId.startsWith("pkmnprices-")).slice(0, 8);
     // Every printing of a record shares its photo: check each photo once.
     const checks = new Map<string, ReturnType<PhotoLabel>>();
@@ -261,7 +265,7 @@ export async function printingsFromChoices(choices: readonly CatalogChoice[], ge
                 ? [standard, { ...base, finish, firstEdition: true, edition: "first-edition" as const }] : [standard];
         });
         return Promise.all(printings.map(async option => ({ ...option,
-            image: await photoForPrinting({ ...base, image: choice.image ?? null }, option.edition, undefined, once) })));
+            image: await photoForPrinting({ ...base, image: choice.image ?? null }, option.edition, { label: once, log }) })));
     }));
     return lists.flat();
 }
