@@ -156,6 +156,8 @@ export async function startReviewServer(port = 3077): Promise<{ url: string; clo
             if (bestId && !updated.candidates.some(row => row.id === bestId))
                 updated.candidates = [...updated.candidates, { id: bestId, band: updated.band, bandSource: "Andrew", delivered: null, note: "added by Andrew" }];
             updated.candidates = updated.candidates.map(row => row.id === bestId && updated.band ? { ...row, band: updated.band, bandSource: "Andrew" } : row);
+            // Andrew's word makes the photo judgment ground truth only when he kept its best copy.
+            if (updated.collector) updated.collector = { ...updated.collector, source: updated.collector.best === bestId ? "human-confirmed" : "ai-provisional" };
             labels.cards[request.params.slug] = updated;
             await writeLabels(labels);
             response.json(updated);

@@ -29,7 +29,11 @@
     "answerkey:labels": "node --import tsx scripts/answer-key/draft-labels.ts",
     "answerkey:review": "node --import tsx scripts/answer-key/review-server.ts",
     "answerkey:export": "node --import tsx scripts/answer-key/export-review.ts",
-    "answerkey:score": "node --import tsx scripts/answer-key/score.ts"
+    "answerkey:score": "node --import tsx scripts/answer-key/score.ts",
+    "answerkey:premium": "node --import tsx scripts/answer-key/premium-check.ts",
+    "answerkey:inspect-prep": "node --import tsx scripts/answer-key/inspect-prep.ts",
+    "answerkey:apply-judgments": "node --import tsx scripts/answer-key/apply-judgments.ts",
+    "answerkey:premium-fit": "node --import tsx scripts/answer-key/premium-fit.ts"
   },
   "keywords": [],
   "author": "Andrew Clark",

@@ -1,7 +1,7 @@
 // Synthetic fixtures only: no real listing IDs, prices or photos.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseWinner, upgradeLimitCents, type RuleCandidate } from "../../scripts/answer-key/winner-rule.ts";
+import { chooseWinner, PREMIUM_PRESETS, scheduledLimitCents, upgradeLimitCents, type RuleCandidate } from "../../scripts/answer-key/winner-rule.ts";
 
 const copy = (id: string, band: RuleCandidate["band"], delivered: number | null, prohibited = false): RuleCandidate => ({ id, band, delivered, prohibited });
 
@@ -77,6 +77,29 @@ test("the premium setting is configurable, including zero", () => {
     assert.equal(chooseWinner(rows, { premiumPercent: 0 }).winnerId, "mp");
     assert.equal(chooseWinner(rows, { premiumPercent: 10 }).winnerId, "lp");
     assert.equal(chooseWinner(rows).premiumPercent, 25);
+});
+
+test("a per-step premium table replaces the flat premium for the steps it names", () => {
+    const rows = [copy("lp", "lightly-played", 10), copy("nm", "near-mint", 15.5)];
+    assert.equal(chooseWinner(rows).winnerId, "lp");
+    assert.equal(chooseWinner(rows, { stepPremiums: PREMIUM_PRESETS.vintage }).winnerId, "nm");
+    assert.equal(chooseWinner(rows, { stepPremiums: PREMIUM_PRESETS.modern }).winnerId, "lp");
+    // A step the table leaves out falls back to the flat premium.
+    assert.equal(chooseWinner(rows, { stepPremiums: { "lightly-played": 35 }, premiumPercent: 60 }).winnerId, "nm");
+    // An empty table is the flat rule.
+    assert.equal(chooseWinner(rows, { stepPremiums: {} }).winnerId, "lp");
+});
+
+test("per-step premiums compound across steps and are measured from the cheapest copy", () => {
+    // MP to NM under the vintage table: 1.35 * 1.60 = 2.16, so $10.00 allows $21.60.
+    assert.equal(scheduledLimitCents(10, "moderately-played", "near-mint", PREMIUM_PRESETS.vintage), 2160);
+    const rows = [copy("mp", "moderately-played", 10), copy("nm", "near-mint", 21.6), copy("nm-high", "near-mint", 21.61)];
+    const result = chooseWinner(rows, { stepPremiums: PREMIUM_PRESETS.vintage });
+    assert.equal(result.winnerId, "nm");
+    // One cent over the limit: not a qualifying upgrade, so not a tie either.
+    assert.deepEqual(result.ties, []);
+    assert.throws(() => scheduledLimitCents(10, "near-mint", "lightly-played", {}), RangeError);
+    assert.throws(() => scheduledLimitCents(10, "lightly-played", "near-mint", { "near-mint": -5 }), RangeError);
 });
 
 test("empty input has no winner and invalid settings are refused", () => {

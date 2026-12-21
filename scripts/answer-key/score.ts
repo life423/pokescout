@@ -19,6 +19,12 @@ import { readSnapshot, type CardSnapshot } from "./snapshot.ts";
 type MissKind = "not discovered" | "not reviewed" | "timed out" | "rejected" | "outranked" | "no pick";
 interface CardScore {
     slug: string; audit: number; name: string; confidence: CardLabel["confidence"]; best: string; ties: string[];
+    /** Who made the label, and the photo judgment's own confidence when there is one. */
+    source: CardLabel["source"]; judgment: "high" | "medium" | "low" | null;
+    /** The pipeline winner is in the collector's top five / was inspected at all, and the band the collector saw on it. */
+    top5: boolean; winnerInspected: boolean | null; winnerBand: string | null;
+    /** The newest local run's recorded first pick, and how the collector judged it. */
+    savedPick: string | null; savedPickVerdict: string | null;
     scoreable: boolean; winner: string | null; picks: string[]; selection: ReplayResult["selection"];
     exact: boolean; tie: boolean; prohibitedPick: string | null;
     miss: null | { kind: MissKind; detail: string };
@@ -100,7 +106,21 @@ for (const card of AUDIT_CARDS) {
         const rule = reason.replace(/^listing check: .*/, "listing check").replace(/^(identity verdict|printing|review|assessment outcome|unresolved) .*/, "$1");
         exclusions[rule] = (exclusions[rule] ?? 0) + 1;
     }
+    const judged = (id: string | null) => id ? label.collector?.copies.find(copy => copy.id === id) ?? null : null;
+    const verdict = (id: string | null) => {
+        if (!id || !label.collector) return null;
+        if (id === label.best) return "best";
+        if (label.collector.top5.includes(id)) return `top5 #${label.collector.top5.indexOf(id) + 1}`;
+        if (label.ties.includes(id)) return "acceptable";
+        const copy = judged(id);
+        if (!copy) return "not inspected";
+        return copy.neverRecommend ? `never recommend (${copy.band ?? "?"})` : `not acceptable (${copy.band ?? "?"})`;
+    };
+    const savedPick = [...runScores].sort((a, b) => a.savedAt.localeCompare(b.savedAt)).at(-1)?.recordedWinner ?? null;
     scores.push({ slug: card.slug, audit: card.audit, name: card.name, confidence: label.confidence, best: label.best, ties: label.ties,
+        source: label.source, judgment: label.collector?.confidence ?? null,
+        top5: !!winner && !!label.collector?.top5.includes(winner), winnerInspected: label.collector ? !!judged(winner) : null,
+        winnerBand: judged(winner)?.band ?? null, savedPick, savedPickVerdict: verdict(savedPick),
         scoreable: assessedRuns.length > 0, winner, picks, exclusions, poolSize: result.pool.length, selection: result.selection, exact, tie,
         prohibitedPick: picks.find(id => label.prohibited.some(row => row.id === id)) ?? null,
         miss: tie ? null : explainMiss(snapshot, label, result, winner), runs: runScores, error: result.error });
@@ -116,6 +136,7 @@ const pct = (part: number, whole: number) => whole ? Math.round(part / whole * 1
 const summarize = (rows: CardScore[]) => ({
     labeled: rows.length, exact: rows.filter(row => row.exact).length, tie: rows.filter(row => row.tie).length,
     exactPercent: pct(rows.filter(row => row.exact).length, rows.length), tiePercent: pct(rows.filter(row => row.tie).length, rows.length),
+    top5: rows.filter(row => row.top5).length,
     prohibitedPicks: rows.filter(row => row.prohibitedPick).length,
     misses: Object.fromEntries((["not discovered", "not reviewed", "timed out", "rejected", "outranked", "no pick"] as MissKind[])
         .map(kind => [kind, rows.filter(row => row.miss?.kind === kind).length])),
@@ -129,6 +150,8 @@ const report = { version, date, commit, premiumPercent: labels.premiumPercent, s
         "The offer comparison reuses a saved answer only when today's request matches it byte for byte; otherwise it uses the pipeline's own replay fallback (highest grade, then lowest delivered total) and the usual ordering code.",
     all: summarize(scores), scoreable: summarize(scoreable), sure: summarize(scores.filter(row => row.confidence === "sure")),
     sureScoreable: summarize(scoreable.filter(row => row.confidence === "sure")),
+    aiHighMedium: summarize(scores.filter(row => row.source === "ai-provisional" && row.judgment !== "low")),
+    aiHighMediumScoreable: summarize(scoreable.filter(row => row.source === "ai-provisional" && row.judgment !== "low")),
     staleEvidenceCards: scores.filter(row => row.poolSize && (row.exclusions[STALE_STAMP_REASON] ?? 0) === row.poolSize).map(row => row.slug),
     exclusions: scores.reduce((all, row) => { for (const [rule, count] of Object.entries(row.exclusions)) all[rule] = (all[rule] ?? 0) + count; return all; }, {} as Record<string, number>),
     perRun: { runs: scores.flatMap(row => row.runs).length, exact: scores.flatMap(row => row.runs).filter(run => run.exact).length, tie: scores.flatMap(row => row.runs).filter(run => run.tie).length },
@@ -137,18 +160,21 @@ await fs.mkdir(REPORT_DIR, { recursive: true });
 const base = path.join(REPORT_DIR, `${version}-${date}`);
 await fs.writeFile(`${base}.json`, JSON.stringify(report, null, 2) + "\n");
 const line = (name: string, s: ReturnType<typeof summarize>) =>
-    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
+    `| ${name} | ${s.labeled} | ${s.exact} (${s.exactPercent}%) | ${s.tie} (${s.tiePercent}%) | ${s.top5} | ${s.prohibitedPicks} | ${Object.entries(s.misses).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(", ") || "none"} |`;
 const markdown = [`# Answer key score: ${version} (${date}, ${commit})`, "",
     `Winner rule premium ${labels.premiumPercent}% per condition step. Offline, $0, ${report.networkRequests} network requests.`, "", report.method, "",
-    "| Set | Labeled | Exact ID | Exact or tie | Prohibited picks | Misses |", "| --- | ---: | ---: | ---: | ---: | --- |",
-    line("All labeled cards", report.all), line("Cards with saved assessments", report.scoreable), line("Sure labels", report.sure), line("Sure, with saved assessments", report.sureScoreable), "",
+    "| Set | Labeled | Exact ID | Exact or acceptable | In top 5 | Prohibited picks | Misses |", "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    line("All labeled cards", report.all), line("Cards with saved assessments", report.scoreable), line("Sure labels (human-confirmed or audit-agreed)", report.sure), line("Sure, with saved assessments", report.sureScoreable),
+    line("AI photo labels, high/medium confidence", report.aiHighMedium), line("AI photo labels high/medium, with saved assessments", report.aiHighMediumScoreable), "",
+    "Label sources: " + Object.entries(scores.reduce((all, row) => { all[row.source] = (all[row.source] ?? 0) + 1; return all; }, {} as Record<string, number>)).map(([k, n]) => `${k} ${n}`).join(", ") +
+        ". ai-provisional labels come from Claude's blind inspection of the seller photos; only Andrew's confirmations are ground truth.", "",
     `Per local run (recorded answers where today's request matches): ${report.perRun.exact}/${report.perRun.runs} exact, ${report.perRun.tie}/${report.perRun.runs} exact or tie.`, "",
     `Labels marked needs-Andrew that the drafter derived from model bands can agree with the pipeline for the wrong reason. Trust the sure rows until Andrew reviews the rest.`, "",
     `Cards whose every saved assessment predates the stamp check (today's pipeline rejects them all; a fresh local run is needed to score them): ${report.staleEvidenceCards.length ? report.staleEvidenceCards.join(", ") : "none"}.`, "",
     "Why replayed copies were left out of the comparison (all scored cards):", "",
     ...Object.entries(report.exclusions).sort((a, b) => b[1] - a[1]).map(([rule, count]) => `- ${rule}: ${count}`), "",
-    "| # | Card | Label | Confidence | Pipeline winner | Comparison | Result |", "| ---: | --- | --- | --- | --- | --- | --- |",
-    ...scores.map(row => `| ${row.audit} | ${row.name} | ${row.best.split("|")[1]} | ${row.confidence} | ${row.winner?.split("|")[1] ?? "none"} | ${row.selection} | ${row.tie ? (row.exact ? "hit" : "tie") : `${row.miss!.kind}: ${row.miss!.detail.replace(/\|/g, "/")}`}${row.prohibitedPick ? " · PROHIBITED PICK" : ""} |`),
+    "| # | Card | Label | Source | Photo confidence | Pipeline winner (band seen) | Comparison | Result | Newest saved pick |", "| ---: | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...scores.map(row => `| ${row.audit} | ${row.name} | ${row.best.split("|")[1]} | ${row.source} | ${row.judgment ?? "-"} | ${row.winner?.split("|")[1] ?? "none"}${row.winnerBand ? ` (${row.winnerBand})` : row.winner && row.winnerInspected === false ? " (not inspected)" : ""} | ${row.selection} | ${row.tie ? (row.exact ? "hit" : "acceptable") : `${row.miss!.kind}: ${row.miss!.detail.replace(/\|/g, "/")}`}${row.top5 && !row.tie ? " · in top 5" : ""}${row.prohibitedPick ? " · PROHIBITED PICK" : ""} | ${row.savedPick ? `${row.savedPick.split("|")[1]} (${row.savedPickVerdict ?? "-"})` : "-"} |`),
     ""].join("\n");
 await fs.writeFile(`${base}.md`, markdown);
 removeOfflineData();

@@ -6,6 +6,28 @@ export const CONDITION_BANDS = ["damaged", "heavily-played", "moderately-played"
 export type ConditionBand = typeof CONDITION_BANDS[number];
 export const DEFAULT_PREMIUM_PERCENT = 25;
 
+/**
+ * Premium allowed for each single step up, keyed by the band being bought (so
+ * "near-mint": 60 lets a near-mint copy cost up to 60% more than a lightly played
+ * one). Steps compound: two steps allow (1 + a)(1 + b), the way market prices per
+ * condition multiply. A step the table leaves out uses the flat premium.
+ */
+export type StepPremiums = Partial<Record<ConditionBand, number>>;
+
+/**
+ * Settings checked against cached market prices on 2026-12-21
+ * (npm run answerkey:premium). Vintage WotC holos: eBay raw sales with a condition
+ * in the title showed NM over LP 69%, LP over MP 31%, MP over HP 17% (medians), and
+ * TCGplayer market prices about 40-60% per step. Modern cards: about 15-20% per
+ * step. "flat-25" is the original rule, kept for comparison.
+ */
+export const PREMIUM_PRESETS = {
+    "flat-25": {},
+    vintage: { "mint": 25, "near-mint": 60, "lightly-played": 35, "moderately-played": 20 },
+    modern: { "mint": 15, "near-mint": 15, "lightly-played": 15, "moderately-played": 15 },
+} satisfies Record<string, StepPremiums>;
+export type PremiumPreset = keyof typeof PREMIUM_PRESETS;
+
 export interface RuleCandidate {
     id: string;
     /** Human-checked condition band. Null means unknown, which never wins: missing evidence is neither mint nor damage. */
@@ -19,6 +41,8 @@ export interface RuleCandidate {
 export interface WinnerRuleOptions {
     /** Allowed premium per condition step over the cheapest copy, in percent. Default 25. */
     premiumPercent?: number;
+    /** Per-step premiums that replace the flat premium for the steps they name. */
+    stepPremiums?: StepPremiums;
     /** Copies below this band are excluded. Default heavily-played (damaged copies never win). */
     minimumBand?: ConditionBand;
     /** Same-band copies within this many cents of the winner are acceptable ties. Default 50. */
@@ -49,8 +73,26 @@ export function upgradeLimitCents(baselineDelivered: number, steps: number, prem
     return Math.floor(cents(baselineDelivered) * (100 + steps * premiumPercent) / 100 + 1e-9);
 }
 
+/** Highest delivered total (in cents) for an upgrade from `fromBand` to `toBand` under a per-step table. */
+export function scheduledLimitCents(baselineDelivered: number, fromBand: ConditionBand, toBand: ConditionBand, stepPremiums: StepPremiums, premiumPercent = DEFAULT_PREMIUM_PERCENT): number {
+    const from = bandRank(fromBand), to = bandRank(toBand);
+    if (from < 0 || to < 0) throw new RangeError("Unknown condition band.");
+    if (to < from) throw new RangeError("An upgrade cannot go down in condition.");
+    let factor = 1;
+    for (let rank = from + 1; rank <= to; rank += 1) {
+        const step = stepPremiums[CONDITION_BANDS[rank]!] ?? premiumPercent;
+        if (!Number.isFinite(step) || step < 0) throw new RangeError("Step premiums must be zero or more.");
+        factor *= 1 + step / 100;
+    }
+    return Math.floor(cents(baselineDelivered) * factor + 1e-6);
+}
+
 export function chooseWinner(candidates: readonly RuleCandidate[], options: WinnerRuleOptions = {}): WinnerRuleResult {
     const premiumPercent = options.premiumPercent ?? DEFAULT_PREMIUM_PERCENT;
+    const stepPremiums = options.stepPremiums && Object.keys(options.stepPremiums).length ? options.stepPremiums : null;
+    const limit = (baselineDelivered: number, from: ConditionBand, to: ConditionBand) => stepPremiums
+        ? scheduledLimitCents(baselineDelivered, from, to, stepPremiums, premiumPercent)
+        : upgradeLimitCents(baselineDelivered, bandRank(to) - bandRank(from), premiumPercent);
     const minimumBand = options.minimumBand ?? "heavily-played";
     const tieCents = options.tieCents ?? 50, tiePercent = options.tiePercent ?? 2;
     if (!Number.isFinite(premiumPercent) || premiumPercent < 0) throw new RangeError("The premium percent must be zero or more.");
@@ -80,7 +122,7 @@ export function chooseWinner(candidates: readonly RuleCandidate[], options: Winn
     // Every upgrade is measured against the cheapest copy, never chained through
     // intermediate upgrades that could walk several steps up at compounding cost.
     const qualifying = byPrice.filter(row => row !== baseline && bandRank(row.band) > bandRank(baseline.band) &&
-        cents(row.delivered) <= upgradeLimitCents(baseline.delivered, bandRank(row.band) - bandRank(baseline.band), premiumPercent));
+        cents(row.delivered) <= limit(baseline.delivered, baseline.band, row.band));
     const winner = [baseline, ...qualifying].sort((a, b) => bandRank(b.band) - bandRank(a.band) || cents(a.delivered) - cents(b.delivered) || a.id.localeCompare(b.id))[0]!;
     const tolerance = Math.max(tieCents, Math.round(cents(winner.delivered) * tiePercent / 100));
     const ties = eligible.filter(row => row !== winner && row.band === winner.band && cents(row.delivered) - cents(winner.delivered) <= tolerance &&

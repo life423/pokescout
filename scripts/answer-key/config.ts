@@ -12,6 +12,9 @@ export const AUDIT_EVIDENCE_FILE = path.join(ANSWER_KEY_DIR, "audit-evidence.jso
 export const HOLDOUT_FILE = path.join(ANSWER_KEY_DIR, "holdout.json");
 export const PHOTO_DIR = path.join(ANSWER_KEY_DIR, "photos");
 export const REPORT_DIR = path.join(ANSWER_KEY_DIR, "reports");
+/** Blind inspection packets (lettered copies, contact sheets) and the judgments written against them. */
+export const INSPECT_DIR = path.join(ANSWER_KEY_DIR, "inspect");
+export const JUDGMENT_DIR = path.join(ANSWER_KEY_DIR, "judgments");
 
 /** Buyer ZIPs never enter the answer key. Every saved destination becomes this token. */
 export const DESTINATION_TOKEN = "search-destination";

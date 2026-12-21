@@ -9,10 +9,54 @@ export type LabelConfidence = "sure" | "needs-Andrew";
 export interface LabelCandidate {
     id: string;
     band: ConditionBand | null;
-    /** Who supplied the band: the audit notes, Andrew, or the saved model reading (weakest). */
-    bandSource: "audit" | "Andrew" | "model" | null;
+    /** Who supplied the band: the audit notes, Andrew, Claude's photo inspection, or the saved model reading (weakest). */
+    bandSource: "audit" | "Andrew" | "photo" | "model" | null;
     delivered: number | null;
     note: string;
+}
+
+export type JudgmentConfidence = "high" | "medium" | "low";
+export type ShortBand = "NM" | "LP" | "MP" | "HP" | "DMG";
+export const SHORT_TO_BAND: Record<ShortBand, ConditionBand> = {
+    NM: "near-mint", LP: "lightly-played", MP: "moderately-played", HP: "heavily-played", DMG: "damaged",
+};
+
+/** One inspected copy, judged from the seller's photos only. */
+export interface CopyJudgment {
+    id: string;
+    /** Is this the wanted card: right name, number, set, English, Unlimited, holo? */
+    exactCard: "yes" | "no" | "unsure";
+    band: ShortBand | null;
+    bandConfidence: JudgmentConfidence;
+    defects: string[];
+    /** What the photos show: front, back, corners, edges, holo surface, close-ups. */
+    coverage: { front: boolean; back: boolean; corners: boolean; edges: boolean; holo: boolean; closeups: boolean };
+    photos: number;
+    /** The seller's own claim (title or item specifics), when stated. */
+    sellerClaim: ShortBand | null;
+    vsSeller: "overgraded" | "undergraded" | "accurate" | "unstated";
+    delivered: number | null;
+    neverRecommend: boolean;
+    note: string;
+}
+
+/**
+ * A collector's per-card judgment. "ai-provisional" means Claude judged the photos;
+ * "human-confirmed" means Andrew confirmed it on the review page. Only the second is ground truth.
+ */
+export interface CollectorJudgment {
+    source: "ai-provisional" | "human-confirmed";
+    inspectedAt: string;
+    best: string | null;
+    top5: string[];
+    acceptable: string[];
+    overgraded: string[];
+    undergraded: string[];
+    neverRecommend: { id: string; reason: string }[];
+    premiumJustified: { answer: "yes" | "no" | "not applicable"; why: string };
+    confidence: JudgmentConfidence;
+    reason: string;
+    copies: CopyJudgment[];
 }
 
 export interface CardLabel {
@@ -28,9 +72,13 @@ export interface CardLabel {
     confidence: LabelConfidence;
     reason: string;
     candidates: LabelCandidate[];
-    /** "audit" until Andrew confirms or edits it on the review page. */
-    source: "audit" | "Andrew";
+    /** "audit" from the transcribed audit, "ai-provisional" from Claude's photo inspection, "Andrew" once he confirms or edits it on the review page. */
+    source: "audit" | "ai-provisional" | "Andrew";
     reviewedAt?: string;
+    /** The photo-inspection judgment behind an ai-provisional label (kept after Andrew confirms). */
+    collector?: CollectorJudgment;
+    /** The audit's own best copy before the photo inspection replaced it, for comparison. */
+    auditBest?: string | null;
 }
 
 export interface LabelFile { version: 1; premiumPercent: number; updatedAt: string; cards: Record<string, CardLabel> }
