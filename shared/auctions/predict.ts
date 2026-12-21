@@ -4,7 +4,7 @@ import type { ConditionCode } from "../photo-grade.ts";
 /**
  * How an auction's ending price is predicted (approved by Andrew, Dec 20 2026):
  * the recent sold value of the same printing in the same condition or grade, times
- * AUCTION_FACTOR, and never below the next bid eBay will take.
+ * AUCTION_FACTOR. (The floor at eBay's next bid was dropped on Dec 21 2026: predictions use only our own data.)
  *
  * AUCTION_FACTOR comes from a backtest on 1,011 saved eBay auction sales (10 cards,
  * Sep 20 to Dec 19 2026): auctions ended about 9% under the all-sales value. On slabs
@@ -28,12 +28,11 @@ export function nextBid({ currentBid, bids, minimumBid }: { currentBid: number; 
     return bids > 0 ? cents(currentBid + bidIncrement(currentBid)) : cents(currentBid);
 }
 
-/** Likely ending item price, in whole dollars, and whether the next bid already passed it. */
-export function predictEnd(soldValue: number | null, next: number): { predicted: number | null; aboveUsual: boolean } {
-    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return { predicted: null, aboveUsual: false };
-    const usual = soldValue * AUCTION_FACTOR;
-    if (next > usual) return { predicted: Math.ceil(next), aboveUsual: true };
-    return { predicted: Math.round(usual), aboveUsual: false };
+/** Likely ending item price, in whole dollars: sold value × AUCTION_FACTOR. Null without a sold value.
+ * Nothing from the eBay listing moves it (Dec 21 2026): the next bid is shown beside it, not used as a floor. */
+export function predictEnd(soldValue: number | null): number | null {
+    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
+    return Math.round(soldValue * AUCTION_FACTOR);
 }
 
 /**
@@ -47,12 +46,11 @@ export function predictEnd(soldValue: number | null, next: number): { predicted:
  */
 export const AUCTION_RANGE = { graded: [0.89, 1.13], raw: [0.7, 1.16] } as const;
 
-/** Likely ending range in whole dollars, never below the next bid eBay will take. Null without a sold value. */
-export function likelyRange(soldValue: number | null, next: number, graded: boolean): { low: number; high: number } | null {
+/** Likely ending range in whole dollars, from the sold value alone. Null without a sold value. */
+export function likelyRange(soldValue: number | null, graded: boolean): { low: number; high: number } | null {
     if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
     const usual = soldValue * AUCTION_FACTOR, [below, above] = AUCTION_RANGE[graded ? "graded" : "raw"];
-    const floor = Math.ceil(next);
-    return { low: Math.max(Math.round(usual * below), floor), high: Math.max(Math.round(usual * above), floor) };
+    return { low: Math.round(usual * below), high: Math.round(usual * above) };
 }
 
 const CODES: Record<AiCardCondition, ConditionCode> = {

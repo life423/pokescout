@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OBSERVATION_LIMIT, SNAPSHOT_LIMIT, UNMATCHED_AFTER_DAYS, createSnapshotLog, legacyItemId, scoreSnapshots, settledObservations, snapshotKey, type AuctionSnapshot, type SnapshotStore } from "../../server/auctions/snapshots.ts";
+import { SNAPSHOT_LIMIT, UNMATCHED_AFTER_DAYS, createSnapshotLog, legacyItemId, scoreSnapshots, settledRows, snapshotKey, type AuctionSnapshot, type SnapshotStore } from "../../server/auctions/snapshots.ts";
 
 // Synthetic auctions only.
 
@@ -13,10 +13,9 @@ function memory() {
 const NOW = new Date("2026-12-21T12:00:00.000Z");
 const sighting = (n: number, extra: Partial<AuctionSnapshot> = {}) => ({
     itemId: String(100000000000 + n), scope: "PSA 9", grade: "PSA 9", endTime: "2026-12-21T20:00:00.000Z",
-    soldValue: 300, predicted: 273, range: { low: 243, high: 308 }, aboveUsual: false,
-    bidding: { currentBid: 150, bids: 6, nextBid: 152.5, minutesLeft: 480 }, ...extra,
+    soldValue: 300, predicted: 273, range: { low: 243, high: 308 }, aboveUsual: false, features: [1, -0.05, 0, 0.01, 0.1, 2, 0.5, 1, 0] as number[] | null, ...extra,
 });
-const { bidding: _bidding, ...base } = sighting(1);
+const base = sighting(1);
 
 test("the eBay item number comes from a Browse id; anything else has none", () => {
     assert.equal(legacyItemId("v1|123456789012|0"), "123456789012");
@@ -24,28 +23,26 @@ test("the eBay item number comes from a Browse id; anything else has none", () =
     assert.equal(legacyItemId("123"), null);
 });
 
-test("a search records what it predicted, once per auction, with the bidding at each sighting and no seller, title or photo", async () => {
+test("a search records what it predicted, once per auction, with our features and no eBay bid, seller, title or photo", async () => {
     const { saved, store } = memory();
     const log = createSnapshotLog(store, () => NOW);
     await log.record("pkmnprices-1", [sighting(1), sighting(2)]);
-    await log.record("pkmnprices-1", [sighting(1, { predicted: 999, bidding: { currentBid: 200, bids: 11, nextBid: 205, minutesLeft: 5 } })]);
+    await log.record("pkmnprices-1", [sighting(1, { predicted: 999 })]);
     const rows = (await log.read("pkmnprices-1"))!;
     assert.equal(rows.length, 2);
-    assert.deepEqual(rows[0], { ...base, seenAt: NOW.toISOString(), sightings: 2, method: "factor-0.91", final: null, status: "pending",
-        observations: [{ at: NOW.toISOString(), currentBid: 150, bids: 6, nextBid: 152.5, minutesLeft: 480 }, { at: NOW.toISOString(), currentBid: 200, bids: 11, nextBid: 205, minutesLeft: 5 }] });
+    assert.deepEqual(rows[0], { ...base, seenAt: NOW.toISOString(), sightings: 2, method: "factor-0.91", final: null, status: "pending" });
     // The first prediction shown is the one scored.
     assert.equal(rows[0]!.predicted, 273);
     const stored = JSON.stringify(saved.get(snapshotKey("pkmnprices-1")));
-    for (const field of ["seller", "title", "image", "shipping", "url"]) assert.ok(!stored.includes(`"${field}"`), field);
+    for (const field of ["seller", "title", "image", "shipping", "url", "bids", "currentBid", "nextBid", "minutesLeft"]) assert.ok(!stored.includes(`"${field}"`), field);
     assert.deepEqual(await log.all(), rows);
-    assert.ok(rows[0]!.observations.length <= OBSERVATION_LIMIT);
 });
 
-test("settled sightings become end-game training rows; pending ones don't", () => {
-    const row = { ...base, seenAt: NOW.toISOString(), sightings: 1, method: "factor-0.91",
-        observations: [{ at: NOW.toISOString(), currentBid: 150, bids: 6, nextBid: 152.5, minutesLeft: 480 }] };
-    const rows: AuctionSnapshot[] = [{ ...row, status: "settled", final: { price: 280, soldOn: "2026-12-21", saleType: "auction" } }, { ...row, status: "pending", final: null }];
-    assert.deepEqual(settledObservations(rows), [{ usual: 300 * 0.91, currentBid: 150, bids: 6, minutesLeft: 480, nextBid: 152.5, final: 280, seenAt: NOW.toISOString() }]);
+test("settled auctions with features become training rows; pending ones and ones without features don't", () => {
+    const row = { ...base, seenAt: NOW.toISOString(), sightings: 1, method: "factor-0.91" };
+    const done = { status: "settled" as const, final: { price: 280, soldOn: "2026-12-21", saleType: "auction" } };
+    const rows: AuctionSnapshot[] = [{ ...row, ...done }, { ...row, status: "pending", final: null }, { ...row, ...done, features: null }];
+    assert.deepEqual(settledRows(rows), [{ features: base.features, usual: 300 * 0.91, final: 280, seenAt: NOW.toISOString() }]);
 });
 
 test("the log keeps only the newest snapshots", async () => {
@@ -91,7 +88,7 @@ test("an auction with no sale long after it ended is marked unmatched (unsold or
 });
 
 test("settled snapshots are scored like the backtest: median miss, within 25%, lean and range coverage", () => {
-    const base = { ...sighting(1), seenAt: NOW.toISOString(), sightings: 1, method: "factor-0.91", observations: [], status: "settled" as const };
+    const base = { ...sighting(1), seenAt: NOW.toISOString(), sightings: 1, method: "factor-0.91", status: "settled" as const };
     const rows: AuctionSnapshot[] = [
         { ...base, predicted: 100, range: { low: 90, high: 110 }, final: { price: 100, soldOn: "2026-12-21", saleType: "auction" } },
         { ...base, predicted: 100, range: { low: 90, high: 110 }, final: { price: 125, soldOn: "2026-12-21", saleType: "auction" } },

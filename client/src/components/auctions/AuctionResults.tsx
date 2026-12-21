@@ -86,7 +86,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
             <aside className={styles.side}>
                 <MarketPanel state={state} />
                 <div className={styles.how}><strong>How we predict the end price</strong>
-                    <p>Recent sales of the same printing in the same condition (or grade), times the usual auction gap, and never below the next bid eBay will take.</p></div>
+                    <p>Recent sales of the same printing in the same condition (or grade), times the usual auction gap. The current bid is shown beside it but never changes the prediction.</p></div>
             </aside>
         </div>
     </section>;
@@ -130,7 +130,7 @@ function AuctionTile({ auction, now, actions }: { auction: AuctionCard; now: num
                     <span className={styles.price}>{auction.predicted === null ? money(auction.nextBid) : wholeDollars(auction.predicted)}</span>
                     <span>{auction.shipping === null ? "+ shipping not listed" : auction.shipping === 0 ? "Free shipping" : `+ ${money(auction.shipping)} shipping`}</span>
                 </div>
-                {auction.aboveUsual && <p className={styles.note}>Already above what this usually sells for. The bid is the floor.</p>}
+                {auction.aboveUsual && <p className={styles.note}>The next bid is already above where this usually ends.</p>}
             </div>
             <dl className={styles.facts}>
                 <div><dt>Bid now</dt><dd>{money(auction.currentBid)}</dd></div>
