@@ -1,3 +1,4 @@
+import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -681,7 +682,9 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 const passed = (id: string) => !attemptedFinalists.has(id) || confirmedIds.has(id) || redundant.has(id);
                 result.evaluatedListingIds = result.evaluatedListingIds.filter(passed);
                 result.evidence = result.evidence.filter(item => passed(item.listingId));
-                result.excludedListingIds.push(...[...attemptedFinalists].filter(id => !passed(id)));
+                const dropped = [...attemptedFinalists].filter(id => !passed(id));
+                droppedFinalists.set(result, dropped);
+                result.excludedListingIds.push(...dropped);
             }
             const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
             const verified = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null);

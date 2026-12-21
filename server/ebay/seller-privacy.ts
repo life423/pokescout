@@ -1,3 +1,4 @@
+import { purgeObservations } from "../db/observations.ts";
 import { identifiers, notice, validNotice, type Notice } from "./deletion-notice.ts";
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -118,6 +119,7 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             signal?.throwIfAborted();
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
             const pending = new Set(rows.filter(row => row.pending).map(row => row.id));
+            if (pending.size) await purgeObservations([...blocked]);
             // A routine pass may share the network directory with hundreds of
             // foreground writes. Never wait under a lock or defer a pending notice.
             const pause = pending.size ? undefined : yieldIfBusy;

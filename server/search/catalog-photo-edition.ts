@@ -1,3 +1,8 @@
+import { digest, observe, printing as projectPrinting } from "../db/observations.ts";
+function recordLabel(card: { name: string; set: string; number: string }, url: string | null | undefined, edition: string | null | undefined) {
+    if (url && edition) observe(() => ({ table: "catalog_photo_labels", key: digest(url), data: {
+        photoKey: digest(url), printing: projectPrinting(card), edition } }));
+}
 import { randomUUID } from "node:crypto";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, printingEdition, printingPhoto } from "../../shared/catalog-photo.ts";
@@ -92,6 +97,7 @@ export async function photoForPrinting(card: { name: string; number: string; set
         console.warn(`Catalog photo edition check failed for ${card.image}: ${error instanceof Error ? error.message : String(error)}`);
         return null;
     }
+    recordLabel(card, card.image, shows);
     if (shows !== wanted) void log({ url: card.image, name: card.name, set: card.set, number: card.number, ...(card.catalogId && { catalogId: card.catalogId }), wanted, shows: shows ?? "unknown", where });
     return printingPhoto({ ...card, imageEdition: shows ?? undefined }, edition);
 }
@@ -116,6 +122,7 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
         signal?.throwIfAborted();
         const imageEdition = card.imageEdition ?? await label(card.set, card.image);
         signal?.throwIfAborted();
+        recordLabel(card, card.image, imageEdition);
         if (imageEdition === edition) return { ...card, imageEdition };
         if (card.image) void log({ url: card.image, name: card.name, set: card.set, number: card.number, catalogId: card.catalogId,
             wanted: edition as Edition, shows: imageEdition ?? "unknown", where: "find" });
@@ -125,6 +132,7 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
             ? await backup(card, signal) : undefined);
         signal?.throwIfAborted();
         const fallbackImageEdition = card.fallbackImageEdition ?? await label(card.set, fallbackImage);
+        recordLabel(card, fallbackImage, fallbackImageEdition);
         if (fallbackImage && fallbackImage !== card.image && fallbackImageEdition !== edition) {
             void log({ url: fallbackImage, name: card.name, set: card.set, number: card.number, catalogId: card.catalogId,
                 wanted: edition as Edition, shows: fallbackImageEdition ?? "unknown", where: "find" });

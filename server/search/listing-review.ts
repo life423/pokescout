@@ -1,3 +1,4 @@
+import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { variantStampState } from "../../shared/listing-review.ts";
@@ -700,7 +701,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
+        return withReviewCost(() => withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
             const details = mode === "verify" && criteria.grader === "raw"
                 ? await withProviderContext({ rawVerification: true }, () => dependencies.details(listingId, signal, false))
@@ -839,6 +840,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ...(identityConfirmed && identifiedCard && { resolvedCriteria }),
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
                     needsFullReview: !preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
+                observe(() => listingRows(details, review, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
                 const saved = analysisOutcome === "assessed" ? await dependencies.save(searchId, criteria, review, photoEvidence) : review;
                 return saved === review ? review : { ...saved, listingSnapshot, refreshedTerms: freshTerms };
             };
@@ -1140,7 +1142,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 extraction: reading, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })), identityAnalysis,
                 ...(identifiedCard && { identifiedCard }) });
             return finish(identity, unknownCondition(), valid || rejected ? "assessed" : "invalid-response");
-        })));
+        }))));
     };
     // Replay with saved AI answers only: recordings made before the smaller photo renditions
     // hold answers for full-size photos, so a miss is retried once with full-size photos.

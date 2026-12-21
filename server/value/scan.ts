@@ -1,3 +1,4 @@
+import { digest, observe, printing } from "../db/observations.ts";
 import { runCardScan } from "../ai/text.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { ValueTarget } from "../../shared/market-value.ts";
@@ -103,5 +104,9 @@ export async function scanForValue(photo: string, signal?: AbortSignal, deps = {
     let options = await deps.printings({ name: reading.name, number: reading.number, set: reading.set }, signal);
     // A misread set shouldn't sink a clear name and number.
     if (!options.length && reading.set) options = await deps.printings({ name: reading.name, number: reading.number }, signal);
-    return { id, reading, options: narrowByScan(options, reading), target: scanTarget(reading) };
+    const matches = narrowByScan(options, reading);
+    observe(() => ({ table: "scan_identifications", key: digest(id), search: id, data: {
+        photoHash: digest(photo), reading: printing(reading), options: matches.map(printing),
+        resolved: matches.length === 1 ? printing(matches[0]) : null } }));
+    return { id, reading, options: matches, target: scanTarget(reading) };
 }

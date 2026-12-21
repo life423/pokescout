@@ -1,3 +1,4 @@
+import { flushObservations } from "./db/observations.ts";
 import "dotenv/config";
 import { startSpendingLease } from "./lib/spending-lease.ts";
 import http from "node:http";
@@ -232,7 +233,7 @@ async function stopServer() {
     if (complete) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            await Promise.race([Promise.all([closeDatabase(), stopDatabase()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
+            await Promise.race([Promise.all([closeDatabase(), flushObservations().then(stopDatabase)]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
         } catch { console.error("Saved evidence storage did not close cleanly."); }
         finally { clearTimeout(timer); }
     }

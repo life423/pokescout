@@ -68,7 +68,16 @@ export function savedGrades(directory = path.join(DATA_DIR, "my-grades"), settin
         async remove(owner: string, ids: string[]) {
             if (!settings) return update(owner, rows => rows.filter(row => !ids.includes(row.id)));
             await (await query(owner)).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(ids))
-                .query("DELETE FROM dbo.photo_grades_saved WHERE owner_id=@owner AND grade_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids))");
+                .query(`SET XACT_ABORT ON; BEGIN TRANSACTION;
+                    DECLARE @status int;
+                    EXEC @status = sys.sp_getapplock @Resource='observation_writes', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
+                    IF @status < 0 THROW 51001, 'Grade history busy', 1;
+                    INSERT dbo.grade_erasure(grade_key)
+                      SELECT LOWER(CONVERT(char(64),HASHBYTES('SHA2_256',LOWER(CONVERT(varchar(36),grade_id))),2))
+                      FROM dbo.photo_grades_saved WHERE owner_id=@owner AND grade_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
+                    DELETE FROM dbo.grade_results WHERE row_key IN (SELECT grade_key FROM dbo.grade_erasure) AND JSON_VALUE(payload,'$.owner')=@owner;
+                    DELETE FROM dbo.photo_grades_saved WHERE owner_id=@owner AND grade_id IN (SELECT CONVERT(uniqueidentifier,value) FROM OPENJSON(@ids));
+                    COMMIT;`);
         },
     };
 }

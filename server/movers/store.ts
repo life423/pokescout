@@ -1,3 +1,4 @@
+import { digest, observe } from "../db/observations.ts";
 import path from "node:path";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
@@ -43,6 +44,7 @@ export function createMoversStore(directory = path.join(DATA_DIR, "movers")): Mo
         async save(snapshot) {
             if (!validSnapshot(snapshot)) throw new Error("Refusing to save an invalid movers snapshot.");
             await writeJsonAtomic(file, snapshot);
+            observe(() => ({ table: "movers_daily", key: digest(snapshot.generatedAt.slice(0, 10)), data: { ...snapshot } }));
         },
     };
 }

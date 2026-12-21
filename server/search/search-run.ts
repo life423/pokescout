@@ -1,3 +1,4 @@
+import { auditSearch, type RunMetrics } from "../db/search-audit.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
@@ -33,6 +34,7 @@ let workingRuns = 0;
 export const activeSearchRuns = () => workingRuns;
 
 interface Run {
+    metrics: RunMetrics;
     searchId: string;
     events: SearchRunEvent[];
     listeners: Set<(event: SearchRunEvent) => void>;
@@ -242,6 +244,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             // The browser sends blank price fields as strings. Use the same
             // normalized bounds for discovery, scheduling and streamed results.
             const criteria = parseCardSearch(job.criteria);
+            run.criteria = criteria;
             const raw = job.criteria as Record<string, unknown>;
             console.info("search-start", { build: build ?? "dev", minType: typeof raw.minPrice, maxType: typeof raw.maxPrice,
                 minimum: criteria.minPrice, maximum: criteria.maxPrice, zipSet: !!configuredShippingZip(), zipSource: shippingSource() });
@@ -286,7 +289,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         };
         const admission: number[] = [], review: number[] = [];
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
-            { seed: run.reviews, selected, incoming, workers: deps.workers });
+            { seed: run.reviews, selected, incoming, workers: deps.workers, audit(slots, skipped, timedOut, limited) {
+                Object.assign(run.metrics, { slots, skipped, timedOut, limited });
+            } });
         await retrieval;
         if (run.criteria?.grader === "raw" && review.length) {
             const stats = (times: number[]) => {
@@ -294,7 +299,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 return { count: times.length, p50: Math.round(times[Math.floor(times.length / 2)]!),
                     p95: Math.round(times[Math.floor(times.length * 0.95)]!) };
             };
-            console.info("review-timing-ms", JSON.stringify({ admission: stats(admission), review: stats(review) }));
+            run.metrics.timing = { admission: stats(admission), review: stats(review) };
+            console.info("review-timing-ms", JSON.stringify(run.metrics.timing));
         }
         if (build) outcome.build = build;
         emit(run, { type: "outcome", outcome });
@@ -331,7 +337,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const controller = new AbortController();
             const stop = () => controller.abort();
             shutdownSignal?.addEventListener("abort", stop, { once: true });
-            const run: Run = { searchId, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
+            const run: Run = { searchId, metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
                 data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
                 times: [], startedAt: performance.now(), replaySource: previous?.replaySource };
             const recording = deps.recordings && deps.record!() ? deps.recordings : null;
@@ -348,6 +354,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     }
                 }).finally(() => {
                 run.done = true; run.listeners.clear(); workingRuns--;
+                if (!run.replaySource) void auditSearch(run).catch(() => {});
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();

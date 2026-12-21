@@ -1,3 +1,4 @@
+import { digest, observe, printing as projectPrinting } from "../db/observations.ts";
 import { titleEdition } from "./printing.ts";
 import { justTcgSource, soldSummaries } from "./sold.ts";
 import { replayMode } from "../lib/dev-replay.ts";
@@ -151,6 +152,9 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
             }),
             salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
         result.sold = await soldSummaries(result, null);
+        observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
+            data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,
+                price: estimate.price, salesUsed: estimate.salesUsed, conditions, tcgplayer } }));
         const primaryDone = performance.now();
         if (opinion) {
             request.onPrimary?.(result);
