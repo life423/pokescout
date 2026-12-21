@@ -1,7 +1,7 @@
 {
   "name": "pokemon-flipper",
   "version": "1.0.0",
-  "description": "Local Pok\u00c3\u00a9mon auction workspace with eBay connection and auction sniper.",
+  "description": "Local PokÃ©mon auction workspace with eBay connection and auction sniper.",
   "main": "server/app.ts",
   "scripts": {
     "ebay:package": "node scripts/package-ebay.mjs",
