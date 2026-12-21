@@ -29,6 +29,24 @@ test("[critical:photoCrease] explicit photographed card creases cap both estimat
     }
 });
 
+test("[critical:photoCrease] Bellossom: an unresolved bend in a cited line is neither an ordinary grade nor proven damage", () => {
+    const read = (detail: string) => {
+        const source = assessment();
+        return validateConditionAssessment({ ...source, grade: 5, cgcGrade: 5.5, condition: "moderately-played",
+            summary: "Visible back wear includes a pale line. No definite crease is established.",
+            findings: source.findings.map(f => f.area === "back" ? { ...f, detail, severity: "moderate" } : f) }, 4);
+    };
+    const line = "Back visible; a pale line crosses the lower-right area toward the bottom edge. ";
+    for (const text of ["It may be a surface mark or bend; no certain crease identified.", "A fold cannot be ruled out.",
+        "Possible crease near the bottom border."]) {
+        const result = read(line + text);
+        assert.deepEqual([result.condition, result.grade, result.cgcGrade], [null, null, null], text);
+    }
+    assert.equal(read(line + "An angled view confirms a scratch, not a crease.").grade, 5);
+    assert.equal(read(line + "It may be glare. No bend is visible.").grade, 5);
+    assert.equal(read(line + "A crease runs across the card.").grade, 3);
+});
+
 test("[critical:photoCrease] Dark Hypno and Nidoqueen crossing lines require a clear explanation or a confirmed defect", () => {
     const read = (detail: string, summary = "Back has minor whitening.") => {
         const source = assessment();
