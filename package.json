@@ -40,6 +40,7 @@
     "mssql": "^12.8.9",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "sharp": "^0.35.6",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
@@ -53,7 +54,6 @@
     "@vitejs/plugin-react": "^4.7.0",
     "esbuild": "^0.25.12",
     "playwright-core": "^1.64.1",
-    "sharp": "^0.35.6",
     "typescript": "^7.0.2",
     "vite": "^6.4.5"
   }
