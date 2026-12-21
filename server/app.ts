@@ -37,6 +37,8 @@ import { prepareCardSearch } from "./search/plan.ts";
 import { photoGradeRoutes } from "./grading/routes.ts";
 import { valueRoutes } from "./value/routes.ts";
 import { trainingRoutes } from "./training/routes.ts";
+import { createMoversRouter } from "./movers/router.ts";
+import { startMoversSchedule, type MoversSchedule } from "./movers/schedule.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -127,6 +129,9 @@ const auctionSniper = createSniperScheduler({
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
 app.use("/api/value", valueRoutes());
+// Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
+app.use("/api/movers", createMoversRouter());
+let moversSchedule: MoversSchedule | null = null;
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
@@ -210,6 +215,7 @@ async function stopServer() {
     shutdown.abort();
     auctionSniper.stop();
     snipes.stop();
+    moversSchedule?.stop();
     server.close();
     if (secondaryServer?.listening) secondaryServer.close();
     const timeoutMs = 120_000;
@@ -264,4 +270,6 @@ server.listen(PORT, LISTEN_HOST, () => {
     void startDatabase(shutdown.signal);
     snipes.start();
     keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
+    // A no-op unless MOVERS_ENABLED=true, and never in tests or replay.
+    if (!process.env.NODE_TEST_CONTEXT && !replaying) moversSchedule = startMoversSchedule();
 });

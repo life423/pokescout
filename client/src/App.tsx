@@ -9,6 +9,8 @@ import { AccountMenu } from "./components/AccountMenu";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
 import { ValueLookup } from "./components/ValueLookup";
+import { MoversPage } from "./components/movers/MoversPage.tsx";
+import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
@@ -19,6 +21,7 @@ const PENDING_SEARCH = "pokescout:search-after-sign-in";
 const PAGES = [
     { view: "search", label: "Find a card", short: "Find", icon: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></> },
     { view: "value", label: "Check value", short: "Value", icon: <><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z" /><circle cx="8.5" cy="8.5" r="1.6" /></> },
+    { view: "movers", label: "Movers", short: "Movers", icon: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></> },
     { view: "grade", label: "Grade a card", short: "Grade", icon: <><rect x="3" y="6.5" width="18" height="13" rx="2.5" /><path d="M8.5 6.5 10 4h4l1.5 2.5" /><circle cx="12" cy="13" r="3.5" /></> },
 ] as const;
 function takePendingSearch(): string | null {
@@ -38,9 +41,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Until the account is known, render only the header so nothing flashes.
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
-    const [view, setView] = useState<"search" | "value" | "grade" | "auctions" | "admin" | "training">(() => {
+    // A card Movers opened in Check value; any nav click clears it.
+    const [valueSearch, setValueSearch] = useState<string | undefined>();
+    const [view, setView] = useState<"search" | "value" | "movers" | "grade" | "auctions" | "admin" | "training">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
-        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "training" ? "training" : "search";
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "movers" ? "movers" : requested === "training" ? "training" : "search";
     });
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: true, available: false, account: null, searches: null }); }), []);
@@ -101,7 +106,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={PAGES.some(item => item.view === page) ? page : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {PAGES.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
-                    onClick={() => { setView(item.view); window.scrollTo({ top: 0 }); }}>
+                    onClick={() => { setValueSearch(undefined); setView(item.view); window.scrollTo({ top: 0 }); }}>
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
@@ -121,7 +126,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={page !== "search"}><CardSearch key={signedOut ? "signed-out" : "signed-in"} onShippingSettings={() => setSettingsOpen(true)} gate={gate} /></div>
-                {page === "value" && <ValueLookup />}
+                {page === "value" && <ValueLookup key={valueSearch ?? ""} initialQuery={valueSearch} />}
+                {page === "movers" && <MoversPage onOpenCard={(_id, row) => { setValueSearch(valueQuery(row)); setView("value"); window.scrollTo({ top: 0 }); }} />}
                 {page === "grade" && <PhotoGrader />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}

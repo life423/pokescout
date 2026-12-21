@@ -1,0 +1,2865 @@
+[
+ {
+  "data": [
+   {
+    "id": "efbb94c1-d784-505c-afff-519ccb041b54",
+    "name": "Friends in Sinnoh - 131/159 (2023)",
+    "number": "131/159",
+    "set": {
+     "id": "professor-program-promos-pokemon",
+     "name": "Professor Program Promos"
+    },
+    "external_ids": {
+     "tcgplayer": "557102"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 100.24,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 200,
+          "min": 200,
+          "max": 200
+         },
+         "30d": {
+          "change_pct": 41566.67,
+          "sales_count": 2,
+          "avg": 100.24,
+          "min": 0.48,
+          "max": 200
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "247fa845-b1c1-575e-88f8-25f94d0c30f1",
+    "name": "Mega Gengar ex - 056/094",
+    "number": "056/094",
+    "set": {
+     "id": "prize-pack-series-cards-pokemon",
+     "name": "Prize Pack Series Cards"
+    },
+    "external_ids": {
+     "tcgplayer": "704434"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 32.53,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -12.66,
+          "sales_count": 50,
+          "avg": 35.9,
+          "min": 23.84,
+          "max": 41.95
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 32.43,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "4e62c49e-8fdc-530a-86bf-4dff4aad60bd",
+    "name": "Feebas - 2005 (Jeremy Maron)",
+    "number": "61/101",
+    "set": {
+     "id": "world-championship-decks-pokemon",
+     "name": "World Championship Decks"
+    },
+    "external_ids": {
+     "tcgplayer": "477521"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 41.22,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 30.37,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 31.5,
+          "min": 31.5,
+          "max": 31.5
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 30,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 30,
+          "min": 30,
+          "max": 30
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 23.11,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "7bf442f1-ad8f-5906-8f90-c76d9f00d693",
+    "name": "Skitty - 70/109",
+    "number": "70/109",
+    "set": {
+     "id": "ex-ruby-and-sapphire-pokemon",
+     "name": "EX Ruby and Sapphire"
+    },
+    "external_ids": {
+     "tcgplayer": "89260"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 21.33,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "8fff895d-7a6f-588a-8733-1372a9da6531",
+    "name": "Bellossom - 2004 (Chris Fulop)",
+    "number": "16/101",
+    "set": {
+     "id": "world-championship-decks-pokemon",
+     "name": "World Championship Decks"
+    },
+    "external_ids": {
+     "tcgplayer": "477366"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 41.81,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 32.52,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "4eb42f2b-1eed-5e70-a8ca-eea3a45f374a",
+    "name": "Hariyama - 8/109",
+    "number": "8/109",
+    "set": {
+     "id": "ex-ruby-and-sapphire-pokemon",
+     "name": "EX Ruby and Sapphire"
+    },
+    "external_ids": {
+     "tcgplayer": "86010"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 28.29,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 21.51,
+        "change_24h_pct": -1.87,
+        "periods": {
+         "30d": {
+          "change_pct": -7.34,
+          "sales_count": 4,
+          "avg": 23.99,
+          "min": 19.99,
+          "max": 26.98
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "860c2b94-0b52-5778-a5c7-2d054dd9e760",
+    "name": "Sableye",
+    "number": "48/100",
+    "set": {
+     "id": "stormfront-pokemon",
+     "name": "Stormfront"
+    },
+    "external_ids": {
+     "tcgplayer": "88853"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 40.42,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 27,
+          "min": 27,
+          "max": 27
+         },
+         "30d": {
+          "change_pct": 119.51,
+          "sales_count": 3,
+          "avg": 22.1,
+          "min": 12.3,
+          "max": 27
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "bc299a6a-0170-526c-89d3-167ff2643835",
+    "name": "Aron - 50/109",
+    "number": "50/109",
+    "set": {
+     "id": "ex-ruby-and-sapphire-pokemon",
+     "name": "EX Ruby and Sapphire"
+    },
+    "external_ids": {
+     "tcgplayer": "83630"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 29.21,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 44.98,
+          "min": 44.98,
+          "max": 44.98
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 44.98,
+          "min": 44.98,
+          "max": 44.98
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "6c8b1971-5461-56b5-8a4c-a3e018a9ad4f",
+    "name": "Magikarp",
+    "number": "67/112",
+    "set": {
+     "id": "ex-firered-leafgreen-pokemon",
+     "name": "EX FireRed & LeafGreen"
+    },
+    "external_ids": {
+     "tcgplayer": "87026"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 209.99,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 179.4,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 195,
+          "min": 195,
+          "max": 195
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 143.82,
+        "change_24h_pct": 8.24,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 86.99,
+        "change_24h_pct": null,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 119.99,
+          "min": 119.99,
+          "max": 119.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 79.83,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 121.9,
+          "min": 121.9,
+          "max": 121.9
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 121.9,
+          "min": 121.9,
+          "max": 121.9
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "0729c0e1-6aeb-5387-8406-d1b499e3fbc6",
+    "name": "Oricorio - SM19 (Prerelease) [Staff]",
+    "number": "SM19",
+    "set": {
+     "id": "sm-promos-pokemon",
+     "name": "SM Promos"
+    },
+    "external_ids": {
+     "tcgplayer": "131090"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 102.15,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -0.95,
+          "sales_count": 2,
+          "avg": 102.15,
+          "min": 101.66,
+          "max": 102.64
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 39.54,
+        "change_24h_pct": 104.66,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 20,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "11a80a96-20e4-5059-ab1e-013c5edc005a",
+    "name": "Beedrill",
+    "number": "1/112",
+    "set": {
+     "id": "ex-firered-leafgreen-pokemon",
+     "name": "EX FireRed & LeafGreen"
+    },
+    "external_ids": {
+     "tcgplayer": "83769"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 37.65,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 40.29,
+          "min": 40.29,
+          "max": 40.29
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 25.71,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "48abb409-10e4-549b-bc48-5b7ad58c1cdb",
+    "name": "Tangela",
+    "number": "44/92",
+    "set": {
+     "id": "ex-legend-maker-pokemon",
+     "name": "EX Legend Maker"
+    },
+    "external_ids": {
+     "tcgplayer": "89743"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 49.33,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 27.73,
+          "sales_count": 3,
+          "avg": 58.55,
+          "min": 50.89,
+          "max": 65
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 44.99,
+        "change_24h_pct": 99.25,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 44.99,
+          "min": 44.99,
+          "max": 44.99
+         }
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "meta": {
+   "count": 12,
+   "has_more": true,
+   "cursor": {
+    "next": "page-2"
+   }
+  }
+ },
+ {
+  "data": [
+   {
+    "id": "0cf7a466-67f3-5367-998c-02b6f2f7e7c7",
+    "name": "Cubone",
+    "number": "40/95",
+    "set": {
+     "id": "ex-team-magma-vs-team-aqua-pokemon",
+     "name": "EX Team Magma vs Team Aqua"
+    },
+    "external_ids": {
+     "tcgplayer": "84530"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 149.99,
+        "change_24h_pct": 20,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 80,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 35,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 50,
+          "min": 50,
+          "max": 50
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 34.65,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 49.99,
+          "min": 49.99,
+          "max": 49.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 20.85,
+        "change_24h_pct": 0.77,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 20.89,
+          "min": 20.89,
+          "max": 20.89
+         },
+         "30d": {
+          "change_pct": -0.29,
+          "sales_count": 5,
+          "avg": 20.65,
+          "min": 20,
+          "max": 20.99
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "3d074e18-a5aa-5a8a-a9e8-70d2c58a7f7a",
+    "name": "XY Booster Box",
+    "number": "N/A",
+    "set": {
+     "id": "xy-base-set-pokemon",
+     "name": "XY Base Set"
+    },
+    "external_ids": {
+     "tcgplayer": "91601"
+    },
+    "variants": [
+     {
+      "condition": "Sealed",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 10499.99,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 14999.99,
+          "min": 14999.99,
+          "max": 14999.99
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 14999.99,
+          "min": 14999.99,
+          "max": 14999.99
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "3ef96cd7-d8f2-5584-be49-d4ff3d6b58ca",
+    "name": "Rayquaza C - 8/147 (Cracked Ice)",
+    "number": "008/147",
+    "set": {
+     "id": "miscellaneous-cards-products-pokemon",
+     "name": "Miscellaneous Cards & Products"
+    },
+    "external_ids": {
+     "tcgplayer": "164231"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 989.89,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 989.89,
+          "min": 989.89,
+          "max": 989.89
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 989.89,
+          "min": 989.89,
+          "max": 989.89
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 221.35,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 499.94,
+          "min": 499.94,
+          "max": 499.94
+         },
+         "30d": {
+          "change_pct": 289.12,
+          "sales_count": 2,
+          "avg": 314.21,
+          "min": 128.48,
+          "max": 499.94
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 114.55,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 143.03,
+          "min": 143.03,
+          "max": 143.03
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 78.02,
+        "change_24h_pct": 2.75,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 130,
+          "min": 130,
+          "max": 130
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 71.58,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 80,
+          "min": 80,
+          "max": 80
+         },
+         "30d": {
+          "change_pct": -27.27,
+          "sales_count": 2,
+          "avg": 95,
+          "min": 80,
+          "max": 109.99
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "5f23b488-cbce-57d5-a0f9-8a12937d669c",
+    "name": "Ledian",
+    "number": "23/109",
+    "set": {
+     "id": "ex-team-rocket-returns-pokemon",
+     "name": "EX Team Rocket Returns"
+    },
+    "external_ids": {
+     "tcgplayer": "86693"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 69.98,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 60.33,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 20.96,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "a7317954-500e-522c-9733-1ab8578cb421",
+    "name": "Forretress (56)",
+    "number": "056/144",
+    "set": {
+     "id": "skyridge-pokemon",
+     "name": "Skyridge"
+    },
+    "external_ids": {
+     "tcgplayer": "85546"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 85,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 42,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 28.49,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 39.99,
+          "min": 39.99,
+          "max": 39.99
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 39.99,
+          "min": 39.99,
+          "max": 39.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 23.38,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "dff97eb8-43a2-5495-902d-99a4199207a5",
+    "name": "Spearow",
+    "number": "130/165",
+    "set": {
+     "id": "expedition-pokemon",
+     "name": "Expedition"
+    },
+    "external_ids": {
+     "tcgplayer": "89438"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 49.95,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 49.95,
+          "min": 49.95,
+          "max": 49.95
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 24.37,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "6d498913-5314-568e-bfaf-886f91c3445b",
+    "name": "Accelgor - 12/101 (Championship Series) [Staff]",
+    "number": "012/101",
+    "set": {
+     "id": "league-championship-cards-pokemon",
+     "name": "League & Championship Cards"
+    },
+    "external_ids": {
+     "tcgplayer": "282413"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 37.5,
+        "change_24h_pct": 48.75,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "12a7dd42-ce26-55a3-b71d-5ac75d543875",
+    "name": "Rapidash",
+    "number": "060/110",
+    "set": {
+     "id": "legendary-collection-pokemon",
+     "name": "Legendary Collection"
+    },
+    "external_ids": {
+     "tcgplayer": "88579"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 255.88,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 250,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 92.99,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 125,
+          "min": 125,
+          "max": 125
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 88.41,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 189,
+          "min": 189,
+          "max": 189
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 189,
+          "min": 189,
+          "max": 189
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 42.95,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "69ee5d89-f393-501e-aa9c-4d05141dc4d4",
+    "name": "Hypno",
+    "number": "016/147",
+    "set": {
+     "id": "aquapolis-pokemon",
+     "name": "Aquapolis"
+    },
+    "external_ids": {
+     "tcgplayer": "86249"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 68.63,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0.35,
+          "sales_count": 3,
+          "avg": 42.79,
+          "min": 42.74,
+          "max": 42.89
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 59.55,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 82.64,
+          "min": 82.64,
+          "max": 82.64
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 82.64,
+          "min": 82.64,
+          "max": 82.64
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 42.83,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 39.31,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -12.85,
+          "sales_count": 3,
+          "avg": 37.67,
+          "min": 35.28,
+          "max": 40.48
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 35.99,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 30.94,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 30.59,
+          "min": 30.59,
+          "max": 30.59
+         },
+         "30d": {
+          "change_pct": 6.47,
+          "sales_count": 4,
+          "avg": 29.83,
+          "min": 28.73,
+          "max": 31.24
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 25.99,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0.12,
+          "sales_count": 2,
+          "avg": 25.99,
+          "min": 25.97,
+          "max": 26
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 23.24,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 25.35,
+          "min": 25.35,
+          "max": 25.35
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "6ffe0018-2763-5278-b614-2aea4ff54195",
+    "name": "Muk (H17)",
+    "number": "H17/H32",
+    "set": {
+     "id": "aquapolis-pokemon",
+     "name": "Aquapolis"
+    },
+    "external_ids": {
+     "tcgplayer": "87619"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 269.5,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 199.9,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 94.64,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 130,
+          "min": 130,
+          "max": 130
+         },
+         "30d": {
+          "change_pct": 119.3,
+          "sales_count": 2,
+          "avg": 94.64,
+          "min": 59.28,
+          "max": 130
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 90.99,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 114.99,
+          "min": 114.99,
+          "max": 114.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 49.57,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 80,
+          "min": 80,
+          "max": 80
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d05d24aa-1c80-534d-a26e-457019af4953",
+    "name": "Deoxys EX - 2013 (Yugo Sato)",
+    "number": "53/116",
+    "set": {
+     "id": "world-championship-decks-pokemon",
+     "name": "World Championship Decks"
+    },
+    "external_ids": {
+     "tcgplayer": "480680"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 22.75,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 48,
+          "min": 48,
+          "max": 48
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 48,
+          "min": 48,
+          "max": 48
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "30724ad9-e7b5-5053-92c5-bf3409b357bb",
+    "name": "Deoxys (Delta Species - Speed Forme)",
+    "number": "6/110",
+    "set": {
+     "id": "ex-holon-phantoms-pokemon",
+     "name": "EX Holon Phantoms"
+    },
+    "external_ids": {
+     "tcgplayer": "84767"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 229.99,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 193.33,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 191.28,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 199.99,
+          "min": 199.99,
+          "max": 199.99
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 4,
+          "avg": 204.59,
+          "min": 199.99,
+          "max": 209.93
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 110,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 150,
+          "min": 150,
+          "max": 150
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 150,
+          "min": 150,
+          "max": 150
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 77.55,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0.55,
+          "sales_count": 4,
+          "avg": 81.7,
+          "min": 75.86,
+          "max": 85.47
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 54.97,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 54.97,
+          "min": 54.97,
+          "max": 54.97
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 47.17,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 31.1,
+          "sales_count": 3,
+          "avg": 51.32,
+          "min": 46.5,
+          "max": 60.96
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 41.73,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 49.99,
+          "min": 49.99,
+          "max": 49.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 28.94,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 24.44,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 28,
+          "min": 28,
+          "max": 28
+         },
+         "30d": {
+          "change_pct": 10.67,
+          "sales_count": 6,
+          "avg": 24.58,
+          "min": 23,
+          "max": 28
+         }
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "meta": {
+   "count": 12,
+   "has_more": true,
+   "cursor": {
+    "next": "page-3"
+   }
+  }
+ },
+ {
+  "data": [
+   {
+    "id": "2c7812bd-004b-5d56-a77d-6475d707ad50",
+    "name": "Light Machamp",
+    "number": "025/105",
+    "set": {
+     "id": "neo-destiny-pokemon",
+     "name": "Neo Destiny"
+    },
+    "external_ids": {
+     "tcgplayer": "86744"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "1st Edition",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 64.2,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "1st Edition",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 35.97,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 35.97,
+          "min": 35.97,
+          "max": 35.97
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "1st Edition",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 25,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 25,
+          "min": 25,
+          "max": 25
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "e49e8154-a476-5790-ab94-ead8efd99b3c",
+    "name": "Ledyba (72)",
+    "number": "072/144",
+    "set": {
+     "id": "skyridge-pokemon",
+     "name": "Skyridge"
+    },
+    "external_ids": {
+     "tcgplayer": "86701"
+    },
+    "variants": [
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 99.99,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 35,
+        "change_24h_pct": null,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Normal",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 26,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 40,
+          "min": 40,
+          "max": 40
+         },
+         "30d": {
+          "change_pct": 60,
+          "sales_count": 2,
+          "avg": 32.5,
+          "min": 25,
+          "max": 40
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 22.5,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "899aaa79-a086-59bc-a6b2-b15558d42656",
+    "name": "Chandelure - 20/99 (Cracked Ice Holo)",
+    "number": "020/099",
+    "set": {
+     "id": "blister-exclusives-pokemon",
+     "name": "Blister Exclusives"
+    },
+    "external_ids": {
+     "tcgplayer": "282145"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 299.99,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 299.98,
+          "min": 299.98,
+          "max": 299.98
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 179.99,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 129.99,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "32af1743-7ecd-5d8c-8b7b-bac2fe114390",
+    "name": "Bulbasaur (Pokemon Day 2026)",
+    "number": "001/132",
+    "set": {
+     "id": "miscellaneous-cards-products-pokemon",
+     "name": "Miscellaneous Cards & Products"
+    },
+    "external_ids": {
+     "tcgplayer": "678169"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 60.77,
+        "change_24h_pct": 0.23,
+        "periods": {
+         "7d": {
+          "change_pct": 96.33,
+          "sales_count": 10,
+          "avg": 66.59,
+          "min": 38.71,
+          "max": 122.05
+         },
+         "30d": {
+          "change_pct": 97.45,
+          "sales_count": 85,
+          "avg": 44.63,
+          "min": 38,
+          "max": 122.05
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 39.13,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 45.5,
+          "min": 45.5,
+          "max": 45.5
+         },
+         "30d": {
+          "change_pct": 22.61,
+          "sales_count": 14,
+          "avg": 38.37,
+          "min": 36,
+          "max": 45.5
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "c4910ca2-7080-56a4-be3f-4d272eb93e2b",
+    "name": "Giratina (What's Your Favorite Stamp)",
+    "number": "045/103",
+    "set": {
+     "id": "miscellaneous-cards-products-pokemon",
+     "name": "Miscellaneous Cards & Products"
+    },
+    "external_ids": {
+     "tcgplayer": "728590"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 67.6,
+        "change_24h_pct": 2.27,
+        "periods": {
+         "7d": {
+          "change_pct": 7.02,
+          "sales_count": 6,
+          "avg": 66.11,
+          "min": 64.98,
+          "max": 69.54
+         },
+         "30d": {
+          "change_pct": 44.91,
+          "sales_count": 126,
+          "avg": 66.54,
+          "min": 43.5,
+          "max": 80.73
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 54.56,
+        "change_24h_pct": -1.71,
+        "periods": {
+         "30d": {
+          "change_pct": 1.92,
+          "sales_count": 2,
+          "avg": 65.63,
+          "min": 65,
+          "max": 66.25
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 50.4,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 50,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "2b211ccb-41ee-5b42-979e-851ec336b63b",
+    "name": "Dialga",
+    "number": "3/95",
+    "set": {
+     "id": "call-of-legends-pokemon",
+     "name": "Call of Legends"
+    },
+    "external_ids": {
+     "tcgplayer": "84806"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 42.11,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 74.99,
+          "min": 74.99,
+          "max": 74.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 38.96,
+        "change_24h_pct": 45.59,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 23.55,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 2,
+          "avg": 39.99,
+          "min": 39.99,
+          "max": 39.99
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "f1ed5eb9-31e8-5b96-a956-cbf8a1fa635e",
+    "name": "Dialga",
+    "number": "4/100",
+    "set": {
+     "id": "majestic-dawn-pokemon",
+     "name": "Majestic Dawn"
+    },
+    "external_ids": {
+     "tcgplayer": "84800"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 112.77,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0.21,
+          "sales_count": 2,
+          "avg": 135.15,
+          "min": 135,
+          "max": 135.29
+         },
+         "30d": {
+          "change_pct": 0.21,
+          "sales_count": 3,
+          "avg": 135.1,
+          "min": 135,
+          "max": 135.29
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 38.95,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 31.22,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -1.06,
+          "sales_count": 2,
+          "avg": 30.91,
+          "min": 30.74,
+          "max": 31.07
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "abca6a33-8f25-5c05-ba9e-ded7a3cf5433",
+    "name": "Duraludon - SWSH028 (EB Games Exclusive)",
+    "number": "SWSH028",
+    "set": {
+     "id": "miscellaneous-cards-products-pokemon",
+     "name": "Miscellaneous Cards & Products"
+    },
+    "external_ids": {
+     "tcgplayer": "624648"
+    },
+    "variants": [
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 23.7,
+        "change_24h_pct": null,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 23.1,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 20.68,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 2840.44,
+          "sales_count": 3,
+          "avg": 14.24,
+          "min": 1.36,
+          "max": 39.99
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "c1d2b279-6a09-54f4-9c6c-417d4664c8b2",
+    "name": "Nidoking",
+    "number": "34/132",
+    "set": {
+     "id": "secret-wonders-pokemon",
+     "name": "Secret Wonders"
+    },
+    "external_ids": {
+     "tcgplayer": "87697"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 69.98,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "d8b6d0ab-8093-553e-a204-e00c88717f56",
+    "name": "Dusknoir LV.X",
+    "number": "96/100",
+    "set": {
+     "id": "stormfront-pokemon",
+     "name": "Stormfront"
+    },
+    "external_ids": {
+     "tcgplayer": "85043"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 108.03,
+        "change_24h_pct": 44.08,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 84.85,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 39,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 25.61,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -48.91,
+          "sales_count": 2,
+          "avg": 37.77,
+          "min": 25.54,
+          "max": 49.99
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 20.39,
+        "change_24h_pct": 9.45,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "6a58cbdd-37d9-5939-8735-1960b12a53fc",
+    "name": "Pidgey",
+    "number": "99/132",
+    "set": {
+     "id": "secret-wonders-pokemon",
+     "name": "Secret Wonders"
+    },
+    "external_ids": {
+     "tcgplayer": "88050"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 51.25,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "2baf4eee-a9d0-5216-a3a3-ad654ce035b4",
+    "name": "Latios - 012/110 (Delta Species)",
+    "number": "12/110",
+    "set": {
+     "id": "ex-holon-phantoms-pokemon",
+     "name": "EX Holon Phantoms"
+    },
+    "external_ids": {
+     "tcgplayer": "86670"
+    },
+    "variants": [
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 350,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 261.95,
+        "change_24h_pct": 0,
+        "periods": {
+         "7d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 420,
+          "min": 420,
+          "max": 420
+         },
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 420,
+          "min": 420,
+          "max": 420
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Near Mint",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 200.97,
+        "change_24h_pct": 0,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 99.99,
+        "change_24h_pct": null,
+        "periods": {}
+       }
+      ]
+     },
+     {
+      "condition": "Lightly Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 80.48,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -22.53,
+          "sales_count": 2,
+          "avg": 88.69,
+          "min": 77.43,
+          "max": 99.95
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Moderately Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 40.19,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": -80.01,
+          "sales_count": 4,
+          "avg": 33.5,
+          "min": 8.5,
+          "max": 42.53
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Damaged",
+      "type": "raw",
+      "printing": "Reverse Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 39.89,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 41.24,
+          "min": 41.24,
+          "max": 41.24
+         }
+        }
+       }
+      ]
+     },
+     {
+      "condition": "Heavily Played",
+      "type": "raw",
+      "printing": "Holofoil",
+      "language": "English",
+      "grading": null,
+      "markets": [
+       {
+        "price": 22.91,
+        "change_24h_pct": 0,
+        "periods": {
+         "30d": {
+          "change_pct": 0,
+          "sales_count": 1,
+          "avg": 20,
+          "min": 20,
+          "max": 20
+         }
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "meta": {
+   "count": 12,
+   "has_more": false,
+   "cursor": {
+    "next": null
+   }
+  }
+ }
+]

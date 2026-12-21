@@ -105,6 +105,11 @@
     --section-value: var(--foil-gold);
     --section-grade: var(--foil-lavender);
     --section-shop: var(--foil-pink);
+    /* Movers: ember, warm for prices heating up; falling prices cool to blue. Ember sits apart from the
+       error red (lighter, less chroma) and from the deal mint, and every move also carries ▲/▼ and +/−. */
+    --section-movers: oklch(80% 0.13 50);
+    --move-up: var(--section-movers);
+    --move-down: oklch(78% 0.085 245);
     --scrim-strong: oklch(0% 0 0 / 0.86);
 
     --font: Archivo, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
