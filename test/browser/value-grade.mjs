@@ -105,10 +105,42 @@ test("Value keeps price context through loading and retry, defaults to sales and
     assert.equal(await page.getByRole("link", { name: /View listing/ }).count(), 10);
     assert.equal(attempts, 2);
     assert.deepEqual(errors, []);
-    // Exercise real file decoding, replacement and removal locally. Never submit a grade.
-    await page.close();
-    page = await browser.newPage({ hasTouch: false });
-    await open();
+});
+
+test("Grade requires both sides and keeps notes through the result and owner history, with a clean reset", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(7000);
+    const note = { kind: "question", said: "Scratch?", answer: "The photo shows a faint scratch.", changedGrade: false };
+    const result = { id: "grade1", status: "graded", card: null, psa: 6, cgc: 6.5, condition: "LP", confidence: "high",
+        areas: [], costUsd: null, summary: "Minor edge wear.", noteAnswers: [note], savedToGrades: true };
+    let submitted;
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1080px;margin:auto;padding:16px"></main>' });
+        if (url.pathname === "/api/photo-grade") {
+            submitted = route.request().postDataJSON().photos;
+            return route.fulfill({ json: result });
+        }
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [{ ...result, title: "My Pichu", answers: [note], gradedAt: "2026-01-01T00:00:00Z" }] });
+        if (url.pathname === "/api/my-grades/grade1") return route.fulfill({ json: result });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { unlimited: true } });
+        return route.continue();
+    });
+    await page.goto(origin);
+    const audit = async name => {
+        for (const width of [360, 390, 820, 1440, 2560]) {
+            await page.setViewportSize({ width, height: 900 });
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflow " + width);
+            if (process.env.GRADE_SCREENSHOTS) await page.screenshot({ fullPage: true, path: "output/grade/live-" + name + "-" + width + ".png" });
+        }
+    };
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
@@ -116,24 +148,47 @@ test("Value keeps price context through loading and retry, defaults to sales and
         createRoot(document.querySelector("main")).render(React.createElement(PhotoGrader));
     });
     await page.getByRole("heading", { name: "Grade a card" }).waitFor();
-    assert.ok(await page.getByRole("button", { name: /Add a front photo/ }).isDisabled());
+    const button = name => page.getByRole("button", { name });
+    const grade = button("Grade my card");
+    assert.ok(await grade.isDisabled());
+    await audit("setup");
     const chooser = async (button, file) => {
         const [picker] = await Promise.all([page.waitForEvent("filechooser"), button.click()]);
         await picker.setFiles(file);
     };
-    const front = page.locator('button[data-side="front"]');
+    const front = button(/^1\. Front/i);
     await chooser(front, { name: "bad.png", mimeType: "image/png", buffer: Buffer.from("broken") });
     await page.getByRole("alert").waitFor();
-    const photo = { name: "card.png", mimeType: "image/png", buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 630, height: 880 } }) };
-    await chooser(front, photo);
-    await page.getByAltText("Front of your card").waitFor();
-    await chooser(page.locator('button[data-side="back"]'), photo);
-    await page.getByAltText("Back of your card").waitFor();
-    await chooser(page.getByText("Drop or add", { exact: true }), photo);
-    await page.getByRole("button", { name: "Remove close-up 1" }).click();
-    assert.equal(await page.getByRole("button", { name: "Remove close-up 1" }).count(), 0);
-    await audit("grade");
+    const photo = async x => ({ name: "card.png", mimeType: "image/png", buffer: await page.screenshot({ clip: { x, y: 0, width: 630, height: 880 } }) });
+    const first = await photo(790);
+    await chooser(front, first);
+    await button(/^1\..*taken/).waitFor();
+    assert.ok(await grade.isDisabled());
+    await chooser(button(/^2\. Back/i), first);
+    await button(/^2\..*taken/).waitFor();
+    await grade.click();
+    await page.getByText(/two photos match/).waitFor();
+    assert.equal(submitted, undefined);
+    await chooser(button(/^2\. Back/i), await photo(1170));
+    await page.getByText(/two photos match/).waitFor({ state: "hidden" });
+    await chooser(button(/^3\./), first);
+    await button(/^Remove .*corner/i).click();
+    await page.getByRole("textbox").fill("Scratch?");
+    await grade.click();
+    await page.getByText(note.answer).waitFor();
+    assert.equal(submitted.notes, "Scratch?");
+    assert.deepEqual(submitted.closeUps, []);
+    assert.notEqual(submitted.front, submitted.back);
+    await audit("result");
+    await button("View my grades").click();
+    await page.getByText("My Pichu", { exact: true }).waitFor();
+    await audit("mine");
+    await page.getByText("My Pichu", { exact: true }).click();
+    await page.getByText(note.answer).waitFor();
+    await button("Grade another card").click();
+    await grade.waitFor();
+    assert.ok(await grade.isDisabled());
+    assert.equal(await page.getByRole("textbox").inputValue(), "");
     assert.deepEqual(errors, []);
-
 });
 

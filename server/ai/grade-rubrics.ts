@@ -43,5 +43,6 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         1: ["dc581168532d5e38d4366026172af2a3dd1385ba85cfa8a2119d830856035374"],
         2: ["30f559c5cd8360f31b1f89b62b8c52403fe0f470bfa27ce6c73aaca43b52e152"],
         3: ["347ac21699ef364c4a35eb530f19ea77396d6a49f60b800613914f3b623fd050"],
+        4: ["312baac751c1075a8009c629c3ac84a6fe8994c7e7a4eb1f2b521ffb7250bea8"],
     },
 };

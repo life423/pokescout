@@ -35,6 +35,7 @@ import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
+import { gradeHistoryRoutes } from "./grading/saved-grades.ts";
 import { photoGradeRoutes } from "./grading/routes.ts";
 import { valueRoutes } from "./value/routes.ts";
 import { trainingRoutes } from "./training/routes.ts";
@@ -130,6 +131,7 @@ const auctionSniper = createSniperScheduler({
     submitSandbox: submitSandboxBid,
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
+app.use("/api/my-grades", gradeHistoryRoutes());
 app.use("/api/value", valueRoutes());
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
