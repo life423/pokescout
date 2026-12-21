@@ -60,7 +60,7 @@
 /* Medium: one line of facts, actions under them. */
 @container (min-width: 34rem) {
     .row {
-        grid-template-columns: minmax(0, 1fr) 8rem 6.5rem 6.5rem;
+        grid-template-columns: minmax(0, 1fr) 8rem 6.5rem 8.5rem;
         grid-template-areas: "item chip money when" "detail detail actions actions";
     }
     .row:not(:has(.detail)) { grid-template-areas: "item chip money when" ". . actions actions"; }
@@ -69,7 +69,7 @@
 /* Wide: everything on one line, with a fixed actions column so rows line up. */
 @container (min-width: 60rem) {
     .row, .row:not(:has(.detail)), .row:not(:has(.rowActions > *)) {
-        grid-template-columns: minmax(0, 1fr) 8rem 6.5rem 6.5rem 15rem;
+        grid-template-columns: minmax(0, 1fr) 8rem 6.5rem 8.5rem 15rem;
         grid-template-areas: "item chip money when actions" "detail detail detail detail detail";
     }
 }
@@ -88,7 +88,7 @@
 .itemTitle:hover { text-decoration: underline; }
 .groupTag { color: var(--foil-lavender); font-weight: 600; }
 .money { grid-area: money; display: grid; font-variant-numeric: tabular-nums; }
-.when { grid-area: when; justify-self: end; font-variant-numeric: tabular-nums; }
+.when { grid-area: when; justify-self: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @container (min-width: 34rem) { .money, .when { justify-self: end; text-align: right; } }
 .soon { color: var(--foil-gold); }
 .rowActions { grid-area: actions; display: flex; gap: var(--space-2); justify-self: end; align-items: center; }
