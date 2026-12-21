@@ -116,6 +116,8 @@ export interface ImageRunCounts {
     backupCalls?: number;
     /** Edition checks that failed (e.g. before this revision may spend): the fill is tried again soon. */
     editionFailed?: number;
+    /** After the run: the top 50 rows of each list (at $20 and up) without a picture, counted once per card. */
+    stillMissing?: number;
 }
 
 /** One PKMNPrices summary row for a TCGplayer id: one credit at most. */
@@ -282,13 +284,17 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
             return url ? { ...rest, imageUrl: url } : rest;
         });
     }
+    const blank = new Set<string>();
+    for (const rows of Object.values(lists)) for (const row of rows.slice(0, 50)) if (!row.imageUrl) blank.add(row.tcgplayerId);
+    counts.stillMissing = blank.size;
     return { snapshot: changed ? { ...snapshot, lists } : snapshot, counts, changed };
 }
 
 export function imageCountsText(counts: ImageRunCounts): string {
     return `${counts.shown} cards shown, ${counts.cached} already cached, ${counts.looked} PKMNPrices lookups (cap ${counts.cap}): ` +
         `${counts.found} pictures, ${counts.missed} without one, ${counts.failed} failed, ${counts.deferred} left for later, ` +
-        `${counts.editionChecks} photos checked for their edition; TCGdex backup: ${counts.backupLooked ?? 0} cards, ${counts.backupFound ?? 0} pictures, ${counts.backupCalls ?? 0} requests; ` +
+        `${counts.editionChecks} photos checked for their edition${counts.editionFailed ? ` (${counts.editionFailed} checks failed, retried soon)` : ""}; ` +
+        `${counts.stillMissing ?? "?"} cards in the top 50s still without a picture; TCGdex backup: ${counts.backupLooked ?? 0} cards, ${counts.backupFound ?? 0} pictures, ${counts.backupCalls ?? 0} requests; ` +
         `credits ${counts.credits ?? "unknown"}.`;
 }
 
