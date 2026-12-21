@@ -1,4 +1,6 @@
 import { isolatedDataDir } from "../fixtures/isolated-data.ts";
+import { passesPhotoChecks } from "../../server/search/deal-evaluation.ts";
+import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -53,7 +55,7 @@ function fakes(rows: ListingDetails[], overrides: Partial<AuctionDependencies> =
         async remember() {}, async summary(id) { return byId.get(id) ?? null; },
         async details(id) { calls.details.push(id); return full.get(id) ?? { ...byId.get(id)!, fromSearchSummary: false }; },
         async review(input) { calls.reviews.push(`${input.mode}:${input.listingId}`); return review(input.listingId); },
-        passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
+        snapshots: undefined, async learned() { return null; }, passes: () => true, async value() { return value(); }, now: () => NOW, ...overrides,
     };
     return { deps, calls };
 }
@@ -277,4 +279,57 @@ test("a throttled lookahead cannot masquerade as a completed empty search", asyn
         return { itemSummaries: [] };
     } });
     assert.equal(done(await run(deps))?.stopped, "ebay-limit");
+});
+
+function checkedAuction(row = details(1), refreshed = row, mp = false, edition = "unlimited") {
+    const { deps, calls } = fakes([row], { passes: passesPhotoChecks }, new Map([[row.id, { ...refreshed, fromSearchSummary: false }]]));
+    const base = deps.review;
+    deps.review = async (input, signal) => {
+        const result = await base(input, signal);
+        return { ...result, mode: "deep", reviewStage: "condition", reviewStatus: "complete", conditionStatus: "complete",
+            analysisOutcome: "assessed", eligibleForComparison: true, reviewedPhotoCount: 1, unresolvedFields: [],
+            photos: [{ index: 1, url: row.images[0]! }], sourceFingerprint: listingSourceFingerprint(row),
+            printingStatus: "not-required", printingAssessment: { release: "other", edition: null, confidence: "high",
+                observations: [{ feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "Clear stamp area" }] },
+            resolvedIdentity: edition ? [{ field: "edition", value: edition, source: "photo", evidence: "Stamp area", photoIndices: [1] }] : [],
+            conditionAssessment: { ...result.conditionAssessment!, grade: mp ? 5 : 7, condition: mp ? "moderately-played" : "near-mint",
+                findings: [{ area: "edges", detail: "Edge wear", severity: mp ? "moderate" : "minor", photoIndices: [1] }] } };
+    };
+    return { deps, calls };
+}
+
+const filtered = (criteria: Partial<AuctionRequest["criteria"]>) => ({ ...request, criteria: { ...request.criteria, ...criteria } });
+
+test("real photo gate excludes grade 5 MP only when Near Mint is requested", async () => {
+    const { deps } = checkedAuction(undefined, undefined, true);
+    assert.equal(shown(await run(deps))[0]?.grade, "MP");
+    const near = filtered({ condition: "near-mint" });
+    assert.equal(shown(await run(deps, near)).length, 0);
+    assert.equal(shown(await run(checkedAuction().deps, near))[0]?.grade, "NM");
+});
+
+test("maximum includes next bid and shipping before reviews and on refresh", async () => {
+    for (const maxPrice of [50, 157.48, 157.49]) {
+        const { deps, calls } = checkedAuction();
+        const admitted = maxPrice === 157.49;
+        assert.equal(shown(await run(deps, filtered({ maxPrice }))).length, Number(admitted));
+        assert.equal(calls.reviews.length, admitted ? 2 : 0);
+    }
+    const limit = filtered({ maxPrice: 157.49 });
+    for (const shipping of [4.99, 5, null]) {
+        const { deps, calls } = checkedAuction(details(1, { shipping: 0 }), details(1, { shipping }));
+        assert.equal(shown(await run(deps, limit)).length, Number(shipping === 4.99));
+        assert.equal(calls.details.length, 1);
+    }
+    const unknown = checkedAuction(details(1, { shipping: null }));
+    assert.equal(shown(await run(unknown.deps, limit)).length, 0);
+    assert.equal(unknown.calls.reviews.length, 0);
+});
+
+test("minimum uses predicted ending cost including shipping only when known", async () => {
+    const minimum = (minPrice: number) => filtered({ minPrice });
+    assert.equal(shown(await run(checkedAuction().deps, minimum(293.99))).length, 1);
+    assert.equal(shown(await run(checkedAuction().deps, minimum(294))).length, 0);
+    assert.equal(shown(await run(checkedAuction(details(1, { shipping: null })).deps, minimum(294))).length, 1);
+    assert.equal(shown(await run({ ...checkedAuction().deps, async value() { return null; } }, minimum(294))).length, 1);
 });

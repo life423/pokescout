@@ -133,8 +133,19 @@ export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest
         soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual, method: card.method, features: card.features };
 }
 
-/** Only eBay facts rule an auction out before the photos: offer type, availability, lots and proxies. */
-const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) => !inspectListingPreflight(details, criteria, now).excluded;
+const cents = (amount: number) => Math.round(amount * 100);
+
+// The next bid is actionable now. A prediction above the maximum need not rule it out.
+function withinMaximum(details: ListingDetails, maximum: number | null): boolean {
+    if (maximum == null) return true;
+    const currentBid = details.auctionBids?.currentBid ?? details.price;
+    if (currentBid == null || details.shipping == null) return false;
+    const next = nextBid({ currentBid, bids: details.bids ?? 0, minimumBid: details.auctionBids?.minimumBid });
+    return cents(next) + cents(details.shipping) <= cents(maximum);
+}
+
+const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) =>
+    withinMaximum(details, criteria.maxPrice) && !inspectListingPreflight(details, criteria, now).excluded;
 
 export async function findAuctions(request: AuctionRequest, searchId: string, emit: (event: AuctionEvent) => void, signal: AbortSignal,
     overrides: Partial<AuctionDependencies> = {}): Promise<void> {
@@ -207,10 +218,13 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             // check is not the copy that was checked, so it is left out.
             const details = await deps.details(summary.id, signal);
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
+            if (!withinMaximum(details, criteria.maxPrice)) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
             const now = deps.now().getTime();
             const today = new Date(now).toISOString().slice(0, 10);
             const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
+            if (card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
+                cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice)) return;
             if (card && Date.parse(card.endTime) > now) {
                 const { soldValue: _base, method: _method, features: _features, ...auction } = card;
                 const sighting = sightingOf(card, criteria);
