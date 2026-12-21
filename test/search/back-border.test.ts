@@ -31,3 +31,14 @@ test("an undersized back on white is unresolved, never proof of wear", async () 
     assert.equal(await backBorderRisk(await image("", 150, 0, "#111")), null);
     assert.equal(await backBorderRisk("data:image/jpeg;base64,YWJj"), null);
 });
+
+test("Bellossom: a yellow front corner cited as the only back cannot verify the blue rim", async () => {
+    const svg = '<svg width="500" height="500" xmlns="http://www.w3.org/2000/svg">' +
+        '<rect width="500" height="500" fill="#303a50"/>' +
+        '<g transform="rotate(4 250 250)"><rect x="90" y="100" width="600" height="800" fill="#ffdc45" rx="20"/>' +
+        '<rect x="130" y="140" width="500" height="700" fill="#649766"/></g></svg>';
+    const bytes = await sharp(Buffer.from(svg)).jpeg().toBuffer();
+    assert.equal(await backBorderRisk("data:image/jpeg;base64," + bytes.toString("base64")), "unresolved");
+    // The yellow logo on a real blue back is internal, away from the outline.
+    assert.equal(await backBorderRisk(await image('<rect x="115" y="170" width="260" height="80" fill="#ffdc45"/>')), null);
+});

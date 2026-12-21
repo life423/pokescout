@@ -30,11 +30,15 @@ export function uniqueSales(sales: readonly RawSale[]): RawSale[] {
     return [...unique.values()].filter((s): s is RawSale => s !== null);
 }
 
+// The provider reports a day, not a transaction time. A dated sale
+// becomes historical evidence only once that entire UTC day has closed.
+export const saleDay = (date: string) => Math.floor(Date.parse(date) / 86_400_000);
+
 export function saleBands(sales: readonly RawSale[], asOf: string): SaleBand[] {
-    const end = Date.parse(asOf);
+    const end = saleDay(asOf);
     const recent = uniqueSales(sales.filter(s => {
-        const age = end - Date.parse(s.day);
-        return age >= 0 && age <= 90 * 86400000;
+        const age = end - saleDay(s.day);
+        return age >= 1 && age <= 90;
     }));
     return CONDITION_ORDER.flatMap(band => {
         const values = recent.flatMap(s => s.band === band ? [cents(s.price)] : []).sort((a,b) => a-b);

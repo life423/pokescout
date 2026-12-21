@@ -21,10 +21,12 @@ export async function backBorderRisk(dataUrl: string): Promise<BackBorderRisk | 
 function inspect(rgb: Buffer, width: number, height: number): BackBorderRisk | null {
     if (Math.min(width, height) < 80) return null;
     const colors = new Uint8Array(width * height);
-    const BLUE = 1, WHITE = 2;
+    const BLUE = 1, WHITE = 2, YELLOW = 3;
+    let yellow = 0;
     for (let i = 0; i < colors.length; i++) {
         const r = rgb[i*3], g = rgb[i*3+1], b = rgb[i*3+2];
         if (b >= 60 && b - r > 30 && b - g > 20) colors[i] = BLUE;
+        else if (r >= 150 && g >= 115 && r - b > 55 && g - b > 36 && r >= g - 10) { colors[i] = YELLOW; yellow++; }
         else if (Math.min(r,g,b) >= 183 && Math.max(r,g,b) - Math.min(r,g,b) <= 40) colors[i] = WHITE;
     }
     function side(vertical: boolean, reverse: boolean) {
@@ -50,6 +52,28 @@ function inspect(rgb: Buffer, width: number, height: number): BackBorderRisk | n
         return { at, edge, offset, length };
     }
     const left = side(true,false), right = side(true,true), top = side(false,false), bottom = side(false,true);
+    if (yellow > colors.length * .08 && yellow < colors.length * .4) {
+        // A citation can point to a front corner. Look for two long
+        // perpendicular yellow strips near the sides of the photo.
+        // Never infer the correct photo ID.
+        const strip = (vertical: boolean) => {
+            const length = vertical ? height : width, depth = vertical ? width : height;
+            for (let d = 0; d < depth; d += 3) {
+                if (d > depth * .34 && d < depth * .66) continue;
+                for (const slope of [0, .08, -.08]) {
+                    let run = 0;
+                    for (let i = 0; i < length; i += 3) {
+                        const j = d + Math.round((i - length / 2) * slope);
+                        if (j >= 0 && j < depth && colors[vertical ? i * width + j : j * width + i] === YELLOW) {
+                            if (++run * 3 >= length * .45) return true;
+                        } else run = 0;
+                    }
+                }
+            }
+            return false;
+        };
+        if (strip(true) && strip(false)) return "unresolved";
+    }
     if (!left || !right || !top || !bottom) return null;
     const w = width - left.offset - right.offset, h = height - top.offset - bottom.offset;
     const short = Math.min(w,h), ratio = short / Math.max(w,h);

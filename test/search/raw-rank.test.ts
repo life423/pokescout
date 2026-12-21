@@ -164,3 +164,24 @@ test("a third, losing MP copy cannot flip two equally limited leaders", () => {
     const refs = [{condition:"LP",price:16,asOf},{condition:"MP",price:10,asOf}];
     assert.equal(rankRaw([...pool, offer("third", 6.99)], [], 5, refs)[0].id, "cleaner");
 });
+
+test("day-only sales are usable the next UTC day, never intraday, including the full 90th day", () => {
+    const rows = [1,2,3,4,5].map(soldId => sold(soldId, 12));
+    assert.equal(saleBands(rows, "2026-11-30T19:00:00Z").length, 0);
+    assert.equal(saleBands(rows, "2026-12-01T00:00:00Z").length, 1);
+    assert.equal(saleBands(rows, "2027-02-28T23:59:59Z").length, 1);
+    assert.equal(saleBands(rows, "2027-03-01T00:00:00Z").length, 0);
+});
+
+test("Bellossom: ranking first is separate from meeting a conservative buy ceiling", async () => {
+    const { benchmarkRaw } = await import("../../server/search/raw-benchmark.ts");
+    const pool = [offer("leader", 26.49), offer("peer", 29)];
+    const sales = [1,2,3,4,5].map(i => sold(i, 24.34));
+    const report = benchmarkRaw(pool, sales, asOf, ["leader","missing"]);
+    assert.deepEqual(report.absentIncumbents, ["missing"]);
+    assert.equal(report.picks[0].id, "leader");
+    assert.equal(report.ceilingCheck, "above");
+    assert.equal(benchmarkRaw(pool, sales.slice(1), asOf, []).ceilingCheck, "unsupported");
+    assert.equal(benchmarkRaw([pool[0]], sales, asOf, []).ceilingCheck, "unsupported");
+    assert.equal(benchmarkRaw([offer("leader",22),pool[1]], sales, asOf, []).ceilingCheck, "within");
+});
