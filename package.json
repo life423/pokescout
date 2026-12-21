@@ -24,7 +24,12 @@
     "handoff": "node scripts/handoff.mjs",
     "data:migrate": "node --import tsx scripts/migrate-local-data.mjs",
     "android": "npm --prefix mobile run android",
-    "cards:intake": "node --import tsx scripts/card-intake.ts"
+    "cards:intake": "node --import tsx scripts/card-intake.ts",
+    "answerkey:snapshots": "node --import tsx scripts/answer-key/build-snapshots.ts",
+    "answerkey:labels": "node --import tsx scripts/answer-key/draft-labels.ts",
+    "answerkey:review": "node --import tsx scripts/answer-key/review-server.ts",
+    "answerkey:export": "node --import tsx scripts/answer-key/export-review.ts",
+    "answerkey:score": "node --import tsx scripts/answer-key/score.ts"
   },
   "keywords": [],
   "author": "Andrew Clark",

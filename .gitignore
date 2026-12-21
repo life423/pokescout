@@ -1,6 +1,8 @@
 node_modules/
 .DS_Store
 data/
+# Answer key evidence: listing IDs, prices, photos, labels and reports (never public)
+data/answer-key/
 client/dist/
 
 .projects/cache
