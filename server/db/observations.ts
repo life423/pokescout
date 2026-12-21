@@ -33,6 +33,7 @@ export function printing(card?: { name?: string | null; set?: string | null; num
 export function gradeRow(owner: string, result: PhotoGradeResult, notes: string | null, photos: string[]): Observation {
     const { id, status, card, condition, psa, cgc, areas, summary, noteAnswers, retake, reused } = result;
     return { table: "grade_results", key: digest(id), search: id, data: { owner: digest(owner), photoHashes: photos.map(digest),
+        photoCount: photos.length, costUsd: reused ? 0 : null,
         status, card, condition, psa, cgc, areas, summary, notes, noteAnswers, retake, reused } };
 }
 

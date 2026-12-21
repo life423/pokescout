@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { replayMode } from "../lib/dev-replay.ts";
 import { aiSpending } from "../ai/spending.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { browseSearchAllowance } from "../ebay/search-budget.ts";
@@ -13,19 +13,52 @@ export interface RunMetrics {
     timing?: unknown; slots?: Record<string, number>; skipped?: string[]; timedOut?: boolean; limited?: boolean;
 }
 interface AuditRun {
-    startedAt: number; searchId: string; events: SearchRunEvent[]; criteria?: CardSearchRequest;
+    replaySource?: unknown; startedAt: number; searchId: string; events: SearchRunEvent[]; criteria?: CardSearchRequest;
     metrics: RunMetrics; data?: CardSearchResponse; reviews: Record<string, ReviewEntry>;
 }
-export async function usage(searchId: string) {
+export async function usage(searchId: string, summary = aiSpending.summary, allowance = browseSearchAllowance) {
     const [ai, ebay] = await Promise.all([
-        aiSpending.summary(searchId).catch(() => null),
-        withProviderContext({ searchId }, async () => browseSearchAllowance()).catch(() => null),
+        summary(searchId).catch(() => null),
+        withProviderContext({ searchId, watchBudgetId: undefined }, async () => allowance()).catch(() => null),
     ]);
     return { costUsd: ai?.settledUsd ?? null, pendingUsd: ai?.heldUsd ?? null, ebayCalls: ebay?.used ?? null };
 }
-export async function auditSearch(run: AuditRun) {
-    if (!dbSettings()) return;
-    const elapsedMs = Math.round(performance.now() - run.startedAt);
+// Bound outstanding ledger reads separately from the existing batched SQL queue.
+const maxReads = 32;
+export function createSearchAudit(read = usage, write: (project: () => Observation[]) => void = observe) {
+    const latest = new Map<string, AuditRun>();
+    // Keep only IDs and start times after completion, never the inventories.
+    const recent = new Map<string, number>();
+    let active = 0;
+    return async (run: AuditRun) => {
+        if (run.replaySource) return;
+        const id = run.searchId;
+        if (run.startedAt < (latest.get(id)?.startedAt ?? recent.get(id) ?? -Infinity)) return;
+        recent.delete(id);
+        recent.set(id, run.startedAt);
+        if (recent.size > 8192) recent.delete(recent.keys().next().value!);
+        if (active >= maxReads) {
+            latest.delete(id);
+            const elapsedMs = Math.round(performance.now() - run.startedAt);
+            write(() => projectRun(run, elapsedMs, { costUsd: null, pendingUsd: null, ebayCalls: null }));
+            return;
+        }
+        latest.set(id, run);
+        active++;
+        try {
+            const elapsedMs = Math.round(performance.now() - run.startedAt);
+            const counts = await read(id);
+            // The ledger is cumulative across continuations. Only enqueue the newest
+            // snapshot. The single SQL writer preserves enqueue order, including ties.
+            if (latest.get(id) === run) write(() => projectRun(run, elapsedMs, counts));
+        } finally {
+            active--;
+            if (latest.get(id) === run) latest.delete(id);
+        }
+    };
+}
+
+function projectRun(run: AuditRun, elapsedMs: number, counts: Awaited<ReturnType<typeof usage>>) {
     const { searchId: search, data, metrics, criteria, reviews } = run;
     const last = run.events.at(-1);
     const outcome = last?.type === "outcome" ? last.outcome : undefined;
@@ -34,32 +67,58 @@ export async function auditSearch(run: AuditRun) {
     const dropped = evaluation && droppedFinalists.get(evaluation);
     const status = outcome?.status ?? last?.type ?? "interrupted";
     const skipped = new Set(metrics.skipped);
-    const key = digest(randomUUID());
+    const key = digest(search);
     const resolved = run.events.findLast(e => e.type === "resolved");
     const card = resolved?.type === "resolved" ? resolved.group.card : reviews[picks[0]?.listingId ?? ""]?.result?.identifiedCard;
-    const counts = await usage(search);
-    observe(() => {
-        const list = new Map([...(data?.verified ?? []), ...(data?.candidates ?? [])].map(row => [row.id, row]));
-        const rows: Observation[] = [{ table: "search_runs", key, search, data: {
-            query: data?.query ?? criteria?.name, printing: { ...printing(criteria), catalogId: card?.catalogId },
-            grader: criteria?.grader, grade: criteria?.grade, host: process.env.CONTAINER_APP_NAME ? "hosted" : "local",
-            build: outcome?.build ?? process.env.POKESCOUT_VERSION, elapsedMs, status, ...counts, picks: picks.length,
-            reason: metrics.limited ? "limit" : metrics.timedOut ? "timeout" : data?.partialReason ?? status,
-            scanned: data?.searched, reviewed: Object.values(reviews).filter(e => e.result).length,
-            conditionChecks: Object.values(reviews).filter(e => e.result?.reviewStage === "condition").length,
-            timing: metrics.timing, slots: metrics.slots } }];
-        for (const [item, listing] of list) {
-            const report = reviews[item]?.result;
-            const seller = sellerKey(listing.seller);
-            if (!seller) continue;
-            const rank = picks.findIndex(p => p.listingId === item) + 1;
-            const skip = skipped.has(item) ? "ceiling" : reviews[item]?.error ? "review-error" :
-                !report && metrics.timedOut ? "timeout" : !report && metrics.limited ? "budget" : undefined;
-            const assessment = report?.conditionAssessment;
-            rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {
-                run: key, rank: rank || null, reason: rank ? "pick" : decision(report, dropped?.includes(item) ?? false, skip),
-                grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition } });
+    const list = new Map([...(data?.verified ?? []), ...(data?.candidates ?? [])].map(row => [row.id, row]));
+    const rows: Observation[] = [{ table: "search_runs", key, search, data: {
+        query: data?.query ?? criteria?.name, printing: { ...printing(criteria), catalogId: card?.catalogId },
+        grader: criteria?.grader, grade: criteria?.grade, host: process.env.CONTAINER_APP_NAME ? "hosted" : "local",
+        build: outcome?.build ?? process.env.POKESCOUT_VERSION, elapsedMs, status, ...counts, picks: picks.length,
+        reason: metrics.limited ? "limit" : metrics.timedOut ? "timeout" : data?.partialReason ?? status,
+        scanned: data?.searched, reviewed: Object.values(reviews).filter(e => e.result).length,
+        conditionChecks: Object.values(reviews).filter(e => e.result?.reviewStage === "condition").length,
+        timing: metrics.timing, slots: metrics.slots } }];
+    for (const [item, listing] of list) {
+        const report = reviews[item]?.result;
+        const seller = sellerKey(listing.seller);
+        if (!seller) continue;
+        const rank = picks.findIndex(p => p.listingId === item) + 1;
+        const skip = skipped.has(item) ? "ceiling" : reviews[item]?.error ? "review-error" :
+            !report && metrics.timedOut ? "timeout" : !report && metrics.limited ? "budget" : undefined;
+        const assessment = report?.conditionAssessment;
+        rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {
+            run: key, rank: rank || null, reason: rank ? "pick" : decision(report, dropped?.includes(item) ?? false, skip),
+            grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition } });
+    }
+    return rows;
+}
+
+const audit = createSearchAudit();
+export async function auditSearch(run: AuditRun) {
+    if (dbSettings() && replayMode() === "off") await audit(run);
+}
+
+type GradeSummary = Pick<Awaited<ReturnType<typeof aiSpending.summary>>, "attempts" | "unsettledAttempts" | "settledUsd">;
+export function createGradeAudit(read: (id: string) => Promise<GradeSummary>, write: (project: () => Observation) => void) {
+    let active = 0;
+    return async (row: Observation) => {
+        if (!row.data.reused && row.search && active < maxReads) {
+            active++;
+            try {
+                const summary = await read(row.search);
+                if (summary.attempts > 0 && summary.unsettledAttempts === 0) row.data.costUsd = summary.settledUsd;
+            } catch { /* Leave the cost unknown. */ }
+            finally { active--; }
         }
-        return rows;
-    });
+        write(() => row);
+    };
+}
+
+const recordGrade = createGradeAudit(aiSpending.summary, observe);
+export function auditGrade(project: () => Observation) {
+    try {
+        // Hash photos before yielding. Only the projected row goes to the writer.
+        if (dbSettings()) void recordGrade(project()).catch(() => {});
+    } catch { /* Optional analytics must never affect a delivered grade. */ }
 }
