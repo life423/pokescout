@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
-import { CHANGE_LABELS, detailText, dollarMoves, dollars, money, percent, ruleText, salesText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, salesText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
 
@@ -49,7 +49,7 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
     const rows = data?.rows ?? [];
     const change = CHANGE_LABELS[period];
     const open = (row: MoverRow) => onOpenCard(row.tcgplayerId, row);
-    const label = (row: MoverRow) => `${row.name}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See value`;
+    const label = (row: MoverRow) => `${cardName(row)}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}. See value`;
 
     return <div className={styles.page} data-direction={direction}>
         <section className={styles.intro}>
@@ -106,12 +106,12 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
             <main className={styles.main}>
                 <ol className={styles.podium} aria-label="Top movers">
                     {rows.slice(0, 5).map((row, i) => <li key={row.tcgplayerId + row.printing} className={i > 2 ? styles.podiumExtra : undefined}>
-                        <button type="button" className={styles.podiumCard} onClick={() => open(row)} aria-label={label(row)}>
+                        <button type="button" className={styles.podiumCard} data-first={i === 0 || undefined} onClick={() => open(row)} aria-label={label(row)}>
                             <span className={styles.podiumTop}>
                                 <Thumb key={row.imageUrl} className={styles.podiumThumb} src={row.imageUrl} />
                                 <span className={styles.podiumName}>
                                     <span className={styles.rankBadge}>No. {i + 1}</span>
-                                    <strong>{row.name}</strong>
+                                    <strong>{cardName(row)}</strong>
                                     <span className={styles.muted}>{detailText(row)}</span>
                                 </span>
                             </span>
@@ -129,8 +129,9 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
 
                 <section className={styles.ranked} aria-label="Ranked list" data-spark={rows.some(row => row.spark?.length)}>
                     <div className={styles.rowHead} aria-hidden="true">
-                        <span>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
-                        <span className={styles.colPrice}>Price</span><span className={styles.colChange}>{change}</span><span className={styles.colSales}>Sales</span><span className={styles.colChevron} />
+                        <span className={styles.rank}>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
+                        <span className={styles.colPrice}>Price</span><span className={styles.colPct}>{change}</span><span className={styles.colUsd}>$ change</span>
+                        <span className={styles.colSales}>{period === "30d" ? "Sales, 30d" : "Sales, 7d"}</span>
                     </div>
                     <ol className={styles.list} start={4}>
                         {rows.slice(3, showAll ? 100 : 50).map((row, offset) => <li key={row.tcgplayerId + row.printing} className={offset < 2 ? styles.rowNearTop : undefined}>
@@ -138,17 +139,14 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                                 <span className={styles.rank}>{offset + 4}</span>
                                 <Thumb key={row.imageUrl} className={styles.thumb} src={row.imageUrl} />
                                 <span className={styles.cardText}>
-                                    <strong>{row.name}</strong>
-                                    <span className={styles.muted}>{detailText(row)}<span className={styles.inlineSales}> · {salesText(row, period)}</span></span>
+                                    <strong title={cardName(row)}>{cardName(row)}</strong>
+                                    <span className={styles.muted} title={detailText(row)}>{detailText(row)}</span>
                                 </span>
                                 <Spark values={row.spark} className={styles.colSpark} />
                                 <span className={styles.colPrice}>{money(row.price)}</span>
-                                <span className={styles.colChange}>
-                                    <strong className={styles.change}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
-                                    <span className={styles.muted}>{dollars(row.changeUsd)}</span>
-                                </span>
-                                <span className={styles.colSales}>{salesText(row, period)}</span>
-                                <svg className={styles.colChevron} aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="m9 6 6 6-6 6" /></svg>
+                                <strong className={styles.colPct}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
+                                <span className={styles.colUsd}>{dollars(row.changeUsd)}</span>
+                                <span className={styles.colSales}>{salesFor(row, period)}</span>
                             </button>
                         </li>)}
                     </ol>
@@ -162,9 +160,9 @@ export function MoversPage({ onOpenCard, load = fetchMovers }: {
                     <p className={styles.muted}>Same list, ranked by dollars instead of percent.</p>
                     <ol className={styles.dollarList}>
                         {dollarMoves(rows, direction).map(row => <li key={row.tcgplayerId + row.printing}>
-                            <button type="button" className={styles.dollarRow} onClick={() => open(row)} aria-label={`${row.name}: ${dollars(row.changeUsd)}, now ${money(row.price)}. See value`}>
+                            <button type="button" className={styles.dollarRow} onClick={() => open(row)} aria-label={`${cardName(row)}: ${dollars(row.changeUsd)}, now ${money(row.price)}. See value`}>
                                 <Thumb key={row.imageUrl} className={styles.dollarThumb} src={row.imageUrl} />
-                                <span className={styles.cardText}><strong>{row.name}</strong><span className={styles.muted}>{money(row.price)}</span></span>
+                                <span className={styles.cardText}><strong title={cardName(row)}>{cardName(row)}</strong><span className={styles.muted}>{money(row.price)}</span></span>
                                 <strong className={styles.change}>{dollars(row.changeUsd)}</strong>
                             </button>
                         </li>)}
