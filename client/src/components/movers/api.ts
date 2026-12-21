@@ -1,11 +1,11 @@
 import type { MoverDirection, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
+import { request } from "../../api.ts";
 
 export interface MoversQuery { window: MoverWindow; direction: MoverDirection; minPrice: number }
 
-/** Reads the saved daily snapshot; the server never calls a price provider for this. */
-export async function fetchMovers(query: MoversQuery, signal?: AbortSignal): Promise<MoversResponse> {
+/** Reads the saved daily snapshot; the server never calls a price provider for this.
+ *  Goes through the shared request helper, which adds the app's API marker header. */
+export function fetchMovers(query: MoversQuery, signal?: AbortSignal): Promise<MoversResponse> {
     const params = new URLSearchParams({ window: query.window, direction: query.direction, limit: "100", min_price: String(query.minPrice) });
-    const response = await fetch("/api/movers?" + params, { signal, headers: { accept: "application/json" } });
-    if (!response.ok) throw new Error("Movers request failed");
-    return await response.json() as MoversResponse;
+    return request<MoversResponse>("/api/movers?" + params, { signal });
 }
