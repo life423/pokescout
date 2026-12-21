@@ -125,6 +125,10 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
             ? await backup(card, signal) : undefined);
         signal?.throwIfAborted();
         const fallbackImageEdition = card.fallbackImageEdition ?? await label(card.set, fallbackImage);
+        if (fallbackImage && fallbackImage !== card.image && fallbackImageEdition !== edition) {
+            void log({ url: fallbackImage, name: card.name, set: card.set, number: card.number, catalogId: card.catalogId,
+                wanted: edition as Edition, shows: fallbackImageEdition ?? "unknown", where: "find" });
+        }
         return { ...card, ...(imageEdition && { imageEdition }), ...(fallbackImage && { fallbackImage }),
             ...(fallbackImageEdition && { fallbackImageEdition }) };
     }));

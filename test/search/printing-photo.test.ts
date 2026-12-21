@@ -126,3 +126,13 @@ test("Movers: a failed photo check shows the placeholder and is tried again next
     const second = await resolveMoverImages(snapshot(rows), { cache: memory.cache, lookup: async () => stock, label: async () => "unlimited", log: async () => { throw new Error("nothing wrong to log"); } });
     assert.equal(second.snapshot.lists["7d-up"][0]!.imageUrl, stock);
 });
+
+test("Find records both mismatched stock scans, without logging the same URL twice", async () => {
+    for (const fallbackImage of [stock, stock + "?alternate"]) {
+        const logged: WrongEdition[] = [];
+        await withCatalogPhotoEditions([{ catalogId: "pkmnprices-77", name: "Testmon", set: "Jungle", number: "5/64", year: null, finishes: ["holo"], image: stock, fallbackImage }],
+            undefined, async () => ({ firstEditionStamp: "present", artworkShadow: "present", copyrightNintendo99: "unreadable" }), "unlimited",
+            async () => undefined, async entry => { logged.push(entry); });
+        assert.deepEqual(logged.map(entry => entry.url), [...new Set([stock, fallbackImage])]);
+    }
+});

@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import sql from "mssql";
+import { dbSettings } from "../db/config.ts";
+import { startDatabase } from "../db/index.ts";
+import { getPool } from "../db/pool.ts";
 import path from "node:path";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
@@ -67,8 +72,29 @@ export function createWrongEditionLog(file = path.join(DATA_DIR, "catalog-photos
 }
 
 const live = createWrongEditionLog();
-/** Logs a wrong-edition photo. Never throws: a log failure must not break a page. */
-export const logWrongEdition: LogWrongEdition = entry => {
-    console.info(`Catalog photo shows ${entry.shows}, wanted ${entry.wanted}: ${entry.name} ${entry.set} ${entry.number} (${entry.where}) ${entry.url}`);
-    return live.record(entry);
+// The app's hosted SQL pool is independent of the legacy file/document backend.
+// Count under a serializable key lock so overlapping replicas cannot lose a sighting.
+export const logWrongEdition: LogWrongEdition = async entry => {
+    if (!process.env.CONTAINER_APP_NAME) return live.record(entry);
+    try {
+        const settings = dbSettings();
+        if (!settings || !await startDatabase()) throw new Error("SQL unavailable");
+        await (await getPool(settings)).request()
+            .input("key", sql.Char(64), createHash("sha256").update(rowKey(entry)).digest("hex"))
+            .input("detail", sql.NVarChar(sql.MAX), JSON.stringify(entry))
+            .input("limit", sql.Int, MAX_ROWS)
+            .query(`SET XACT_ABORT ON;
+                BEGIN TRANSACTION;
+                UPDATE dbo.catalog_photo_mismatches WITH (UPDLOCK, HOLDLOCK)
+                    SET seen_count=seen_count+1, last_seen=SYSUTCDATETIME(), detail_json=@detail WHERE photo_key=@key;
+                IF @@ROWCOUNT=0
+                    INSERT dbo.catalog_photo_mismatches(photo_key,detail_json,seen_count) VALUES(@key,@detail,1);
+                COMMIT;
+                DELETE FROM dbo.catalog_photo_mismatches WHERE photo_key IN (
+                    SELECT photo_key FROM dbo.catalog_photo_mismatches ORDER BY last_seen DESC,photo_key OFFSET @limit ROWS
+                );`);
+    } catch {
+        console.warn("Catalog edition SQL log unavailable. Recording the mismatch in the durable file log.");
+        await live.record(entry);
+    }
 };
