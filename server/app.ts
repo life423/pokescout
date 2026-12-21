@@ -112,12 +112,13 @@ app.use("/api", (_req, res, next) => withSpendingIdentity(res.locals.account?.em
 // Development replay (never in production): no eBay API calls, and paid
 // providers answer only from saved evidence unless POKESCOUT_REPLAY_AI=live.
 const replaying = replayMode() !== "off";
-if (replaying) {
-    app.use("/api", (_req, _res, next) => withReplayProviders(next));
-    app.get("/api/dev/replay", async (_req, res) => {
-        res.set("Cache-Control", "no-store").json({ ...replayStatus(), recordings: (await searchRecordings.list()).slice(0, 20) });
-    });
-}
+if (replaying) app.use("/api", (_req, _res, next) => withReplayProviders(next));
+// Always answers, so the client's replay banner check never logs a 404; when off it says only that.
+app.get("/api/dev/replay", async (_req, res) => {
+    res.set("Cache-Control", "no-store").json(replaying
+        ? { ...replayStatus(), recordings: (await searchRecordings.list()).slice(0, 20) }
+        : { mode: "off" });
+});
 app.use("/api/shipping-destination", shippingDestinationRoutes());
 app.use("/api/zip", zipPlaceRoutes());
 app.use("/api", async (_req, res, next) => {

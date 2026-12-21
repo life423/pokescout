@@ -41,10 +41,17 @@
 .stepAction svg { stroke: currentColor; stroke-width: 2.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .thumb { justify-self: center; width: 40px; height: 56px; border-radius: 5px; object-fit: cover; border: 1px solid var(--border); }
 
-/* A small card drawing; the cyan mark shows the part to photograph. */
+.group + .group { margin-top: var(--space-4); }
+.groupTitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--space-2); margin: 0 0 var(--space-2); color: var(--text-soft); font-size: var(--text-xs); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.groupTitle span { color: var(--text-muted); font-weight: 600; letter-spacing: 0; text-transform: none; }
+
+/* A small card drawing; the cyan mark shows the part to photograph. Front-side drawings carry the
+   card's art window, the back a plain oval, so a corner reads as the front's corner. */
 .diagram { position: relative; justify-self: center; width: 40px; height: 56px; overflow: hidden; border: 2px solid var(--border-control); border-radius: 5px; background: var(--surface); }
 .diagram::after { content: ""; position: absolute; background: var(--foil-cyan); }
-.diagram[data-part="front"]::after { inset: 4px; border-radius: 2px; opacity: .35; }
+.diagram:is([data-part="front"], [data-part^="t"], [data-part^="b"]):not([data-part="back"])::before { content: ""; position: absolute; left: 5px; right: 5px; top: 6px; height: 20px; border-radius: 2px; background: var(--border); }
+.diagram[data-part="front"]::before { background: color-mix(in oklch, var(--foil-cyan) 45%, var(--surface)); }
+.diagram[data-part="front"]::after { left: 5px; right: 5px; top: 31px; height: 3px; border-radius: 2px; opacity: .5; box-shadow: 0 6px 0 var(--foil-cyan); }
 .diagram[data-part="back"]::after { left: 11px; right: 11px; top: 17px; bottom: 17px; border-radius: 50%; opacity: .55; }
 .diagram[data-part="tl"]::after { left: -2px; top: -2px; width: 16px; height: 16px; border-bottom-right-radius: 8px; }
 .diagram[data-part="tr"]::after { right: -2px; top: -2px; width: 16px; height: 16px; border-bottom-left-radius: 8px; }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { checkFrame, sampleFrame, toPhoto, videoCrop, guideRect, type CardPhoto, type FrameCheck } from "../photo-capture.ts";
+import { BLANK_POSTER } from "./scanner/video-poster.ts";
 import styles from "./CameraCapture.module.css";
 
 const TIPS = ["Fill the guide with the card", "Lay it flat on a plain surface", "Tilt away from lights to lose glare", "Use bright, even light"];
@@ -15,7 +16,7 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
     const closeUp = side === "close-up", tips = closeUp ? CLOSE_UP_TIPS : TIPS;
     const video = useRef<HTMLVideoElement>(null), box = useRef<HTMLDivElement>(null), shutter = useRef<HTMLButtonElement>(null);
     const [ready, setReady] = useState(false), [error, setError] = useState<string | null>(null), [tip, setTip] = useState(0);
-    const [size, setSize] = useState({ width: 0, height: 0 }), [flash, setFlash] = useState(false);
+    const [size, setSize] = useState({ width: 0, height: 0 }), [flash, setFlash] = useState(false), [playing, setPlaying] = useState(false);
 
     useEffect(() => {
         let stream: MediaStream | null = null, cancelled = false;
@@ -84,7 +85,8 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
     const locked = auto && !!seen && seen.sides === 4 && seen.sharp && seen.bright;
     return <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={title ?? (closeUp ? "Take a close-up of the card" : `Photograph the ${side} of the card`)}>
         <div className={styles.viewfinder} ref={box}>
-            <video ref={video} className={styles.video} playsInline muted autoPlay onLoadedMetadata={() => setReady(true)} aria-hidden="true" />
+            <video ref={video} className={styles.video} poster={BLANK_POSTER} data-playing={playing || undefined} playsInline muted autoPlay
+                onLoadedMetadata={() => setReady(true)} onPlaying={() => setPlaying(true)} aria-hidden="true" />
             {size.width > 0 && !closeUp && <div className={styles.guide} style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }} data-ready={ready || undefined} data-locked={locked || undefined}>
                 <span className={styles.corner} data-corner="tl" /><span className={styles.corner} data-corner="tr" />
                 <span className={styles.corner} data-corner="bl" /><span className={styles.corner} data-corner="br" />

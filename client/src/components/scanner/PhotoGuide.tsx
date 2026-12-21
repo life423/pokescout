@@ -14,10 +14,19 @@ const HOW: Partial<Record<ShotKind, string>> = {
     "corner-bottom-right": "Same, bottom right",
     tilt: "Tilt toward a light so the shine crosses the art",
 };
+/** The guide in three groups, so it's plain that the close-ups are of the front's corners. */
+const GROUPS: { title: string; note?: string; kinds: (step: { kind: ShotKind }) => boolean }[] = [
+    { title: "Whole card", kinds: step => step.kind === "front" || step.kind === "back" },
+    { title: "Front corners, up close", note: "Card face up, like photo 1.", kinds: step => step.kind.startsWith("corner-") },
+    { title: "Holo shine", kinds: step => step.kind === "tilt" },
+];
 const DIAGRAM: Partial<Record<ShotKind, string>> = {
     front: "front", back: "back", "corner-top-left": "tl", "corner-top-right": "tr", "corner-bottom-left": "bl", "corner-bottom-right": "br", tilt: "tilt",
 };
-const STEPS = capturePlan({ holder: "none", holo: true }).map(step => ({ ...step, title: step.kind === "tilt" ? "Tilt (holo cards)" : step.title }));
+const STEPS = capturePlan({ holder: "none", holo: true }).map(step => ({ ...step,
+    // In the guide the group heading says "front corners", so each corner needs only its place.
+    title: step.kind === "tilt" ? "Tilt (holo cards)" : step.guide === "corner" ? step.shortLabel : step.title,
+    spoken: step.title }));
 export const GUIDE_STEPS: readonly ShotKind[] = STEPS.map(step => step.kind);
 
 /**
@@ -53,24 +62,30 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
         </div>
         <p className={styles.minimum}><strong>Minimum: front and back.</strong> The other {STEPS.length - 2} make the grade more accurate.</p>
         <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
-        <ol className={styles.steps}>
-            {STEPS.map((step, index) => {
-                const photo = photos[step.kind];
-                return <li key={step.kind}>
-                    <button type="button" className={styles.step} data-done={photo ? true : undefined} onClick={() => onStep(step.kind)}
-                        aria-label={`${index + 1}. ${step.title}${step.required ? ", needed" : ""}: ${photo ? "taken, retake it" : camera ? "take it" : "add it"}`}>
-                        {photo ? <img className={styles.thumb} src={photo} alt="" /> : <span className={styles.diagram} data-part={DIAGRAM[step.kind]} aria-hidden="true" />}
-                        <span>
-                            <span className={styles.stepName}>{index + 1}. {step.title}{step.required && <span className={styles.need}>Needed</span>}</span>
-                            <span className={styles.stepHow}>{HOW[step.kind]}</span>
-                        </span>
-                        <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Retake</> : camera ? "Take" : "Add"}</span>
-                    </button>
-                    {photo && onRemove && <button type="button" className={styles.remove} aria-label={"Remove " + step.title}
-                        onClick={() => onRemove(step.kind)}>Remove</button>}
-                </li>;
-            })}
-        </ol>
+        {GROUPS.map(group => {
+            const steps = STEPS.filter(group.kinds);
+            return steps.length > 0 && <div key={group.title} className={styles.group}>
+                <h3 className={styles.groupTitle}>{group.title}{group.note && <span>{group.note}</span>}</h3>
+                <ol className={styles.steps} start={STEPS.indexOf(steps[0]!) + 1}>
+                    {steps.map(step => {
+                        const index = STEPS.indexOf(step), photo = photos[step.kind];
+                        return <li key={step.kind}>
+                            <button type="button" className={styles.step} data-done={photo ? true : undefined} onClick={() => onStep(step.kind)}
+                                aria-label={`${index + 1}. ${step.spoken}${step.required ? ", needed" : ""}: ${photo ? "taken, retake it" : camera ? "take it" : "add it"}`}>
+                                {photo ? <img className={styles.thumb} src={photo} alt="" /> : <span className={styles.diagram} data-part={DIAGRAM[step.kind]} aria-hidden="true" />}
+                                <span>
+                                    <span className={styles.stepName}>{index + 1}. {step.title}{step.required && <span className={styles.need}>Needed</span>}</span>
+                                    <span className={styles.stepHow}>{HOW[step.kind]}</span>
+                                </span>
+                                <span className={styles.stepAction} data-ok={photo ? true : undefined}>{photo ? <><CheckIcon />Retake</> : camera ? "Take" : "Add"}</span>
+                            </button>
+                            {photo && onRemove && <button type="button" className={styles.remove} aria-label={"Remove " + step.spoken}
+                                onClick={() => onRemove(step.kind)}>Remove</button>}
+                        </li>;
+                    })}
+                </ol>
+            </div>;
+        })}
         <div className={styles.buttons}>
             <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
             {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}

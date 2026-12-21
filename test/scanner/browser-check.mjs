@@ -74,6 +74,9 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     assert.equal(await page.getByRole("button", { name: "Skip" }).count(), 0, "the front can't be skipped");
     const shutter = page.getByRole("button", { name: /Take the front photo/ });
     await assertEnabled(shutter);
+    // No grey placeholder before the first frame (Android WebView paints one without a poster).
+    assert.match(await page.locator("video").getAttribute("poster"), /^data:image\/gif/);
+    await page.locator("video[data-playing]").waitFor();
     await audit(page, "2-front");
     await shutter.click();
     await page.getByText("Back · 2 of 7").waitFor();
@@ -81,10 +84,10 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     assert.equal(await page.getByRole("button", { name: "Done" }).count(), 0, "no Done before the back");
     await assertEnabled(page.getByRole("button", { name: /Take the back photo/ }));
     await page.getByRole("button", { name: /Take the back photo/ }).click();
-    await page.getByText("Top left corner · 3 of 7").waitFor();
+    await page.getByText("Front top left corner · 3 of 7").waitFor();
     await audit(page, "3-corner");
     await page.getByRole("button", { name: /Take the top left photo/ }).click();
-    for (const step of ["Top right corner · 4 of 7", "Bottom left corner · 5 of 7", "Bottom right corner · 6 of 7"]) {
+    for (const step of ["Front top right corner · 4 of 7", "Front bottom left corner · 5 of 7", "Front bottom right corner · 6 of 7"]) {
         await page.getByText(step).waitFor();
         await page.getByRole("button", { name: "Skip" }).click();
     }
@@ -96,7 +99,7 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     await audit(page, "5-review");
     // Retake from review comes back to review.
     await page.getByRole("button", { name: "Retake the top left photo" }).click();
-    await page.getByText("Top left corner · 3 of 7").waitFor();
+    await page.getByText("Front top left corner · 3 of 7").waitFor();
     await page.getByRole("button", { name: /Take the top left photo/ }).click();
     await page.getByRole("heading", { name: /photos ready/ }).waitFor();
     // A skipped step can still be added, and back keeps every photo.
@@ -185,7 +188,7 @@ test("guided capture: desktop and a refused camera fall back to picking a photo,
     await desktop.locator("input[type=file]").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: jpeg });
     await desktop.getByText("Back · 2 of 6").waitFor();
     await desktop.locator("input[type=file]").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: jpeg });
-    await desktop.getByText("Top left corner · 3 of 6").waitFor();
+    await desktop.getByText("Front top left corner · 3 of 6").waitFor();
     await desktop.getByRole("button", { name: "Done" }).click();
     await desktop.getByRole("button", { name: "Send 2 photos" }).click();
     const bundle = await desktop.evaluate(() => window.__bundle);

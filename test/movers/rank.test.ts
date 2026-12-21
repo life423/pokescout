@@ -169,3 +169,9 @@ test("ranks real JustTCG v2 records (trimmed probe pages)", () => {
     // The +41,566% Friends in Sinnoh record never reaches a list.
     assert.ok(!all.some(row => row.name.startsWith("Friends in Sinnoh")));
 });
+
+test("every row carries the card's moves in all windows and its 30-day range for the details panel", () => {
+    const [one] = candidates([card([nm({ price: 50, d24: 2.5, d7: 10, d30: 25, range: { avg: 45, min: 38, max: 52 } })])]);
+    assert.deepEqual(one!.base.moves, { "24h": 2.5, "7d": 10, "30d": 25 });
+    assert.deepEqual(one!.base.range30, { low: 38, high: 52, avg: 45 });
+});

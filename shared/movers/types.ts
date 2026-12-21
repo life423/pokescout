@@ -28,6 +28,14 @@ export interface MoverRow {
     sales30d: number;
     /** Optional 30-day price line, oldest first. */
     spark?: number[];
+    /** The card's change in every window JustTCG reported, percent. Saved by scans from Dec 21, 2026. */
+    moves?: Partial<Record<MoverWindow, number>>;
+    /** 30-day Near Mint low, high and average, in dollars. */
+    range30?: { low: number; high: number; avg: number };
+    /** Near Mint prices for the 31 days ending on the snapshot's day (America/Chicago): prices[i] is
+     * the price on `start` + i days, null where none is known. Filled from the daily scans' own
+     * prices plus the window start prices JustTCG's changes give (1, 7 and 30 days back). */
+    history?: { start: string; prices: (number | null)[] };
     /** Card picture from PKMNPrices, resolved during the daily scan. Missing: the page keeps its placeholder. */
     imageUrl?: string;
 }

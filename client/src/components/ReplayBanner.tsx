@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { request } from "../api";
 import styles from "./ReplayBanner.module.css";
 
-interface ReplayState {
+type ReplayState = { mode: "off" } | {
     mode: "events" | "pipeline";
     ai: "saved" | "live";
     speed: number;
     recordings: { file: string; label: string; recordedAt: string; listings: number; status: string }[];
-}
+};
 
-/** Development replay only. The server offers this status only while replaying, never in production. */
+/** Development replay only. The server reports mode "off" everywhere else, including production. */
 export function ReplayBanner() {
     const [state, setState] = useState<ReplayState | null>(null);
     useEffect(() => {
@@ -17,7 +17,7 @@ export function ReplayBanner() {
         request<ReplayState>("/api/dev/replay", { signal: abort.signal }).then(setState, () => {});
         return () => abort.abort();
     }, []);
-    if (!state) return null;
+    if (!state || state.mode === "off") return null;
     const what = state.mode === "events" ? `recorded results${state.speed ? ` at ${state.speed}× speed` : ", instantly"}` : "recorded listings through today’s checks";
     const cost = state.ai === "live" ? "AI runs live on saved photos" : "saved AI answers only, $0";
     return <aside className={styles.banner} aria-label="Replay mode">

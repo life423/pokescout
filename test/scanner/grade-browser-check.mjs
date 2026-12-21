@@ -77,8 +77,8 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await audit(page, "1-empty");
 
     // Step 3 opens the camera there; after it, the guide carries on with the front.
-    await page.getByRole("button", { name: /^3\. Top left corner: take it/ }).click();
-    await page.getByText("Top left corner · 3 of 7").waitFor();
+    await page.getByRole("button", { name: /^3\. Front top left corner: take it/ }).click();
+    await page.getByText("Front top left corner · 3 of 7").waitFor();
     await assertEnabled(page.getByRole("button", { name: /Take the top left photo/ }));
     await page.getByRole("button", { name: /Take the top left photo/ }).click();
     await page.getByText("Front · 1 of 7").waitFor();
@@ -100,7 +100,7 @@ test("grade page: the photo guide opens the camera at a step, notes go with the 
     await audit(page, "2-partway");
     // "Continue the guide" opens at the first step still open, keeping every photo.
     await page.getByRole("button", { name: "Continue the guide" }).click();
-    await page.getByText("Top right corner · 4 of 7").waitFor();
+    await page.getByText("Front top right corner · 4 of 7").waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("heading", { name: "3 photos ready" }).waitFor();
     await page.getByRole("button", { name: "Send 3 photos" }).click();

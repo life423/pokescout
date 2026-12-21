@@ -89,6 +89,8 @@
 .row[data-top] { --wash: 8%; min-height: 120px; padding-top: 12px; padding-bottom: 12px;
     background: linear-gradient(90deg, color-mix(in oklch, var(--dir) var(--wash), transparent), transparent 70%); box-shadow: inset 3px 0 0 var(--dir); }
 .row[data-top="1"] { --wash: 14%; }
+/* The card whose details are open. */
+.row[data-selected] { background: var(--surface-hover); box-shadow: inset 3px 0 0 var(--focus); }
 .row[data-top]:hover { background: linear-gradient(90deg, color-mix(in oklch, var(--dir) var(--wash), transparent), transparent 70%), var(--surface); }
 .row[data-top] .rank { color: var(--dir); font-size: 1.125rem; font-weight: 800; }
 .row[data-top] .thumb { width: 72px; height: 100px; padding: 5px; }
