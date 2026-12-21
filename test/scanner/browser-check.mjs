@@ -1,0 +1,212 @@
+// Browser walk-through of the guided camera with Chrome's fake camera: every screen at
+// 360/390/820/1440/2560, every control clicked, the file fallback, and a sent bundle that
+// passes the server-side check. Not part of `npm test` (it needs Chrome); run it with
+//   node --import tsx --test test/scanner/browser-check.mjs
+// Screenshots land in output/scanner/ (gitignored).
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
+
+const WIDTHS = [360, 390, 820, 1440, 2560];
+const OUT = new URL("../../output/scanner/", import.meta.url);
+
+async function setup(t) {
+    const server = await createServer({ configFile: false, optimizeDeps: { include: ["react", "react-dom/client", "react/jsx-runtime"] },
+        esbuild: { jsx: "automatic" }, logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false } });
+    await server.listen();
+    t.after(() => server.close());
+    const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+    t.after(() => browser.close());
+    await fs.mkdir(OUT, { recursive: true });
+    return { origin: server.resolvedUrls.local[0], browser };
+}
+
+async function mount(page, origin, props) {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(8000);
+    await page.route("**/*", route => new URL(route.request().url()).origin === new URL(origin).origin ? route.continue() : route.abort());
+    await page.goto(origin + "test/scanner/harness.html");
+    await page.evaluate(async props => {
+        const { mount } = await import("/test/scanner/harness.jsx");
+        mount(props);
+    }, props);
+    return errors;
+}
+
+async function audit(page, name) {
+    for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: width >= 1440 ? 900 : width >= 820 ? 1100 : 780 });
+        await page.waitForTimeout(120);
+        const overflow = await page.evaluate(() => [...document.querySelectorAll("[role=dialog] *")].filter(el => {
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && (box.right > innerWidth + 1 || box.left < -1) && getComputedStyle(el).position !== "fixed" && !el.closest("video");
+        }).map(el => el.className || el.tagName).slice(0, 3));
+        assert.deepEqual(overflow, [], `${name} overflows at ${width}`);
+        await page.screenshot({ path: fileURLToPath(new URL(`${name}-${width}.png`, OUT)) });
+    }
+    await page.setViewportSize({ width: 390, height: 780 });
+}
+
+test("guided capture: bare holo card, every step, skip, retake, Done and send", async t => {
+    const { origin, browser } = await setup(t);
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce", permissions: ["camera"] });
+    const page = await context.newPage();
+    const errors = await mount(page, origin, { holder: "none", holo: false });
+
+    await page.getByRole("radio", { name: /Nothing, bare card/ }).waitFor();
+    await page.getByRole("switch", { name: /Holo/ }).check();
+    assert.equal(await page.getByRole("list", { name: "Recommended photos" }).getByRole("listitem").count(), 7);
+    await page.getByRole("radio", { name: /Top loader/ }).click();
+    assert.equal(await page.getByRole("list", { name: "Recommended photos" }).getByRole("listitem").count(), 2);
+    await page.getByRole("radio", { name: /Graded slab/ }).click();
+    assert.equal(await page.getByRole("switch", { name: /Holo/ }).count(), 0);
+    await page.getByRole("radio", { name: /Nothing, bare card/ }).click();
+    await audit(page, "1-setup");
+
+    await page.getByRole("button", { name: "Start" }).click();
+    await page.getByText("Front · 1 of 7").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Done" }).count(), 0, "no Done before the front");
+    assert.equal(await page.getByRole("button", { name: "Skip" }).count(), 0, "the front can't be skipped");
+    const shutter = page.getByRole("button", { name: /Take the front photo/ });
+    await assertEnabled(shutter);
+    await audit(page, "2-front");
+    await shutter.click();
+    await page.getByText("Back · 2 of 7").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Skip" }).count(), 0, "the back can't be skipped");
+    assert.equal(await page.getByRole("button", { name: "Done" }).count(), 0, "no Done before the back");
+    await assertEnabled(page.getByRole("button", { name: /Take the back photo/ }));
+    await page.getByRole("button", { name: /Take the back photo/ }).click();
+    await page.getByText("Top left corner · 3 of 7").waitFor();
+    await audit(page, "3-corner");
+    await page.getByRole("button", { name: /Take the top left photo/ }).click();
+    for (const step of ["Top right corner · 4 of 7", "Bottom left corner · 5 of 7", "Bottom right corner · 6 of 7"]) {
+        await page.getByText(step).waitFor();
+        await page.getByRole("button", { name: "Skip" }).click();
+    }
+    await page.getByText("Tilt · 7 of 7").waitFor();
+    await audit(page, "4-tilt");
+    await page.getByRole("button", { name: /Take the tilt photo/ }).click();
+
+    await page.getByRole("heading", { name: /photos ready/ }).waitFor();
+    await audit(page, "5-review");
+    // Retake from review comes back to review.
+    await page.getByRole("button", { name: "Retake the top left photo" }).click();
+    await page.getByText("Top left corner · 3 of 7").waitFor();
+    await page.getByRole("button", { name: /Take the top left photo/ }).click();
+    await page.getByRole("heading", { name: /photos ready/ }).waitFor();
+    // A skipped step can still be added, and back keeps every photo.
+    await page.getByRole("button", { name: "Take the top right photo" }).click();
+    await page.getByRole("button", { name: "Back to your photos" }).click();
+    await page.getByRole("heading", { name: "4 photos ready" }).waitFor();
+    await page.getByRole("button", { name: "Send 4 photos" }).click();
+
+    const bundle = await page.evaluate(() => window.__bundle);
+    const check = validateCaptureBundle(bundle);
+    assert.ok(check.ok, check.ok ? "" : check.errors.join("; "));
+    assert.deepEqual(bundle.shots.map(shot => shot.kind), ["front", "back", "corner-top-left", "tilt"]);
+    assert.equal(bundle.shots[2].retakes, 1);
+    assert.equal(bundle.holo, true);
+    assert.equal(bundle.client.camera, "live");
+    assert.deepEqual(errors, []);
+});
+
+test("guided capture: the back is needed, and Escape steps back without losing the front", async t => {
+    const { origin, browser } = await setup(t);
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 760 }, reducedMotion: "reduce", permissions: ["camera"] });
+    const page = await context.newPage();
+    const errors = await mount(page, origin, { holder: "top-loader", holo: false });
+    await page.getByRole("button", { name: "Start" }).click();
+    const shutter = page.getByRole("button", { name: /Take the front photo/ });
+    await assertEnabled(shutter);
+    await shutter.click();
+    await page.getByText("Back · 2 of 2").waitFor();
+    await audit(page, "6-toploader-back");
+    await page.keyboard.press("Escape");
+    await page.getByRole("heading", { name: "1 photo ready" }).waitFor();
+    await page.getByText("The back is needed too.").waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Send/ }).count(), 0);
+    await audit(page, "6b-review-needs-back");
+    await page.getByRole("button", { name: "Add the back" }).click();
+    await assertEnabled(page.getByRole("button", { name: /Take the back photo/ }));
+    await page.getByRole("button", { name: /Take the back photo/ }).click();
+    await page.getByRole("button", { name: "Send 2 photos" }).click();
+    const bundle = await page.evaluate(() => window.__bundle);
+    assert.ok(validateCaptureBundle(bundle).ok);
+    assert.equal(bundle.throughHolder, true);
+    assert.deepEqual(bundle.skipped, []);
+    assert.deepEqual(errors, []);
+});
+
+test("guided capture: slab label with a cert number", async t => {
+    const { origin, browser } = await setup(t);
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce", permissions: ["camera"] });
+    const page = await context.newPage();
+    const errors = await mount(page, origin, { holder: "slab" });
+    await page.getByRole("button", { name: "Start" }).click();
+    await page.getByText("Slab label · 1 of 3").waitFor();
+    await page.getByLabel("Cert number (optional)").fill("4821 3907");
+    await audit(page, "7-slab-label");
+    await assertEnabled(page.getByRole("button", { name: /Take the label photo/ }));
+    await page.getByRole("button", { name: /Take the label photo/ }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.getByRole("button", { name: "Send 1 photo" }).click();
+    const bundle = await page.evaluate(() => window.__bundle);
+    assert.ok(validateCaptureBundle(bundle).ok);
+    assert.deepEqual(bundle.slab, { certNumber: "48213907", grader: null });
+    assert.deepEqual(errors, []);
+});
+
+test("guided capture: desktop and a refused camera fall back to picking a photo, inside the page", async t => {
+    const { origin, browser } = await setup(t);
+    const jpeg = await (async () => {
+        const page = await browser.newPage();
+        const data = await page.evaluate(() => {
+            const canvas = document.createElement("canvas"); canvas.width = 630; canvas.height = 880;
+            const context = canvas.getContext("2d");
+            context.fillStyle = "#283044"; context.fillRect(0, 0, 630, 880);
+            for (let i = 0; i < 400; i++) { context.fillStyle = `hsl(${i * 37 % 360} 70% 60%)`; context.fillRect(i * 13 % 600, i * 29 % 860, 18, 6); }
+            return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+        });
+        await page.close();
+        return Buffer.from(data, "base64");
+    })();
+    const desktop = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })).newPage();
+    const errors = await mount(desktop, origin, { holder: "none" });
+    await desktop.getByRole("button", { name: "Start" }).click();
+    await desktop.getByText("Add a photo of the front").waitFor();
+    await audit(desktop, "8-desktop-file");
+    const popups = [];
+    desktop.context().on("page", page => popups.push(page.url()));
+    await desktop.locator("input[type=file]").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await desktop.getByText("Back · 2 of 6").waitFor();
+    await desktop.locator("input[type=file]").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await desktop.getByText("Top left corner · 3 of 6").waitFor();
+    await desktop.getByRole("button", { name: "Done" }).click();
+    await desktop.getByRole("button", { name: "Send 2 photos" }).click();
+    const bundle = await desktop.evaluate(() => window.__bundle);
+    assert.ok(validateCaptureBundle(bundle).ok);
+    assert.equal(bundle.client.camera, "file");
+    assert.equal(bundle.shots[0].quality.metrics.sidesFound, null);
+    assert.deepEqual(popups, [], "nothing opened a new window");
+    assert.deepEqual(errors, []);
+
+    // A phone that refused the camera gets the camera-app fallback.
+    const phone = await (await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 }, reducedMotion: "reduce" })).newPage();
+    await phone.addInitScript(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error("denied"), { name: "NotAllowedError" })); });
+    await mount(phone, origin, { holder: "none" });
+    await phone.getByRole("button", { name: "Start" }).click();
+    await phone.getByText("Camera access is off").waitFor();
+    assert.equal(await phone.locator("input[type=file]").getAttribute("capture"), "environment");
+    await audit(phone, "9-camera-refused");
+});
+
+async function assertEnabled(locator) {
+    await locator.waitFor();
+    for (let i = 0; i < 50 && await locator.isDisabled(); i++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(await locator.isDisabled(), false);
+}

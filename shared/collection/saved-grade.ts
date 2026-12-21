@@ -1,0 +1,52 @@
+// My grades: every finished photo grade is saved for its owner. This is the shape the client
+// lists, and the pure search, sort and rename rules the server and client share. Storage and the
+// API behind it are Codex's (server/db); see docs/claude/my-grades.md.
+
+import type { ConditionCode } from "../photo-grade.ts";
+import type { NoteAnswer } from "../scanner/grade-notes.ts";
+
+export interface SavedGrade {
+    id: string;
+    gradedAt: string;
+    /** The owner's own name for it, from Rename. Null shows the card's name. */
+    title: string | null;
+    card: { name: string | null; number: string | null; set: string | null } | null;
+    psa: number | null;
+    cgc: number | null;
+    condition: ConditionCode | null;
+    /** A small front photo, served by the app (never a data URL in the list). */
+    thumbnailUrl: string | null;
+    notes: string | null;
+    answers: NoteAnswer[];
+}
+
+export const GRADE_SORTS = ["newest", "highest", "name"] as const;
+export type GradeSort = typeof GRADE_SORTS[number];
+export const SORT_LABELS: Record<GradeSort, string> = { newest: "Newest first", highest: "Highest grade", name: "Card name" };
+export const MAX_TITLE_LENGTH = 80;
+
+export function displayName(grade: SavedGrade): string {
+    return grade.title ?? grade.card?.name ?? "Unknown card";
+}
+export function cardLine(grade: SavedGrade): string {
+    return [grade.card?.set, grade.card?.number].filter(Boolean).join(" · ");
+}
+
+/** Search by name, title, set or number (every word must match), then sort. Ties keep the newest first. */
+export function filterGrades(grades: readonly SavedGrade[], query: string, sort: GradeSort): SavedGrade[] {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const haystack = (grade: SavedGrade) => [grade.title, grade.card?.name, grade.card?.set, grade.card?.number].filter(Boolean).join(" ").toLowerCase();
+    const found = grades.filter(grade => { const text = haystack(grade); return words.every(word => text.includes(word)); });
+    const newest = (a: SavedGrade, b: SavedGrade) => Date.parse(b.gradedAt) - Date.parse(a.gradedAt);
+    const score = (grade: SavedGrade) => grade.psa ?? (grade.cgc !== null ? grade.cgc : -1);
+    return found.sort((a, b) => sort === "highest" ? score(b) - score(a) || newest(a, b)
+        : sort === "name" ? displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }) || newest(a, b)
+        : newest(a, b));
+}
+
+/** A rename: trimmed, 1–80 characters. An empty name (or the card's own name) goes back to the card's name. */
+export function renameTitle(grade: SavedGrade, input: string): { ok: true; title: string | null } | { ok: false; error: string } {
+    const title = input.trim().replace(/\s+/g, " ");
+    if (title.length > MAX_TITLE_LENGTH) return { ok: false, error: `Keep it to ${MAX_TITLE_LENGTH} characters.` };
+    return { ok: true, title: title === "" || title === grade.card?.name ? null : title };
+}

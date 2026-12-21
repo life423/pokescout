@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analysisSize, assessShot, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
+import { frame, onGuide, WIDTH, HEIGHT } from "./fixtures.ts";
+
+test("scanner quality: a sharp, bright card on the guide is good", () => {
+    const report = assessShot(frame(), { kind: "front", holder: "none" });
+    assert.equal(report.verdict, "good", JSON.stringify(report));
+    assert.equal(report.metrics.sidesFound, 4);
+    assert.equal(report.checkVersion, "scanner-quality-1");
+    assert.equal(headline(report), null);
+});
+
+test("scanner quality: dark, blurry and off-frame photos are retakes", () => {
+    assert.deepEqual(assessShot(frame({ light: 0.2 }), { kind: "front", holder: "none" }).issues.slice(0, 1), ["too-dark"]);
+    const blurry = assessShot(frame({ blur: true }), { kind: "back", holder: "none" });
+    assert.ok(blurry.issues.includes("blurry"), JSON.stringify(blurry));
+    const small = assessShot(frame({ card: { left: 45, top: 60, right: 95, bottom: 130 } }), { kind: "front", holder: "none" });
+    assert.ok(small.issues.includes("off-frame"));
+    assert.equal(small.verdict, "retake");
+    assert.match(headline(small)!, /\w/);
+});
+
+test("scanner quality: a little glare warns, a lot on a bare card is a retake", () => {
+    const some = assessShot(frame({ glare: { left: 40, top: 40, right: 57, bottom: 57 } }), { kind: "front", holder: "none" });
+    assert.equal(some.verdict, "warn", JSON.stringify(some.metrics));
+    assert.deepEqual(some.warnings, ["glare"]);
+    const lots = assessShot(frame({ glare: { left: 30, top: 30, right: 80, bottom: 80 } }), { kind: "front", holder: "none" });
+    assert.deepEqual(lots.issues, ["glare"]);
+});
+
+test("scanner quality: glare on a sleeve or top loader only warns unless it covers much of the card", () => {
+    const glare = { left: 30, top: 30, right: 80, bottom: 80 };
+    const sleeve = assessShot(frame({ glare }), { kind: "front", holder: "top-loader" });
+    assert.equal(sleeve.verdict, "warn");
+    assert.deepEqual(sleeve.warnings, ["glare-on-holder"]);
+    const huge = assessShot(frame({ glare: { left: 10, top: 10, right: 125, bottom: 120 } }), { kind: "front", holder: "penny-sleeve" });
+    assert.ok(huge.issues.includes("glare-on-holder"));
+});
+
+test("scanner quality: a card one guide edge short is a warning, not a retake", () => {
+    const shifted = { ...onGuide, right: onGuide.right - 30 };
+    const report = assessShot(frame({ card: shifted }), { kind: "front", holder: "none" });
+    assert.equal(report.metrics.sidesFound, 3);
+    assert.deepEqual(report.warnings, ["partly-off-frame"]);
+});
+
+test("scanner quality: a hard holder's card may sit a little inside the guide", () => {
+    const inset = { left: onGuide.left + 14, top: onGuide.top + 18, right: onGuide.right - 14, bottom: onGuide.bottom - 18 };
+    assert.ok(sidesOnGuide(frame({ card: inset }), DEFAULT_INSET, 0.09) < 4);
+    assert.equal(assessShot(frame({ card: inset }), { kind: "front", holder: "top-loader" }).metrics.sidesFound, 4);
+});
+
+test("scanner quality: corners skip framing and accept softer texture", () => {
+    const report = assessShot(frame({ card: { left: 0, top: 0, right: WIDTH, bottom: HEIGHT } }), { kind: "corner-top-left", holder: "none" });
+    assert.equal(report.metrics.sidesFound, null);
+    assert.equal(report.verdict, "good", JSON.stringify(report));
+});
+
+test("scanner quality: the tilt photo needs shine, and the shine must move from the front photo", () => {
+    const front = frame();
+    const flat = assessShot(frame(), { kind: "tilt", holder: "none", reference: front });
+    assert.ok(flat.issues.includes("no-shine"));
+    assert.ok(flat.issues.includes("shine-unchanged"));
+    const tilted = assessShot(frame({ glare: { left: 30, top: 40, right: 60, bottom: 90 }, shift: 5 }), { kind: "tilt", holder: "none", reference: front });
+    assert.equal(tilted.verdict, "good", JSON.stringify(tilted));
+    assert.ok((tilted.metrics.shineShare ?? 0) > 0);
+    // Glare in a tilt is the point, never reported as a problem.
+    assert.ok(!tilted.warnings.includes("glare") && !tilted.issues.includes("glare"));
+    const noReference = assessShot(frame({ glare: { left: 30, top: 40, right: 60, bottom: 90 } }), { kind: "tilt", holder: "none" });
+    assert.equal(noReference.metrics.shineChange, null);
+});
+
+test("scanner quality: a slab label needs extra sharpness to read the cert number", () => {
+    const soft = frame({ blur: true });
+    assert.ok(assessShot(soft, { kind: "slab-label", holder: "slab" }).issues.includes("label-unreadable"));
+    assert.equal(assessShot(frame(), { kind: "slab-label", holder: "slab" }).verdict, "good");
+});
+
+test("scanner quality: luma and analysis size helpers", () => {
+    const luma = toLuma([255, 255, 255, 255, 0, 0, 0, 255], 2, 1);
+    assert.ok(Math.abs(luma.data[0]! - 255) < 0.01 && luma.data[1] === 0);
+    assert.deepEqual(analysisSize(1146, 1600), { width: Math.round(1146 * ANALYSIS_LONG_SIDE / 1600), height: ANALYSIS_LONG_SIDE });
+});
+
+test("scanner quality: an uploaded photo skips the framing check", () => {
+    const report = assessShot(frame({ card: { left: 45, top: 60, right: 95, bottom: 130 } }), { kind: "front", holder: "none", checkFraming: false });
+    assert.equal(report.metrics.sidesFound, null);
+    assert.ok(!report.issues.includes("off-frame"));
+});
