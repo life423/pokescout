@@ -17,7 +17,8 @@ import type { CardValue } from "../../shared/market-value.ts";
 import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
 import { boundValue, copyIsPrinting } from "./printing.ts";
 import { auctionStop } from "./stops.ts";
-import { conditionCode, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { legacyItemId, snapshotLog, type AuctionSighting, type SoldResult } from "./snapshots.ts";
 import { AUCTION_PAGES, AUCTION_PAGE_SIZE, AUCTION_REVIEW_LIMIT, auctionParameters, auctionsInWindow, byTitleHint, type AuctionSummary } from "./search.ts";
 
 // One auctions search: Browse for auctions ending in the window, the same photo checks and buyer
@@ -36,6 +37,8 @@ export interface AuctionDependencies {
     review(input: { criteria: CardSearchRequest; listingId: string; searchId: string; mode: "initial" | "deep" }, signal: AbortSignal): Promise<ListingReview>;
     passes(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean;
     value(request: AuctionRequest, criteria: Required<CardSearchRequest>, signal: AbortSignal): Promise<CardValue | null>;
+    /** Prediction snapshots (snapshots.ts): what was shown, settled later from sold sales. Best effort, never stops a search. */
+    snapshots: { record(catalogId: string, sightings: readonly AuctionSighting[]): Promise<void>; settle(catalogId: string, sales: readonly SoldResult[]): Promise<number> };
     now(): Date;
 }
 
@@ -54,6 +57,7 @@ const LIVE: AuctionDependencies = {
             : { kind: "graded" as const, grader: criteria.grader, grade: criteria.grade, qualifier: null };
         return valueCard({ catalogId: request.catalogId, finish: finishOf(criteria.finish), firstEdition: criteria.edition === "first-edition", target }, signal);
     },
+    snapshots: snapshotLog,
     now: () => new Date(),
 };
 
@@ -74,7 +78,7 @@ export function marketOf(value: CardValue | null, criteria: Required<CardSearchR
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 
-export function auctionCard(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, value: CardValue | null): AuctionCard | null {
+export function auctionCard(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, value: CardValue | null): (AuctionCard & { soldValue: number | null }) | null {
     if (!details.endTime || details.price === null || !details.url) return null;
     const bids = details.bids ?? 0;
     const currentBid = details.auctionBids?.currentBid ?? details.price;
@@ -82,10 +86,19 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
     const code = criteria.grader === "raw" ? conditionCode(review.conditionAssessment?.condition) : null;
     if (criteria.grader === "raw" && !code) return null;
     const grade = code ?? `${review.slabLabel?.grader ?? criteria.grader} ${review.slabLabel?.grade ?? criteria.grade}`;
+    const soldValue = value && copyIsPrinting(review, value.printing, criteria) ? soldValueFor(value, code) : null;
     return { id: details.id, url: details.url, title: details.title, image: details.images[0] ?? null, endTime: details.endTime,
         currentBid, bids, nextBid: next, shipping: details.shipping, seller: details.seller?.username ?? null,
         sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
-        ...predictEnd(value && copyIsPrinting(review, value.printing, criteria) ? soldValueFor(value, code) : null, next) };
+        ...predictEnd(soldValue, next), range: likelyRange(soldValue, next, criteria.grader !== "raw"), soldValue };
+}
+
+/** What the snapshot log keeps of a shown auction: our prediction and the eBay item number, no listing fields. */
+export function sightingOf(card: AuctionCard & { soldValue: number | null }, criteria: Required<CardSearchRequest>): AuctionSighting | null {
+    const itemId = legacyItemId(card.id);
+    if (!itemId || card.predicted === null || card.soldValue === null) return null;
+    return { itemId, scope: criteria.grader === "raw" ? card.grade : `${criteria.grader} ${criteria.grade}`, grade: card.grade, endTime: card.endTime,
+        soldValue: card.soldValue, predicted: card.predicted, range: card.range, aboveUsual: card.aboveUsual };
 }
 
 /** Only eBay facts rule an auction out before the photos: offer type, availability, lots and proxies. */
@@ -143,6 +156,9 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         const value = await valued;
         stopped ??= valueError.stop;
         emit({ type: "market", market: marketOf(value, criteria) });
+        // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
+        if (value && request.catalogId) await deps.snapshots.settle(request.catalogId, value.sales).catch(() => 0);
+        const sightings: AuctionSighting[] = [];
 
         let done = 0, shown = 0, next = 0;
         emit({ type: "checking", total: candidates.length, done });
@@ -160,7 +176,12 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (listingSourceFingerprint(details) !== (review.sourceFingerprint ?? listingSourceFingerprint(summary))) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
             const card = auctionCard(details, review, criteria, value);
-            if (card && Date.parse(card.endTime) > deps.now().getTime()) { shown++; emit({ type: "auction", auction: card }); }
+            if (card && Date.parse(card.endTime) > deps.now().getTime()) {
+                const { soldValue: _base, ...auction } = card;
+                const sighting = sightingOf(card, criteria);
+                if (sighting) sightings.push(sighting);
+                shown++; emit({ type: "auction", auction });
+            }
         };
         const worker = async () => {
             while (!stopped && next < candidates.length) {
@@ -177,6 +198,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             }
         };
         await Promise.all(Array.from({ length: Math.min(REVIEW_WORKERS, candidates.length) }, worker));
+        if (request.catalogId) await deps.snapshots.record(request.catalogId, sightings).catch(() => {});
 
         // Nothing to show: say when the next auction for this card ends (one more call, only in this case).
         let nextEndTime: string | null = null;

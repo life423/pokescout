@@ -36,6 +36,25 @@ export function predictEnd(soldValue: number | null, next: number): { predicted:
     return { predicted: Math.round(usual), aboveUsual: false };
 }
 
+/**
+ * The likely range: the usual auction price (sold value × AUCTION_FACTOR) times the 25th and 75th
+ * percentile of how far real auctions landed from it, so about half end inside it.
+ * From the Dec 21 2026 time-split backtest on 534 saved auction sales (fit before Nov 29, scored after):
+ * slabs 0.89 to 1.13 (45 to 53% of later auctions inside, on two cut dates), raw cards 0.70 to 1.16
+ * (raw prices spread wider; their earlier history was thin, so this band is from the later sales).
+ * The same backtest found that regression on the sales history (trend, auction gap, spread, volume,
+ * price level, weekend) did not beat the plain factor, so the middle stays sold value × 0.91.
+ */
+export const AUCTION_RANGE = { graded: [0.89, 1.13], raw: [0.7, 1.16] } as const;
+
+/** Likely ending range in whole dollars, never below the next bid eBay will take. Null without a sold value. */
+export function likelyRange(soldValue: number | null, next: number, graded: boolean): { low: number; high: number } | null {
+    if (soldValue === null || !Number.isFinite(soldValue) || soldValue <= 0) return null;
+    const usual = soldValue * AUCTION_FACTOR, [below, above] = AUCTION_RANGE[graded ? "graded" : "raw"];
+    const floor = Math.ceil(next);
+    return { low: Math.max(Math.round(usual * below), floor), high: Math.max(Math.round(usual * above), floor) };
+}
+
 const CODES: Record<AiCardCondition, ConditionCode> = {
     "mint": "NM", "near-mint": "NM", "lightly-played": "LP", "moderately-played": "MP", "heavily-played": "HP", "damaged": "DMG",
 };

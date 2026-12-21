@@ -36,6 +36,8 @@ export interface AuctionCard {
     predicted: number | null;
     /** The next bid is already above what this card usually sells for at auction. */
     aboveUsual: boolean;
+    /** Where about half of such auctions end (25th to 75th percentile), whole dollars, never under the next bid. Null with no prediction. */
+    range: { low: number; high: number } | null;
 }
 
 /** Recent eBay sales of this printing, the base of every prediction on the page. */

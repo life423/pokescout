@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AUCTION_FACTOR, bidIncrement, conditionCode, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
+import { AUCTION_FACTOR, AUCTION_RANGE, bidIncrement, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 
 test("eBay bid increments step up with the price", () => {
     assert.equal(bidIncrement(0.99), 0.05);
@@ -46,4 +46,22 @@ test("photo conditions map to Value's condition codes", () => {
     assert.equal(conditionCode("heavily-played"), "HP");
     assert.equal(conditionCode("damaged"), "DMG");
     assert.equal(conditionCode(null), null);
+});
+
+test("the likely range is the usual auction price scaled by the backtest's 25th and 75th percentile misses", () => {
+    assert.deepEqual(AUCTION_RANGE, { graded: [0.89, 1.13], raw: [0.7, 1.16] });
+    // Slab: usual = 318 × 0.91 = 289.38 → 257.55 to 327.0.
+    assert.deepEqual(likelyRange(318, 215, true), { low: 258, high: 327 });
+    // Raw: 289.38 × 0.70 = 202.6, × 1.16 = 335.7.
+    assert.deepEqual(likelyRange(318, 0.99, false), { low: 203, high: 336 });
+});
+
+test("the next bid lifts the range: nothing below what eBay will take", () => {
+    assert.deepEqual(likelyRange(318, 290, true), { low: 290, high: 327 });
+    assert.deepEqual(likelyRange(318, 400.5, true), { low: 401, high: 401 });
+});
+
+test("no range without a sold value", () => {
+    assert.equal(likelyRange(null, 10, true), null);
+    assert.equal(likelyRange(0, 10, false), null);
 });
