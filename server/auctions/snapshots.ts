@@ -96,7 +96,9 @@ export function createSnapshotLog(store: SnapshotStore = cacheStore, now = () =>
             return locked(key, async () => {
                 const rows = await load(key);
                 if (!rows.length) return 0;
-                const sold = new Map(sales.filter(sale => sale.itemId && sale.price > 0).map(sale => [sale.itemId!, sale]));
+                // Only an auction sale is an auction's result. A fixed-price, Best Offer or untyped sale under the same
+                // item number (a relist, a Buy It Now after no bids) is not, so it never settles a snapshot.
+                const sold = new Map(sales.filter(sale => sale.itemId && sale.price > 0 && sale.saleType === "auction").map(sale => [sale.itemId!, sale]));
                 const time = now().getTime();
                 let settled = 0, changed = false;
                 for (const row of rows) {

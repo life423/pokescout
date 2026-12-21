@@ -77,6 +77,24 @@ test("ended auctions settle from the sold sales that carry their item number", a
     assert.equal((await log.read("pkmnprices-1"))![0]!.final!.price, 281);
 });
 
+test("only an auction sale settles an auction: a fixed-price, Best Offer or untyped sale with the same item number never does", async () => {
+    const { store } = memory();
+    let now = NOW;
+    const log = createSnapshotLog(store, () => now);
+    await log.record("pkmnprices-1", [sighting(1), sighting(2), sighting(3), sighting(4)]);
+    now = new Date("2026-12-22T12:00:00.000Z");
+    const settled = await log.settle("pkmnprices-1", [
+        { itemId: String(100000000001), price: 120, soldOn: "2026-12-21", saleType: "fixed_price" },
+        { itemId: String(100000000002), price: 140, soldOn: "2026-12-21", saleType: "best_offer_accepted" },
+        { itemId: String(100000000003), price: 160, soldOn: "2026-12-21", saleType: null },
+        { itemId: String(100000000004), price: 280, soldOn: "2026-12-21", saleType: "auction" },
+    ]);
+    assert.equal(settled, 1);
+    const rows = (await log.read("pkmnprices-1"))!;
+    assert.deepEqual(rows.map(row => row.status), ["pending", "pending", "pending", "settled"]);
+    assert.equal(rows[3]!.final!.price, 280);
+});
+
 test("an auction with no sale long after it ended is marked unmatched (unsold or never collected)", async () => {
     const { store } = memory();
     let now = NOW;
