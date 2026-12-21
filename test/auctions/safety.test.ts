@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { findAuctions, type AuctionDependencies } from "../../server/auctions/run.ts";
 import { createAiSpendingGuard, reserveRawRequestUsd, AiSpendingError } from "../../server/ai/spending.ts";
-import { getBudgetContext as aiBudgetContext } from "../../server/ai/usage-context.ts";
+import { getBudgetContext as aiBudgetContext, withAiUsageContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext, getBudgetContext } from "../../server/lib/provider-context.ts";
 import { reservePriceRequest, PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { createSearchBrowseBudget, EBAY_SEARCH_CALL_CAP } from "../../server/ebay/search-budget.ts";
@@ -100,6 +100,38 @@ test("[critical:auction-ai] Value's title reads share the search's raw $3 ledger
     assert.ok(reads > 0 && after <= 3 && after > before, `${reads} reads took the search from $${before} to $${after}`);
     assert.equal(done(events)?.stopped, "spending-limit");
     assert.deepEqual(calls.reviews, [], "no photo check starts once the search's AI budget is used up");
+});
+
+test("[critical:auction-ai] a graded auction search has the same limits: photo checks stop at $2.75 and the search at $3", async () => {
+    const guard = createAiSpendingGuard({ directory: path.join(isolatedDataDir, randomUUID()), holdWaitMs: 0 });
+    // A $5 configured cap: without the raw limits a graded search could spend up to it.
+    await guard.configure({ paused: false, perSearchCapUsd: 5 });
+    process.env.POKESCOUT_AI_TIER = "standard";
+    const searchId = randomUUID();
+    const graded: AuctionRequest = { ...request, criteria: { ...request.criteria, grader: "PSA", grade: "9" } };
+    const body = { model: "gpt-6-luna", service_tier: "default", max_output_tokens: 20_000 };
+    let refused: unknown = null;
+    const contexts: unknown[] = [];
+    const { deps } = fakes([details(1), details(2), details(3)], {
+        async value() { return null; },
+        async review(input) {
+            // As listing-review.ts does: it opens its own context, graded searches with rawSearch false.
+            return withAiUsageContext({ searchId: input.searchId, listingId: input.listingId, rawSearch: false }, async () => {
+                contexts.push(aiBudgetContext());
+                try { for (let i = 0; i < 200; i++) await guard.reserve(body, aiBudgetContext(), "review", undefined, 1000); }
+                catch (error) { refused = error; throw error; }
+                return review(input.listingId);
+            });
+        },
+    });
+    const events = await run(deps, graded, searchId);
+    delete process.env.POKESCOUT_AI_TIER;
+    assert.ok(contexts.length > 0 && contexts.every(context => (context as { rawSearch?: boolean }).rawSearch === true), "every photo check is charged as a raw-limited search");
+    assert.ok(refused instanceof AiSpendingError && refused.code === "AI_BUDGET", "the check that would pass $2.75 is refused");
+    const spent = (await guard.summary(searchId)).committedUsd;
+    assert.ok(spent > 0 && spent <= 2.75, `graded auction photo checks committed ${spent} dollars`);
+    assert.equal((await guard.summary(searchId)).capUsd, 3);
+    assert.equal(done(events)?.stopped, "spending-limit");
 });
 
 test("[critical:auction-credits] Value spends at most 121 PKMNPrices credits under the search: credit 122 is refused, auctions still show", async t => {

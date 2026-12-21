@@ -95,21 +95,23 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
     overrides: Partial<AuctionDependencies> = {}): Promise<void> {
     const deps = { ...LIVE, ...overrides };
     const criteria = parseCardSearch(request.criteria);
-    await withShippingDestination(() => withProviderContext({ searchId, listingType: "auction", browseMode: "interactive-card-search" }, async () => {
+    // Every auction search, raw or graded, is held to the raw-search AI limits: $3 for the search and
+    // $2.75 for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
+    await withShippingDestination(() => withAiUsageContext({ searchId, rawSearch: true }, () => withProviderContext({ searchId, listingType: "auction", browseMode: "interactive-card-search" }, async () => {
         const started = deps.now();
         let stopped: AuctionStop | null = null;
         // Prices load beside the eBay work, inside this search's own accounting: Value's PKMNPrices
         // credits are capped at its usual 121 under this search ID, and its AI title reads share the
-        // search's ledger entry (raw: the $3 ceiling) instead of opening a second one.
+        // search's ledger entry (the $3 ceiling) instead of opening a second one.
         const valueError = { stop: null as AuctionStop | null };
-        const valued = withProviderContext({ creditCap: CREDIT_CAPS.value }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" },
+        const valued = withProviderContext({ creditCap: CREDIT_CAPS.value }, () => withAiUsageContext({ searchId, rawSearch: true },
             () => withPriceResearchSignal(signal, () => deps.value(request, criteria, signal))))
             .then(value => boundValue(value, request.catalogId, criteria))
             .catch(error => {
                 // A credit cap or a missing price only leaves predictions out. Spending records, storage
-                // or a raw search's used-up AI budget stop the search before any photo check.
+                // or the search's used-up AI budget stop the search before any photo check.
                 const stop = auctionStop(error);
-                valueError.stop = stop === "spending-limit" && criteria.grader !== "raw" ? null : stop;
+                valueError.stop = stop;
                 return null;
             });
         const items: AuctionSummary[] = [];
@@ -187,5 +189,5 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             } catch { signal.throwIfAborted(); }
         }
         emit({ type: "done", shown, checked: done, nextEndTime, stopped });
-    }));
+    })));
 }
