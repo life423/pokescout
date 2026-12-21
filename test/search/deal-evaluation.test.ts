@@ -1136,6 +1136,91 @@ test("[critical:damage] a creased Dark Golbat at the same price as a sound copy 
     }
 });
 
+test("Pichu: strong evidence in both estimates beats a large one-point premium across the whole pool", async () => {
+    // The sixth offer is missing from the model's five. Shipping is part of the comparison.
+    const rows = [117.47, 72.99, 149.99, 106.67, 98.70, 65].map((price, i) => listing(i + 1, price));
+    rows[5]!.shipping = 8.95;
+    const model = [1, 2, 3, 4, 5].map(i => pick(id(i)));
+    const f = fixture(rows, [6, 5, 6, 5, 5, 5], { select: async () => ({ picks: model }) });
+    const target = f.reviews.get(id(6))!;
+    Object.assign(target.refreshedTerms!, { shipping: 8.95, total: 73.95 });
+    for (const r of f.reviews.values()) {
+        const a = r.conditionAssessment!;
+        a.confidence = "medium";
+        a.cgcGrade = r.listingId === id(2) ? 5 : a.grade! + 0.5;
+        if (a.grade === 5) a.condition = "moderately-played";
+        a.findings.push({ area: "corners", detail: "Small nicks", severity: "minor", photoIndices: [2] },
+            { area: "surface", detail: "Visible wear", severity: r.listingId === id(2) ? "moderate" :
+                r.listingId === id(3) ? "none-visible" : "minor", photoIndices: [1] });
+    }
+    const ids = rows.map(row => row.id);
+    for (const inputs of [ids, [...ids].reverse()]) {
+        const result = await f.evaluate(request(inputs));
+        assert.equal(result.recommendations[0]?.listingId, target.listingId);
+        assert.equal(result.recommendations[0]?.total, 73.95);
+        assert.equal(new Set(result.recommendations.map(p => p.listingId)).size, 5);
+    }
+    assert.equal(target.conditionAssessment!.grade, 5);
+    assert.equal(model[0]!.listingId, id(1));
+    // Neither a weak cheap pick nor a pricier equivalent chosen first should
+    // bypass the same comparison. The seller terms and evidence stay fixed.
+    for (const first of [2, 3]) {
+        model.unshift(...model.splice(model.findIndex(p => p.listingId === id(first)), 1));
+        const result = await f.evaluate(request(ids));
+        assert.equal(result.recommendations[0]!.listingId, id(6), "model led with " + first);
+    }
+});
+
+test("one point does not make a bargain when the cheaper surface is worse or the better grade is well supported", async () => {
+    for (const scenario of ["Jumpluff", "Slowking", "strong grade", "hidden", "major wear", "small premium", "lower CGC", "sold"] as const) {
+        const rows = [listing(1, scenario === "small premium" ? 50.63 : 71.53), listing(2, 42.83)];
+        const f = fixture(rows, [7, 6], {
+            select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+            finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, ...(scenario === "sold" && key === id(2) && { price: 400 }) }),
+        });
+        const a = f.reviews.get(id(1))!.conditionAssessment!, b = f.reviews.get(id(2))!.conditionAssessment!;
+        a.condition = "near-mint";
+        a.confidence = scenario === "strong grade" ? "high" : "medium";
+        b.confidence = "medium";
+        if (scenario === "lower CGC") b.cgcGrade = 5.5;
+        if (scenario === "hidden") b.coverage.surface = false;
+        for (const c of [a,b]) c.findings.push(
+            { area: "corners", severity: c === b && scenario === "major wear" ? "major" : "minor", detail: "Corner wear", photoIndices: [2] },
+            { area: "surface", severity: c === b && scenario === "Slowking" ? "moderate" : "none-visible", detail: "Holo visible", photoIndices: [1] });
+        const result = await f.evaluate(request());
+        assert.equal(result.recommendations[0]?.listingId, id(scenario === "Jumpluff" ? 2 : 1), scenario);
+        if (scenario === "sold") assert.equal(result.recommendations.length, 1);
+    }
+});
+
+test("a sold first choice cannot leave a high premium unchallenged at the front", async () => {
+    const rows = [40, 117.47, 73.95].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [8, 6, 5], {
+        select: async () => ({ picks: rows.map(row => pick(row.id)) }),
+        finalist: async (key: string) => ({ ...rows.find(row => row.id === key)!, availability: key === id(1) ? "OUT_OF_STOCK" : "ACTIVE" }),
+    });
+    for (const i of [2, 3]) {
+        const a = f.reviews.get(id(i))!.conditionAssessment!;
+        a.confidence = "medium";
+        a.findings.push({ area: "corners", severity: "minor", detail: "Small nicks", photoIndices: [2] },
+            { area: "surface", severity: "minor", detail: "Fine scratches", photoIndices: [1] });
+    }
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.recommendations.map(p => p.total), [73.95, 117.47]);
+});
+
+test("[critical:photoCrease] Pichu: a sound, verified copy within 10% can displace a creased bargain", async () => {
+    const rows = [67.31, 72.99, 90.49, 98.70, 117.47, 120].map((price, i) => listing(i + 1, price));
+    const f = fixture(rows, [2, 5, 5, 5, 6, 7], { select: async () => ({ picks: [2,3,4,5,1].map(i => pick(id(i))) }) });
+    const damaged = f.reviews.get(id(1))!.conditionAssessment!;
+    damaged.condition = "damaged";
+    damaged.findings.push({ area: "front", severity: "major", photoIndices: [1,2], detail: "Horizontal crease across both faces." });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.equal(result.recommendations.length, 5);
+    assert.ok(!result.recommendations.some(p => p.listingId === id(1)));
+    assert.ok(result.recommendations.some(p => p.listingId === id(6)));
+});
+
 test("Meganium: an obscured holo cannot command a large premium on a one-point estimate alone", async () => {
     for (const [premium, hidden, wear, expected] of [
         [80, true, "none-visible", 2], [80, false, "none-visible", 1],

@@ -27,7 +27,7 @@ test("real raw replay keeps the verified listing IDs and order in desktop and to
     const server = await fixtureServer(t);
     const root = server.resolvedUrls.local[0];
     const origin = new URL(root).origin;
-    const browser = await chromium.launch({ channel: "chrome", headless: true });
+    const browser = await chromium.launch({ channel: "chrome", headless: process.env.POKESCOUT_HEADED !== "1" });
     t.after(() => browser.close());
     for (const width of [1440, 390]) {
         const page = await browser.newPage({ viewport: { width, height: 920 }, hasTouch: width < 500, serviceWorkers: "block" });
