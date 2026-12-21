@@ -25,6 +25,8 @@ test("the same winner twice is high only when nothing cheaper is left unseen", (
     assert.equal(merged.rounds.outcome, "same");
     assert.equal(merged.rounds.stillUninspected, 29);
     assert.deepEqual(merged.judgment.top5, ["a", "x", "b", "c", "d"]);
+    const lettered = mergeRounds({ ...first, copies: first.copies.map(row => ({ ...row, letter: "A" })) }, { ...second, copies: second.copies.map(row => ({ ...row, letter: "B" })) }, 1);
+    assert.deepEqual([...new Set(lettered.judgment.copies.map(row => row.letter))], ["B", undefined], "only the round the reason was written from keeps its letters");
 });
 
 test("an uninspected copy can take first place, at medium confidence", () => {

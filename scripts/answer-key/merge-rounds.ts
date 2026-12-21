@@ -42,7 +42,8 @@ export function mergeRounds(first: CollectorJudgment, second: CollectorJudgment,
         : outcome === "challenger" ? lowest(second.confidence, "medium") : "low";
 
     // The later, stricter reading replaces the first for copies both rounds saw; round 1 keeps the rest.
-    const copies = [...second.copies, ...first.copies.filter(copy => !secondCopies.has(copy.id))]
+    // Round 1 letters are dropped: the merged reason speaks in round 2 letters.
+    const copies = [...second.copies, ...first.copies.filter(copy => !secondCopies.has(copy.id)).map(copy => ({ ...copy, letter: undefined }))]
         .map(copy => never.has(copy.id) ? { ...copy, neverRecommend: true } : copy);
     const later = (pick: "overgraded" | "undergraded") => copies.filter(copy => copy.vsSeller === pick).map(copy => copy.id);
     return {

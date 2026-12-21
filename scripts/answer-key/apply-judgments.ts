@@ -41,7 +41,7 @@ export function toCollectorJudgment(raw: RawJudgment, packet: { copies: PacketCo
         if (row.band !== null && !BANDS.has(row.band)) throw new Error(`${raw.slug}: copy ${row.letter} has unknown band ${row.band}`);
         if (!CONFIDENCE.has(row.bandConfidence)) throw new Error(`${raw.slug}: copy ${row.letter} has unknown confidence`);
         return {
-            id: copy.listingId, exactCard: row.exactCard, band: row.band, bandConfidence: row.bandConfidence, defects: row.defects ?? [],
+            id: copy.listingId, letter: row.letter, exactCard: row.exactCard, band: row.band, bandConfidence: row.bandConfidence, defects: row.defects ?? [],
             coverage: row.coverage, photos: copy.photoCount, sellerClaim: row.sellerClaim && BANDS.has(row.sellerClaim) ? row.sellerClaim : null,
             vsSeller: row.vsSeller, delivered: copy.delivered, neverRecommend: !!row.neverRecommend,
             note: [row.note, row.neverRecommend && row.neverReason ? `Never recommend: ${row.neverReason}` : ""].filter(Boolean).join(" "),

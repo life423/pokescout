@@ -25,6 +25,8 @@ export const SHORT_TO_BAND: Record<ShortBand, ConditionBand> = {
 /** One inspected copy, judged from the seller's photos only. */
 export interface CopyJudgment {
     id: string;
+    /** The copy's letter in the packet the card's reason was written from, so the reason can be read beside the photos. */
+    letter?: string;
     /** Is this the wanted card: right name, number, set, English, Unlimited, holo? */
     exactCard: "yes" | "no" | "unsure";
     band: ShortBand | null;

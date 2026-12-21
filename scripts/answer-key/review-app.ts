@@ -56,7 +56,7 @@ async function cardView(card: AnswerKeyCard, label: CardLabel, group: number) {
     const candidates = await Promise.all(shownCandidates(label).map(async candidate => {
         const listing = snapshot?.listings[candidate.id];
         const manifest = await readPhotoManifest(itemNumber(candidate.id));
-        return { ...candidate, item: itemNumber(candidate.id), url: `https://www.ebay.com/itm/${itemNumber(candidate.id)}`, title: listing?.title ?? "",
+        return { ...candidate, letter: label.collector?.copies.find(copy => copy.id === candidate.id)?.letter ?? null, item: itemNumber(candidate.id), url: `https://www.ebay.com/itm/${itemNumber(candidate.id)}`, title: listing?.title ?? "",
             sellerCondition: listing?.cardCondition ?? null, photoCount: listing?.photos.length ?? 0,
             // The pipeline's own grades are left out on purpose, so they cannot sway the reviewer.
             photos: (manifest?.photos ?? []).map(photo => `/photo/${itemNumber(candidate.id)}/${photo.file}`) };
@@ -84,7 +84,7 @@ document.getElementById("head").innerHTML='<h1>#'+c.audit+' '+esc(c.name)+' '+es
  (c.label.prohibited.length?'<div class="warn">Never pick: '+c.label.prohibited.map(p=>esc(p.id.split("|")[1])+' ('+esc(p.reason)+')').join(", ")+'</div>':'');
 document.getElementById("controls").innerHTML='<button id="prev">Previous</button><button id="next">Next</button><span>Best: <b id="bestv"></b></span><label>Band <select id="band"><option value="">unknown</option>'+c.bands.map(b=>'<option>'+b+'</option>').join("")+'</select></label>'+
  '<input id="other" placeholder="other item number" size="16"><button id="useother">Use as best</button><button id="nobest">No acceptable copy</button><button class="primary" id="save">Save</button><span id="msg" class="muted"></span>';
-document.getElementById("main").innerHTML=c.candidates.map(x=>'<section id="s'+x.item+'" class="'+(x.id===state.best?"best":"")+'"><div class="row"><b>'+esc(x.item)+'</b><span>'+money(x.delivered)+'</span>'+
+document.getElementById("main").innerHTML=c.candidates.map(x=>'<section id="s'+x.item+'" class="'+(x.id===state.best?"best":"")+'"><div class="row">'+(x.letter?'<b>Copy '+esc(x.letter)+'</b>':'')+'<b>'+esc(x.item)+'</b><span>'+money(x.delivered)+'</span>'+
  '<span class="tag">band: '+esc(x.band||"unknown")+(x.bandSource?' ('+esc(x.bandSource)+')':'')+'</span>'+
  (x.sellerCondition?'<span class="tag">seller: '+esc(x.sellerCondition)+'</span>':'')+'<span class="controls"><button data-best="'+esc(x.id)+'">Best</button> <button data-tie="'+esc(x.id)+'">Tie</button></span> <a href="'+x.url+'" target="_blank" rel="noreferrer" style="color:#8ab4ff">eBay</a></div>'+
  '<div>'+esc(x.title)+'</div><div class="muted">'+esc(x.note)+'</div>'+
