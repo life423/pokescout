@@ -164,6 +164,11 @@ test("Mint search waits for one photographed printing before reporting a result"
             if (url.pathname === "/api/card-search/run/continue") {
                 const body = route.request().postDataJSON();
                 selections.push(body);
+                // Lost request before the server received a choice. Reattaching
+                // should replay the picker on the same run, never start another.
+                if (width === 448 && selections.length === 1) return route.abort();
+                if (body.selected === undefined)
+                    return stream([{ type: "batch", criteria, data }, { type: "outcome", outcome }]);
                 const selected = outcome.groups.find(g => g.key === body.selected);
                 if (!selected) return route.abort();
                 return stream([{ type: "batch", criteria, data }, { type: "resolved", group: selected },
@@ -191,9 +196,17 @@ test("Mint search waits for one photographed printing before reporting a result"
         assert.equal(await page.getByText(/No Mint copy|No matching offers|search a shorter card name|No recommendation/).count(), 0);
         assert.equal(await page.getByRole("region", { name: "Search results" }).count(), 0);
         const title = picker.getByRole("heading");
-        await page.waitForFunction(() => document.activeElement?.textContent === "Which version are you looking for?");
-        assert.ok(await title.evaluate(el => el.getBoundingClientRect().top >= 0));
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        async function checkPicker() {
+            await page.waitForFunction(() => document.activeElement?.textContent === "Which version are you looking for?");
+            assert.ok(await title.evaluate(el => el.getBoundingClientRect().top >= 0));
+            const first = picker.getByRole("button").first();
+            assert.ok(await first.evaluate(el => {
+                const box = el.getBoundingClientRect();
+                return box.height >= 44 && box.top >= 0 && box.bottom <= innerHeight - 76;
+            }), "first printing is above the mobile dock before any touch or automated scrolling");
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        await checkPicker();
         if (process.env.POKESCOUT_UI_AUDIT === "1")
             await page.screenshot({ path: "output/find-printing-" + width + ".png", animations: "disabled" });
         const choice = width === 820 ? expedition : base;
@@ -203,13 +216,20 @@ test("Mint search waits for one photographed printing before reporting a result"
             assert.ok(await option.evaluate(el => el === document.activeElement));
             await page.keyboard.press("Enter");
         } else await option.tap();
+        if (width === 448) {
+            await button("Resume search").tap();
+            await checkPicker();
+            assert.equal(await page.getByRole("region", { name: "Search results" }).count(), 0);
+            await option.tap();
+        }
         await page.getByText("No Mint copy passed the checks").waitFor();
         assert.equal(await picker.count(), 0);
         await button(new RegExp("^Printing " + choice.card.set + " " + choice.card.number)).waitFor();
         await button("Condition Mint").waitFor();
         await button(choice === base ? "Finish Holo" : "Finish Reverse holo").waitFor();
         assert.deepEqual(searches, ["mint"]);
-        assert.deepEqual(selections, [{ searchId: data.searchId, selected: choice.key }]);
+        const request = { searchId: data.searchId, selected: choice.key };
+        assert.deepEqual(selections, width === 448 ? [request, { searchId: data.searchId }, request] : [request]);
         assert.deepEqual(errors, []);
         await page.close();
     }
