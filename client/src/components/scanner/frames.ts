@@ -51,10 +51,20 @@ export function lumaOf(source: CanvasImageSource, crop: Crop, canvas: HTMLCanvas
 
 export interface Still { image: ShotImage; luma: LumaFrame | null }
 
+// Follow the in-memory image across review, cancel and resume without
+// serialising the analysis frame into the bundle or any storage.
+const references = new WeakMap<ShotImage, LumaFrame>();
+export const referenceFor = (image?: ShotImage) => image ? references.get(image) ?? null : null;
+
+function still(image: ShotImage, luma: LumaFrame | null): Still {
+    if (luma) references.set(image, luma);
+    return { image, luma };
+}
+
 /** One photo from the live video at the guide, plus its grey copy for the checks. */
 export function stillFromVideo(video: HTMLVideoElement, crop: Crop): Still {
     const photo = toPhoto(video, crop.sx, crop.sy, crop.sw, crop.sh);
-    return { image: { type: "image/jpeg", width: photo.width, height: photo.height, dataUrl: photo.dataUrl }, luma: lumaOf(video, crop) };
+    return still({ type: "image/jpeg", width: photo.width, height: photo.height, dataUrl: photo.dataUrl }, lumaOf(video, crop));
 }
 
 /** A photo from the phone's camera app or library: upright, scaled like the live ones. */
@@ -63,7 +73,8 @@ export async function stillFromFile(file: File): Promise<Still> {
     const image = new Image();
     image.src = photo.dataUrl;
     await image.decode();
-    return { image: { type: "image/jpeg", width: photo.width, height: photo.height, dataUrl: photo.dataUrl }, luma: lumaOf(image, { sx: 0, sy: 0, sw: photo.width, sh: photo.height }) };
+    return still({ type: "image/jpeg", width: photo.width, height: photo.height, dataUrl: photo.dataUrl },
+        lumaOf(image, { sx: 0, sy: 0, sw: photo.width, sh: photo.height }));
 }
 
 /** Where the corner bracket points, for CSS. */

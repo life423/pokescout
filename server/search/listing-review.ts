@@ -25,13 +25,13 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, editionStamps } from "./listing-printing.ts";
-import { readReviewContext, saveReviewContext, type ReviewPhotoEvidence } from "./review-context.ts";
+import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same } from "./identity-values.ts";
+import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
 import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./graded/certificate.ts";
@@ -85,6 +85,7 @@ Return at most 16 concise observations of directly readable details; omit missin
 For title and item-specifics observations, evidence is a short exact quotation from that source and photoIndex is null. For photo observations, photoIndex is its 1-based position in the supplied images, and evidence describes the exact readable text or visible feature in at most 160 characters. Values are at most 100 characters. The ordinary Pokémon back design and logo do not identify the card's name or language. However, a seller photograph of that ordinary back IS useful evidence of the actual copy's back condition; do not call it generic/stock merely because all Pokémon cards share the design. Front, back, tilted views and close-ups of the same card are not multiple cards. Flag multiple-cards only for concrete evidence of different physical copies, a lot, or uncertainty about which pictured copy is offered. A clean background or professional-looking photo alone does not establish stock-photo; that issue requires concrete evidence of a substitute/catalog image. Use clearer views when some photos are blurry; flag unclear-photos only when the available useful views cannot establish identity, and record condition-only visibility gaps in coverage. Flag special-printing for visible anniversary/reprint/stamp/proxy/custom evidence. Never claim authenticity, value, profit or a guaranteed match.
 Independently inspect printingAssessment for every card, not only Base Set lookalikes. Apply FIRST CHECK to anniversary-mark on every card; whenever any Pikachu anniversary logo is visible, record anniversary-mark present and do not treat the copy as the original printing, whatever the seller's title says. Use release celebrations for any anniversary reprint (25th or 30th). Release is separate from edition: a Celebrations reprint with the old artwork/number is not the original Base Set release, even when the title says 1999 or Unlimited. Complete EVERY named field in printingAssessment.features, including features that are clearly absent: anniversary-mark (any Pikachu-head anniversary logo: 25, 30 or another number), expansion-symbol (including Base Set 2 or later expansion marks; the small black rarity star beside the collector number is a rarity mark, not an expansion symbol, so on original Base Set record expansion-symbol absent when only that star is there), copyright-line (quote readable text), edition-stamp, artwork-shadow, front-layout. Each feature must have value present/absent/unreadable, actual photoIndices and evidence up to 220 characters. Present/absent require a clear view of the relevant area; cropped, glared, blurry or obstructed regions are unreadable, never absent. For anniversary-mark, follow FIRST CHECK. Use the clearest supplied view and cite it; unreadable is for an actual visibility gap, not a reason to skip inspecting a region. Do not infer release from seller labels, card number or artwork alone. Original English Base Set requires a classic readable Wizards copyright strip and original front layout without anniversary or expansion marks. This is a release comparison, not proof of manufacture year or authenticity. Celebrations, Base Set 2 and Evolutions remain distinct releases. The black 1 / EDITION stamp below the left side of the artwork is a first-edition indicator; a Pikachu-head anniversary logo is NOT that stamp and must be recorded as anniversary-mark. Within original Base Set, a clearly visible first-edition stamp supports first-edition; clearly no stamp plus a visible artwork-frame drop shadow supports unlimited; clearly no stamp and no artwork shadow supports shadowless. The first-edition stamp can establish edition regardless of shadow (do not reject Machamp for that alone). If the release cannot be established, use unknown. For unrelated releases use other only if visible evidence establishes another release; otherwise unknown. Never fabricate a visual observation from seller text. Missing release/edition evidence is uncertainty; a visible incompatible mark is a conflict.
 Only a physical trading card is a match. A protective holder around a real card (sleeve, top loader, screwdown, magnetic one-touch or graded slab) is normal and is not a reproduction. If any photo or the title shows a display case, frame, stand, print, sticker or other item that reproduces card artwork in place of the card, or says the card is not included, add special-printing to issues: the listing is not the card itself, even when the printed artwork, name and number match.
+Ordinary printed e-Reader logos, dot-code borders, set and rarity symbols alone are neither variant stamps nor special-printing evidence. Check separately for added stamps, championship copies, reprints and reproductions. For special-printing cite the distinguishing mark or feature. If a mark is obscured, report it unreadable. Distinguish foil in the illustration from foil outside it. Omit an uncertain finish.
 This stage identifies the card and printing only. Do not assess condition or produce an estimated grade. Output only the identity schema.`;
 // Readings get this precise photographic guide.
 // Primary reference: CGC, "How to Tell if a Pokemon Card is a First Edition"
@@ -96,6 +97,7 @@ const SECOND_LOOK = {
     photos: "SECOND LOOK: an earlier reading recorded different values for the same field in different photos. Decide from the sharpest, most complete view of the label and card front. Report a conflict only if two clear views truly show different text or a different card.",
 } as const;
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
+export const RAW_TRIAGE_INSTRUCTIONS = [IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY].join("\n");
 const SLAB_SCHEMA = { ...LISTING_IDENTITY_SCHEMA, required: ["labelViews", "slabStatus", "holderWear", ...LISTING_IDENTITY_SCHEMA.required], properties: {
     labelViews: { type: "array", maxItems: 10, items: { type: "object", additionalProperties: false,
         required: ["photoIndex", "text", "editionLine", "certificate"], properties: {
@@ -115,6 +117,7 @@ export const FULL_ASSESSMENT_INSTRUCTIONS = `${IDENTITY_INSTRUCTIONS.replace("Th
 In printingAssessment.features.variant-stamp, inspect the artwork (especially its lower right), borders and text box for extra printed PRERELEASE, STAFF, event or promotional stamps. Look for dark foil lettering on dark art in every angle. Cite the clearest photo and the actual text or region. Report present for a visible special stamp, unreadable if glare, cropping or resolution prevents assessment, absent only with a clear view. Exclude normal set symbols, first-edition stamps, anniversary logos and marks on holders from this field.
 This is the authoritative full-gallery assessment. Examine every supplied distinct seller view. Independently identify the actual photographed card; no requested target or earlier AI conclusion is supplied. Read clearer full-resolution views to correct incomplete or mistaken first impressions. Do not merge uncertain guesses into clear photographic evidence. Retain seller identity mistakes as separate seller observations. Report identityConcerns only for concrete contradictory photos of different cards/releases or copies, or a substitute stock image; cite actual photoIndices and short evidence. Otherwise use an empty array.
 In conditionAssessment inspect the actual front, back, corners, edges, surface and centering. Distinguish scratches and card wear from glare, sleeves, holders and blur. Use six concise findings when these areas are assessable (maximum eighteen), each with actual photoIndices, severity and detail at most 220 characters. Include front and back findings explicitly. Coverage is true only for a useful view of that area. Seller adjectives and asking price are not condition evidence. ${DUAL_GRADE_CONDITION_INSTRUCTIONS}
+Compare short lines on all four borders across views. Cite the same physical spot in each useful view. Separate a confirmed card crease from an unresolved possible fold and from a print line, sleeve or reflection. If a specific possible fold remains unresolved, return null grades. Ordinary glare alone does not imply a fold.
 Always inspect and report the photographed holder status in identityReading.observations as field grader, source photo, with a real photoIndex and visible evidence. A loose raw card or a raw card in a sleeve or ordinary top loader has value raw; explicitly describe which holder is visible. Sleeves and top loaders are not certified slabs. For a certified slab use the readable grading company as the grader value and describe the slab. If a slab is clearly visible but its company is unreadable, use value certified slab, never raw. Only when no supplied view establishes holder status put grader in unreadableFields; never invent a photo observation. Photographic holder evidence overrides contradictory seller grading metadata, which remains a separate seller observation. This holder observation is required for raw cards as well as slabs and supersedes the general label-only instruction for raw status.
 For a visibly certified slab, read the actual company and label grade in identityReading and leave both raw photo-estimate grades null. If the photos do not establish one actual copy, leave condition and both estimates null. Keep summary at most 320 characters. Never claim authenticity, certification, value or guaranteed grade. Keep every identityReading evidence string under 50 characters: quote or name the visible feature, nothing more. Output only the full assessment schema.`;
 
@@ -314,14 +317,17 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         ...(Object.hasOwn(value, "conditionAssessment") && { conditionAssessment: validateConditionAssessment(value.conditionAssessment, photos, value.issues as string[], "search") }) };
 }
 
+function validConcern(concern: unknown, photos: number): boolean {
+    return object(concern) && Object.keys(concern).length === 3 && CONCERN_KINDS.includes(concern.kind as any) && short(concern.evidence, 220) &&
+        Array.isArray(concern.photoIndices) && concern.photoIndices.length > 0 && concern.photoIndices.length <= photos &&
+        new Set(concern.photoIndices).size === concern.photoIndices.length &&
+        concern.photoIndices.every(index => Number.isInteger(index) && index >= 1 && index <= photos);
+}
+
 export function validateConditionReading(value: unknown, photos: number): { assessment: ConditionAssessment; concerns: NonNullable<ListingReview["conditionConcerns"]> } {
     if (!object(value) || Object.keys(value).length !== 2 || !validConditionShape(value.conditionAssessment, photos) ||
         !Array.isArray(value.identityConcerns) || value.identityConcerns.length > 8) return fail();
-    for (const concern of value.identityConcerns) {
-        if (!object(concern) || Object.keys(concern).length !== 3 || !CONCERN_KINDS.includes(concern.kind as any) || !short(concern.evidence, 220) ||
-            !Array.isArray(concern.photoIndices) || !concern.photoIndices.length || concern.photoIndices.length > photos ||
-            new Set(concern.photoIndices).size !== concern.photoIndices.length || concern.photoIndices.some(index => !Number.isInteger(index) || index < 1 || index > photos)) return fail();
-    }
+    if (!value.identityConcerns.every(item => validConcern(item, photos))) return fail();
     const supplied = value.identityConcerns as NonNullable<ListingReview["conditionConcerns"]>;
     const { coverage, findings } = value.conditionAssessment;
     const used = new Set(findings.flatMap(f => f.photoIndices));
@@ -385,7 +391,7 @@ function titleReadings(title: string): Reading[] {
         }
     };
     add("edition", /\b(?:(?:1st|first)[ -]+edition|shadowless|unlimited)\b/gi);
-    add("finish", /\b(?:reverse[ -]+(?:holofoil|holographic|holo|foil)|non[ -]?(?:holofoil|holographic|holo|foil)|holofoil|holographic|holo|foil)\b/gi);
+    add("finish", TITLE_FINISH);
     add("year", /\b(?:19|20)\d{2}\b/g);
     for (const match of title.matchAll(/\b[a-zA-Z-]*\d+[a-zA-Z]*\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*\b/g))
         observations.push({ field: "number", value: match[0], source: "title", photoIndex: null, evidence: match[0] });
@@ -751,7 +757,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (preflightExcluded) listingSnapshot.match = "candidate";
             const graded = criteria.grader !== "raw";
             const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-            const rawVersion = (model: string) => hash(model, IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY, LISTING_IDENTITY_SCHEMA);
+            const rawVersion = (model: string) => hash(model, RAW_TRIAGE_INSTRUCTIONS, FULL_ASSESSMENT_INSTRUCTIONS, LISTING_IDENTITY_SCHEMA);
             const [analysisVersion, ...priorVersions] = graded ? slabReceiptVersions(TEXT_MODEL) : [rawVersion(TEXT_MODEL), ...(TEXT_MODEL === "gpt-6-luna" ? [rawVersion(PREVIOUS_MODEL)] : [])] as const;
             let receipt = preflightExcluded ? null : await dependencies.receipt(sourceFingerprint, analysisVersion);
             if (!graded && !preflightExcluded && !receipt && priorVersions[0])
@@ -803,8 +809,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             let resultMode: ListingReviewMode = graded ? "deep" : mode;
             let identityTriage: ListingReview["identityTriage"] = preflightExcluded ? "rejected" : undefined;
             let photoEvidence: ReviewPhotoEvidence | undefined;
-            /** The finalist re-grade by the stronger verify model. Its condition and both
-             * estimates replace the first full check's; identity and evidence are unchanged. */
+            /** A second reading may veto the finalist. It cannot promote a new identity. */
             const verifyGrade = async (): Promise<ListingReview> => {
                 const graded = savedContext?.review;
                 if (!graded || graded.sourceFingerprint !== sourceFingerprint || graded.reviewStage !== "condition" || graded.reviewStatus !== "complete" ||
@@ -814,27 +819,61 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
                     images: images.map(image => image.dataUrl) }, signal);
                 signal?.throwIfAborted();
-                if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) return graded;
-                const { assessment: fresh, concerns } = validateConditionReading({
-                    conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns,
-                }, images.length);
-                const printing = object(output.identityReading)
-                    ? validatePrintingAssessment(output.identityReading.printingAssessment, images.length) : null;
+                if (!object(output)) return graded;
+                // The reader can report a wrong number or finish without also
+                // filling identityConcerns. Reuse the full check's photo rules
+                // on this gallery without another catalog or provider request.
+                let reading: Extraction;
+                let incomplete = false;
+                try {
+                    reading = validateListingReading(output.identityReading, details, images.length, true);
+                } catch (error) {
+                    if (!(error instanceof ListingReviewError)) throw error;
+                    reading = recoverIdentityEvidence(output.identityReading, details, images.length);
+                    incomplete = true;
+                }
+                const second = reconcileListingReading(reading, details, criteria, photos, at, destination);
+                const conflict = photographicConflict(second, reading);
+                // The independent identity and condition fields can fail validation
+                // separately. Salvage vetoes only. Never grade from a malformed reply.
+                const validGrade = validDualGradeConditionShape(output.conditionAssessment, images.length);
+                const conditionAssessment = validGrade ? output.conditionAssessment : unknownCondition();
+                const identityConcerns = Array.isArray(output.identityConcerns)
+                    ? output.identityConcerns.slice(0, 8).filter(item => validConcern(item, images.length)) : [];
+                const invalidConcerns = !Array.isArray(output.identityConcerns) || identityConcerns.length !== output.identityConcerns.length;
+                const { assessment: fresh, concerns } = validateConditionReading({ conditionAssessment, identityConcerns }, images.length);
+                const printing = reading.printingAssessment;
                 const stamp = printing?.observations.find(item => item.feature === "variant-stamp" && item.value === "present");
                 if (stamp) concerns.push({ kind: "different-release", photoIndices: stamp.photoIndices, evidence: stamp.evidence });
-                const stampUnclear = printing?.observations.some(item => item.feature === "variant-stamp" && item.value === "unreadable");
+                const uncertain = incomplete || second.printingStatus === "unresolved";
+                if (!conflict && !uncertain && !concerns.length && !validGrade) return graded;
                 // A valid rejection must supersede the optimistic reading, including
                 // in the saved context used by the next comparison.
-                if (stampUnclear || concerns.length || fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
-                    const rejected: ListingReview = { ...graded, eligibleForComparison: false,
+                if (conflict || uncertain || concerns.length || (invalidConcerns && fresh.condition === "damaged") ||
+                    fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
+                    const rejected: ListingReview = { ...graded, eligibleForComparison: false, checkedAt: at,
+                        listingSnapshot, refreshedTerms: freshTerms,
+                        photos, reviewedPhotoCount: photos.length, availablePhotoCount, photoCoverage, duplicatePhotos,
+                        ...(conflict || uncertain ? {
+                            observations: second.observations, resolvedIdentity: second.resolvedIdentity,
+                            unresolvedFields: second.unresolvedFields, printingAssessment: second.printingAssessment,
+                            printingStatus: second.printingStatus, warnings: second.warnings,
+                            remainingQuestions: second.remainingQuestions, summary: "The second photo check could not confirm this copy.",
+                            identityStatus: conflict ? "conflicting" : "unresolved",
+                            verdict: conflict ? "conflicting-evidence" : "unclear",
+                            identityTriage: conflict ? "rejected" : "plausible",
+                        } : {}),
                         reviewStatus: "insufficient-evidence", conditionStatus: "insufficient-evidence",
                         conditionAssessment: { ...fresh, condition: null, grade: null, cgcGrade: null, confidence: "low",
-                            ...((stampUnclear || concerns.length) && { summary: "The second photo check could not confirm this copy." }) },
+                            ...((conflict || uncertain || concerns.length) && { summary: "The second photo check could not confirm this copy." }) },
                         ...(concerns.length && { conditionConcerns: concerns, identityTriage: "rejected" as const,
                             identityStatus: "conflicting" as const, verdict: "conflicting-evidence" as const }),
                     };
-                    return dependencies.save(searchId, criteria, rejected, savedContext?.photoEvidence ?? photoEvidence);
+                    // The same seller URL can serve new bytes between checks.
+                    // Only the gallery that produced this rejection can identify a replay.
+                    return dependencies.save(searchId, criteria, rejected, photoEvidence);
                 }
+                if (invalidConcerns) return graded;
                 // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
                 const before = graded.conditionAssessment!;
                 if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;
@@ -884,7 +923,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             // whole current gallery, including views absent from the identity
             // sample, before letting that response skip condition work.
             const verifySavedCondition = savedContext?.review.sourceFingerprint === sourceFingerprint &&
-                savedContext.review.reviewStage === "condition" && savedContext.review.reviewStatus === "complete";
+                savedContext.review.reviewStage === "condition" && (savedContext.review.reviewStatus === "complete" || withheldFullReview(savedContext.review));
             let selected = !graded && mode === "initial" && !verifySavedCondition ? receipt ? receipt.photos.map(photo => photo.url) : selectDistinctPhotos(details.images, 1) : selectReviewPhotos(details.images, "deep");
             // Condition checks use the largest available seller images. The
             // identity-only triage keeps its smaller rendition. Existing saved
@@ -940,6 +979,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return finish({ ...result, preflightExcluded: true, summary, remainingQuestions: [summary], eligibleForComparison: false });
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
+            if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence))
+                return { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms };
             // Condition comes only from the photos: no seller condition wording reaches the AI.
             const aspects = Object.fromEntries(Object.entries(withoutConditionSpecifics(details.aspects))
                 .filter(([key]) => !graded || !/^(?:cert|certification|certificate)(?: number| no)?$/.test(norm(key)))
@@ -1172,7 +1213,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
 
             // Stage 1 triages plausibility from one lead photo. Missing exact
             // printing details advance to stage 2; nothing else is dispatched here.
-            const identityRequest = { instructions: `${IDENTITY_INSTRUCTIONS}\n${PHOTO_IDENTITY_INSTRUCTIONS}\n${BASE_SET_VISUAL_GUIDE}\n${PHASE1_BREVITY}`,
+            const identityRequest = { instructions: RAW_TRIAGE_INSTRUCTIONS,
                 schemaName: "listing_identity_reading_v2", schema: LISTING_IDENTITY_SCHEMA };
             if (!reusedReading && images.length > 1) {
                 images = images.slice(0, 1); publicEvidence = { ...publicEvidence, photoOrder: [1] };

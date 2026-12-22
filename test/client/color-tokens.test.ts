@@ -148,6 +148,15 @@ test("Movers up and down stay apart for color-blind viewers", () => {
     assert.ok(lch("move-down")[0] > lch("error")[0] && lch("move-down")[1] < lch("error")[1], "falling coral stays lighter and softer than the error red");
 });
 
+test("Pokescout's graph line stays apart from the two source lines and reads on the page", () => {
+    for (const source of ["foil-cyan", "foil-gold"]) for (const [kind, matrix] of [["typical vision", undefined], ...Object.entries(deficiencies)] as Array<[string, number[][] | undefined]>) {
+        const gap = distance(simulate(linear(lch("line-pokescout")), matrix), simulate(linear(lch(source)), matrix));
+        assert.ok(gap >= 15, `${kind}: --line-pokescout and --${source} are ΔE ${gap.toFixed(1)} apart`);
+    }
+    for (const background of surfaces) assert.ok(wcag("line-pokescout", background) >= 3);
+    assert.ok(lch("line-pokescout")[1] < lch("deal")[1], "it stays quieter than the deal");
+});
+
 test("components use tokens instead of their own colors", () => {
     const files: string[] = [];
     const walk = (dir: string) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

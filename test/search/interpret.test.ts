@@ -103,6 +103,79 @@ test("omitted explicit fields, changed grades and stripped printed forms are rej
     assert.throws(() => validateInterpretation(reading({ name: "Vulpix" }), "Alolan Vulpix"), /omitted part/);
     assert.throws(() => validateInterpretation(reading({ name: "Garchomp" }), "Garchomp LV.X"), /omitted part/);
 });
+test("negation of wear and stamps leaves an explicit finish intact", () => {
+    for (const [phrase,finish] of [["no creases holo","holo"],["no stamp holo","holo"],
+        ["without whitening reverse holo","reverse-holo"],["no scratches or bends non-holo","non-holo"]] as const) {
+        const text = "Charizard " + phrase;
+        assert.equal(validateInterpretation(reading({finish}),text).criteria.finish,finish);
+        for (const other of ["holo","reverse-holo","non-holo",null]) if (other !== finish)
+            assert.throws(()=>validateInterpretation(reading({finish:other}),text),SearchInterpretationError);
+    }
+    for (const text of ["not the shiny reverse holo", "no stamp, not reverse holo", "without reverse holo",
+        "no creases and not holo", "no holo or non-holo"]) {
+        assert.throws(()=>validateInterpretation(reading({ finish:"holo" }),"Charizard "+text),SearchInterpretationError);
+    }
+});
+
+test("a damage exclusion alone or at the end of a wear list never requests a damaged card", () => {
+    for (const [phrase, finish] of [["not damaged", null], ["no creases or damaged", null],
+        ["not DMG holo", "holo"], ["excluding damaged reverse holo", "reverse-holo"],
+        ["no creases or damaged holo", "holo"],
+        ["without bends and DMG reverse holo", "reverse-holo"], ["no scratches or damaged", null],
+        ["no scratches and no damaged", null]] as const) {
+        const text = "Charizard " + phrase;
+        for (const condition of ["damaged", null] as const)
+            assert.throws(() => validateInterpretation(reading({ finish, condition }), text), SearchInterpretationError);
+        assert.equal(validateInterpretation(reading({ finish, condition: "exclude-damaged" }), text).criteria.condition, "exclude-damaged");
+    }
+    assert.equal(validateInterpretation(reading({ finish: "holo", condition: "damaged" }),
+        "Charizard damaged holo").criteria.condition, "damaged");
+});
+
+test("Crystal Guardians keeps the requested holo and rejects the explicitly excluded reverse", async () => {
+    const input = "Charizard 4/100 EX Crystal Guardians, holo, not reverse holo";
+    const exact = { name: "Charizard", set: "EX Crystal Guardians", number: "4/100", finish: "holo" };
+    let calls = 0;
+    const interpret = createSearchInterpreter({ interpret: async () => { calls++; return reading(exact); } });
+    assert.deepEqual((await interpret(input)).criteria, exact);
+    assert.equal(calls, 1);
+    for (const finish of ["reverse-holo", "non-holo", null])
+        assert.throws(() => validateInterpretation(reading({ ...exact, finish }), input), /finish/);
+    for (const change of [{ number: "4/102" }, { set: "EX Dragon" }, { edition: "first-edition" },
+        { condition: "mint" }, { grader: "PSA", grade: "9" }])
+        assert.throws(() => validateInterpretation(reading({ ...exact, ...change }), input), SearchInterpretationError);
+});
+
+test("ruling out a flaw or a lot keeps the finish named after it", () => {
+    for (const flaw of ["no dents", "no major creases", "no surface scratches", "no creases or dents", "no edge wear", "no damage",
+        "without print lines", "no writing", "no proxies", "no lots"])
+        for (const finish of ["holo", "reverse-holo"])
+            assert.equal(validateInterpretation(reading({ finish }), `Charizard ${flaw} ${finish.replace("-", " ")}`).criteria.finish, finish, flaw);
+    for (const text of ["no dents or reverse holo", "not a reverse holo"])
+        assert.throws(() => validateInterpretation(reading({ finish: "reverse-holo" }), "Charizard " + text), /finish/, text);
+});
+
+test("negated finishes do not choose another printing or weaken contradictory requests", () => {
+    for (const phrase of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse",
+        "Reverse - Holo", "Rev. - Holo", "Reverse  Holo", "ReverseHolo", "Rev. – Holo", "Reverse\tHolo"]) {
+        assert.equal(validateInterpretation(reading({ finish: "reverse-holo" }), "Charizard " + phrase).criteria.finish, "reverse-holo", phrase);
+        assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Charizard " + phrase), /finish/, phrase);
+        assert.equal(validateInterpretation(reading({ finish: "holo" }), "Charizard holo, not " + phrase).criteria.finish, "holo", phrase);
+    }
+    assert.equal(validateInterpretation(reading({ finish: "holo", condition: "exclude-damaged" }),
+        "Charizard no damaged holo").criteria.finish, "holo");
+    for (const [text, finish] of [
+        ["holo, not reverse", "holo"], ["not reverse holo, regular holo", "holo"],
+        ["holographic — no reverse-holo", "holo"], ["non-holo, not reverse holo", "non-holo"],
+        ["reverse holo, not regular holo", "reverse-holo"], ["rev. holo, not non-holo", "reverse-holo"],
+        ["non holo, not holo", "non-holo"], ["holo, not a reverse holo", "holo"],
+    ]) assert.equal(validateInterpretation(reading({ finish }), "Charizard " + text).criteria.finish, finish, text);
+    for (const text of ["not reverse holo", "no holo", "holo or reverse holo", "holo, not holo", "non-holo and holo",
+        "no reverse holo or non-holo", "without regular holo / reverse holo", "not the shiny reverse holo"])
+        for (const finish of [null, "holo", "reverse-holo", "non-holo"])
+            assert.throws(() => validateInterpretation(reading({ finish }), "Charizard " + text), /finish/, text);
+});
+
 test("grade, condition and reverse finish are distinct explicit constraints", () => {
     const result = validateInterpretation(reading({ finish: "reverse-holo", grader: "CGC", grade: "9.5" }), "Find Charizard reverse holo CGC 9.5");
     assert.equal(result.criteria.grader, "CGC");

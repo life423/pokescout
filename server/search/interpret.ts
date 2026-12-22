@@ -5,6 +5,7 @@ import { runTextStructured } from "../ai/text.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
+import { normalizeObservedFinish, REQUEST_FINISH } from "./identity-values.ts";
 
 export class SearchInterpretationError extends Error {
     constructor(message: string, readonly code = "SEARCH_INTERPRETATION", readonly status = 422, options?: ErrorOptions) {
@@ -36,6 +37,54 @@ interface Reading { name: string; set: string | null; number: string | null; yea
     finish: CardSearchRequest["finish"] | null; edition: CardSearchRequest["edition"] | null;
     grader: CardSearchRequest["grader"] | null; grade: string | null; condition: CardSearchRequest["condition"] | null; unsupported: string[] }
 
+function wearList(text: string): boolean {
+    return text.trim().split(/\s+(?:or|and)\s+/i).every(term =>
+        /^(?:damaged|dmg|creases?|bends?|folds?|scratch(?:es)?|whitening|stamps?)$/i.test(term));
+}
+
+// The last word of "no major creases" or "no surface scratches" ends the
+// exclusion, so a finish that follows it is the one the user wants.
+const EXCLUDED_FLAW = /\b(?:damage|wear|whitening|peeling|creas(?:es?|ing)|bends?|folds?|dents?|scratch(?:es)?|scuffs?|stains?|tears?|marks?|lines?|writing|ink|stamps?|lots?|slabs?|prox(?:y|ies)|fakes?|reprints?|reserve)$/i;
+
+function excludesDamage(input: string): boolean {
+    for (const clause of input.split(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+/i).slice(1)) {
+        const list = clause.match(/^([^,;.!?]*?\b(?:damaged|dmg))\b/i);
+        if (list && wearList(list[1])) return true;
+    }
+    return false;
+}
+
+/** Read the longest finish phrases first so the "holo" in "not reverse
+ * holo" cannot supply either a positive reverse or a positive standard foil. */
+function requestedFinish(input: string): Reading["finish"] {
+    const requested = new Set<Reading["finish"]>(), excluded = new Set<Reading["finish"]>();
+    let lastEnd = 0, lastExcluded = false;
+    for (const match of input.matchAll(REQUEST_FINISH)) {
+        const finish = /^reverse$/i.test(match[0]) ? "reverse-holo" : normalizeObservedFinish(match[0]);
+        if (!finish) return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
+        const prefix = input.slice(lastEnd, match.index);
+        // A list of exclusions does not select its last member. Don't infer
+        // a desired printing from an ambiguous modifier after a negation.
+        const negative = prefix.match(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+([^,;.!?]*)$/i);
+        const modifier = negative?.[1].trim().toLowerCase();
+        // Only unambiguous wear or stamp exclusions end before a positive
+        // finish. "Not the shiny reverse holo" is still ambiguous.
+        const excludesOther = modifier && (wearList(modifier) || EXCLUDED_FLAW.test(modifier));
+        if (modifier && !excludesOther && modifier !== "a" && modifier !== "the")
+            return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
+        const negated: boolean = Boolean(negative && !excludesOther) ||
+            lastExcluded && /^\s*,?\s*(?:or|nor|and|\/|&)\s*$/i.test(prefix);
+        (negated ? excluded : requested).add(finish);
+        lastExcluded = negated;
+        lastEnd = match.index + match[0].length;
+    }
+    if (!requested.size && !excluded.size) return null;
+    const [finish] = requested;
+    if (requested.size !== 1 || !finish || excluded.has(finish))
+        return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
+    return finish;
+}
+
 export function validateInterpretation(value: unknown, input: string): SearchInterpretation {
     checkPriceText(input);
     if (!value || typeof value !== "object" || Array.isArray(value)) return fail("The card request could not be interpreted. Try the card name with its set or number.");
@@ -63,14 +112,13 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     if (r.number && (!numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase()) && !contains(cardText.replace(/\b(?:19|20)\d{2}\b/g, ""), r.number)) ||
         numbers.length && (!r.number || !numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase())))
         return fail("The interpretation changed or invented a collector number.");
-    const finish = /\breverse[ -]?(?:holo|holographic)?\b/i.test(input) ? "reverse-holo"
-        : /\bnon[ -]?(?:holo|holographic)\b/i.test(input) ? "non-holo" : /\b(?:holo|holographic)\b/i.test(input) ? "holo" : null;
+    const finish = requestedFinish(input);
     const edition = /\b(?:1st|first)[ -]edition\b/i.test(input) ? "first-edition" : /\bshadowless\b/i.test(input) ? "shadowless" : /\bunlimited\b/i.test(input) ? "unlimited" : null;
     const grader = slab ? slab[1].toUpperCase() : /\b(?:raw|ungraded)\b/i.test(input) ? "raw" : null;
     // Strip collector fractions first so “4/102 HP” keeps HP but “120 HP” is a health stat.
     const wearText = input.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/\b\d{2,3}\s*hp\b|\bhp\s*\d{2,3}\b/gi, " ");
-    const condition = /\b(?:exclude|no|without)\s+(?:damaged|dmg)\b/i.test(input) ? "exclude-damaged"
+    const condition = excludesDamage(input) ? "exclude-damaged"
         : /\b(?:mint\s*(?:or|\/|and)\s*(?:near[ -]mint|nm)|(?:near[ -]mint|nm)\s*(?:or|\/|and)\s*mint)\b/i.test(input) ? "mint-or-near-mint"
         : /\b(?:near[ -]mint|nm)\b/i.test(input) ? "near-mint" : !slab && /\bmint\b/i.test(input) ? "mint" : /\b(?:lightly[ -]played|lp)\b/i.test(input) ? "lightly-played"
         : /\b(?:moderately[ -]played|mp)\b/i.test(input) ? "moderately-played"

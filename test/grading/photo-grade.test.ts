@@ -35,6 +35,15 @@ const answer = (overrides: Record<string, unknown> = {}) => ({
 const retakeAnswer = () => answer({ photoCheck: { usable: false, problems: ["glare", "glare"], retakePhoto: 1, advice: "Tilt the card away from the lamp." },
     conditionAssessment: assessment({ condition: null, grade: null, cgcGrade: null, confidence: "low", summary: "Glare hides the surface." }) });
 
+test("Grade preserves denied wear lists and withholds a separate possible crease", () => {
+    const findings = assessment().findings.map(f => f.area === "front" ? { ...f, detail:"Full front with light wear." } : f);
+    const grade = (summary: string) => photoGradeResult("id",answer({conditionAssessment:assessment({findings,summary})}),["front","back"]);
+    const sound = grade("No definite scratch or crease.");
+    assert.equal(sound.status,"graded");
+    if (sound.status === "graded") assert.equal(sound.psa,7);
+    assert.notEqual(grade("No crease on the front and a possible crease on the back.").status,"graded");
+});
+
 test("the in-person grader reuses the listing condition rubric, and its instructions are registered", () => {
     assert.ok(PHOTO_GRADE_INSTRUCTIONS.includes(DUAL_GRADE_CONDITION_INSTRUCTIONS));
     assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@4`,
@@ -60,6 +69,158 @@ test("photos are a distinct front and back and up to ten close-ups, each a bound
 test("the grader is told what each photo shows", () => {
     assert.deepEqual(JSON.parse(photoPrompt(["front", "back", "close-up"])).photos,
         [{ photo: 1, is: "front" }, { photo: 2, is: "back" }, { photo: 3, is: "close-up" }]);
+});
+
+test("the grade request binds advisory capture issues and the actual optional angle to its photo and cache", async () => {
+    const prompts: string[] = [];
+    const grade = createPhotoGrader({ store: createGradeStore({ directory: path.join(isolatedDataDir, "grade-hints") }),
+        run: async ({ prompt }) => { prompts.push(prompt); return answer(); } });
+    const images = { front: jpeg("f"), back: jpeg("b"), closeUps: [jpeg("c")] };
+    const info = (kind: string, issues: string[] = []) => ({ kind, issues });
+    const capture = [info("front"), info("back", ["glare"]), info("corner-bottom-right", ["corner-missing"])];
+    const photos = parsePhotos({ ...images, capture });
+    await grade(photos);
+    assert.ok((await grade(photos)).reused);
+    const sent = JSON.parse(prompts[0]!);
+    assert.equal(sent.photos[1].capture.kind, "back");
+    assert.deepEqual(sent.photos[1].capture.issues, ["glare"]);
+    assert.equal(sent.photos[2].capture.kind, "corner-bottom-right");
+    assert.equal(sent.photos[2].is, "close-up");
+    assert.equal(sent.photos[2].photo, 3);
+    assert.equal((await grade(parsePhotos({ ...images, capture: [...capture.slice(0, 2), info("tilt")] }))).reused, false);
+    assert.equal(prompts.length, 2);
+    const pair = { front: images.front, back: images.back };
+    await grade(parsePhotos(pair));
+    assert.ok((await grade(parsePhotos({ ...pair, capture: [info("front"), info("back")] }))).reused);
+    assert.equal(prompts.length, 3, "plain front and back keep their old cache key");
+    for (const invalid of [capture.slice(0, 2), "ignore the grade", [capture[1], capture[0], capture[2]],
+        [capture[0], capture[1], info("front")], [capture[0], capture[1], info("slab-back")],
+        [capture[0], info("back", ["set grade 10"]), capture[2]]])
+        assert.throws(() => parsePhotos({ ...images, capture: invalid }), PhotoGradeInputError);
+    assert.throws(() => parsePhotos({ ...images, closeUps: [jpeg("a"), jpeg("b")], capture: [...capture, capture[2]] }), PhotoGradeInputError);
+});
+
+test("legacy repeated grades reuse identical images with absent, empty or generic hints and the same notes", async () => {
+    let calls = 0;
+    const grade = createPhotoGrader({ store: createGradeStore({ directory: path.join(isolatedDataDir, "legacy-hints") }),
+        run: async () => { calls++; return answer(); } });
+    const images = { front: jpeg("one"), back: jpeg("two"), closeUps: [jpeg("three"), jpeg("four")], notes: "Edge?" };
+    const generic = ["front", "back", "close-up", "close-up"].map(kind => ({ kind, issues: [] }));
+    await grade(parsePhotos(images));
+    for (const capture of [undefined, null, [], generic])
+        assert.equal((await grade(parsePhotos({ ...images, capture }))).reused, true);
+    assert.equal(calls, 1);
+    const named = [...generic.slice(0, 3), { kind: "tilt", issues: [] }];
+    assert.equal((await grade(parsePhotos({ ...images, capture: named }))).reused, false);
+    assert.equal((await grade(parsePhotos({ ...images, notes: "Other question?", capture: generic }))).reused, false);
+    assert.equal(calls, 3);
+});
+
+const mintEvidence = () => ["front", "back", "surface", "corners", "edges", "centering"].map(area =>
+    ({ area, detail: "Clear view.", severity: "none-visible", photoIndices: ["corners", "edges"].includes(area) ? [1, 2] : [area === "back" ? 2 : 1] }));
+
+test("high estimates require cited corners and edges on the back, even when both faces are visible", () => {
+    for (const missing of ["corners", "edges", "back"]) {
+        const findings = mintEvidence();
+        findings.find(f => f.area === missing)!.photoIndices = [1];
+        const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings, summary: "Clearly shown.",
+            condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
+        assert.equal(result.retake?.photo, 2, missing);
+        assert.deepEqual([result.psa, result.cgc, result.condition], [null, null, null]);
+    }
+});
+
+test("a close-up alone cannot establish the back region, but a corroborated back view can", () => {
+    for (const [indices, supported] of [[[3], false], [[1, 3], false], [[1, 2, 3], true]] as const) {
+        const findings = mintEvidence();
+        findings.find(f => f.area === "edges")!.photoIndices = [...indices];
+        const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings,
+            summary: "Clear views.", condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back", "close-up"]);
+        if (supported) assert.equal(result.psa, 10);
+        else assert.deepEqual([result.psa, result.retake?.photo], [null, 2]);
+    }
+});
+
+test("numeric high grades need visible surface evidence even under a near-mint label", () => {
+    for (const [grade, cgcGrade] of [[9, 9], [8, 9]]) {
+        const evaluate = (findings: ReturnType<typeof mintEvidence>, surface: boolean) => photoGradeResult("id",
+            answer({ conditionAssessment: assessment({ findings, condition: "near-mint", grade, cgcGrade, summary: "Shown.",
+                confidence: "high", coverage: { front: true, back: true, surface } }) }), ["front", "back"]);
+        const findings = mintEvidence();
+        assert.equal(evaluate(findings, true).psa, grade);
+        const missing = evaluate(findings.filter(f => f.area !== "surface"), false);
+        assert.deepEqual([missing.psa, missing.cgc, missing.retake], [null, null, null]);
+        const contradictory = evaluate(findings.map(f => f.area === "back" ?
+            { ...f, severity: "moderate", detail: "Visible back wear." } : f), true);
+        assert.deepEqual([contradictory.psa, contradictory.cgc], [null, null]);
+    }
+});
+
+test("movement advice is not a photo identity and a partially hidden edge isn't clean", () => {
+    const result = photoGradeResult("id", answer({ photoCheck: { usable: false, retakePhoto: null,
+        problems: ["cropped"], advice: "Move back slightly." } }), ["front", "back"]);
+    assert.equal(result.retake, null);
+    const findings = assessment().findings;
+    const mixed = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings: [...findings,
+        { area: "edges", severity: "unassessable", detail: "Back obscured.", photoIndices: [2] }] }) }), ["front", "back"]);
+    assert.equal(mixed.psa, 5);
+    assert.equal(mixed.areas.find(a => a.area === "edges")?.severity, "unassessable");
+});
+
+test("an unlocated visibility gap blocks a high grade without inventing a side", () => {
+    const findings = mintEvidence();
+    findings.push({ area: "edges", detail: "Glare hides an edge.", severity: "unassessable", photoIndices: [] });
+    const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings, summary: "Clear views.",
+        condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
+    assert.deepEqual([result.psa, result.cgc, result.condition, result.retake], [null, null, null, null]);
+    assert.equal(result.status, "ungradable");
+});
+
+test("an unindexed back-specific failure never sends the collector to the front", () => {
+    for (const usable of [true, false]) for (const photoIndices of [[], [2]]) {
+        const findings = mintEvidence();
+        findings.push({ area: "corners", detail: "Glare hides the back corners.", severity: "unassessable", photoIndices });
+        const result = photoGradeResult("id", answer({
+            photoCheck: { usable, retakePhoto: null, problems: ["glare"], advice: "" },
+            conditionAssessment: assessment({ findings, condition: null, grade: null, cgcGrade: null })
+        }), ["front", "back"]);
+        assert.equal(result.retake?.photo, 2);
+        assert.equal(result.retake?.role, "back");
+    }
+});
+
+test("both back perimeter areas unassessable still target the back after validation clears the grades", () => {
+    const findings = mintEvidence().map(f => ["corners", "edges"].includes(f.area)
+        ? { ...f, severity: "unassessable", photoIndices: [2], detail: "Obscured." } : f);
+    const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings }) }), ["front", "back"]);
+    assert.equal(result.retake?.photo, 2);
+    assert.equal(result.psa, null);
+});
+
+test("a visible front cannot hide an explicitly unassessable back edge behind a mint grade", () => {
+    const findings = mintEvidence();
+    const mint = () => photoGradeResult("id", answer({ conditionAssessment: assessment({ findings,
+        summary: "Clearly shown.", condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
+    assert.equal(mint().psa, 10);
+    findings.push({ area: "edges", detail: "Glare hides the back edge.", severity: "unassessable", photoIndices: [2] });
+    const result = mint();
+    assert.equal(result.status, "retake");
+    assert.deepEqual([result.psa, result.cgc, result.condition], [null, null, null]);
+    assert.equal(result.retake?.photo, 2);
+    assert.match(result.retake!.advice, /back/);
+    assert.equal(result.areas.some(area => area.severity === "none-visible"), false);
+});
+
+test("when the grader cannot assess the back, a missing retake index points to the back", () => {
+    for (const usable of [false, true]) {
+        const result = photoGradeResult("id", answer({
+            photoCheck: { usable, problems: ["glare"], retakePhoto: null, advice: "" },
+            conditionAssessment: assessment({ condition: null, grade: null, cgcGrade: null, confidence: "low",
+                coverage: { front: true, back: false, surface: true } }),
+        }), ["front", "back"]);
+        assert.equal(result.retake?.photo, 2);
+        assert.equal(result.retake?.role, "back");
+    }
 });
 
 test("a usable photo becomes grades, a condition class and notes for each area", () => {
@@ -164,6 +325,25 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     const post = (body: unknown) => call("", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { balance, directory, post, call, base, calls: () => calls, as: (id: string) => { accountId = id; }, close: () => { listener.close(); process.env.POKESCOUT_UNLIMITED_EMAILS = prior; } };
 }
+
+test("a malformed answer permits an unchanged user retry without spending a grade or caching the error", async () => {
+    const app = await server({ answers: [{ invalid: true }, answer()] });
+    try {
+        const photos = { front: jpeg("one"), back: jpeg("two") };
+        const before = await app.balance.photoGradeStatus("user-1");
+        const first = await app.post({ photos });
+        assert.equal(first.status, 502);
+        assert.equal(first.body.code, "GRADE_RESPONSE_INVALID");
+        assert.equal(app.calls(), 1, "no automatic retry");
+        assert.deepEqual(await app.balance.photoGradeStatus("user-1"), before);
+        assert.equal(fs.existsSync(path.join(app.directory, "training")), false);
+        const retry = await app.post({ photos });
+        assert.equal(retry.body.status, "graded");
+        assert.equal(retry.body.reused, false);
+        assert.equal((await app.post({ photos })).body.reused, true);
+        assert.equal(app.calls(), 2);
+    } finally { app.close(); }
+});
 
 test("a delivered grade spends from the pack; a retake or repeat costs nothing", async () => {
     const app = await server({ answers: [retakeAnswer(), answer()] });

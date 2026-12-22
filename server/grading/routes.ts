@@ -105,7 +105,8 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             }
             // Every answered grade is kept, retakes included (they teach the photo check). A repeat of the same photos is already kept.
             let savedForTraining = false;
-            if (!run.reused && validPhotoGradeOutput(run.output, photos.images.length)) {
+            const validAnswer = validPhotoGradeOutput(run.output, photos.images.length);
+            if (!run.reused && validAnswer) {
                 try {
                     await deps.training.save({ id, accountId: user.id, model: TEXT_MODEL, images: photos.images, roles: photos.roles, output: run.output,
                         summary: { status: shown.status, psa: shown.psa, cgc: shown.cgc, condition: shown.condition, card: shown.card } });
@@ -124,6 +125,12 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                 } catch { console.error("Could not save a personal grade."); }
             }
             void auditGrade(() => gradeRow(user.id, result, photos.notes ?? null, photos.images));
+            // A malformed upstream answer says nothing about the photos.
+            // Preserve the draft and let the user choose whether to retry it.
+            if (!validAnswer) {
+                res.status(502).json({ code: "GRADE_RESPONSE_INVALID", error: "The grader returned an unreadable answer. Try again with the same photos." });
+                return;
+            }
             res.json(result);
         } catch (error) {
             if (abort.signal.aborted) return;

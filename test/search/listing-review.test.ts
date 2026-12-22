@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createListingReviewer as createRealListingReviewer, ListingReviewError, reconcileListingReading, validateListingReading } from "../../server/search/listing-review.ts";
-import { originalPrinting } from "./printing-fixture.ts";
+import { clearStampArea, originalPrinting } from "./printing-fixture.ts";
+import { conflicts, same } from "../../server/search/identity-values.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -22,6 +23,78 @@ const title = (field: IdentityField, value: string, evidence = value) => ({ fiel
 const reading = () => ({ observations: [photo("name", "Mewtwo"), photo("number", "10/102"), photo("language", "English"), title("finish", "holo", "Holo"), title("edition", "unlimited", "Unlimited")], issues: [],
     unreadableFields: ["set", "year", "grader", "grade"] as IdentityField[], printingAssessment: originalPrinting() });
 const photos = [{ index: 1, url: details.images[0]! }];
+
+test("EX set abbreviations match only the whole expansion name", () => {
+    for (const set of ["Dragon", "Sandstorm", "Hidden Legends"]) {
+        for (const short of [set, "Pokémon " + set, "Pokemon EX " + set]) {
+            assert.ok(same("set", short, "EX " + set), short);
+            assert.equal(conflicts("set", "EX " + set, short), false, short);
+        }
+    }
+    for (const other of ["Dragon Frontiers", "EX Dragon Frontiers", "Dragons Exalted", "EX Sandstorm",
+        "Dragon World Championships", "Dragon (promo)", "Dragon EX", "Dragon Majesty", "Dragon 1st Edition"])
+        assert.ok(conflicts("set", other, "EX Dragon"), other);
+    assert.ok(conflicts("set", "Unlisted", "EX Unlisted"));
+    assert.ok(conflicts("name", "Rayquaza", "Rayquaza ex"));
+    for (const [a, b] of [["Charizard ★", "Charizard"], ["Nidoran♀", "Nidoran♂"], ["Rayquaza δ", "Rayquaza"]])
+        assert.ok(conflicts("name", a, b));
+    assert.ok(same("finish", "Rev. Holo", "reverse-holo"));
+    assert.ok(conflicts("finish", "Rev. Holo", "holo"));
+    assert.ok(same("finish", "Regular Holo", "holo"));
+    assert.ok(same("finish", "Regular Holo Rare", "holo"));
+    assert.ok(same("finish", "Holo (Reverse)", "reverse-holo"));
+    assert.ok(conflicts("finish", "Holo (Reverse)", "holo"));
+    assert.ok(same("finish", "Rev. Holo Rare", "reverse-holo"));
+    assert.ok(same("finish", "Non-Holo Rare", "non-holo"));
+    assert.ok(conflicts("finish", "Regular Holo", "non-holo"));
+});
+
+test("short EX Dragon titles still need the correct photographed identity and printing", () => {
+    for (const [name, number] of [["Rayquaza ex", "97/97"], ["Charizard", "100/97"]] as const) {
+        const target = parseCardSearch({ name, number, set: "EX Dragon", finish: "holo" });
+        const seller = { ...details, title: name + " " + number + " Dragon Holo", aspects: {} };
+        const observations = [photo("name", name), photo("number", number), photo("language", "English"),
+            photo("grader", "raw"), photo("finish", "holo"), title("set", "Dragon")];
+        const read = (rows = observations, printingAssessment = clearStampArea(), special = false) =>
+            reconcileListingReading({ observations: rows, issues: special ? ["special-printing"] : [], printingAssessment },
+                seller, target, photos, at);
+        const ordinary = clearStampArea();
+        ordinary.observations.push({ feature: "front-layout", value: "present", photoIndices: [1],
+            evidence: "Ordinary e-Reader logo and dot-code border." });
+        assert.equal(read(observations, ordinary).verdict, "likely-match");
+        const noFinish = observations.filter(row => row.field !== "finish");
+        for (const finish of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse",
+            "Reverse - Holo", "Rev. - Holo", "Reverse  Holo", "ReverseHolo", "Rev. – Holo", "Reverse\tHolo"]) {
+            const evidence = { observations: noFinish, issues: [], printingAssessment: ordinary };
+            const listing = { ...seller, title: seller.title.replace(/Holo$/, finish) };
+            const regular = reconcileListingReading(evidence, listing, target, photos, at);
+            assert.equal(regular.eligibleForComparison, false, listing.title);
+            assert.ok(regular.observations.some(o => o.field === "finish" && o.source === "title" && o.value === "reverse-holo"), listing.title);
+        }
+        const noTitleSet = observations.filter(o => o.field !== "set");
+        for (const short of ["Dragon", "Pokémon Dragon"]) {
+            const byPhoto = read([...noTitleSet, photo("set", short)], ordinary);
+            assert.equal(byPhoto.eligibleForComparison, true, byPhoto.warnings.join(", "));
+            const byAspect = reconcileListingReading({ observations: noTitleSet, issues: [], printingAssessment: ordinary },
+                { ...seller, aspects: { Set: short } }, target, photos, at);
+            assert.equal(byAspect.eligibleForComparison, true, byAspect.warnings.join(", "));
+        }
+        assert.notEqual(read(observations, ordinary, true).verdict, "likely-match");
+        for (const [field, value] of [["name", "Golem ex"], ["number", "91/97"], ["number", "97/101"],
+            ["set", "EX Dragon Frontiers"], ["set", "World Championships Deck 2004"], ["language", "Japanese"],
+            ["finish", "reverse-holo"], ["finish", "Rev. Holo"], ["finish", "non-holo"], ["grader", "PSA"]] as const) {
+            const rows = [...observations.filter(row => row.field !== field), photo(field, value)];
+            assert.notEqual(read(rows).verdict, "likely-match", value);
+        }
+        for (const field of ["number", "name", "set"]) assert.notEqual(read(observations.filter(row => row.field !== field)).verdict, "likely-match", field);
+        for (const value of ["present", "unreadable"] as const) {
+            const marked = structuredClone(ordinary);
+            marked.observations[0] = { feature: "variant-stamp", value, photoIndices: [1],
+                evidence: value === "present" ? "Separate STAFF stamp on art." : "Glare covers artwork." };
+            assert.notEqual(read(observations, marked).verdict, "likely-match", value);
+        }
+    }
+});
 
 test("Clefairy 336871154841 Base Set title cannot override the photographed Base Set 2 symbol", () => {
     for (const symbol of [false, true]) {

@@ -1,13 +1,102 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analysisSize, assessShot, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
+import { analysisSize, assessShot, faceChange, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
 import { frame, onGuide, WIDTH, HEIGHT } from "./fixtures.ts";
+import { likelySamePrint } from "../../shared/scanner/face-match.ts";
+
+test("exposure and contrast changes alone are not a card flip", () => {
+    const first = frame(), shifted = frame({ shift: 3 });
+    const brighter = { ...first, data: first.data.map(x => 20 + x * 1.1) };
+    assert.ok(faceChange(first, brighter)! < 0.01);
+    assert.ok(likelySamePrint(first, shifted));
+    assert.ok(likelySamePrint(first, brighter));
+    assert.equal(faceChange(first, { ...shifted, width: 80 }), null);
+});
+
+test("the auto shutter distinguishes different patterns at identical brightness in both directions", () => {
+    const front = frame(), back = frame();
+    for (let i = 0; i < front.data.length; i++) {
+        front.data[i] = Math.floor(i / WIDTH) % 8 < 4 ? 110 : 210;
+        back.data[i] = i % WIDTH % 8 < 4 ? 110 : 210;
+    }
+    for (const [a, b] of [[front, back], [back, front]] as const) {
+        assert.ok(faceChange(a, b)! > 7);
+        assert.ok(!likelySamePrint(a, b));
+        for (const delta of [12, -22]) {
+            const changed = { ...a, data: a.data.map(p => p + delta) };
+            assert.ok(faceChange(a, changed)! < 7);
+            assert.ok(faceChange(changed, b)! > 7);
+        }
+    }
+});
+
+test("small reframes of the same printing match while different prints with the same border do not", () => {
+    function art(angle: number, offset: number, perspective: number, other = false) {
+        const f = frame();
+        for (let y = 15; y < HEIGHT - 15; y++) for (let x = 12; x < WIDTH - 12; x++) {
+            const u = x - WIDTH / 2, v = y - HEIGHT / 2, scale = 1 + perspective * v;
+            const a = (u * Math.cos(angle) - v * Math.sin(angle) + offset) / scale;
+            const b = (v * Math.cos(angle) + u * Math.sin(angle)) / scale;
+            f.data[y * WIDTH + x] = 115 + 43 * Math.sin(a * (other ? .91 : .39) + Math.sin(b * .37))
+                + 36 * Math.cos(b * (other ? .24 : .57)) + 21 * Math.sin((a + b) * .3);
+        }
+        return f;
+    }
+    const reference = art(0, 0, 0);
+    for (const candidate of [art(0, 5, 0), art(.09, 1, 0), art(-.06, -2, .001)]) {
+        candidate.data = candidate.data.map(v => 18 + v * .8);
+        assert.equal(likelySamePrint(reference, candidate), true);
+        assert.equal(likelySamePrint(candidate, reference), true);
+    }
+    assert.equal(likelySamePrint(reference, art(.03, 2, 0, true)), false);
+    const blank = frame(); blank.data.fill(100);
+    assert.equal(likelySamePrint(reference, blank), null, "low contrast cannot prove a difference");
+    assert.equal(likelySamePrint(blank, reference), null);
+});
+
+test("different-sized uploads make the same duplicate decision in either order", () => {
+    function stripes(width: number, height: number) {
+        return { width, height, data: Float32Array.from({ length: width * height },
+            (_, i) => Math.floor(i / width) % 8 < 4 ? 90 : 195) };
+    }
+    const wide = stripes(137, 192), narrow = stripes(118, 192), cropped = stripes(108, 192);
+    assert.equal(likelySamePrint(narrow, wide), true);
+    assert.equal(likelySamePrint(wide, narrow), true);
+    assert.equal(likelySamePrint(wide, cropped), null);
+    assert.equal(likelySamePrint(cropped, wide), null);
+});
+
+test("a low-contrast reframe is inconclusive in both orders even when still and sharp", () => {
+    const [first, second] = [[140, 140, 160, 160], [142, 157, 157, 142]].map(levels => {
+        const f = frame();
+        for (let y = onGuide.top; y <= onGuide.bottom; y++) for (let x = onGuide.left; x <= onGuide.right; x++)
+            f.data[y * WIDTH + x] = levels[y % 4]!;
+        return f;
+    });
+    assert.equal(assessShot(second!, { kind: "back", holder: "none" }).verdict, "good");
+    assert.ok(faceChange(first!, second!)! > 7);
+    assert.equal(likelySamePrint(first!, second!), null);
+    assert.equal(likelySamePrint(second!, first!), null);
+});
+
+test("matching just the top half of an image is insufficient to reject the other face", () => {
+    const a = frame(), b = frame();
+    for (let y = HEIGHT / 2; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++) {
+        a.data[y * WIDTH + x] = 112;
+        b.data[y * WIDTH + x] = x % 8 < 4 ? 210 : 80;
+    }
+    assert.equal(likelySamePrint(a, b), null, "require manual confirmation");
+    assert.equal(likelySamePrint(b, a), null);
+    for (let y = HEIGHT / 4; y < HEIGHT / 2; y++) for (let x = 0; x < WIDTH; x++)
+        a.data[y * WIDTH + x] = 112;
+    assert.equal(likelySamePrint(a, { ...a, data: a.data.map(p => p + 12) }), null, "too little texture for automatic acceptance");
+});
 
 test("scanner quality: a sharp, bright card on the guide is good", () => {
     const report = assessShot(frame(), { kind: "front", holder: "none" });
     assert.equal(report.verdict, "good", JSON.stringify(report));
     assert.equal(report.metrics.sidesFound, 4);
-    assert.equal(report.checkVersion, "scanner-quality-1");
+    assert.equal(report.checkVersion, "scanner-quality-3");
     assert.equal(headline(report), null);
 });
 
@@ -51,10 +140,50 @@ test("scanner quality: a hard holder's card may sit a little inside the guide", 
     assert.equal(assessShot(frame({ card: inset }), { kind: "front", holder: "top-loader" }).metrics.sidesFound, 4);
 });
 
-test("scanner quality: corners skip framing and accept softer texture", () => {
+test("texture without the requested corner gets a framing warning", () => {
     const report = assessShot(frame({ card: { left: 0, top: 0, right: WIDTH, bottom: HEIGHT } }), { kind: "corner-top-left", holder: "none" });
     assert.equal(report.metrics.sidesFound, null);
-    assert.equal(report.verdict, "good", JSON.stringify(report));
+    assert.ok(report.warnings.includes("corner-missing"));
+});
+
+test("each close-up needs two meeting edges in the requested orientation", () => {
+    const corners = ["corner-top-left", "corner-top-right", "corner-bottom-left", "corner-bottom-right"] as const;
+    for (const kind of corners) {
+        const left = kind.endsWith("left"), top = kind.includes("-top-");
+        const close = frame({ card: { left: left ? 30 : 0, top: top ? 42 : 0, right: left ? WIDTH : 106, bottom: top ? HEIGHT : 130 } });
+        for (const requested of corners) {
+            const report = assessShot(close, { kind: requested, holder: "none" });
+            assert.equal(report.verdict === "good", kind === requested, kind + " as " + requested);
+        }
+    }
+});
+
+test("an interior artwork rectangle with printed detail outside it is not proof of physical corners", () => {
+    for (const kind of ["front", "back", "corner-top-left"] as const) {
+        const full = kind !== "corner-top-left";
+        const box = full ? onGuide : { left: 30, top: 42, right: 117, bottom: 163 };
+        const crop = frame({ card: box });
+        for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++)
+            if (x < box.left || x > box.right || y < box.top || y > box.bottom)
+                crop.data[y * WIDTH + x] = 58 + (x * 3 + y * 7) % 46;
+        assert.notEqual(assessShot(crop, { kind, holder: "none" }).verdict, "good", kind);
+    }
+});
+
+test("stripes, grid texture and missing extremities cannot indicate good whole-card framing", () => {
+    for (const axis of ["x", "y", "both"]) {
+        const stripes = frame();
+        for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++)
+            stripes.data[y * WIDTH + x] = 70 + (axis !== "y" && x % 8 < 4 ? 65 : 0) + (axis !== "x" && y % 8 < 4 ? 65 : 0);
+        for (const kind of ["front", "back", "corner-top-left"] as const)
+            assert.notEqual(assessShot(stripes, { kind, holder: "none" }).verdict, "good", axis + kind);
+    }
+    for (const xSide of [0, 1]) for (const ySide of [0, 1]) {
+        const clipped = frame();
+        for (let x = 0; x < 24; x++) for (let y = 0; y < 32; y++)
+            clipped.data[(ySide ? HEIGHT - y - 1 : y) * WIDTH + (xSide ? WIDTH - x - 1 : x)] = 40;
+        assert.notEqual(assessShot(clipped, { kind: "front", holder: "none" }).verdict, "good");
+    }
 });
 
 test("scanner quality: the tilt photo needs shine, and the shine must move from the front photo", () => {
