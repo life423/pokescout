@@ -16,6 +16,7 @@ import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
+import { reportPhotoGap } from "./search/catalog-photo-gap.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
 import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
@@ -102,6 +103,7 @@ app.get("/api/catalog/photos/:id/:edition/:finish", catalogLibrary.metadata);
 app.use("/api/photo-grade", express.json({ limit: "34mb" }));
 app.use("/api/value/scan", express.json({ limit: "6mb" }));
 app.use(express.json());
+app.post("/api/catalog/photo-gaps", rateLimit({ windowMs: 60_000, max: 120 }), reportPhotoGap);
 aiSpending.useOpeningSearches(async day => {
     const ledger = await balance.snapshot();
     return Object.entries(ledger.searches).filter(([, charge]) =>

@@ -6,6 +6,7 @@ import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../s
 import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
 import { dollars, paceSentence, salesByType, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
+import { StockPhoto } from "./StockPhoto.tsx";
 
 // One card's value, laid out by Andrew's rules for this page (test/client/check-value-rules.test.ts checks them):
 // - Two estimates, each labeled with its source, never blended: sold listings first, then TCGplayer.
@@ -126,7 +127,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     return <section className={styles.panel} aria-label="Card value" aria-busy={loading}>
         <div className={styles.hero}>
             {identity && <div className={styles.identity}>
-                {identity.image && <img className={styles.art} src={identity.image} alt={`${identity.name}, ${identity.set}`} />}
+                <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
+                    edition: requestedEdition ?? (edition === "1st Edition" ? "first-edition" : edition === "Shadowless" ? "shadowless" : "unlimited"),
+                    finish: identity.finish }} sources={[identity.image]} className={styles.art} alt={`${identity.name}, ${identity.set}`} />
                 <div className={styles.named}>
                     <h3>{identity.name}</h3>
                     <p>{[set, edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>

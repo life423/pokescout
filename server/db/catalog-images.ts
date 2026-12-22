@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import type { RequestHandler } from "express";
 import sql from "mssql";
-import { compareCardNumbers } from "../../shared/card-number.ts";
+import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
+import type { PhotoPrinting } from "../../shared/catalog-photo-gap.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import type { PhotoEdition } from "../../shared/catalog-photo.ts";
+import { referenceEdition, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { dbSettings } from "./config.ts";
 import { getPool } from "./pool.ts";
 
@@ -28,6 +29,10 @@ const normalize = (s: string) => s.normalize("NFC").trim().toLowerCase().replace
 const setName = (s: string) => normalize(s).replace(/^base$/, "base set");
 const imageUrl = (r: CatalogFront) => "/catalog/images/" + r.digest + ".webp";
 const cacheMs = 120_000;
+function printingKey(row: Pick<PhotoPrinting, "name" | "set" | "number" | "edition" | "finish">) {
+    if (!row.edition || !row.finish || !row.number || !/^#?[A-Z]*\d+\/[A-Z]*\d+$/i.test(row.number)) return;
+    return JSON.stringify([normalize(row.name), setName(row.set), normalizeCardNumber(row.number), row.edition, row.finish]);
+}
 
 // The cached index is metadata only. Find and Value never await the database here.
 // While refreshing, an old reference is only a hint. Neither HTTP route can
@@ -35,6 +40,7 @@ const cacheMs = 120_000;
 export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: (hash: string) => Promise<Buffer | null>,
     now: () => number = Date.now) {
     let index = new Map<string,CatalogFront>();
+    let printings = new Map<string, CatalogFront | null>();
     let hashes = new Set<string>();
     let expires = 0, loading: Promise<void> | undefined;
     const images = new Map<string,Promise<Buffer | null>>();
@@ -44,16 +50,20 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         images.clear();
         loading = Promise.resolve().then(load).then(rows => {
             const next = new Map<string,CatalogFront>();
+            const byPrinting = new Map<string, CatalogFront | null>();
             for (const r of rows) {
                 if (!validFront(r)) continue;
                 const id = key(r.catalogId, r.edition, r.finish);
                 if (next.has(id)) throw Error("Conflicting active catalog images");
                 next.set(id,r);
+                const identity = printingKey(r)!;
+                byPrinting.set(identity, byPrinting.has(identity) ? null : r);
             }
             index = next;
+            printings = byPrinting;
             hashes = new Set([...index.values()].map(r=>r.digest));
             expires = now() + cacheMs;
-        }).catch(() => { index.clear(); hashes.clear(); expires = now() + 10_000; }).finally(() => { loading = undefined; });
+        }).catch(() => { index.clear(); printings.clear(); hashes.clear(); expires = now() + 10_000; }).finally(() => { loading = undefined; });
         return loading;
     }
     function lookup(card: Card, edition?: string | null, finish?: string) {
@@ -106,7 +116,14 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         res.set("Cache-Control","private, max-age=" + Math.max(0, Math.floor((expires-now())/1000)) + ", must-revalidate");
         res.type("image/webp").send(bytes);
     };
-    return { refresh, lookup, metadata, image };
+    function lookupPrinting(printing: PhotoPrinting) {
+        const identity = printingKey(printing);
+        if (!identity) return;
+        if (now() >= expires) void refresh();
+        const row = printings.get(identity);
+        return row ? imageUrl(row) : undefined;
+    }
+    return { refresh, lookup, lookupPrinting, metadata, image };
 }
 
 export const catalogLibrary = createCatalogLibrary(async () => {
@@ -128,7 +145,8 @@ export const catalogLibrary = createCatalogLibrary(async () => {
 
 export function referenceForChoice(card: CatalogChoice, edition?: string, finish?: string, library = catalogLibrary): CatalogChoice {
     const selected = finish && finish !== "any" ? finish : card.finishes.length === 1 ? card.finishes[0] : undefined;
-    if (!selected || !card.finishes.some(f => f === selected) || card.edition && card.edition !== edition) return card;
-    const referenceImage = library.lookup(card,edition,selected);
+    const wanted = referenceEdition(card.set, edition, card.edition);
+    if (!selected || !card.finishes.some(f => f === selected) || card.edition && card.edition !== wanted) return card;
+    const referenceImage = library.lookup(card,wanted,selected);
     return referenceImage ? { ...card, referenceImage } : card;
 }

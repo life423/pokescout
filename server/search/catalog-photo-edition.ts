@@ -6,7 +6,7 @@ function recordLabel(card: { name: string; set: string; number: string }, url: s
 import { randomUUID } from "node:crypto";
 import { catalogLibrary } from "../db/catalog-images.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, printingEdition, printingPhoto } from "../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, printingEdition, printingPhoto, referenceEdition } from "../../shared/catalog-photo.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { backupCatalogPhoto } from "./catalog.ts";
@@ -88,7 +88,7 @@ export const labelCatalogPhoto: PhotoLabel = async (url, set, signal) => photoEd
 export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null; catalogId?: string; finish?: string },
     edition: Edition | null | undefined, options: { signal?: AbortSignal; label?: PhotoLabel; log?: LogWrongEdition; where?: WrongEdition["where"]; library?: typeof catalogLibrary } = {}): Promise<string | null> {
     const { signal, label = labelCatalogPhoto, log = logWrongEdition, where = "check-value" } = options;
-    const reference = (options.library ?? catalogLibrary).lookup(card, printingEdition(card.set, edition), card.finish);
+    const reference = (options.library ?? catalogLibrary).lookup(card, referenceEdition(card.set, edition) ?? printingEdition(card.set, edition), card.finish);
     if (reference) return reference.url;
     const known = printingPhoto(card, edition);
     const wanted = printingEdition(card.set, edition);

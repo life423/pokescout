@@ -39,9 +39,7 @@ export function salesText(row: MoverRow, window: MoverWindow, long = false): str
     return `${count} Near Mint sale${count === 1 ? "" : "s"} ${window === "30d" ? "this month" : "this week"}`;
 }
 /** The card's name without JustTCG's "(10)" number suffix when the number is shown beside it. */
-export function cardName(row: MoverRow): string {
-    return row.number ? row.name.replace(/\s*\(\d+[a-z]?\)\s*$/i, "").trim() || row.name : row.name;
-}
+export { moverCardName as cardName } from "../../../../shared/movers/photo.ts";
 export function detailText(row: MoverRow): string {
     return [row.set, row.number, row.printing].filter(Boolean).join(" · ");
 }
