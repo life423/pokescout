@@ -92,7 +92,7 @@ function useRailTransfer(panel: React.RefObject<HTMLDivElement | null>, photos: 
 
         // A copy back from its condition check already stands on the rail; only a first pass travels there.
         const waiting = new Set(before.filter(p => p.verdict === "busy" && !isKept(p)).map(p => p.id));
-        const arrivals = new Set(photos.filter(p => p.verdict === "pass" && waiting.has(p.id)).map(p => p.id));
+        const arrivals = new Set(photos.filter(p => isKept(p) && waiting.has(p.id)).map(p => p.id));
         if (!arrivals.size) return;
         const row = panel.current.querySelector<HTMLElement>("[data-inspection-row]");
         if (!row) return;
@@ -101,37 +101,28 @@ function useRailTransfer(panel: React.RefObject<HTMLDivElement | null>, photos: 
             const id = card.dataset.photoId!;
             if (!arrivals.has(id)) continue;
             const source = card.querySelector("img");
-            const target = panel.current.querySelector<HTMLElement>(`[data-kept-id="${CSS.escape(id)}"]`);
-            if (!source?.naturalWidth || !target || !target.animate) continue;
+            const landing = panel.current.querySelector<HTMLImageElement>(`[data-kept-id="${CSS.escape(id)}"] img`);
+            if (!source?.naturalWidth || !landing?.animate) continue;
             const start = source.getBoundingClientRect();
             // The row is masked at its far edge. Never fly in from a hidden or unloaded slot.
             if (start.left < bounds.left || start.right > bounds.right || start.bottom < 0 || start.top >= innerHeight) continue;
-            const image = target.querySelector("img");
-            const end = (image ?? target).getBoundingClientRect();
+            const end = landing.getBoundingClientRect();
             if (!end.width || !start.width || end.top >= innerHeight || end.bottom < 0) continue;
-            // Animate the rail image itself so the landing tracks its stem during reflow.
-            // In dense clusters the landing is a dot and needs a temporary thumbnail.
-            const flyer = image ?? (source.cloneNode() as HTMLImageElement);
-            if (!image) {
-                flyer.className = styles.toPoint;
-                flyer.loading = "eager";
-                target.append(flyer);
-            }
+            // The moving image is the permanent rail photo, so the last frame is its resting position.
             const dx = start.left + start.width / 2 - (end.left + end.width / 2);
             const dy = start.top + start.height / 2 - (end.top + end.height / 2);
-            const scale = start.width / (image ? end.width : start.width);
+            const scale = start.width / end.width;
             const origin = `translate(${dx}px, ${dy}px)`;
             const duration = 460;
-            const flight = flyer.animate([
+            const flight = landing.animate([
                 { transform: `${origin} scale(${scale})`, easing: "ease-out" },
                 { offset: .18, transform: `${origin} translateY(-8px) scale(${scale * 1.04}) rotate(${dx > 0 ? -3 : 3}deg)`, easing: "cubic-bezier(.38,0,.22,1)" },
-                { transform: image ? "none" : "scale(.12)" },
+                { transform: "none" },
             ], { duration, id: "price-rail-transfer" });
             const dim = source.animate([{ filter: "brightness(.32)" }, { filter: "brightness(.32)", offset: .7 }, { filter: "none" }], duration);
             moving.current = flight;
             flight.onfinish = flight.oncancel = () => {
                 dim.cancel();
-                if (!image) flyer.remove();
                 if (moving.current === flight) moving.current = null;
             };
             break;

@@ -23,20 +23,28 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
             if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
             return route.continue();
         });
-        await page.goto(origin);
+        await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 15000 });
         await page.evaluate(async () => {
-            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { React, createRoot, PriceRail } = await import("/test/browser/raw-fixture.jsx");
             const { App } = await import("/client/src/App.tsx");
             const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
             const root = createRoot(document.getElementById("root"));
             root.render(React.createElement(App));
-            const listings = [55, 35, 55, 55, 55, 12, 90].map((price, i) => ({
+            const listings = [55, 35, 55, 55, 54.99, 12, 90].map((price, i) => ({
                 id: "v1|" + i + "|0", image: "/favorites/base1-4.png", price, delivered: true
             }));
             window.progress = (states, hasPicks = false) => {
-                const photos = listings.map((row, i) => ({ ...row, verdict: states[i] ?? "busy", look: "condition" }));
+                const photos = listings.map((row, i) => ({ ...row, verdict: states[i] === "recheck" ? "busy" : states[i] ?? "busy",
+                    kept: states[i] === "recheck", look: "condition" }));
+                // A refreshed price snapshot can omit the thumbnail that the inspection row already loaded.
+                const currentListings = listings.map((row, i) => states[i] === "recheck" ? { ...row, image: null } : row);
                 root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: listings.length,
-                    planned: listings.length, identified: 3, assessed: 2, matched: 3, photos, listings, hasPicks, onStop() {} }));
+                    planned: listings.length, identified: 3, assessed: 2, matched: 3, photos, listings: currentListings, hasPicks, onStop() {} }));
+            };
+            window.finishRail = () => {
+                const finalListings = listings.map((row, i) => ({ ...row, price: i === 6 ? 500 : row.price, delivered: i !== 5 }));
+                root.render(React.createElement(PriceRail, { listings: finalListings, bestId: finalListings[6].id, finished: true, remaining: 0,
+                    photos: finalListings.map(row => ({ ...row, verdict: "pass", look: "condition" })) }));
             };
         });
         const brand = page.getByRole("heading", { name: "Pokescout", exact: true });
@@ -66,6 +74,7 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         assert.equal((await request).postDataJSON().defaults.condition, "mint");
 
         const update = states => page.evaluate(states => window.progress(states), states);
+        await page.mouse.move(width - 1, 959);
         await update([]);
         const row = page.locator("[data-photo-id]").first();
         await row.waitFor();
@@ -73,7 +82,12 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
             Number.isFinite(a.effect.getTiming().iterations)).map(a => a.finished.catch(() => {}))));
         const flights = () => page.evaluate(() => document.getAnimations().filter(a => a.id === "price-rail-transfer").length);
-        await update(["pass", "unchecked", "fail"]);
+        const axis = page.getByRole("region", { name: "Price rail" }).getByRole("img").locator(":scope > span").first();
+        const baseline = await axis.boundingBox();
+        // Capture the pickup before the source thumbnail starts settling back into its row.
+        const from = await row.locator("img").boundingBox();
+        // The first pass and the start of its condition check can arrive together.
+        await update([width === 820 ? "recheck" : "pass", "unchecked", "fail"]);
         await page.waitForFunction(() => {
             const flight = document.getAnimations().find(a => a.id === "price-rail-transfer");
             if (!flight) return false;
@@ -82,17 +96,21 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
             window.flight = flight;
             return true;
         });
-        const from = await row.locator("img").boundingBox();
         const landing = page.locator('[data-kept-id="v1|0|0"] img');
         const start = await landing.boundingBox();
-        assert.ok(Math.abs(start.x - from.x) < 3 && Math.abs(start.y - from.y) < 6, "starts on the checked photo");
+        assert.ok(Math.abs(start.x - from.x) < 3 && Math.abs(start.y - from.y) < 6,
+            `starts on the checked photo at ${width}px: ${JSON.stringify({ from, start })}`);
         await page.evaluate(() => { window.flight.currentTime = 245; });
         const mid = await landing.boundingBox();
         await capture("transfer");
         await page.evaluate(() => window.flight.finish());
         const end = await landing.boundingBox();
         assert.ok(start.y < mid.y && mid.y < end.y && start.width > mid.width && mid.width > end.width);
+        assert.deepEqual(await axis.boundingBox(), baseline, "the first card lands on a stationary axis");
         assert.equal(await page.locator("[data-kept-id]").count(), 1);
+        await update(["recheck", "unchecked", "fail"]);
+        await page.locator('[data-photo-id="v1|0|0"][data-verdict="busy"]').waitFor();
+        assert.deepEqual(await landing.boundingBox(), end);
         await update(["pass", "unchecked", "fail"]);
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         assert.equal(await flights(), 0);
@@ -102,18 +120,24 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         assert.equal(await flights(), 0);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("landed");
-        // A crowded price resolves to one green point. The temporary photo goes away after landing.
+        // Even a cheaper copy at a crowded price leaves the landed photo and axis in place.
         if (width === 1440) {
             await update(["pass", "pass", "fail", "pass", "busy", "busy", "busy"]);
             await page.locator('[data-kept-id="v1|3|0"]').waitFor();
             await page.emulateMedia({ reducedMotion: "no-preference" });
             await update(["pass", "pass", "fail", "pass", "pass"]);
-            await page.waitForFunction(() => document.getAnimations().some(a => a.id === "price-rail-transfer"));
             const dot = page.locator('[data-kept-id="v1|4|0"]');
-            await dot.locator("img").waitFor();
-            await dot.locator("img").waitFor({ state: "detached" });
+            await dot.waitFor();
+            assert.equal(await flights(), 0);
             assert.equal((await dot.boundingBox()).width, 10);
+            assert.deepEqual(await landing.boundingBox(), end);
+            assert.deepEqual(await axis.boundingBox(), baseline);
         }
+        await page.evaluate(() => window.finishRail());
+        const crown = page.getByText("✓ Best deal $500", { exact: true });
+        await crown.waitFor();
+        assert.ok(await crown.evaluate(el => el.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth),
+            "crowning the rightmost photo keeps the page inside the viewport");
         assert.deepEqual(errors, []);
         await page.close();
     }

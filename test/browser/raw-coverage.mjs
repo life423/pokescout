@@ -249,7 +249,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const criteria = { name: "Raichu", number: "14/102", set: "Base Set", edition: "unlimited",
                 finish: "holo", grader: "raw", condition: "any", year: 1999, grade: "", minPrice: null, maxPrice: null };
             const id = "v1|123456789012|0", checkedAt = new Date().toISOString(), searchId = "offline";
-            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", images: [], reasons: [],
+            const listing = { id, title: "Raichu 14/102", condition: "Ungraded", image: "/client/public/favorites/base1-4.png", images: [], reasons: [],
                 match: "candidate", price: 19.99, shipping: 0, total: 19.99, checkedAt, detailStatus: "refreshed" };
             const data = { searchId, shippingDestination: "12345", query: "Raichu", searched: 595,
                 detailChecks: 158, verified: [], candidates: [listing], checkedAt };
@@ -303,6 +303,12 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     batch(187);
                     send({ type: "phase", phase: "reviewing", total: 187 });
                     batch(stop ? 475 : 549);
+                    window.startCopyCheck = () => send({ type: "started", listingId: id });
+                    window.reportCopy = stage => {
+                        const result = stage === "identity" ? { ...review, reviewStage: "identity", conditionStatus: "pending", conditionAssessment: undefined }
+                            : stage === "rejected" ? { ...review, identityStatus: "conflicting" } : review;
+                        send({ type: "reviewed", listingId: id, entry: { result }, completed: 1 });
+                    };
                     if (stop && window.searchRequests.length === 1) {
                         let completed = 0;
                         for (const [listingId, entry] of Object.entries(outcome.reviews).slice(0, 52))
@@ -349,6 +355,25 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             continue;
         }
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+        if (!timedOut && !disconnect) {
+            const panel = page.locator("main [data-state=running]");
+            await page.evaluate(() => window.startCopyCheck());
+            await panel.locator('[data-photo-id][data-look="identity"]').waitFor();
+            const axis = panel.getByRole("img", { name: /^Price rail:/ }).locator(":scope > span").first();
+            const baseline = await axis.boundingBox();
+            await page.evaluate(() => window.reportCopy("identity"));
+            const photo = panel.locator("[data-kept-id] img");
+            const landed = await photo.elementHandle();
+            await page.evaluate(() => window.startCopyCheck());
+            await panel.locator('[data-verdict="busy"][data-look="condition"]').waitFor();
+            assert.ok(await landed.isVisible(), "the same landed photo remains while condition is being checked");
+            await page.evaluate(() => window.reportCopy("condition"));
+            await panel.locator('[data-verdict="pass"][data-look="condition"]').waitFor();
+            assert.ok(await landed.isVisible());
+            await page.evaluate(() => window.reportCopy("rejected"));
+            await photo.waitFor({ state: "detached" });
+            assert.deepEqual(await axis.boundingBox(), baseline, "even the last photo being ruled out leaves the axis in place");
+        }
         await page.evaluate(() => window.finishFixture());
         if (disconnect) {
             const alert = page.getByRole("alert");

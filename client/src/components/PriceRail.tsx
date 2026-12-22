@@ -57,7 +57,7 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
             {!finished && <p className={styles.status}>{remaining > 0 ? `No deal called yet · ${remaining.toLocaleString("en-US")} ${remaining === 1 ? "listing" : "listings"} still to check` : "No deal called until every listing is checked"}</p>}
             <p className={styles.legend} aria-hidden="true"><span className={styles.ring} /> listed {(!finished || points.some(p => p.state === "unsure")) && <><span className={styles.ring} data-state="unsure" /> unsure</>} <span className={styles.dot} /> kept <span className={styles.cross}>−</span> ruled out</p>
         </div>
-        <div ref={rail} className={styles.rail} data-wide-ends={wideEnds || undefined} data-crowned={best ? true : undefined} role="img" aria-label={summary}>
+        <div ref={rail} className={styles.rail} data-rows={rows} data-wide-ends={wideEnds || undefined} data-crowned={best ? true : undefined} role="img" aria-label={summary}>
             <span className={styles.axis} />
             {axis.ticks.map(tick => <span key={tick} className={styles.tick} style={{ left: `${railPosition(tick, axis) * 100}%` }}>{money(tick)}</span>)}
             {points.map(({ listing, photo, state, x }) => state !== "kept" && (state === "ruled-out"
@@ -66,9 +66,10 @@ export function PriceRail({ listings, photos, bestId, finished, remaining }: {
             {kept.map(point => {
                 const { listing, photo, x } = point, crowned = point === best, level = levelOf(point), checking = photo?.verdict === "busy" || undefined;
                 if (level === -1) return <span key={listing.id} data-kept-id={listing.id} data-checking={checking} className={styles.keptPoint} style={{ left: `${x * 100}%` }} />;
+                const image = photo?.image || listing.image;
                 return <span key={listing.id} data-kept-id={listing.id} className={styles.drop} data-best={crowned || undefined} data-checking={checking} style={{ left: `${x * 100}%`, "--level": level, zIndex: crowned ? 9 : 3 - level } as CSSProperties}>
                     {crowned ? <span className={styles.crown} style={{ translate: `${crownShift}px 0` }}>✓ Best deal {money(listing.price)}</span> : <span className={styles.price} data-unquoted={!listing.delivered || undefined}>{railMoney(listing.price)}{listing.delivered ? "" : " + ship"}</span>}
-                    {listing.image && <img src={listing.image} alt="" width="30" height="42" decoding="async" referrerPolicy="no-referrer" />}
+                    {image && <img src={image} alt="" width="30" height="42" decoding="async" referrerPolicy="no-referrer" />}
                     <span className={styles.stem} /><span className={styles.dot} />
                 </span>;
             })}
