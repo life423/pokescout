@@ -53,7 +53,10 @@ test("unavailable or invalid shared accounting never grants a paid hold", async 
 test("small holds reuse only this process's allocation until Central midnight", async () => {
     let at = Date.parse("2026-12-02T05:59Z");
     const days: string[] = [];
-    const allocate: Allocate = async day => { days.push(day); return { allocated: 250000000, granted: 250000000 }; };
+    const allocate: Allocate = async (day, need) => {
+        if (!need) return { allocated: 0, granted: 0 };
+        days.push(day); return { allocated: 250000000, granted: 250000000 };
+    };
     const guard = createAiSpendingGuard({ directory: directory(), now: () => at, allocate });
     await enable(guard);
     const holds = await Promise.all(Array.from({ length: 12 }, () => request(guard)));
@@ -75,6 +78,7 @@ test("all features draw from the same pool even with legacy limits off and an ex
     let attempts = 0;
     const allocate: Allocate = async (_day, need, cap) => {
         assert.equal(cap, limit);
+        if (!need) return { allocated: limit, granted: 0 };
         assert.ok(need > 0);
         attempts++;
         return { allocated: limit, granted: 0 };

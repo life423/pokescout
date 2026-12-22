@@ -10,6 +10,16 @@ export const allocateDaily: Allocate = async (day, need, limit) => {
     const settings = dbSettings();
     if (!settings) throw Error("Shared spending database unavailable");
     const pool = await getPool(settings);
+    // Admission and cold-start probes can be retried. Keep them physically
+    // separate from the locked grant transaction, with no write statements.
+    if (need === 0) {
+        const read = await pool.request().input("day", sql.VarChar(10), day).query(`
+            DECLARE @today date = CONVERT(date, SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central Standard Time');
+            IF @day <> CONVERT(varchar(10), @today, 23) THROW 50001, 'Budget day mismatch', 1;
+            SELECT COALESCE((SELECT allocated FROM dbo.ai_daily_budget WHERE budget_day = @today), 0) AS allocated;
+        `);
+        return { allocated: Number(read.recordset[0].allocated), granted: 0 };
+    }
     const result = await pool.request().input("day", sql.VarChar(10), day)
         .input("need", sql.BigInt, need).input("cap", sql.BigInt, limit).query(`
         SET XACT_ABORT ON;
