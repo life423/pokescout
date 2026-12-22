@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { writeJsonAtomic } from "../../server/lib/atomic-json.ts";
 import { LABELS_FILE } from "./config.ts";
 import type { RoundComparison } from "./merge-rounds.ts";
+import type { Settlement } from "./settle.ts";
 import type { ConditionBand, Era } from "./winner-rule.ts";
 
 export type LabelConfidence = "sure" | "needs-Andrew";
@@ -41,6 +42,8 @@ export interface CopyJudgment {
     delivered: number | null;
     neverRecommend: boolean;
     note: string;
+    /** Only the first photo round graded this copy. */
+    firstRoundOnly?: boolean;
 }
 
 /**
@@ -62,6 +65,8 @@ export interface CollectorJudgment {
     copies: CopyJudgment[];
     /** How a second blind round compared, when one was run. */
     rounds?: RoundComparison;
+    /** How a third blind read and any tiebreak settled a card the rounds left open. */
+    settled?: Settlement;
 }
 
 /**

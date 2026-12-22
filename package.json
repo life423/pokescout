@@ -32,6 +32,8 @@
     "answerkey:score": "node --import tsx scripts/answer-key/score.ts",
     "answerkey:premium": "node --import tsx scripts/answer-key/premium-check.ts",
     "answerkey:inspect-prep": "node --import tsx scripts/answer-key/inspect-prep.ts",
+    "answerkey:settle-prep": "node --import tsx scripts/answer-key/settle-prep.ts",
+    "answerkey:tiebreak-prep": "node --import tsx scripts/answer-key/tiebreak-prep.ts",
     "answerkey:apply-judgments": "node --import tsx scripts/answer-key/apply-judgments.ts",
     "answerkey:premium-fit": "node --import tsx scripts/answer-key/premium-fit.ts"
   },
