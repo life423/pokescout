@@ -111,7 +111,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const lastOption = useRef<OptionKey>("card");
     if (openOption) lastOption.current = openOption;
     const shownOption = openOption ?? lastOption.current;
-    const toggleOption = (key: OptionKey) => setOpenOption(current => current === key ? null : key);
+    const closeOption = () => {
+        searchForm.current?.querySelector<HTMLButtonElement>('[aria-controls="search-option-panel"][aria-expanded="true"]')?.focus();
+        setOpenOption(null);
+    };
     const focusOption = (key: OptionKey) => { setOpenOption(key); requestAnimationFrame(() => searchForm.current?.querySelector<HTMLElement>(`[data-option="${key}"] [aria-pressed="true"], [data-option="${key}"] input`)?.focus()); };
     const [busy, setBusy] = useState(false);
     const [phase, setPhase] = useState<"understanding" | "searching" | "reviewing" | "refreshing" | "assessing" | "comparing">("searching");
@@ -650,18 +653,30 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <img src="/favorites/swsh7-215.png" alt="" /><img src="/favorites/sv3pt5-199.png" alt="" /><img src="/favorites/base1-4.png" alt="" />
             </div>
         </div></div></div>
-        <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
+        <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}
+            onKeyDown={event => {
+                if (event.key === "Escape" && openOption && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    closeOption();
+                }
+            }}>
             <div ref={searchBar} className={styles.searchRow}><span className={orbitStyles.glow} aria-hidden="true" />
                 <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </div>
             <div className={styles.chipRow}><div className={styles.chips}>
-                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} data-set={chip.set || undefined} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
+                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} data-set={chip.set || undefined} style={{ "--i": index } as CSSProperties} {...orbitHandlers}
+                    aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={event => {
+                        if (openOption === chip.key) setOpenOption(null);
+                        else if (event.detail === 0) focusOption(chip.key);
+                        else setOpenOption(chip.key);
+                    }}>
                     {chip.set && chip.thumb && <img className={styles.chipThumb} src={chip.thumb} alt="" />}
                     {chip.set && chip.swatch && <span className={styles.chipSwatch} data-finish={chip.swatch} aria-hidden="true" />}
                     {chip.set && chip.meter && <span className={styles.chipMeter} aria-hidden="true">{[1, 2, 3, 4].map(step => <i key={step} data-on={step <= chip.meter! || undefined} />)}</span>}
-                    <span className={styles.chipLabel}>{chip.label}</span>{chip.value}<svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
+                    <span className={styles.chipLabel}>{chip.label}</span><span className={styles.chipValue}>{chip.value}</span>
+                    <svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
                 </button>)}
                 {!gate?.signedOut && <button type="button" className={styles.chip} data-set={zip ? "true" : undefined} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"}
                     onClick={() => shippingError ? onShippingSettings() : setZipPrompt("edit")}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" /></svg>{shippingError ? "Check ZIP" : zip ?? "Add ZIP"}</button>}</div>
@@ -673,7 +688,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </div>
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
                 <div id="search-option-panel" role="group" aria-label={optionChips.find(chip => chip.key === shownOption)?.label} data-option={shownOption} className={styles.optionPanel}>
-                    <button type="button" className={styles.closePanel} aria-label="Close options" onClick={() => setOpenOption(null)}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button>
+                    <button type="button" className={styles.closePanel} aria-label="Close options" onClick={closeOption}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button>
                     {shownOption === "card" && <>
                         <div><p className={styles.panelTitle}>Card type</p><div className={styles.choiceGrid}>{([["raw", "Ungraded"], ["PSA", "PSA"], ["CGC", "CGC"], ["BGS", "BGS"]] as const).map(([value, label]) => <button key={value} type="button" className={styles.choice} aria-pressed={form.grader === value} onClick={() => { update("grader", value); if (value !== "raw" && !labelGrades(value).includes(form.grade)) update("grade", "9"); }}>{label}</button>)}</div></div>
                         {form.grader !== "raw" && <div><p className={styles.panelTitle}>Grade on the label</p><div className={`${styles.choiceGrid} ${styles.gradeGrid}`}>{labelGrades(form.grader).map(value => <button key={value} type="button" className={`${styles.choice} ${styles.number}`} aria-pressed={form.grade === value} onClick={() => update("grade", value)}>{value}</button>)}</div></div>}

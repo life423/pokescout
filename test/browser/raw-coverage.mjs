@@ -3,6 +3,120 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
+test("Find filters fit without sideways scrolling and keep the selections reachable", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ hasTouch: true, reducedMotion: "reduce", serviceWorkers: "block" });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin || route.request().method() !== "GET") {
+            errors.push(url.pathname);
+            return route.abort();
+        }
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+            body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px"></main>' });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345" } });
+        if (url.pathname === "/favorites/catalog.json") return route.fulfill({ json: [] });
+        if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
+        createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
+    });
+    const form = page.locator("form").filter({ has: page.locator("#card-name") });
+    const filter = label => form.getByRole("button", { name: new RegExp("^" + label) }).first();
+    const panel = page.locator("#search-option-panel");
+    await form.getByRole("button", { name: /Ships to 12345/ }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    async function layout(width, state, expected = 6) {
+        await page.setViewportSize({ width, height: state === "landscape" ? 390 : 852 });
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (process.env.POKESCOUT_UI_AUDIT === "1")
+            await form.screenshot({ path: "output/find-" + state + "-" + width + ".png", animations: "disabled" });
+        const controls = form.locator('button[aria-controls="search-option-panel"], button[aria-label*="ZIP"]');
+        assert.equal(await controls.count(), expected + 1);
+        const clipped = await controls.evaluateAll(buttons => buttons.flatMap(button => {
+            const box = button.getBoundingClientRect();
+            const dock = button.form.getBoundingClientRect();
+            // Measure real content. The decorative focus halo extends 10px beyond each button.
+            const content = document.createRange();
+            content.selectNodeContents(button);
+            const text = content.getBoundingClientRect();
+            const strip = button.parentElement;
+            const sideways = /auto|scroll/.test(getComputedStyle(strip).overflowX) && strip.scrollWidth > strip.clientWidth;
+            return box.x < dock.x || box.right > dock.right || box.height < 44 || box.width < 44 ||
+                text.left < box.left - 1 || text.right > box.right + 1 || sideways ? [button.textContent] : [];
+        }));
+        assert.deepEqual(clipped, [], state + " at " + width + "px");
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    for (const width of [393, 320, 360, 390, 430, 480, 640, 820, 1440]) await layout(width, "initial");
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.locator("#card-name").fill("Alakazam");
+    for (const [label, choice] of [["Condition", "Mint"], ["Finish", "Reverse holo"], ["Edition", "1st Edition"]]) {
+        await filter(label).tap();
+        await panel.getByRole("button", { name: choice, exact: true }).tap();
+        if (label === "Condition") await layout(393, "open");
+        await panel.getByRole("button", { name: "Close options" }).tap();
+        assert.ok((await filter(label).textContent()).includes(choice));
+    }
+    await filter("Price").tap();
+    await page.locator("#card-max-price").fill("100");
+    await page.locator("#card-min-price").fill("200");
+    await form.locator("#price-range-error").waitFor();
+    await layout(320, "price-error");
+    await page.locator("#card-min-price").fill("");
+    assert.equal(await form.locator("#price-range-error").count(), 0);
+    await filter("Printing").tap();
+    await page.locator('input[name="card-set"]').fill("Base Set");
+    await page.locator('input[name="card-number"]').fill("1/102");
+    await filter("Printing").tap();
+    for (const width of [320, 360, 393, 430, 480, 820, 1440]) await layout(width, "selected");
+    await page.setViewportSize({ width: 393, height: 852 });
+    await filter("Condition").tap();
+    await panel.getByRole("button", { name: "Moderately played" }).tap();
+    await filter("Condition").tap();
+    await filter("Printing").tap();
+    await page.locator('input[name="card-set"]').fill("Scarlet & Violet 151");
+    await filter("Printing").tap();
+    await layout(360, "long");
+    await layout(844, "landscape");
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    await layout(360, "larger-text");
+    const auction = form.getByRole("button", { name: "Auctions", exact: true });
+    assert.equal(await auction.evaluate(button => {
+        const range = document.createRange();
+        range.selectNodeContents(button.lastChild);
+        return range.getClientRects().length;
+    }), 1, "Auctions must not break midword when text doubles");
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.setViewportSize({ width: 393, height: 852 });
+    await filter("Condition").focus();
+    await page.keyboard.press("Enter");
+    const selected = panel.getByRole("button", { name: "Moderately played" });
+    await selected.waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-pressed") === "true");
+    assert.equal(await selected.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await filter("Condition").getAttribute("aria-expanded"), "false");
+    assert.equal(await filter("Condition").evaluate(el => el === document.activeElement), true);
+    await form.getByRole("button", { name: "Auctions", exact: true }).tap();
+    await filter("Card type").focus();
+    await page.keyboard.press("Enter");
+    await panel.getByRole("button", { name: "PSA", exact: true }).tap();
+    await panel.getByRole("button", { name: "Close options" }).tap();
+    await layout(393, "graded", 5);
+    assert.equal(await form.getByRole("button", { name: "Auctions", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.deepEqual(errors, []);
+});
+
 test("responsive raw results show seller risk, readable shipping prices, safe status inset, stopped and partial outcomes", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });

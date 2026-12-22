@@ -44,7 +44,11 @@
 .button[data-finishing] .label::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, transparent 30%, var(--sheen-strong) 50%, transparent 70%); animation: shine 700ms ease 700ms both; }
 @keyframes shine { from { transform: translateX(-110%); } to { transform: translateX(110%); } }
 
-@media (max-width: 40rem) { .action { flex: 1 1 100%; }.button { width: 100%; } }
+@media (max-width: 40rem) {
+    .action { flex: 1 1 100%; min-width: 0; }
+    .button { width: 100%; min-width: 0; }
+    .label { white-space: normal; overflow-wrap: anywhere; }
+}
 @media (prefers-reduced-motion: reduce) { .fill, .label, .check path, .doneText, .label::after { animation: none !important; } }
 
 @media (orientation: landscape) and (min-width: 34rem) and (max-width: 40rem) and (max-height: 27rem) {
