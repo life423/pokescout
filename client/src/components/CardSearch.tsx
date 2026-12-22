@@ -799,7 +799,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
             <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
-        {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
+        {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>

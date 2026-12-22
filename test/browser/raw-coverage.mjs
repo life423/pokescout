@@ -285,7 +285,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 evaluation.evidence.push({ listingId: second, key: dealEvidenceKey(other) });
             }
             if (timedOut) {
-                delete outcome.evaluation;
+                outcome.evaluation = { ...evaluation, status: "insufficient-evidence", recommendations: [], evaluatedListingIds: [], evidence: [] };
                 outcome.reviews = Object.fromEntries(Array.from({ length: 189 }, (_, index) => {
                     const listingId = String(index);
                     return [listingId, { result: { ...review, listingId, reviewStage: "identity", identityStatus: "unconfirmed",
@@ -369,6 +369,11 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             await page.getByText("What was checked").click({ timeout: 3000 });
             await page.getByText(/189 photo checks · 0 possible matches · 0 condition reviews/).waitFor({ timeout: 3000 });
             assert.equal(await page.getByText(/No matching listing/).count(), 0);
+            await page.getByRole("button", { name: "Finish checking" }).tap({ timeout: 3000 });
+            await page.waitForFunction(() => window.searchRequests.length === 2, null, { timeout: 3000 });
+            assert.deepEqual(await page.evaluate(() => window.searchRequests), ["offline", "offline"]);
+            await page.evaluate(() => window.finishFixture());
+            await page.getByRole("heading", { name: "Search incomplete" }).waitFor();
             assert.deepEqual(errors, []);
             await page.close();
             continue;

@@ -75,7 +75,7 @@ function harness(cards: CatalogChoice[] = [card()], changes: Partial<CardSearchR
         compare: async (criteria, ids) => {
             calls.push({ stage: "compare", criteria });
             const first = completed[ids[0]!]!.result!;
-            return { status: "complete", searchId: data.searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: zip, checkedAt: at, basis: "current-offer-comparison",
+            return { status: "complete", searchId: data.searchId, criteriaKey: dealCriteriaKey(criteria), shippingDestination: data.shippingDestination, checkedAt: at, basis: "current-offer-comparison",
                 recommendations: [{ listingId: first.listingId, label: "best-overall", reason: "Supported condition for its current delivered price.", sourceFingerprint: first.sourceFingerprint!, total: first.refreshedTerms!.total! }],
                 evaluatedListingIds: ids, excludedListingIds: [], evidence: ids.map(listingId => ({ listingId, key: dealEvidenceKey(completed[listingId]!.result!) })), marketComparisons: [], notice: "Fixture comparison" };
         },
@@ -918,6 +918,64 @@ test("a later page can reach condition review under an extended test window only
         assert.deepEqual(result.evaluation?.evaluatedListingIds, expected);
         assert.equal(result.status, reviewTimeMs === 75_000 ? "partial" : "complete");
     }
+});
+
+test("a progressing Mint Alakazam search finishes the exact printing even when the only qualifying copy is late", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const alakazam = card({ name: "Alakazam", catalogId: "base1-1", set: "Base Set", number: "001/102", year: 1999 });
+    const target: CardSearchRequest = { ...exact(alakazam), condition: "mint" };
+    for (const hasMint of [true, false]) {
+        const f = harness(Array(8).fill(alakazam), { query: "Alakazam 1/102 Base Set holo", shippingDestination: "76133" });
+        const lastId = f.rows.at(-1)!.id;
+        const review = f.services.review;
+        f.services.review = async (row, criteria, mode, signal) => {
+            t.mock.timers.tick(12_000);
+            const report = await review(row, criteria, mode, signal);
+            report.refreshedTerms!.shippingDestination = "76133";
+            if (hasMint && row.id === lastId && report.conditionAssessment) {
+                Object.assign(report.conditionAssessment, { condition: "mint", grade: 9, cgcGrade: 9 });
+            }
+            return report;
+        };
+        const result = await runDealWorkflow(f.data, target, f.services, f.events, new AbortController().signal, { workers: 1 });
+        assert.equal(result.status, hasMint ? "complete" : "no-eligible", result.note);
+        assert.equal(f.calls.filter(c => c.stage === "deep").length, f.rows.length);
+        assert.deepEqual(result.evaluation?.recommendations.map(pick => pick.listingId) ?? [], hasMint ? [lastId] : []);
+        if (!hasMint) assert.match(result.note, /did not meet your condition/i);
+    }
+});
+
+test("stalled photo work in an exact condition search closes admission and keeps the completed checks", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const f = harness([card(), card(), card()]);
+    const review = f.services.review;
+    f.services.review = async (row, criteria, mode, signal) => {
+        t.mock.timers.tick(mode === "deep" ? 76_000 : 30_000);
+        return review(row, criteria, mode, signal);
+    };
+    const result = await runDealWorkflow(f.data, { ...exact(card()), condition: "mint" }, f.services, f.events,
+        new AbortController().signal, { workers: 1 });
+    assert.equal(result.status, "partial");
+    assert.equal(result.evaluation, null);
+    assert.equal(result.reviews[f.rows[0]!.id]?.result?.reviewStage, "condition");
+    assert.equal(f.actualIdentityReadings(), 1);
+    assert.match(result.note, /Finish checking/);
+});
+
+test("a progressing exact condition search still stops when its original review budget is spent", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const f = harness([card(), card(), card(), card()]);
+    const review = f.services.review;
+    f.services.review = async (row, criteria, mode, signal) => {
+        t.mock.timers.tick(20_000);
+        if (mode === "deep" && row.id === f.rows[2]!.id) throw new SearchRequestFailure("Review budget reached", "limit");
+        return review(row, criteria, mode, signal);
+    };
+    const result = await runDealWorkflow(f.data, { ...exact(card()), condition: "mint" }, f.services, f.events,
+        new AbortController().signal, { workers: 1 });
+    assert.equal(result.status, "limited");
+    assert.equal(result.evaluation, null);
+    assert.equal(f.actualIdentityReadings(), 3);
 });
 
 test("a raw review deadline compares completed assessments and starts no new reviews", async t => {
