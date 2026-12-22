@@ -8,7 +8,7 @@ const charizard = { catalogId: "pkmnprices-1", name: "Charizard", number: "4/102
     provider: "PKMNPrices", sourceUrl: "https://api.pkmnprices.com/v1/cards/1" };
 const other = { ...charizard, catalogId: "pkmnprices-2", set: "Celebrations: Classic Collection", number: "4/102", year: 2021 };
 const pikachu = { ...charizard, catalogId: "pkmnprices-3", name: "Pikachu with Grey Felt Hat", number: "85", set: "Scarlet & Violet Black Star Promos", year: 2023 };
-const title = "Charizard · Base Set · 4/102 · 1999 Holo";
+const title = "Charizard Base Set 4/102 1999 Holo";
 /** A finished search with one checked pick. */
 function finished(criteria, data) {
     const id = "v1|123456789012|0", { checkedAt, searchId, shippingDestination } = data, terms = { price: 19.99, shipping: 0, total: 19.99 };
@@ -102,18 +102,18 @@ test("the search box keeps an identified card's full title without changing the 
         // A filter changes the title's words, not the identity.
         await page.getByRole("button", { name: /^Edition/ }).click();
         await page.locator('[data-option="edition"]').getByRole("button", { name: "1st Edition", exact: true }).click();
-        await shows("Charizard · Base Set · 4/102 · 1999 1st Edition Holo", "a chosen edition");
+        await shows("Charizard Base Set 4/102 1999 1st Edition Holo", "a chosen edition");
         await page.locator('[data-option="edition"]').getByRole("button", { name: "Any edition", exact: true }).click();
         await shows(title, "any edition");
 
         // Typing in the middle keeps the cursor there and keeps the untouched set and number.
         await box.evaluate(el => { el.focus(); el.setSelectionRange(9, 9); });
         await page.keyboard.type(" ex");
-        await shows("Charizard ex · Base Set · 4/102 · 1999 Holo", "an edit in the middle");
+        await shows("Charizard ex Base Set 4/102 1999 Holo", "an edit in the middle");
         assert.equal(await box.evaluate(el => el.selectionStart), 12);
         await page.getByRole("button", { name: /^Printing.*Base Set 4\/102/ }).waitFor();
         await search();
-        assert.deepEqual([asked[2].input, asked[2].defaults.set, asked[2].defaults.number], ["Charizard ex · 1999 Holo", "Base Set", "4/102"]);
+        assert.deepEqual([asked[2].input, asked[2].defaults.set, asked[2].defaults.number], ["Charizard ex 1999 Holo", "Base Set", "4/102"]);
 
         // A new description replaces everything, as before.
         await box.fill("Ampharos Aquapolis");
@@ -141,7 +141,7 @@ test("the search box keeps an identified card's full title without changing the 
         choices = [pikachu];
         await box.fill("felt hat pikachu");
         await search();
-        await shows("Pikachu with Grey Felt Hat · Scarlet & Violet Black Star Promos · 85 · 2023 Holo", "a long title");
+        await shows("Pikachu with Grey Felt Hat Scarlet & Violet Black Star Promos 85 2023 Holo", "a long title");
         await fits();
         if (picture) { await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(400); await page.screenshot({ path: `${picture}-long-${width}.png` }); }
 
@@ -163,6 +163,17 @@ test("the search box keeps an identified card's full title without changing the 
         await box.press("End"); await page.keyboard.type(" near mint");
         await search();
         assert.deepEqual([asked.length, runs.length], sentSoFar.map(n => n + 1));
+
+        // Copying gives one plain line, however the box wraps it, and the box still takes edits.
+        const copied = await page.evaluate(() => { const pad = document.body.appendChild(document.createElement("textarea")); pad.id = "pad"; return document.querySelector("#card-name").value; });
+        await box.press("ControlOrMeta+a"); await box.press("ControlOrMeta+c");
+        await page.locator("#pad").press("ControlOrMeta+v");
+        const pasted = await page.locator("#pad").inputValue();
+        assert.equal(pasted, copied);
+        assert.match(pasted, /^[!-~]+(?: [!-~]+)*$/, "only visible characters and single spaces");
+        await page.evaluate(() => document.querySelector("#pad").remove());
+        await box.press("ControlOrMeta+a"); await box.press("ControlOrMeta+v");
+        assert.equal(await box.inputValue(), copied, "pasting it back");
 
         await box.fill("two\nlines");
         await shows("two lines", "pasted lines");
@@ -241,7 +252,7 @@ test("auctions belong to the search that found them, and a picked card survives 
     await run(() => box.press("Enter"));
     assert.equal(runs.at(-1).catalogId, "pkmnprices-4");
     assert.deepEqual([runs.at(-1).criteria.finish, runs.at(-1).criteria.edition, runs.at(-1).windowHours], ["holo", "shadowless", 10]);
-    assert.equal(await box.inputValue(), "Charizard · Base Set · 4/102 · 1999 Shadowless Holo");
+    assert.equal(await box.inputValue(), "Charizard Base Set 4/102 1999 Shadowless Holo");
     // A retry keeps it too. A new name does not.
     await run(() => box.press("Enter"));
     assert.equal(runs.at(-1).catalogId, "pkmnprices-4");

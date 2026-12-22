@@ -23,7 +23,7 @@ import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
-import { listingChatReady, selectedReference, interpretationText, photoCheckNote, cardTitle, keptTitleParts, withoutTitleParts } from "../search-workflow";
+import { listingChatReady, selectedReference, interpretationText, photoCheckNote, cardTitle, splitTitle } from "../search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
@@ -267,7 +267,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
         manualFields.current.add(key);
         if (["name", "number", "set"].includes(key)) { setPlan(null); setSelectedCatalogId(null); setChoicesOpen(true); }
-        const kept = keptTitleParts(value, titleParts.current);
+        const kept = splitTitle(value, titleParts.current);
         setForm(previous => {
             const next = { ...previous, [key]: value };
             // A new name also replaces an unsubmitted favorite's automatic printing.
@@ -345,7 +345,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     else if (manualFields.current.has(key) || key === "grade" || body[key] !== initial[key]) defaults[key] = body[key];
                 }
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-                    body: JSON.stringify({ input: interpretationText(originalIntent.current, withoutTitleParts(body.name, body)), defaults, overrides }), signal: request.signal });
+                    body: JSON.stringify({ input: originalIntent.current ? interpretationText(originalIntent.current, body.name) : splitTitle(body.name, titleParts.current).rest, defaults, overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
                 if (understood.status === 402 && current === seq.current && !request.signal.aborted) {
                     setLimitNote(prepared.error || "No searches are available right now.");

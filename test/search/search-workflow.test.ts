@@ -1,7 +1,7 @@
 import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, keptTitleParts, withoutTitleParts } from "../../client/src/search-workflow.ts";
+import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, splitTitle } from "../../client/src/search-workflow.ts";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates } from "../../shared/search-pipeline.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
@@ -57,32 +57,48 @@ test("repeat searches reinterpret the original year and preserve the chosen cata
 
 test("an identified card's title names its set, number, year, edition and finish, and skips what is unknown", () => {
     const charizard = { name: "Charizard", set: "Base Set", number: "4/102" };
-    assert.equal(cardTitle(charizard, 1999, false, "Holo"), "Charizard · Base Set · 4/102 · 1999 Holo");
-    assert.equal(cardTitle(charizard, 1999, "1st Edition", "Holo"), "Charizard · Base Set · 4/102 · 1999 1st Edition Holo");
-    assert.equal(cardTitle(charizard, null, false, false), "Charizard · Base Set · 4/102");
+    assert.equal(cardTitle(charizard, 1999, false, "Holo"), "Charizard Base Set 4/102 1999 Holo");
+    assert.equal(cardTitle(charizard, 1999, "1st Edition", "Holo"), "Charizard Base Set 4/102 1999 1st Edition Holo");
+    assert.equal(cardTitle(charizard, null, false, false), "Charizard Base Set 4/102");
     assert.equal(cardTitle({ name: "Pikachu", set: "McDonald's Collection 2021", number: "25/25" }, 2021, false, "Holo"),
-        "Pikachu · McDonald's Collection 2021 · 25/25 · Holo", "a request may state only one year");
+        "Pikachu McDonald's Collection 2021 25/25 Holo", "a request may state only one year");
+});
+
+test("a title is one plain line even when the catalog's spacing is not", () => {
+    const card = { name: "Charizard\u00a0ex", set: " Paldean\u200b  Fates\n", number: "234/091" };
+    const title = cardTitle(card, 2024, false, "Holo");
+    assert.equal(title, "Charizard ex Paldean Fates 234/091 2024 Holo");
+    assert.deepEqual(splitTitle(title, card), { set: "Paldean Fates", number: "234/091", rest: "Charizard ex 2024 Holo" });
 });
 
 test("an edited title keeps an untouched set and number, and drops a changed or deleted one", () => {
-    const parts = { set: "Base Set", number: "4/102" };
-    assert.deepEqual(keptTitleParts("Blastoise · Base Set · 4/102 · 1999 Holo", parts), parts);
-    assert.deepEqual(keptTitleParts("Charizard · Base Set 2 · 4/102 · 1999 Holo", parts), { set: "", number: "4/102" });
-    assert.deepEqual(keptTitleParts("Charizard · Base Set · 4/10", parts), { set: "Base Set", number: "" });
-    assert.deepEqual(keptTitleParts("Ampharos Aquapolis", parts), { set: "", number: "" });
-    assert.deepEqual(keptTitleParts("Base Set", parts), { set: "", number: "" }, "the first part is always the card's name");
-    assert.deepEqual(keptTitleParts("Charizard ·  · 4/102", { set: "", number: "" }), { set: "", number: "" });
-    assert.equal(withoutTitleParts("Blastoise · Base Set · 4/102 · 1999 Holo", parts), "Blastoise · 1999 Holo");
-    assert.equal(withoutTitleParts("1999 Charizard holo", { set: "", number: "" }), "1999 Charizard holo");
+    const base = { set: "Base Set", number: "4/102" }, promo = { set: "Wizards Black Star Promos", number: "8" };
+    for (const [text, parts, set, number, rest] of [
+        ["Blastoise Base Set 4/102 1999 Holo", base, "Base Set", "4/102", "Blastoise 1999 Holo"],
+        ["Charizard Base Set 4/102 1999 Holo PSA 9", base, "Base Set", "4/102", "Charizard 1999 Holo PSA 9"],
+        ["Charizard Base Set 2 4/102 1999 Holo", base, "", "4/102", "Charizard Base Set 2 1999 Holo"],
+        ["Charizard Base Set 2", base, "", "", "Charizard Base Set 2"],
+        ["Charizard Base Set 2/102 1999 Holo", base, "Base Set", "", "Charizard 2/102 1999 Holo"],
+        ["Charizard Base Set 4/10", base, "Base Set", "", "Charizard 4/10"],
+        ["Charizard Base Set 1999 Holo", base, "Base Set", "", "Charizard 1999 Holo"],
+        ["Charizard Base Set", base, "Base Set", "", "Charizard"],
+        ["Charizard 4/102 Holo", base, "", "4/102", "Charizard Holo"],
+        ["Ampharos Aquapolis", base, "", "", "Ampharos Aquapolis"],
+        ["Base Set 4/102", base, "", "4/102", "Base Set"],
+        ["Mew Wizards Black Star Promos 8 2000 PSA 8", promo, "Wizards Black Star Promos", "8", "Mew 2000 PSA 8"],
+        ["Mew Wizards Black Star Promos PSA 8", promo, "Wizards Black Star Promos", "", "Mew PSA 8"],
+        ["Mew PSA 8", promo, "", "", "Mew PSA 8"],
+        ["Team Rocket's Meowth Team Rocket 62/82", { set: "Team Rocket", number: "62/82" }, "Team Rocket", "62/82", "Team Rocket's Meowth"],
+        ["1999 Charizard holo", { set: "", number: "" }, "", "", "1999 Charizard holo"],
+    ] as const) assert.deepEqual(splitTitle(text, parts), { set, number, rest }, text);
 });
 
 test("adding to a shown title passes the real request check even when the set reads like part of a card name", async () => {
     for (const [name, set, number, year] of [["Charizard ex", "Paldean Fates", "234/091", 2024], ["Lucario", "Mega Evolution", "77/132", 2025],
         ["Flygon", "EX Dragon", "4/97", 2003], ["Pikachu", "McDonald's Collection 2021", "25/25", 2021], ["Mew", "Wizards Black Star Promos", "8", 2000]] as const) {
         const title = cardTitle({ name, set, number }, year, false, "Holo") + " near mint";
-        const parts = keptTitleParts(title, { set, number });
+        const { rest: input, ...parts } = splitTitle(title, { set, number });
         assert.deepEqual(parts, { set, number });
-        const input = withoutTitleParts(title, parts);
         const shownYear = Number(input.match(/\b(?:19|20)\d{2}\b/)?.[0]) || null;
         const read = createSearchInterpreter({ interpret: async () => ({ name, set: null, number: null, year: shownYear, finish: "holo",
             edition: null, grader: null, grade: null, condition: "near-mint", unsupported: [] }) });

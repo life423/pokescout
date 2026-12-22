@@ -226,7 +226,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             continue;
         }
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
-        assert.equal(await page.locator("#card-name").inputValue(), "Raichu · Base Set · 14/102 · 1999 Unlimited Holo", "a reattached search names its card");
+        assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 1999 Unlimited Holo", "a reattached search names its card");
         await page.evaluate(() => window.finishFixture());
         if (disconnect) {
             const alert = page.getByRole("alert");
@@ -323,7 +323,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         for (const [chip, choice, title] of [["Edition", "1st Edition", "1999 1st Edition Holo"], ["Finish", "Reverse holo", "1999 1st Edition Reverse holo"]]) {
             await page.getByRole("button", { name: new RegExp("^" + chip) }).first().click({ timeout: 3000 });
             await panel.getByRole("button", { name: choice, exact: true }).click({ timeout: 3000 });
-            assert.equal(await page.locator("#card-name").inputValue(), "Raichu · Base Set · 14/102 · " + title);
+            assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 " + title);
         }
         await panel.getByRole("button", { name: "Close options" }).click();
 

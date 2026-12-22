@@ -20,23 +20,40 @@ export function interpretationText(intent: { input: string; name: string } | nul
     return intent && normalize(currentName) === normalize(intent.name) ? intent.input : currentName.trim();
 }
 
-const TITLE_BREAK = " · ";
+/** One line with plain spaces, so a copied title pastes cleanly. */
+const plainLine = (text: string) => text.replace(/[\u200b-\u200d\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim();
 /** The search box's words for an identified card: name, set, number, then year, edition and finish.
  * Display only. The search itself still runs on the separate fields. */
 export function cardTitle(card: { name: string; set?: string; number?: string }, year: number | null | undefined, ...details: (string | false)[]): string {
     // A set named for its year already says it, and a request may state only one year.
     const shownYear = year && !/\b(?:19|20)\d{2}\b/.test(`${card.name} ${card.set ?? ""}`) && String(year);
-    return [card.name, card.set, card.number, [shownYear, ...details].filter(Boolean).join(" ")].filter(Boolean).join(TITLE_BREAK);
+    return plainLine([card.name, card.set, card.number, shownYear, ...details].filter(Boolean).join(" "));
 }
-const titlePart = (text: string, value: string) => Boolean(value) && text.split(TITLE_BREAK).slice(1).some(part => part.trim() === value);
-/** The set and number still standing whole in an edited title. One that was changed or deleted is gone. */
-export function keptTitleParts(text: string, parts: { set: string; number: string }) {
-    return { set: titlePart(text, parts.set) ? parts.set : "", number: titlePart(text, parts.number) ? parts.number : "" };
-}
-/** The words to interpret. A set and number kept from the title already travel as fields. Repeating them
- * as free text misreads names like "Paldean Fates" or "Mega Evolution" as part of the card's own name. */
-export function withoutTitleParts(text: string, parts: { set: string; number: string }): string {
-    return text.split(TITLE_BREAK).filter((part, index) => !index || part.trim() !== parts.set && part.trim() !== parts.number).join(TITLE_BREAK);
+/** What may follow a set's name without being more of it: "Base Set 4/102", but not "Base Set 2". */
+const AFTER_SET = /^(?:$|#|\S*\d\S*\/|(?:(?:19|20)\d{2}|1st|first|shadowless|unlimited|holo|reverse|non-holo|psa|cgc|bgs)(?:\s|$))/i;
+/** Find the set and number still standing whole in an edited title. A changed or deleted one comes back empty.
+ * `rest` is the words left to interpret. Kept parts travel as fields: as free text, a set like "Paldean Fates"
+ * or "Mega Evolution" is misread as part of the card's own name. */
+export function splitTitle(text: string, parts: { set: string; number: string }): { set: string; number: string; rest: string } {
+    parts = { set: plainLine(parts.set), number: plainLine(parts.number) };
+    let rest = ` ${plainLine(text)} `, set = "", number = "";
+    const cut = (at: number, value: string) => { rest = `${rest.slice(0, at)} ${rest.slice(at + value.length + 2)}`; };
+    // The card's name comes first, so a set or number never starts the title.
+    const find = (value: string) => value && rest.trimStart().indexOf(`${value} `) ? rest.lastIndexOf(` ${value} `) : -1;
+    const setAt = find(parts.set);
+    if (setAt > 0) {
+        const after = rest.slice(setAt + parts.set.length + 2);
+        const numberNext = Boolean(parts.number) && after.startsWith(`${parts.number} `);
+        if (numberNext || AFTER_SET.test(after.trim())) {
+            set = parts.set;
+            // A short number is only trusted here. Elsewhere it could be a grade.
+            if (numberNext) { number = parts.number; cut(setAt + parts.set.length + 1, number); }
+            cut(setAt, set);
+        }
+    }
+    const numberAt = !number && parts.number.includes("/") ? find(parts.number) : -1;
+    if (numberAt > 0) { number = parts.number; cut(numberAt, number); }
+    return { set, number, rest: plainLine(rest) };
 }
 
 /** Artwork belongs to the resolved identity, never to subsequently edited fields. */
