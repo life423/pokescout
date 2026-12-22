@@ -37,6 +37,7 @@ import { stopPendingListingRequests, type GalleryLoadStates } from "../listing-r
 import { AuctionResults } from "./auctions/AuctionResults";
 import { ListingTypeSwitch, type ListingType } from "./auctions/ListingTypeSwitch";
 import { useAuctionRun } from "./auctions/useAuctionRun.ts";
+import type { AuctionWindow } from "../../../shared/auctions/types.ts";
 
 type SearchInput = { name: string; number: string; set: string; finish: string; condition: string; grader: string; grade: string; edition: string; minPrice: string; maxPrice: string };
 type Listing = SearchListing;
@@ -126,6 +127,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [listingType, setListingType] = useState<ListingType>("buy-now");
     const listingTypeNow = useRef<ListingType>("buy-now");
     const auctions = useAuctionRun();
+    // Outlives an edit, which clears the auctions themselves.
+    const auctionWindow = useRef<AuctionWindow>(10);
+    const showAuctionWindow = (windowHours: AuctionWindow) => { auctionWindow.current = windowHours; void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined }); };
     const [valueOpen, setValueOpen] = useState(false);
     const [favoriteValue, setFavoriteValue] = useState<Favorite | null>(null);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
@@ -244,6 +248,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         return () => window.removeEventListener("resize", fit);
     }, [boxText]);
     function clearReviews() {
+        // Auctions found for the last card, filters or ZIP never stay under changed ones.
+        auctions.reset();
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
@@ -323,7 +329,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         let preparationId = selection?.plan.preparationId;
         let catalogId = selection ? selection.catalogId ?? selectedCatalogId : null;
-        auctions.reset();
         setSubmitted(JSON.stringify(input));
         requestAnimationFrame(() => statusPanel.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
         try {
@@ -353,14 +358,20 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 const next = fieldsFor(prepared.criteria);
                 setForm(next); setSubmitted(JSON.stringify(next)); setTypedGrade(null);
                 setBoxWords({ text: shownWords, name: next.name, set: next.set, number: next.number });
+                let keptPick = false;
                 if (prepared.catalogStatus !== "skipped" || prepared.requiresReview) {
                     setPlan(prepared);
-                    const exactChoice = prepared.catalogStatus === "matched" && prepared.choices.length === 1;
-                    setChoicesOpen(prepared.requiresReview && !exactChoice);
-                    setSelectedCatalogId(exactChoice ? prepared.choices[0]!.catalogId : null);
-                    catalogId = exactChoice ? prepared.choices[0]!.catalogId : null;
+                    // A card already picked stays picked through a retry, unless a filter now rules it out.
+                    const card = prepared.catalogStatus === "matched" && prepared.choices.length === 1 ? prepared.choices[0]
+                        : prepared.choices.find(choice => choice.catalogId === selectedCatalogId &&
+                            (next.edition === "any" || !choice.edition || choice.edition === next.edition) &&
+                            (next.finish === "any" || !choice.finishes.length || choice.finishes.some(finish => finish === next.finish)));
+                    keptPick = Boolean(card) && prepared.choices.length > 1 && (next.finish !== "any" || manualFields.current.has("finish"));
+                    setChoicesOpen(prepared.requiresReview && !card);
+                    setSelectedCatalogId(card?.catalogId ?? null);
+                    catalogId = card?.catalogId ?? null;
                 }
-                if (prepared.requiresReview) {
+                if (prepared.requiresReview && !keptPick) {
                     setOpenOption(null);
                     requestAnimationFrame(() => { planHeading.current?.focus({ preventScroll: true }); planHeading.current?.closest("section")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" }); });
                     return;
@@ -373,7 +384,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             if (preparationId) setPlan(previous => previous && { ...previous, preparationId: undefined });
             if (listingTypeNow.current === "auction") {
                 setResultCriteria({ ...body });
-                void auctions.start({ criteria: body as unknown as CardSearchRequest, catalogId, preparationId, windowHours: auctions.state.request?.windowHours ?? 10 })
+                void auctions.start({ criteria: body as unknown as CardSearchRequest, catalogId, preparationId, windowHours: auctionWindow.current })
                     .finally(() => gate?.onSearchSent());
                 return;
             }
@@ -540,10 +551,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     }
     function chooseListingType(next: ListingType) {
         listingTypeNow.current = next; setListingType(next);
-        if (next === "buy-now") auctions.reset();
+        if (next === "buy-now") { auctions.reset(); auctionWindow.current = 10; }
     }
     function newSearch() {
-        auctions.reset();
+        auctionWindow.current = 10;
         controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
         // Keep a collector's explicit choice across cards. A condition parsed from one query belongs to that card.
         const keepCondition = form.grader === "raw" && manualFields.current.has("condition") && form.condition !== "any";
@@ -794,7 +805,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
         {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
             cardLabel={[resultCriteria?.name ?? form.name, resultCriteria?.number ?? form.number].filter(Boolean).join(" ") + (resultCriteria && resultCriteria.grader !== "raw" ? `, ${resultCriteria.grader} ${resultCriteria.grade}` : `, ${conditionLabel.toLowerCase()}`)}
-            onWindowChange={windowHours => void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined })}
+            onWindowChange={showAuctionWindow}
             onRetry={() => void auctions.start({ ...auctions.state.request!, preparationId: undefined })}
             onBuyNow={() => { chooseListingType("buy-now"); void search(); }} /> :
         <div className={styles.lay} data-rail={showSummary || undefined}>

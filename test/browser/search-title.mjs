@@ -170,3 +170,87 @@ test("the search box keeps an identified card's full title without changing the 
         await page.close();
     }
 });
+
+test("auctions belong to the search that found them, and a picked card survives a finish choice", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    const errors = [], asked = [], runs = [];
+    const shadowless = { ...charizard, catalogId: "pkmnprices-4", edition: "shadowless" };
+    let choices = [charizard];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+            body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/card-search/interpret") {
+            const body = route.request().postDataJSON(), exact = choices.length === 1; asked.push(body);
+            return route.fulfill({ json: { preparationId: "permit-" + asked.length, input: body.input, year: 1999, source: "ai", notes: [], choices, requiresReview: !exact, catalogStatus: exact ? "matched" : "ambiguous",
+                criteria: { finish: "any", edition: "any", ...body.defaults, name: "Charizard", ...(exact && { set: "Base Set", number: "4/102", finish: "holo" }), grader: "raw", condition: "any", ...body.overrides } } });
+        }
+        if (url.pathname === "/api/auctions/run") {
+            runs.push(route.request().postDataJSON());
+            return route.fulfill({ contentType: "application/x-ndjson", body: [{ type: "started", searchId: "offline", found: 0 }, { type: "market", market: null },
+                { type: "done", checked: 0, passed: 0, nextEndTime: null, stopped: null }].map(event => JSON.stringify(event) + "\n").join("") });
+        }
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true } });
+        if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
+        return route.continue();
+    });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
+        createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
+    });
+    const box = page.locator("#card-name"), auctions = page.locator('section[aria-labelledby="auctions-heading"]');
+    const run = async use => { const reply = page.waitForResponse("**/api/auctions/run"); await use(); await reply; await auctions.getByText("Nothing ending soon").waitFor(); };
+    await page.getByText("Auctions", { exact: true }).first().click();
+    await box.fill("1999 Charizard holo");
+    await run(() => box.press("Enter"));
+    assert.equal(await box.inputValue(), title);
+    assert.deepEqual([runs[0].criteria.name, runs[0].criteria.set, runs[0].criteria.number, runs[0].catalogId, runs[0].windowHours], ["Charizard", "Base Set", "4/102", "pkmnprices-1", 10]);
+    await run(() => auctions.getByRole("button", { name: "Next 12 hours" }).click());
+    assert.equal(asked.length, 1, "a longer window needs no new reading");
+
+    // Changing a filter, the ZIP or the words clears the old auctions but keeps the chosen window.
+    await page.getByRole("button", { name: /^Edition/ }).click();
+    await page.locator('[data-option="edition"]').getByRole("button", { name: "Unlimited", exact: true }).click();
+    assert.equal(await auctions.count(), 0, "a changed edition");
+    await run(() => box.press("Enter"));
+    assert.deepEqual([runs[2].windowHours, runs[2].criteria.edition, runs[2].catalogId], [12, "unlimited", "pkmnprices-1"]);
+    await page.evaluate(async () => { const { SHIPPING_DESTINATION_SAVED } = await import("/client/src/components/ShippingDestination.tsx");
+        window.dispatchEvent(new CustomEvent(SHIPPING_DESTINATION_SAVED, { detail: { zip: "60601" } })); });
+    await auctions.waitFor({ state: "detached" });
+    await run(() => box.press("Enter"));
+    await box.press("End"); await page.keyboard.type(" near mint");
+    assert.equal(await auctions.count(), 0, "changed words");
+
+    // Two catalog records share this number. The one picked is kept while its finish is chosen.
+    await page.getByRole("button", { name: "New search", exact: true }).first().click();
+    choices = [{ ...charizard, finishes: ["holo", "reverse-holo"] }, { ...shadowless, finishes: ["holo", "reverse-holo"] }];
+    await box.fill("1999 Charizard");
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "Which card is yours?" }).waitFor();
+    await page.getByRole("button", { name: /Charizard · 4\/102/ }).nth(1).click();
+    await page.locator('[data-option="finish"]').getByRole("button", { name: "Holo", exact: true }).click();
+    await run(() => box.press("Enter"));
+    assert.equal(runs.at(-1).catalogId, "pkmnprices-4");
+    assert.deepEqual([runs.at(-1).criteria.finish, runs.at(-1).criteria.edition, runs.at(-1).windowHours], ["holo", "shadowless", 10]);
+    assert.equal(await box.inputValue(), "Charizard · Base Set · 4/102 · 1999 Shadowless Holo");
+    // A retry keeps it too. A new name does not.
+    await run(() => box.press("Enter"));
+    assert.equal(runs.at(-1).catalogId, "pkmnprices-4");
+    await page.getByRole("button", { name: /^Edition/ }).click();
+    await page.locator('[data-option="edition"]').getByRole("button", { name: "Unlimited", exact: true }).click();
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "Which card is yours?" }).waitFor();
+    await box.fill("1999 Charizard");
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "Which card is yours?" }).waitFor();
+    assert.deepEqual(errors, []);
+});
