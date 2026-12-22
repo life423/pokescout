@@ -42,6 +42,8 @@ test("EX set abbreviations match only the whole expansion name", () => {
     assert.ok(conflicts("finish", "Rev. Holo", "holo"));
     assert.ok(same("finish", "Regular Holo", "holo"));
     assert.ok(same("finish", "Regular Holo Rare", "holo"));
+    assert.ok(same("finish", "Holo (Reverse)", "reverse-holo"));
+    assert.ok(conflicts("finish", "Holo (Reverse)", "holo"));
     assert.ok(same("finish", "Rev. Holo Rare", "reverse-holo"));
     assert.ok(same("finish", "Non-Holo Rare", "non-holo"));
     assert.ok(conflicts("finish", "Regular Holo", "non-holo"));

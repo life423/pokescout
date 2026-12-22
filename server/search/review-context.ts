@@ -75,10 +75,17 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
         const previous = await readReviewContext(searchId, review.listingId);
         // Recheck under the write lock in case an older deep read finishes
         // after the verification that rejected this same evidence.
-        if (previous && !review.preflightExcluded && repeatsWithheldReview(previous, criteria, review.sourceFingerprint ?? "", photoEvidence))
-            return previous.review;
+        if (previous && repeatsWithheldReview(previous, criteria, review.sourceFingerprint ?? "", photoEvidence)) {
+            // Report a transient offer failure for this request without erasing
+            // the photographic rejection when the price later comes back down.
+            return review.preflightExcluded ? review : previous.review;
+        }
         const sameSource = previous && JSON.stringify(previous.criteria) === JSON.stringify(criteria) &&
             Boolean(previous.review.sourceFingerprint) && previous.review.sourceFingerprint === review.sourceFingerprint;
+        // Even different bytes can be stale when the earlier request finishes
+        // last. Reopening a verified rejection needs a later gallery check.
+        if (sameSource && withheldFullReview(previous.review) &&
+            !(Date.parse(review.checkedAt) > Date.parse(previous.review.checkedAt))) return previous.review;
         const previousPhotos = new Map(previous?.photoEvidence?.photos.map(photo => [normalizedPhoto(photo.url), photo.hash]));
         // A URL can serve replacement bytes. Never carry an old grade across an
         // observed change, or authorize a legacy grade without byte proof. A

@@ -42,6 +42,7 @@ test("border marks distinguish a specific unresolved fold from ordinary wear and
         "Cannot tell if the line is a crease on the card or on the sleeve.",
         "Possible creasing near the border.", "A fold is possible at this spot.", "No creases, possible bend on the back.",
         "A faint crease or reflection across the border.", "Crease?", "Could the mark be a fold?",
+        "A faint reflection or crease across the border.", "It could be the sleeve or a crease in the card.",
         "A crease is possible near the lower edge.", "The line looks like a crease.", "Possible bends or folds.",
         "A line crosses the front. Cannot determine whether it is a crease or reflection."]) {
         const result = read(detail);

@@ -25,7 +25,7 @@ export function normalizedValue(field: IdentityField, value: string): string {
         .replace(/[★☆]/g, " star ").replace(/δ/gi, " delta "));
     const text = norm(value);
     if (field === "finish") {
-        if (/\b(?:reverse|rev) (?:holo|holofoil|holographic|foil)\b/.test(text)) return "reverse-holo";
+        if (/\b(?:reverse|rev) (?:holo|holofoil|holographic|foil)\b|\b(?:holo|holofoil|holographic|foil) (?:reverse|rev)\b/.test(text)) return "reverse-holo";
         if (/\bnon ?(?:holo|holofoil|holographic|foil)\b/.test(text)) return "non-holo";
         if (/\b(?:regular|normal) (?:holo|holofoil|holographic|foil)\b/.test(text)) return "holo";
         if (/\b(?:normal|regular)\b/.test(text)) return "non-holo";

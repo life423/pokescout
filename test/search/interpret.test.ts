@@ -118,13 +118,16 @@ test("Crystal Guardians keeps the requested holo and rejects the explicitly excl
 });
 
 test("negated finishes do not choose another printing or weaken contradictory requests", () => {
+    assert.equal(validateInterpretation(reading({ finish: "holo", condition: "exclude-damaged" }),
+        "Charizard no damaged holo").criteria.finish, "holo");
     for (const [text, finish] of [
         ["holo, not reverse", "holo"], ["not reverse holo, regular holo", "holo"],
         ["holographic — no reverse-holo", "holo"], ["non-holo, not reverse holo", "non-holo"],
         ["reverse holo, not regular holo", "reverse-holo"], ["rev. holo, not non-holo", "reverse-holo"],
         ["non holo, not holo", "non-holo"], ["holo, not a reverse holo", "holo"],
     ]) assert.equal(validateInterpretation(reading({ finish }), "Charizard " + text).criteria.finish, finish, text);
-    for (const text of ["not reverse holo", "no holo", "holo or reverse holo", "holo, not holo", "non-holo and holo"])
+    for (const text of ["not reverse holo", "no holo", "holo or reverse holo", "holo, not holo", "non-holo and holo",
+        "no reverse holo or non-holo", "without regular holo / reverse holo", "not the shiny reverse holo"])
         for (const finish of [null, "holo", "reverse-holo", "non-holo"])
             assert.throws(() => validateInterpretation(reading({ finish }), "Charizard " + text), /finish/, text);
 });

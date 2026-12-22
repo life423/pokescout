@@ -41,11 +41,22 @@ interface Reading { name: string; set: string | null; number: string | null; yea
 function requestedFinish(input: string): Reading["finish"] {
     const requested = new Set<Reading["finish"]>(), excluded = new Set<Reading["finish"]>();
     const phrases = /\b(?:(?:reverse|rev\.?)[ -]?(?:holo(?:graphic|foil)?|foil)|reverse|non[ -]?(?:holo(?:graphic|foil)?|foil)|(?:(?:regular|normal)[ -]+)?holo(?:graphic|foil)?)\b/gi;
+    let lastEnd = 0, lastExcluded = false;
     for (const match of input.matchAll(phrases)) {
         const finish = /^rev/i.test(match[0]) ? "reverse-holo" : /^non/i.test(match[0]) ? "non-holo" : "holo";
-        const prefix = input.slice(0, match.index);
-        const negated = /\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+(?:(?:a|the)\s+)?$/i.test(prefix);
+        const prefix = input.slice(lastEnd, match.index);
+        // A list of exclusions does not select its last member. Don't infer
+        // a desired printing from an ambiguous modifier after a negation.
+        const negative = prefix.match(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+([^,;.!?]*)$/i);
+        const modifier = negative?.[1].trim().toLowerCase();
+        const excludesDamage = modifier === "damaged" || modifier === "dmg";
+        if (modifier && !excludesDamage && modifier !== "a" && modifier !== "the")
+            return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
+        const negated: boolean = Boolean(negative && !excludesDamage) ||
+            lastExcluded && /^\s*,?\s*(?:or|nor|and|\/|&)\s*$/i.test(prefix);
         (negated ? excluded : requested).add(finish);
+        lastExcluded = negated;
+        lastEnd = match.index + match[0].length;
     }
     if (!requested.size && !excluded.size) return null;
     const [finish] = requested;

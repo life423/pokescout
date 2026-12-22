@@ -849,8 +849,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (!conflict && !uncertain && !concerns.length && !validGrade) return graded;
                 // A valid rejection must supersede the optimistic reading, including
                 // in the saved context used by the next comparison.
-                if (conflict || uncertain || concerns.length || fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
-                    const rejected: ListingReview = { ...graded, eligibleForComparison: false,
+                if (conflict || uncertain || concerns.length || (invalidConcerns && fresh.condition === "damaged") ||
+                    fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
+                    const rejected: ListingReview = { ...graded, eligibleForComparison: false, checkedAt: at,
+                        listingSnapshot, refreshedTerms: freshTerms,
+                        photos, reviewedPhotoCount: photos.length, availablePhotoCount, photoCoverage, duplicatePhotos,
                         ...(conflict || uncertain ? {
                             observations: second.observations, resolvedIdentity: second.resolvedIdentity,
                             unresolvedFields: second.unresolvedFields, printingAssessment: second.printingAssessment,
@@ -866,7 +869,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         ...(concerns.length && { conditionConcerns: concerns, identityTriage: "rejected" as const,
                             identityStatus: "conflicting" as const, verdict: "conflicting-evidence" as const }),
                     };
-                    return dependencies.save(searchId, criteria, rejected, savedContext?.photoEvidence ?? photoEvidence);
+                    // The same seller URL can serve new bytes between checks.
+                    // Only the gallery that produced this rejection can identify a replay.
+                    return dependencies.save(searchId, criteria, rejected, photoEvidence);
                 }
                 if (invalidConcerns) return graded;
                 // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
