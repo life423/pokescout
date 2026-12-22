@@ -941,6 +941,22 @@ test("invalid first pick promotes next valid pick and duplicates are omitted", a
     }
 });
 
+test("a new identity conflict removes a finalist even if the grade and findings did not change", async () => {
+    const rows = [listing(1, 19), listing(2, 20)];
+    const f = fixture(rows, [7, 7], {
+        rawBands: [], verifyEnabled: true,
+        verify: async ({ listingId }: { listingId: string }) => {
+            const old = f.reviews.get(listingId)!;
+            return listingId === id(1) ? { ...old, eligibleForComparison: false, verdict: "conflicting-evidence" as const,
+                identityStatus: "conflicting" as const, identityTriage: "rejected" as const } : old;
+        },
+    });
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.deepEqual(result.verifiedReviews?.map(r => r.listingId), [id(1)]);
+    assert.deepEqual(result.recommendations.map(p => p.listingId), [id(2)]);
+    assert.deepEqual(result.excludedListingIds, [id(1)]);
+});
+
 test("a stricter second-opinion grade on a top pick replaces the first grade and the picks are chosen again", async () => {
     const rows = [listing(1, 100), listing(2, 180)];
     let selects = 0, corrected: ListingReview | undefined;
@@ -1316,6 +1332,10 @@ test("Kangaskhan: a visible surface wins a close price tie without changing eith
 test("Nidoqueen: unresolved fold risk on one face is distinct from a reflection or confirmed crease", async () => {
     for (const [detail, expected] of [
         ["A line crosses the artwork. Cannot determine whether it is a crease or reflection.", 2],
+        ["Possible crease near the right border.", 2],
+        ["A short horizontal line may indicate a crease.", 2],
+        ["No definite crease is visible.", 1],
+        ["The line is a scratch, not a crease.", 1],
         ["A line across the artwork moves with angled light. No crease is visible.", 1],
         ["A crease crosses the artwork.", 2],
     ] as const) {

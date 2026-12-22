@@ -18,6 +18,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         1: ["7613b23bd7d79888ff2656a3df7e0a9da0458a8e94384d904b980c036155f09f",
             // December 19: shorter evidence (same triage outcomes on 60 copies)
             "f7cc627dab460138fcceb255bcc46a07a4f85b9705a9c746489c75548204a415"],
+        // Distinguish ordinary printed graphics from added stamps and verify foil placement.
+        2: ["dc04aa69a8994f3b89f0cf5ac35a7d1e2f0ffe843957e305919e45a2364ac6f7"],
     },
     // Stage 2: full identity and condition assessment (also the finalist second look).
     listing_full_assessment_v2: {
@@ -29,6 +31,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         3: ["484e55170f41ab9836d5c958e642154a1edabf99373831bad827471994321b3f"],
         // Explicit, cited special-stamp evidence in the full photo review.
         4: ["06da25376442bbad892f283ad96b214aa336f754d6919cd20f1863da98bde3a8"],
+        // Same printing guidance, plus cross-view border and fold assessment.
+        5: ["d7c0aaf000b9c9cce8864b214d083777bbbf7415172203e934394c8307c55555"],
     },
     // Graded slabs: label read.
     listing_slab_label_v3: {

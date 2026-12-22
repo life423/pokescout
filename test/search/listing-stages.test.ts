@@ -788,6 +788,40 @@ test("unknown availability preserves the photographic assessment without inventi
     assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
 });
 
+test("verify mode cannot keep a matching grade over fresh conflicting photo evidence", async () => {
+    const examples = ["number", "name", "finish", "anniversary", "stamp", "special", "unreadable-stamp", "same"] as const;
+    for (const [index, example] of examples.entries()) {
+        const next = identity();
+        const marks = next.printingAssessment.observations;
+        if (example === "anniversary") marks[0] = { ...marks[0]!, value: "present", evidence: "Anniversary logo on the art." };
+        if (example === "stamp" || example === "unreadable-stamp")
+            marks.push({ feature: "variant-stamp", photoIndices: [1], value: example === "stamp" ? "present" : "unreadable",
+                evidence: example === "stamp" ? "STAFF stamp across art." : "Glare across art." });
+        if (example === "number" || example === "name" || example === "finish") {
+            const value = example === "number" ? "11/102" : example === "name" ? "Raichu" : "reverse-holo";
+            const row = next.observations.find(o => o.field === example)!;
+            Object.assign(row, { value, source: "photo", photoIndex: 1, evidence: "Visible on front: " + value });
+        }
+        const reply = fullOutput(next);
+        if (example === "special") Object.assign(reply.identityReading, { issues: ["special-printing"] });
+        const local = { ...input, searchId: "c23e726a-0323-442a-bd36-e57d5bed601" + index };
+        const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
+            JSON.parse(request.prompt).analysisMode === "verify" ? reply : fullOutput());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        await reviewer(local);
+        const first = await reviewer({ ...local, mode: "deep" });
+        assert.equal(first.reviewStatus, "complete", example);
+        const checked = await reviewer({ ...local, mode: "verify" });
+        assert.equal(checked.reviewStatus, example === "same" ? "complete" : "insufficient-evidence", example);
+        if (example !== "same") {
+            assert.equal(checked.eligibleForComparison, false, example);
+            assert.equal(checked.conditionAssessment?.grade, null, example);
+            assert.equal((await readReviewContext(local.searchId, local.listingId))?.review.eligibleForComparison, false, example);
+        }
+        assert.equal(cache.calls.filter(r => JSON.parse(r.prompt).analysisMode === "verify").length, 1, example);
+    }
+});
+
 test("verify mode keeps the stricter of two grades and refuses an ungraded copy", async () => {
     const strict = { ...condition(), condition: "lightly-played", grade: 5, cgcGrade: 5 };
     const kind = { ...condition(), grade: 9, cgcGrade: 9 };

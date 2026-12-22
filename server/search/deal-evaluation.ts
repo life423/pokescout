@@ -18,7 +18,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
-import { observedCrease } from "./listing-condition.ts";
+import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -119,9 +119,7 @@ export function recommendable(review: ListingReview): boolean {
     if (!assessment || assessment.confidence === "low" || !assessment.coverage.front || !assessment.coverage.back) return false;
     // A specifically unresolved fold is a purchase risk even without a
     // mirrored mark. Generic glare and moving reflections aren't folds.
-    const unresolved = /\b(?:cannot|can.t|unable to) (?:determine|tell|confirm|rule out|exclude)\b[^.!?;]{0,70}\b(?:crease|fold|bend)\b/i;
-    if ([assessment.summary, ...assessment.findings.filter(f => f.photoIndices.length).map(f => f.detail)]
-        .some(text => /\b(?:lines?|linear marks?)\b/i.test(text) && unresolved.test(text))) return false;
+    if (unresolvedPhotoFold(assessment)) return false;
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
@@ -651,8 +649,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         else result.verificationLimited = true;
                         return null;
                     }))))
-                    .filter((review): review is ListingReview => Boolean(review) && JSON.stringify(review!.conditionAssessment) !==
-                        JSON.stringify(pool.find(row => row.details.id === review!.listingId)?.review.conditionAssessment));
+                    .filter((review): review is ListingReview => {
+                        if (!review) return false;
+                        const before = pool.find(row => row.details.id === review.listingId)?.review;
+                        return Boolean(before && dealEvidenceKey(review) !== dealEvidenceKey(before));
+                    });
                 signal?.throwIfAborted();
                 if (corrected.length) {
                     verifiedReviews.push(...corrected);

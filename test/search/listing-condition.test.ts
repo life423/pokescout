@@ -30,6 +30,35 @@ test("[critical:photoCrease] explicit photographed card creases cap both estimat
     }
 });
 
+test("border marks distinguish a specific unresolved fold from ordinary wear and confirmed card damage", () => {
+    const read = (detail: string, summary = "Edge chipping. No definite crease is visible.") => {
+        const source = assessment();
+        return validateConditionAssessment({ ...source, summary, findings: source.findings.map(f => f.area === "front"
+            ? { ...f, severity: "minor", photoIndices: [1, 3], detail } : f) }, 4);
+    };
+    for (const detail of ["Possible crease near the lower border.", "A horizontal line may indicate a crease.",
+        "A crease-like mark on the right edge.", "The line appears to be a crease.", "A line crosses the card. Is it a crease?",
+        "A short horizontal line may be glare or a crease.", "A fold cannot be ruled out near the right edge.",
+        "A line crosses the front. Cannot determine whether it is a crease or reflection."]) {
+        const result = read(detail);
+        assert.deepEqual([result.grade, result.cgcGrade, result.condition], [null, null, null], detail);
+        assert.equal(result.confidence, "low");
+    }
+    assert.equal(read("A line crosses the right border.", "Cannot exclude a fold at this spot.").grade, null);
+    for (const detail of ["A short horizontal crease crosses the right front border, no dents.",
+        "A clear crease across the card. The holder is intact.", "A crease crosses the back, no scratches or bends."]) {
+        const result = read(detail);
+        assert.deepEqual([result.grade, result.cgcGrade, result.condition], [3, 3, "damaged"], detail);
+    }
+    for (const detail of ["No definite crease is visible.", "A scratch, not a crease.", "A visible print line. No fold.",
+        "A crease in the sleeve.", "A possible crease on the holder.", "The reflection moves with the sleeve.",
+        "A small scratch, no dents or creases.", "No creases, bends or folds.", "A crease-free front."]) {
+        const result = read(detail);
+        assert.ok(result.grade && result.grade > 3, detail);
+        assert.notEqual(result.condition, "damaged", detail);
+    }
+});
+
 test("[critical:photoCrease] Bellossom: an unresolved bend in a cited line is neither an ordinary grade nor proven damage", () => {
     const read = (detail: string) => {
         const source = assessment();
