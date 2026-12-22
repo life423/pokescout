@@ -52,9 +52,13 @@ export function dailyPool(allocate: Allocate, now = Date.now) {
         const revision = grantRevision;
         const { allocated } = await allocation(day, 0);
         // A grant that settled during the read can make its total stale.
-        if (granting || revision !== grantRevision) throw Error("Daily allocation changed during read");
+        if (funding || granting || revision !== grantRevision) throw Error("Daily allocation changed during read");
+        // Take both halves of this snapshot before yielding again. A grant
+        // can change the balance while the shared promise is being delivered.
+        const unspent = day === date ? balance : 0;
+        if (unspent > allocated) throw new InvalidAllocation("Daily balance exceeds allocation");
         warm = { day, at: now() };
-        return allocated;
+        return allocated - unspent;
     }
     function preflight(day: string): Promise<number> {
         if (granting) return Promise.reject(Error("Daily allocation still pending"));
@@ -62,7 +66,11 @@ export function dailyPool(allocate: Allocate, now = Date.now) {
         const result = (async () => {
             try { return await readCommitted(day); }
             catch (error) {
-                if (granting || error instanceof InvalidAllocation) throw error;
+                if (error instanceof InvalidAllocation) throw error;
+                // The read might have started first. Wait only for the bounded
+                // grant attempt. A timeout or unknown outcome stays closed.
+                if (funding) await funding;
+                if (granting) throw error;
                 return readCommitted(day);
             }
         })().finally(() => { if (reading?.result === result) reading = undefined; });
@@ -80,8 +88,7 @@ export function dailyPool(allocate: Allocate, now = Date.now) {
             // Wait only for the current bounded attempt, never a late SQL
             // reply. On timeout the probe still refuses while granting is true.
             if (funding) await funding;
-            const allocated = await preflight(day);
-            return (allocated - (day === date ? balance : 0)) / units;
+            return await preflight(day) / units;
         },
         async hold(day: string, reservation: object, usd: number) {
             const amount = Math.round(usd * units);
