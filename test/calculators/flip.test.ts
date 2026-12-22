@@ -66,17 +66,17 @@ test("a cheap copy of a card that sells daily is a buy, with every number shown"
     assert.equal(result.profitCents, 5_232);
     assert.equal(result.returnRate, 5_232 / 11_366);
     assert.equal(result.daysToSell, 1);
-    assert.equal(result.saleFrom, "estimate");
+    assert.equal(result.cheaperCopies, 0);
 });
 
-test("a cheaper copy already for sale caps the resale price and goes first", () => {
-    const result = flip(input({ otherAsksCents: [17_500, 17_500, 26_000] }), COSTS, TARGETS);
-    assert.equal(result.sale.saleCents, 17_500);
-    assert.equal(result.saleFrom, "competing-copy");
+test("cheaper copies already for sale sell first, so they lengthen the wait but not the price", () => {
+    const result = flip(input({ otherAsksCents: [17_500, 19_999, 20_000, 26_000] }), COSTS, TARGETS);
+    assert.equal(result.sale.saleCents, 20_000);
+    assert.equal(result.cheaperCopies, 2);
     assert.equal(result.daysToSell, 3);
-    const higher = flip(input({ otherAsksCents: [26_000] }), COSTS, TARGETS);
-    assert.equal(higher.sale.saleCents, 20_000);
-    assert.equal(higher.daysToSell, 1);
+    const crowded = flip(input({ resale: { sales: 2 }, otherAsksCents: Array(6).fill(15_000) }), COSTS, TARGETS);
+    assert.equal(crowded.daysToSell, 105);
+    assert.equal(crowded.verdict, "too-slow");
 });
 
 test("missing shipping uses the setting and says so", () => {
@@ -99,7 +99,8 @@ test("a price just over the limit becomes an offer only when the seller takes th
 
 test("offers stay within 15% of asking and never pass the limit", () => {
     assert.deepEqual(offerPlan(15_000, 70_000), { openCents: 13_500, limitCents: 15_000 });
-    assert.deepEqual(offerPlan(50_000, 46_000), { openCents: 42_500, limitCents: 46_000 });
+    assert.deepEqual(offerPlan(50_000, 46_000), { openCents: 43_000, limitCents: 46_000 });
+    assert.equal(offerPlan(50_000, 42_600)!.openCents, 42_500);
     assert.equal(offerPlan(50_000, 42_499), null);
     assert.equal(offerPlan(10_000, null), null);
     for (let asking = 100; asking < 300_000; asking += 379) for (const share of [0.85, 0.9, 1, 1.4]) {

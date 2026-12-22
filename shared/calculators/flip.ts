@@ -84,7 +84,7 @@ export interface FlipCopy {
 export interface FlipInput {
     copy: FlipCopy;
     resale: ResaleEstimate;
-    /** Delivered prices of the other matching copies for sale now: the ones yours would compete with. */
+    /** Delivered prices of the other matching copies for sale now. Those under the resale price sell before yours. */
     otherAsksCents?: readonly Cents[];
 }
 
@@ -95,10 +95,7 @@ export const MAX_OFFER_DISCOUNT = 0.15;
 const OPENING_DISCOUNT = 0.1;
 
 /** Whole steps that grow with the price, so an offer looks deliberate. */
-function roundOffer(cents: Cents): Cents {
-    const step = cents < 5_000 ? 100 : cents < 20_000 ? 500 : cents < 100_000 ? 1_000 : 2_500;
-    return cents - cents % step;
-}
+const offerStep = (cents: Cents): Cents => cents < 5_000 ? 100 : cents < 20_000 ? 500 : cents < 100_000 ? 1_000 : 2_500;
 
 /** What to offer, or null when the seller would have to drop further than an offer can ask. */
 export function offerPlan(askingCents: Cents, limitCents: Cents | null): OfferPlan | null {
@@ -107,13 +104,15 @@ export function offerPlan(askingCents: Cents, limitCents: Cents | null): OfferPl
     const floor = Math.ceil(askingCents * (100 - MAX_OFFER_DISCOUNT * 100) / 100);
     if (limitCents < floor) return null;
     const target = askingCents <= limitCents ? Math.floor(askingCents * (100 - OPENING_DISCOUNT * 100) / 100) : floor;
-    const openCents = Math.min(limitCents, Math.max(floor, roundOffer(target)));
+    const step = offerStep(target), down = target - target % step, up = down + step;
+    // Round down, or up when that would pass the 15%, or keep the exact cents when neither fits.
+    const openCents = down >= floor ? down : up <= limitCents && up < askingCents ? up : floor;
     return openCents < askingCents ? { openCents, limitCents: Math.min(limitCents, askingCents) } : null;
 }
 
 /**
- * Days until a copy sells at the going pace, when `ahead` cheaper or equal copies
- * sell before it. Null without a recorded sale, because there is no pace to use.
+ * Days until a copy sells at the going pace, when `ahead` cheaper copies sell
+ * before it. Null without a recorded sale, because there is no pace to use.
  */
 export function daysToSell(resale: Pick<ResaleEstimate, "sales" | "windowDays">, ahead: number): number | null {
     if (resale.sales <= 0 || resale.windowDays <= 0) return null;
@@ -128,8 +127,8 @@ export interface Flip {
     purchase: PurchaseCost;
     shippingAssumed: boolean;
     sale: SaleProceeds;
-    /** What set the resale price: the estimate, or a cheaper copy yours has to match. */
-    saleFrom: "estimate" | "competing-copy";
+    /** Cheaper matching copies that buyers would take first. */
+    cheaperCopies: number;
     profitCents: number;
     /** Profit over the full purchase cost. */
     returnRate: number;
@@ -145,24 +144,23 @@ export function flip({ copy, resale, otherAsksCents = [] }: FlipInput, costs: Fl
     assertTargets(targets);
     assertCents("resale price", resale.cents);
     for (const ask of otherAsksCents) assertCents("competing price", ask);
-    // Buyers see the cheapest matching copy first, so a resale can't count on more than that.
-    const saleCents = otherAsksCents.reduce((lowest, ask) => Math.min(lowest, ask), resale.cents);
-    const ahead = otherAsksCents.filter(ask => ask <= saleCents).length;
+    // Cheaper copies don't lower the resale price; they lengthen the wait, and a long enough queue rules the flip out.
+    const cheaperCopies = otherAsksCents.filter(ask => ask < resale.cents).length;
     const shippingAssumed = copy.shippingCents === null;
     const shipping = copy.shippingCents ?? costs.unquotedShippingCents;
     const imports = copy.importCents ?? 0;
-    const sale = saleProceeds(saleCents, copy.kind, costs);
+    const sale = saleProceeds(resale.cents, copy.kind, costs);
     const purchase = purchaseCost(copy.itemCents, shipping, imports, costs);
     const mostToPayCents = mostToPay(sale.keepCents, shipping, imports, costs, targets);
     const offer = copy.acceptsOffers ? offerPlan(copy.itemCents, mostToPayCents) : null;
-    const days = daysToSell(resale, ahead);
+    const days = daysToSell(resale, cheaperCopies);
     const clears = meetsTargets(sale.keepCents, purchase.totalCents, targets);
     const verdict: FlipVerdict = !clears && !offer ? "price-too-high"
         : days === null || days > targets.sellWithinDays ? "too-slow"
         : clears ? "buy" : "offer";
     const profitCents = sale.keepCents - purchase.totalCents;
     return {
-        copy, verdict, purchase, shippingAssumed, sale, saleFrom: saleCents < resale.cents ? "competing-copy" : "estimate", profitCents,
+        copy, verdict, purchase, shippingAssumed, sale, cheaperCopies, profitCents,
         returnRate: purchase.totalCents > 0 ? profitCents / purchase.totalCents : 0,
         mostToPayCents, offer,
         profitAtOfferCents: offer ? sale.keepCents - purchaseCost(offer.openCents, shipping, imports, costs).totalCents : null,
