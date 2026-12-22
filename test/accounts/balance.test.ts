@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import fs from "node:fs";
-import { centralDay, createBalanceStore, networkOf, nextCentralMidnight, NoSearchesLeftError } from "../../server/accounts/balance.ts";
+import { centralDay, createBalanceStore, InvalidPlanError, networkOf, nextCentralMidnight, NoSearchesLeftError } from "../../server/accounts/balance.ts";
 import { createVpnCheck } from "../../server/accounts/vpn-check.ts";
 import { createSearchAccess } from "../../server/accounts/search-access.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
@@ -172,13 +172,14 @@ test("preparation, edits and a catalog choice share a single server ID and one c
 const emptyBatch = (searchId: string) => ({ searchId, query: "Alakazam", checkedAt: new Date().toISOString(),
     shippingDestination: null, totalFound: 0, searched: 0, detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] });
 
-test("mirrored Buy now panes watch one prepared run before its first batch and after completion", async t => {
+test("[critical:find-reattach] mirrored Buy now panes watch one prepared run before its first batch and after completion", async t => {
     let release!: () => void;
     const wait = new Promise<void>(resolve => { release = resolve; });
+    let spent = 0;
     const { post, seen, balance } = await serve(t, async (_body, _signal, _batch, options) => {
         await wait;
         return emptyBatch(options!.searchId!);
-    });
+    }, async () => spent);
     const ids = await Promise.all([1, 2, 3].map(async () => (await (await post("/interpret", { input: "Alakazam" })).json()).preparationId));
     assert.equal(new Set(ids).size, 1);
     const request = { ...card("Alakazam"), number: "1/102", condition: "mint", preparationId: ids[0] };
@@ -187,9 +188,12 @@ test("mirrored Buy now panes watch one prepared run before its first batch and a
     const streams = await Promise.all(panes.map(r => r.text()));
     assert.match(streams[0]!, /"type":"outcome"/);
     assert.equal(new Set(streams).size, 1);
+    spent = 10;
     const again = await post("/run", { ...request, minPrice: "" });
     assert.equal(again.status, 200);
     assert.equal(await again.text(), streams[0]);
+    assert.equal((await post("/run", { ...request, maxPrice: 50 })).status, 402);
+    spent = 0;
     assert.equal((await post("/run", request, "another-account")).status, 409);
     assert.equal((await post("/run", { ...request, maxPrice: 50 })).status, 402, "edited criteria need their own allowance");
     assert.equal((await post("", request)).status, 409, "legacy discovery must not watch or start");
@@ -197,6 +201,46 @@ test("mirrored Buy now panes watch one prepared run before its first batch and a
     assert.deepEqual(Object.keys((await balance.snapshot()).searches), [ids[0]]);
     assert.equal((await balance.status("a")).freeToday, false);
     assert.equal((await balance.status("another-account")).freeToday, true);
+});
+
+test("mirrored Find panes with the same edited condition share their separate run and charge", async t => {
+    const { post, seen, balance } = await serve(t, async (_body, _signal, _batch, options) => emptyBatch(options!.searchId!));
+    await balance.adjustPaid(randomUUID(), "admin", "a", 1);
+    const permit = (await (await post("/interpret", { input: "Alakazam" })).json()).preparationId;
+    const request = { ...card("Alakazam"), number: "001/102", condition: "near-mint", preparationId: permit };
+    await (await post("/run", { ...request, condition: "mint" })).text();
+    const copies = await Promise.all([post("/run", request), post("/run", request)]);
+    assert.deepEqual(copies.map(r => r.status), [200, 200]);
+    const streams = await Promise.all(copies.map(r => r.text()));
+    assert.match(streams[0], /"type":"outcome"/);
+    assert.equal(streams[1], streams[0]);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0], permit);
+    assert.notEqual(seen[1], permit);
+    const ledger = (await balance.snapshot()).searches;
+    assert.deepEqual(seen.map(id => ledger[id].kind), ["free", "paid"]);
+    assert.equal(Object.keys(ledger).length, 2);
+});
+
+test("separate balance stores agree on the run behind a shared alternate selection", async () => {
+    const file = path.join(isolatedDataDir, "alternate-find.json");
+    const open = () => createBalanceStore(file, () => Date.parse("2026-12-01T18:00:00Z"));
+    const account = "collector", mint = JSON.stringify({ name: "Alakazam", condition: "mint" });
+    const nearMint = JSON.stringify({ name: "Alakazam", condition: "near-mint" });
+    const id = await open().prepare(account, "Alakazam", {}, false);
+    await open().adjustPaid(randomUUID(), "admin", account, 1);
+    // A one-shot request (or an older receipt) cannot be used as a watchable Find run.
+    await open().charge(account, id, mint, { prepared: true });
+    await assert.rejects(open().startSearch(account, id, mint, { prepared: true }, "find"), InvalidPlanError);
+    const attempts = await Promise.all([open(), open()].map(store => store.startSearch(account, id, nearMint, { prepared: true }, "find")));
+    assert.equal(attempts.filter(result => result.existing).length, 1);
+    const alternate = attempts[0].searchId;
+    assert.notEqual(alternate, id);
+    assert.equal(attempts[1].searchId, alternate);
+    assert.equal(await open().matchingFind(account, id, nearMint), alternate);
+    assert.equal(await open().matchingFind("another-account", id, nearMint), undefined);
+    assert.equal((await open().snapshot()).searches[alternate].kind, "paid");
+    assert.equal((await open().status(account)).paid, 0);
 });
 
 test("disconnecting an extra viewer during a photo check does not cancel or repeat that check", async t => {
