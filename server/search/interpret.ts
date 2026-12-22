@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { compareCardNumbers } from "../../shared/card-number.ts";
 import { rawConditionFilters, type CardSearchRequest } from "../../shared/card-search.ts";
 import type { SearchInterpretation } from "../../shared/search-interpretation.ts";
 import { runTextStructured } from "../ai/text.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
+import { SearchInputError } from "./card-search.ts";
 import { normalizeObservedFinish, REQUEST_FINISH } from "./identity-values.ts";
 
 export class SearchInterpretationError extends Error {
@@ -31,6 +33,71 @@ const fail = (message: string): never => { throw new SearchInterpretationError(m
 function checkPriceText(input: string) {
     if (/\$\s*\d|\b(?:under|less than|up to|budget(?: of)?|maximum(?: price)?|at most|at least|minimum(?: price)?|between)\s*\$?\s*\d|\b\d+(?:\.\d{1,2})?\s*(?:dollars|USD)\b/i.test(input))
         fail("Price limits belong in the Minimum and Maximum price fields below. Enter the card description here, then set your price range.");
+}
+
+// Use the same spans for collector validation and year extraction. Neither
+// half of a fraction, nor an explicitly marked number, is a release year.
+const COLLECTOR = /(?:(?:#|\bno\.(?!\s*\d+\s+trainer\b)|\bnumber\b)\s*([a-z]{0,5}\d+[a-z]?(?:\s*\/\s*[a-z]{0,5}\d+[a-z]?)?)|\b([a-z]{0,5}\d+[a-z]?\s*\/\s*[a-z]{0,5}\d+[a-z]?))\b/gi;
+const YEAR = /\b(?:(?:19|20)\d{2}|2100)\b/g;
+const FINISH_BEFORE_YEAR = new RegExp("^(" + REQUEST_FINISH.source + ")(?:\\s+from)?$", "i");
+
+// A labeled score can accompany a collector number. Keep a lone fraction,
+// alternatives and explicitly numbered cards, even if their set has ten cards.
+function withoutRatings(input: string): string {
+    const cleaned = input.replace(COLLECTOR, (token, _marked, fraction: string | undefined, at: number) => {
+        if (!fraction || !/^(?:\d|10)\s*\/\s*10$/.test(fraction) ||
+            !/^\s+(?:condition|centering)\b/i.test(input.slice(at + token.length)) ||
+            /\b(?:or|and)\s*$/i.test(input.slice(0, at))) return token;
+        return " ";
+    });
+    return cleaned !== input && cleaned.match(COLLECTOR) ? cleaned : input;
+}
+
+/** The release constraint written by the collector. Reject ambiguous input
+ * before either an AI read or a broader catalog fallback can strip a year. */
+export function requestedYear(input: string): number | null {
+    const clarify = () => new SearchInputError("Enter one release year, such as 1999. Put # before a card number, such as #4/102.");
+    let number: string | undefined;
+    const words = withoutRatings(input).replace(COLLECTOR, (_token, marked: string, fraction?: string) => {
+        // An unmarked 1999/2000 could also be a range.
+        if (fraction?.match(YEAR)?.length === 2) throw clarify();
+        const next = fraction ?? marked;
+        if (number && compareCardNumbers(number, next) !== true)
+            throw new SearchInputError("Enter one card number, such as #4/102.");
+        if (!number || next.includes("/")) number = next;
+        return " ";
+    });
+    let year: number | null = null;
+    for (const match of words.matchAll(YEAR)) {
+        const value = Number(match[0]);
+        if (year !== null && year !== value) throw clarify();
+        // Check every mention, even a repeated year. A negation in this
+        // clause may qualify the date unless it ends on a flaw or finish.
+        const before = words.slice(0, match.index);
+        const after = words.slice(match.index + match[0].length);
+        const negative = before.match(/\b(?:no|not|[a-z]+n['’]t|isnt|wasnt|never|except|excluding|exclude|without|avoid|(?:anything|everything|all) but|other than|rather than|instead of)\b([^,;.!?]*)$/i);
+        if (negative) {
+            const subject = negative[1].trim();
+            if (!wearList(subject) && !EXCLUDED_FLAW.test(subject) && !FINISH_BEFORE_YEAR.test(subject)) throw clarify();
+        }
+        if (/\b(?:before|after|since|until|through|prior to|(?:earlier|later|older|newer) than)\b[^,;.!?]*$/i.test(before) ||
+            /(?:\b(?:pre|post|non)[-–— ]*|[<>]=?\s*)$/i.test(before) ||
+            /^\s*(?:to\s+\d|[-–—]\s*\d{2}\b|up\s*(?:$|[.,;!?]))/i.test(after) ||
+            /^\s*(?:to\s+|[-–—]\s*)(?:now|(?:the\s+)?present|today|date)\b/i.test(after) ||
+            /^\s*(?:\+|(?:onwards?|forward|through|until|excluded?|excepted|no thanks)\b|(?:and|or|&)\s+(?:later|earlier|newer|older|before|after|above|below|up|down)\b)/i.test(after))
+            throw clarify();
+        year = value;
+    }
+    return year;
+}
+
+function withRequestedYear(answer: unknown, year: number | null): unknown {
+    // A null or incorrect model year can be reconciled locally. Do not repair
+    // malformed responses or mutate a cached reading.
+    if (!answer || typeof answer !== "object" || Array.isArray(answer) || !Object.hasOwn(answer, "year")) return answer;
+    const reported = (answer as Reading).year;
+    if (reported !== null && (!Number.isInteger(reported) || reported < 1996 || reported > 2100)) return answer;
+    return { ...answer, year };
 }
 
 interface Reading { name: string; set: string | null; number: string | null; year: number | null;
@@ -104,12 +171,11 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
         return fail("This search supports one English card and ungraded, PSA, CGC or BGS copies. Please enter supported card details.");
     // Field evidence is checked locally; model memory cannot become a card identity.
     if (r.set && !contains(input, r.set)) return fail("The interpretation added a set that you did not request.");
-    const years = [...input.matchAll(/\b(?:19|20)\d{2}\b/g)].map(match => Number(match[0]));
-    if (years.length > 1 || r.year !== (years[0] ?? null)) return fail("The interpretation changed the requested release year.");
+    if (r.year !== requestedYear(input)) return fail("The interpretation changed the requested release year.");
     const slab = /\b(PSA|CGC|BGS)(?:\s*(?:grade\s*)?(10|[1-9](?:\.5)?)(?![.\d/]))?\b/i.exec(input);
-    const cardText = slab ? input.replace(slab[0], " ") : input;
-    const numbers = [...cardText.matchAll(/(?:#\s*([a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)|\b([a-z]{0,5}\d{1,4}[a-z]?\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?))/gi)].map(match => (match[1] ?? match[2]).replace(/\s+/g, "").toLowerCase());
-    if (r.number && (!numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase()) && !contains(cardText.replace(/\b(?:19|20)\d{2}\b/g, ""), r.number)) ||
+    const cardText = withoutRatings(slab ? input.replace(slab[0], " ") : input);
+    const numbers = [...cardText.matchAll(COLLECTOR)].map(match => (match[1] ?? match[2]).replace(/\s+/g, "").toLowerCase());
+    if (r.number && (!numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase()) && !contains(cardText.replace(YEAR, ""), r.number)) ||
         numbers.length && (!r.number || !numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase())))
         return fail("The interpretation changed or invented a collector number.");
     const finish = requestedFinish(input);
@@ -127,7 +193,13 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     if (r.finish !== finish || r.edition !== edition || r.grader !== grader || r.grade !== (slab?.[2] ?? null) || r.condition !== condition)
         return fail("The interpretation changed a requested finish, edition, condition or grade.");
     const form = input.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [];
-    if (form.some(span => !contains(r.name, span))) return fail("The interpretation omitted part of the card's printed name.");
+    const collection = /^mcdonalds collection(?: \d{4})?$/.test(norm(r.set ?? ""));
+    const trainer = input.match(/\bno\.\s*\d+\s+trainer\b/i);
+    if (trainer && !contains(r.name, trainer[0])) return fail("The interpretation omitted part of the card's printed name.");
+    if (collection && !contains(norm(input).replace(/\bmcdonalds collection(?: \d{4})?\b/g, " "), r.name))
+        return fail("Enter the card's printed name separately from its set.");
+    if (form.some(span => !(collection && norm(span) === "mcdonalds collection") && !contains(r.name, span)))
+        return fail("The interpretation omitted part of the card's printed name.");
     const criteria: CardSearchRequest = { name: r.name.trim(), ...(r.set && { set: r.set.trim() }), ...(r.number && { number: r.number.trim().replace(/^#/, "") }),
         ...(r.finish && { finish: r.finish }), ...(r.edition ? { edition: r.edition } : contains(input, "any edition") && { edition: "any" }), ...(r.grader && { grader: r.grader }),
         ...(r.grade && { grade: r.grade }), ...(r.condition && { condition: r.condition }) };
@@ -149,15 +221,16 @@ export function createSearchInterpreter({ interpret = (text: string, signal?: Ab
     return async function plan(input: string, signal?: AbortSignal): Promise<SearchInterpretation> {
         if (typeof input !== "string" || !input.trim() || input.trim().length > 300) return fail("Enter a card request of up to 300 characters.");
         // Nicknames and misspelled Pokémon names are settled in code first, so the reading works from the real name.
-        const tidied = tidyCardText(input);
+        const tidied = tidyCardText(input.replace(/[０-９＃／]/g, character => character.normalize("NFKC")));
         const text = tidied.text;
         signal?.throwIfAborted();
         checkPriceText(text);
+        const year = requestedYear(text);
         try {
             const context = getAiUsageContext();
             const answer = await withAiUsageContext({ searchId: context.searchId ?? randomUUID() }, () => interpret(text, signal));
             signal?.throwIfAborted();
-            const reading = validateInterpretation(answer, text);
+            const reading = validateInterpretation(withRequestedYear(answer, year), text);
             return tidied.notes.length ? { ...reading, notes: [...tidied.notes, ...reading.notes] } : reading;
         } catch (error) {
             signal?.throwIfAborted();

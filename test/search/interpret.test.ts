@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSearchInterpreter, validateInterpretation, SearchInterpretationError } from "../../server/search/interpret.ts";
+import { createSearchPlanner } from "../../server/search/plan.ts";
+import { SearchInputError } from "../../server/search/card-search.ts";
+import { findCardForValue } from "../../server/value/service.ts";
 import { getAiUsageContext, withAiUsageContext, getAiDispatchSignal, withAiDispatchSignal, withAcceptedAiResponse } from "../../server/ai/usage-context.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -81,6 +84,201 @@ test("1999 Charizard holo is interpreted without invented set, number or edition
     assert.equal(result.year, 1999);
     assert.deepEqual(result.ambiguous, ["set", "number", "edition"]);
 });
+test("Find uses the requested year exactly once, independent of the model year", async () => {
+    for (const [input, fields, expected] of [
+        ["1999 Charizard holo", { finish: "holo" }, 1999],
+        ["1999 Charizard holo", { finish: "holo", year: 2000 }, 1999],
+        ["１９９９ Charizard holo", { finish: "holo" }, 1999],
+        ["Charizard Base Set", { set: "Base Set", year: 1999 }, null],
+        ["1999 Charizard Base Set 1999", { set: "Base Set", year: 1999 }, 1999],
+        ["Charizard Base Set 4/102 1999 Holo", { set: "Base Set", number: "4/102", finish: "holo" }, 1999],
+        ["Charizard Base Set 2 4/130 2000 Holo", { set: "Base Set 2", number: "4/130", finish: "holo", year: 1999 }, 2000],
+    ] as const) {
+        let calls = 0;
+        const answer = Object.freeze(reading(fields));
+        const years: (number | undefined)[] = [];
+        const plan = createSearchPlanner({
+            interpret: createSearchInterpreter({ interpret: async () => { calls++; return answer; } }),
+            catalog: async query => { years.push(query.year); return { status: "not-found", candidates: [], truncated: false }; },
+            photoEditions: async choices => choices,
+        });
+        const result = await plan({ input });
+        assert.equal(calls, 1);
+        assert.deepEqual(years, [expected ?? undefined], input);
+        assert.equal(result.year, expected);
+        assert.equal(result.criteria.year, expected ?? 0);
+    }
+});
+
+test("the repeated-year Base Set request keeps its wording and one catalog year", async () => {
+    const input = "1999 base set Charizard 1999";
+    const answer = Object.freeze(reading({ year: 1999, set: "base set" }));
+    const interpret = createSearchInterpreter({ interpret: async text => { assert.equal(text, input); return answer; } });
+    const result = await interpret(input);
+    assert.equal(result.input, input);
+    assert.equal(result.year, 1999);
+    assert.equal(result.criteria.name, "Charizard");
+    assert.equal(result.criteria.set, "base set");
+    await assert.rejects(createSearchInterpreter({ interpret: async () => ({ ...answer, set: "Jungle" }) })(input), /set/);
+});
+
+test("a marked collector number or fraction never supplies a release year", async () => {
+    for (const [text, number, year] of [
+        ["Pikachu #2016", "2016", null], ["Pikachu # 2016", "2016", null], ["Pikachu No. 2016", "2016", null],
+        ["Pikachu number 2016", "2016", null], ["1999 Pikachu #2016", "2016", 1999],
+        ["2016 Pikachu #2016", "2016", 2016], ["Pikachu #25 2016", "25", 2016],
+        ["Pikachu 12/1999", "12/1999", null], ["Pikachu #1999/2000", "1999/2000", null],
+        ["Pikachu 2016 / 25 2021", "2016/25", 2021],
+    ] as const) {
+        for (const reported of [null, 2016]) {
+            const interpret = createSearchInterpreter({ interpret: async () => reading({ name: "Pikachu", number, year: reported }) });
+            const result = await interpret(text);
+            assert.equal(result.year, year, text);
+            assert.equal(result.criteria.number, number);
+        }
+    }
+    const byYear = await createSearchInterpreter({ interpret: async () => reading({ name: "Pikachu" }) })("Pikachu 2016");
+    assert.equal(byYear.year, 2016);
+    assert.equal(byYear.criteria.number, undefined);
+});
+
+test("only a complete and unambiguous marked number can displace a year", async () => {
+    const read = (number: string) => createSearchInterpreter({ interpret: async () => reading({ name: "Pikachu", number }) });
+    assert.equal((await read("12345")("Pikachu number 12345")).criteria.number, "12345");
+    await assert.rejects(read("1234")("Pikachu number 12345"), /collector number/);
+    assert.equal((await read("2016")("Pikachu #2016 #2016")).year, null);
+    assert.equal((await read("25/25")("Pikachu #25 25/25 2021")).year, 2021);
+    for (const input of ["Pikachu #2016 or #2021", "Pikachu 25/25 #25 25/99"])
+        await assert.rejects(read("2016")(input), /one card number/i);
+});
+
+test("No. in a printed name survives without making explicit numbers optional", async () => {
+    const name = "Pikachu No. 1 Trainer";
+    const named = createSearchInterpreter({ interpret: async () => reading({ name }) });
+    assert.deepEqual((await named(name)).criteria, { name });
+    const numbered = createSearchInterpreter({ interpret: async () => reading({ name, number: "25" }) });
+    assert.equal((await numbered(name + " #25")).criteria.number, "25");
+    const omitted = createSearchInterpreter({ interpret: async () => reading({ name: "Pikachu" }) });
+    await assert.rejects(omitted(name), /printed name/);
+    await assert.rejects(omitted("Pikachu number 25"), /collector number/);
+    await assert.rejects(omitted("Pikachu No. 2016"), /collector number/);
+});
+
+test("a named McDonald's Collection is a set, never a reason to strip a card's owner", async () => {
+    for (const year of [null, 2021]) {
+        const set = "McDonald's Collection 2021";
+        const interpret = createSearchInterpreter({ interpret: async () => reading({ name: "Pikachu", set, year }) });
+        const result = await interpret("Pikachu McDonald’s Collection 2021");
+        assert.equal(result.year, 2021);
+        assert.deepEqual(result.criteria, { name: "Pikachu", set });
+        await assert.rejects(interpret("Blaine's Pikachu McDonald's Collection 2021"), /printed name/);
+        const wrong = createSearchInterpreter({ interpret: async () => reading({ name: "Collection", set, year }) });
+        await assert.rejects(wrong("Pikachu McDonald's Collection 2021"), SearchInterpretationError);
+    }
+});
+
+test("Find and Check Value ask for one year before calling the interpreter or falling back to a wider search", async () => {
+    let calls = 0;
+    const interpret = createSearchInterpreter({ interpret: async () => { calls++; return reading({ year: 1999 }); } });
+    const unexpected = async (): Promise<never> => { calls++; throw Error("unexpected lookup"); };
+    const deps = { plan: createSearchPlanner({ interpret, catalog: unexpected }), printings: unexpected, get: unexpected };
+    for (const input of ["1999 Charizard 2021", "1999-2000 Charizard", "Charizard 1999 or 2000",
+        "Charizard 1999–00", "Charizard 1999/2000", "Charizard not 1999", "Charizard 1999 or later",
+        "Charizard not from 1999", "Charizard other than 1999", "Charizard pre-1999", "Charizard 1999 or before",
+        "Charizard, not a 1999 card", "Charizard except the original 1999 print", "Charizard 1999 and newer",
+        "Charizard 1999 onward", "1999 Charizard, not 1999", "Charizard 1999 or above",
+        "Charizard isn't 1999", "Charizard don’t want 1999", "Charizard 1999 excluded", "Charizard 1999 no thanks",
+        "Charizard before 1999", "Charizard older than 2000", "Charizard prior to 2000", "Charizard non-1999",
+        "Charizard without 1999 copyright", "Charizard anything but 1999", "Charizard rather than 1999"]) {
+        const clarify = (error: unknown) => error instanceof SearchInputError && /one release year/i.test(error.message);
+        await assert.rejects(deps.plan({ input }), clarify, input);
+        await assert.rejects(findCardForValue(input, undefined, deps), clarify, input);
+    }
+    assert.equal(calls, 0);
+});
+
+test("a negated finish does not negate the year", async () => {
+    const interpret = createSearchInterpreter({ interpret: async () => reading({ finish: "holo" }) });
+    for (const input of ["1999 Charizard holo not reverse holo", "Charizard holo not reverse holo 1999",
+        "Charizard holo not reverse holo from 1999"]) {
+        const result = await interpret(input);
+        assert.equal(result.year, 1999);
+        assert.equal(result.criteria.finish, "holo");
+    }
+    await assert.rejects(interpret("Charizard holo not reverse holo and not 1999"), /one release year/);
+    const plain = createSearchInterpreter({ interpret: async () => reading() });
+    assert.equal((await plain("Charizard no creases 1999")).year, 1999);
+    assert.equal((await interpret("Charizard from 1999 holo")).year, 1999);
+});
+
+test("purpose after a year is not a range, but an actual date range still needs clarification", async () => {
+    const read = createSearchInterpreter({ interpret: async input => reading({ year: 1999, finish: input.includes("holo") ? "holo" : null }) });
+    for (const input of ["Find a Charizard from 1999 to add to my collection", "Charizard holo 1999 to grade"])
+        assert.equal((await read(input)).year, 1999);
+    for (const end of ["2000", "00", "today", "now", "present", "date", "the present"])
+        await assert.rejects(read("Charizard 1999 to " + end), /one release year/i);
+});
+
+test("a missing model year cannot turn an excluded year or range into a required year", async () => {
+    let reads = 0;
+    const interpret = createSearchInterpreter({ interpret: async () => { reads++; return reading(); } });
+    const unexpected = async (): Promise<never> => { throw new Error("unexpected lookup"); };
+    const deps = { plan: createSearchPlanner({ interpret, catalog: unexpected }), printings: unexpected, get: unexpected };
+    for (const words of ["everything but 1999", "isnt 1999", "1999-present", "1999 – today", "1999 up"]) {
+        const input = "Charizard " + words;
+        await assert.rejects(interpret(input), SearchInputError, input);
+        await assert.rejects(findCardForValue(input, undefined, deps), SearchInputError, input);
+    }
+    assert.equal(reads, 0);
+    for (const words of ["1999 up for sale", "1999 - Base Set", "1999 to add to my collection"])
+        assert.equal((await interpret("Charizard " + words)).year, 1999);
+});
+
+test("condition and centering ratings cannot replace a collector fraction", async () => {
+    const read = (number: string, set: string | null = null) => createSearchInterpreter({ interpret: async () => reading({ number, set }) });
+    for (const [input, set, rating] of [
+        ["Charizard 4/102 9/10 condition", null, "9/10"],
+        ["Charizard 4/102 base set, 10/10 centering", "Base Set", "10/10"],
+        ["Charizard 9 / 10 condition 4/102", null, "9/10"],
+    ] as const) {
+        assert.equal((await read("4/102", set)(input)).criteria.number, "4/102");
+        await assert.rejects(read(rating, set)(input), /collector number/);
+    }
+    assert.equal((await read("9/10")("Charizard 9/10")).criteria.number, "9/10");
+    for (const input of ["Charizard 4/102 or 9/10", "Charizard 4/102 #9/10 condition", "Charizard 4/102 9/11 condition"])
+        await assert.rejects(read("4/102")(input), /one card number/i);
+});
+
+test("Check Value passes a single user's year to the catalog even when the AI drops it", async () => {
+    const years: (number | undefined)[] = [];
+    const plan = createSearchPlanner({
+        interpret: createSearchInterpreter({ interpret: async () => reading() }),
+        catalog: async query => { years.push(query.year); return { status: "not-found", candidates: [], truncated: false }; },
+        photoEditions: async choices => choices,
+    });
+    const result = await findCardForValue("1999 Charizard", undefined, {
+        plan, printings: async () => [], get: async () => { throw Error("unexpected price call"); },
+    });
+    assert.deepEqual(years, [1999]);
+    assert.deepEqual(result.options, []);
+});
+
+test("year repair never accepts malformed responses or repairs any other identity field", async () => {
+    const valid = reading({ year: 2000, set: "Base Set", number: "4/102", edition: "unlimited", finish: "holo", grader: "PSA", grade: "9" });
+    const input = "1999 Charizard Base Set 4/102 unlimited holo PSA 9";
+    const { year: missing, ...withoutYear } = valid;
+    const read = (answer: unknown) => createSearchInterpreter({ interpret: async () => answer });
+    assert.equal((await read(valid)(input)).year, 1999);
+    await assert.rejects(read(withoutYear)(input), SearchInterpretationError);
+    for (const change of [{ year: "1999" }, { year: 1999.5 }, { year: 0 }, { name: "Charizard 2000" }, { set: "Base Set 2000" },
+        { number: "4/130" }, { finish: "reverse-holo" }, { edition: "first-edition" }, { grader: "CGC" }, { grade: "10" },
+        { condition: "near-mint" }, { unsupported: ["other constraints"] }])
+        await assert.rejects(read({ ...valid, ...change })(input), SearchInterpretationError);
+    await assert.rejects(read(reading({ number: "1999" }))("1999 Charizard"), /collector number/);
+    await assert.rejects(read(reading())("Charizard #1999"), /collector number/);
+    await assert.rejects(read(reading())("1999 Blaine's Charizard"), /printed name/);
+});
+
 test("explicit set, number, finish and printing survive natural wording", () => {
     const result = validateInterpretation(reading({ set: "Base Set", number: "4/102", finish: "holo", edition: "first-edition" }),
         "Find me the best Charizard Base Set 4/102 first edition holo");
