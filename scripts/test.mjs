@@ -9,9 +9,9 @@ import { spawn } from "node:child_process";
 // renamed, deleted or skipped test cannot silently turn its gate green.
 const critical = process.argv.includes("--critical");
 const gates = ["sharedholds", "sharedcaps", "lease", "auth", "session", "allowlist", "denied", "ebay", "recovery", "verification", "credits", "openai", "crease", "photoCrease", "structural", "creaseTitle", "mint", "ink", "peel", "damage", "disclosure", "packing", "rawDisclosure",
-    "auction-ai", "auction-ebay", "auction-credits", "auction-notes", "auction-stop", "auction-catalog", "auction-wording"];
+    "auction-ai", "auction-ebay", "auction-credits", "auction-notes", "auction-stop", "auction-catalog", "auction-wording", "find-reattach"];
 const args = critical ? ["--test-reporter=tap", "--test-timeout=30000", "--test-name-pattern=^\\[critical:",
-    "test/ai/ledger-burst.test.ts", "test/lib/spending-lease.test.ts", "test/app.test.ts", "test/accounts/accounts.test.ts", "test/ebay/search-budget.test.ts",
+    "test/ai/ledger-burst.test.ts", "test/lib/spending-lease.test.ts", "test/app.test.ts", "test/accounts/accounts.test.ts", "test/accounts/balance.test.ts", "test/ebay/search-budget.test.ts",
     "test/pricing/research-budget.test.ts", "test/search/interpret.test.ts", "test/search/raw-live-regressions.test.ts",
     "test/search/deal-evaluation.test.ts", "test/search/listing-condition.test.ts", "test/auctions/safety.test.ts"] : [...process.argv.slice(2), "test/**/*.test.*"];
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pokemon-test-suite-"));

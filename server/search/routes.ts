@@ -127,10 +127,10 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const prepared = typeof preparationId === "string";
         const searchId = prepared ? preparationId : randomUUID();
         try {
-            const admitted = await access?.begin(req, res, searchId, req.body, prepared);
+            const admitted = await access?.begin(req, res, searchId, req.body, prepared, streaming);
             if (admitted !== undefined && typeof admitted !== "string") {
-                if (streaming && prepared && admitted.sameSearch && validSearchId(searchId))
-                    return { searchId, duplicate: admitted };
+                if (streaming && prepared && validSearchId(admitted.sameSearchId))
+                    return { searchId: admitted.sameSearchId, duplicate: admitted };
                 res.status(admitted.status).json(admitted.body);
                 return null;
             }
@@ -163,7 +163,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const start = async () => {
             const ticket = await admitSearch(req, res, true);
             if (ticket && !ticket.duplicate) await runs.start(ticket.searchId, {
-                kind: "new", criteria: req.body, prepared: !!access && ticket.searchId === permit,
+                kind: "new", criteria: req.body, prepared: !!access && validSearchId(permit),
             });
             return ticket;
         };
