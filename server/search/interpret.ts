@@ -36,6 +36,24 @@ interface Reading { name: string; set: string | null; number: string | null; yea
     finish: CardSearchRequest["finish"] | null; edition: CardSearchRequest["edition"] | null;
     grader: CardSearchRequest["grader"] | null; grade: string | null; condition: CardSearchRequest["condition"] | null; unsupported: string[] }
 
+/** Read the longest finish phrases first so the "holo" in "not reverse
+ * holo" cannot supply either a positive reverse or a positive standard foil. */
+function requestedFinish(input: string): Reading["finish"] {
+    const requested = new Set<Reading["finish"]>(), excluded = new Set<Reading["finish"]>();
+    const phrases = /\b(?:(?:reverse|rev\.?)[ -]?(?:holo(?:graphic|foil)?|foil)|reverse|non[ -]?(?:holo(?:graphic|foil)?|foil)|(?:(?:regular|normal)[ -]+)?holo(?:graphic|foil)?)\b/gi;
+    for (const match of input.matchAll(phrases)) {
+        const finish = /^rev/i.test(match[0]) ? "reverse-holo" : /^non/i.test(match[0]) ? "non-holo" : "holo";
+        const prefix = input.slice(0, match.index);
+        const negated = /\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+(?:(?:a|the)\s+)?$/i.test(prefix);
+        (negated ? excluded : requested).add(finish);
+    }
+    if (!requested.size && !excluded.size) return null;
+    const [finish] = requested;
+    if (requested.size !== 1 || !finish || excluded.has(finish))
+        return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
+    return finish;
+}
+
 export function validateInterpretation(value: unknown, input: string): SearchInterpretation {
     checkPriceText(input);
     if (!value || typeof value !== "object" || Array.isArray(value)) return fail("The card request could not be interpreted. Try the card name with its set or number.");
@@ -63,8 +81,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     if (r.number && (!numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase()) && !contains(cardText.replace(/\b(?:19|20)\d{2}\b/g, ""), r.number)) ||
         numbers.length && (!r.number || !numbers.includes(r.number.replace(/^#|\s+/g, "").toLowerCase())))
         return fail("The interpretation changed or invented a collector number.");
-    const finish = /\breverse[ -]?(?:holo|holographic)?\b/i.test(input) ? "reverse-holo"
-        : /\bnon[ -]?(?:holo|holographic)\b/i.test(input) ? "non-holo" : /\b(?:holo|holographic)\b/i.test(input) ? "holo" : null;
+    const finish = requestedFinish(input);
     const edition = /\b(?:1st|first)[ -]edition\b/i.test(input) ? "first-edition" : /\bshadowless\b/i.test(input) ? "shadowless" : /\bunlimited\b/i.test(input) ? "unlimited" : null;
     const grader = slab ? slab[1].toUpperCase() : /\b(?:raw|ungraded)\b/i.test(input) ? "raw" : null;
     // Strip collector fractions first so “4/102 HP” keeps HP but “120 HP” is a health stat.
