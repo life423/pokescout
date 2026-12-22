@@ -22,8 +22,8 @@ export async function soldSummaries(value: CardValue, optional: SoldSource | nul
     return [first];
 }
 
-interface Period { change_pct?: number | null; sales_count?: number | null; avg?: number | null; min?: number | null; max?: number | null }
-interface Market { region: string; currency: string; price: number; price_status: string; change_24h_pct?: number | null; periods?: Record<string, Period> }
+interface Period { sales_count?: number | null; avg?: number | null; min?: number | null; max?: number | null }
+interface Market { region: string; currency: string; price: number; price_status: string; periods?: Record<string, Period> }
 interface Variant { printing: string; condition: string | null; language: string; type: string; markets: Market[];
     grading?: { company: string; grade: number; qualifier: string | null; grade_label: string | null } }
 interface Product { external_ids: { tcgplayer: string }; variants: Variant[] }
@@ -75,9 +75,8 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
             const m = market(matching.filter(row => row.type === "graded" && row.grading?.company === target.grader
                 && row.grading.grade === Number(target.grade) && !row.grading.grade_label && !row.grading.qualifier && !target.qualifier));
             if (!m || m.price_status !== "current" || !Number.isFinite(m.price) || m.price <= 0) return null;
-            const period = m.periods?.["90d"];
             return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 90, cents: Math.round(m.price * 100),
-                periods: [{ days: 90, sales: count(period), changePct: change(period?.change_pct) }] };
+                periods: [salesWindow(m, 90)] };
         }
         const mix = target.condition === "any" ? value.mix : { [target.condition]: 1 };
         const all = CONDITION_ORDER.flatMap(condition => {
@@ -89,21 +88,9 @@ export function justTcgSource(product: unknown, signal?: AbortSignal, key = proc
         const selected = target.condition === "any" ? all : all.filter(row => row.condition === target.condition);
         const current = selected.filter(({ m }) => m.price_status === "current" && Number.isFinite(m.price) && m.price > 0);
         const price = mixedPrice(current.map(({ condition, m }) => ({ condition, price: m.price })), mix);
-        const previous = (days: number) => mixedPrice(current.flatMap(({ condition, m }) => {
-            const pct = change(days === 1 ? m.change_24h_pct : m.periods?.[days + "d"]?.change_pct);
-            return pct === null || pct <= -100 ? [] : [{ condition, price: m.price / (1 + pct / 100) }];
-        }), mix);
-        const before = previous(1);
-        const periods = [7, 30].map(days => {
-            const counts = selected.map(({ m }) => salesWindow(m, days).sales);
-            const old = previous(days);
-            return { days, sales: counts.length && counts.every(n => n !== null) ? counts.reduce((a, b) => a + b, 0) : null,
-                changePct: old && price !== null ? (price / old - 1) * 100 : null };
-        });
-        if (price !== null && before && periods.every(p => p.changePct === null))
-            periods.unshift({ days: 1, sales: null, changePct: (price / before - 1) * 100 });
+        const periods = [7, 30].map(days => together(days, selected.map(({ m }) => salesWindow(m, days))));
         return { source: "justtcg", estimated: true, salesUsed: 0, windowDays: 0, cents: price === null ? null : Math.round(price * 100),
-            periods, conditions, change24hCents: before === null || price === null ? null : Math.round((price - before) * 100) };
+            periods, conditions };
     }};
 }
 
@@ -114,10 +101,19 @@ function salesWindow(market: Market, days: number): SalesWindow {
     const price = (n?: number | null) => sales && typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
     return { days, sales, average: price(period?.avg), low: price(period?.min), high: price(period?.max) };
 }
+/** Several conditions' sales in one window as one: the average is over every sale, not over the conditions. */
+function together(days: number, windows: SalesWindow[]): SalesWindow {
+    if (!windows.length || windows.some(window => window.sales === null)) return { days, sales: null, average: null, low: null, high: null };
+    const sold = windows.filter(window => window.sales! > 0);
+    const sales = sold.reduce((sum, window) => sum + window.sales!, 0);
+    const all = (pick: (window: SalesWindow) => number | null) => {
+        const values = sold.map(pick);
+        return values.length && values.every(n => n !== null) ? values as number[] : null;
+    };
+    const total = all(window => window.average === null ? null : window.average * window.sales!), low = all(window => window.low), high = all(window => window.high);
+    return { days, sales, average: total && Math.round(total.reduce((a, b) => a + b, 0) / sales * 100) / 100, low: low && Math.min(...low), high: high && Math.max(...high) };
+}
 function count(period?: Period) {
     const n = period?.sales_count;
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
-}
-function change(n?: number | null) {
-    return typeof n === "number" && Number.isFinite(n) ? n : null;
 }

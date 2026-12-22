@@ -117,11 +117,10 @@ export function CardValuePanel({ catalogId, finish, firstEdition = false, initia
         </div>
         {current?.sold && <div className={styles.marketActivity} aria-live="polite">
             <strong>JustTCG</strong>
-            {quotePending ? <span>Loading sales and trends…</span>
-                : quote?.periods?.some(p => p.sales !== null || p.changePct !== null) ? quote.periods.filter(p => p.sales !== null || p.changePct !== null).map(p => <span key={p.days}>
-                    {p.days === 1 ? "24 hours" : p.days + " days"} · {p.sales === null ? "Sales unavailable" : p.sales.toLocaleString() + (p.sales === 1 ? " sale" : " sales")}
-                    {p.changePct !== null && <> · Price {p.changePct > 0 ? "+" : ""}{p.changePct.toFixed(1)}%</>}
-                </span>) : <span>Sales and trends unavailable for this selection</span>}
+            {quotePending ? <span>Loading sales…</span>
+                : quote?.periods?.some(window => window.sales !== null) ? quote.periods.filter(window => window.sales !== null).map(window => <span key={window.days}>
+                    {[`${window.days} days`, salesCount(window), averageText(window)].filter(Boolean).join(" · ")}
+                </span>) : <span>Sales unavailable for this selection</span>}
         </div>}
         {suggestions.length > 0 && <div className={styles.chips} role="group" aria-label="From your scan">
             <span className={styles.fieldLabel}>From your scan</span>
@@ -539,11 +538,14 @@ function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: 
     </section>;
 }
 
+const salesCount = ({ sales }: SalesWindow) => sales ? `${sales.toLocaleString("en-US")} ${sales === 1 ? "sale" : "sales"}` : "No sales";
+const averageText = ({ sales, average }: SalesWindow) => average === null ? null : `${sales === 1 ? "Sold for" : "Average"} ${money(average)}`;
 /** One window's sale total: "10 sales in 30 days" over the average and the range they sold for. */
-function SaleTotal({ window: { days, sales, average, low, high } }: { window: SalesWindow }) {
+function SaleTotal({ window }: { window: SalesWindow }) {
+    const { days, sales, low, high } = window, average = averageText(window);
     if (sales === null) return null;
     const range = sales > 1 && low !== null && high !== null && low !== high ? `${money(low)} to ${money(high)}` : null;
-    return <span className={styles.saleTitle} data-none={sales === 0 || undefined}>{sales === 0 ? "No sales" : `${sales.toLocaleString("en-US")} ${sales === 1 ? "sale" : "sales"}`} in {days} days{average !== null && <small>{sales === 1 ? "Sold for" : "Average"} {money(average)}{range && <><span className={styles.totalDot}> · </span><span className={styles.totalRange}>{range}</span></>}</small>}</span>;
+    return <span className={styles.saleTitle} data-none={sales === 0 || undefined}>{salesCount(window)} in {days} days{average !== null && <small>{average}{range && <><span className={styles.totalDot}> · </span><span className={styles.totalRange}>{range}</span></>}</small>}</span>;
 }
 
 function SaleEvidence({ value, counted }: { value: CardValue; counted: CheckedSale[] }) {

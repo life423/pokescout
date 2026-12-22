@@ -87,7 +87,7 @@ export interface ConditionEstimate { condition: ConditionCode | "any"; price: nu
 
 /** What sold in one window: how many, and at what prices. A null count means the source didn't say. */
 export interface SalesWindow { days: number; sales: number | null; average: number | null; low: number | null; high: number | null }
-/** TCGplayer-side sale totals for one raw condition. No source gives the individual sales. */
+/** Sale totals for one raw condition. No source gives the individual sales. */
 export interface ConditionSales { condition: ConditionCode; windows: SalesWindow[] }
 
 export interface SoldSummary {
@@ -97,8 +97,8 @@ export interface SoldSummary {
     salesUsed: number;
     /** Zero when no sold window applies. */
     windowDays: number;
-    periods?: { days: number; sales: number | null; changePct: number | null }[];
-    change24hCents?: number | null;
+    /** The chosen condition's or grade's sales; for any condition, every condition's together. */
+    periods?: SalesWindow[];
     /** Raw cards: every condition's sale totals, whichever condition is chosen. */
     conditions?: ConditionSales[];
 }

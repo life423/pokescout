@@ -31,7 +31,7 @@ test("Value keeps price context through loading and retry, defaults to sales and
                 return route.fulfill({ status: 503, json: { error: "Please retry." } });
             }
             assert.equal(route.request().headers().accept, "application/x-ndjson");
-            const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 12, changePct: 4.2 }, { days: 30, sales: 43, changePct: -1.1 }],
+            const sold = [{ source: "justtcg", periods: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }],
                 conditions: [{ condition: "LP", windows: [{ days: 7, sales: 1, average: 410, low: 410, high: 410 }, { days: 30, sales: 43, average: 431.2, low: 380, high: 1475 }] },
                     { condition: "HP", windows: [{ days: 7, sales: 0, average: null, low: null, high: null }, { days: 30, sales: null, average: null, low: null, high: null }] }] }];
             return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ value: { ...answer, sold: [] } }) + "\n" + JSON.stringify({ sold }) + "\n" });
@@ -70,7 +70,8 @@ test("Value keeps price context through loading and retry, defaults to sales and
     const tabs = page.getByRole("tab");
     const sold = page.getByRole("tab", { name: "eBay sales" });
     await sold.waitFor();
-    await page.getByText(/7 days · 12 sales · Price \+4.2%/).waitFor();
+    await page.getByText("7 days · 1 sale · Sold for $410.00", { exact: true }).waitFor();
+    await page.getByText("30 days · 43 sales · Average $431.20", { exact: true }).waitFor();
     assert.equal(await tabs.first().innerText(), "eBay sales");
     assert.equal(await sold.getAttribute("aria-selected"), "true");
     assert.equal(await status.count(), 0);
