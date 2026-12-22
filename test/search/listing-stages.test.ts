@@ -426,6 +426,48 @@ test("both condition modes and repeat searches reuse one target-independent comb
     assert.equal(JSON.stringify(prompt).includes("criteria"), false);
 });
 
+test("exact raw Buy It Now searches skip paid identity for a complete single-photo gallery", async () => {
+    const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, 1) };
+    const local = { ...input, searchId: "029bf346-d742-46e0-8af3-72cba514786e" };
+    let ready = 0, loaded = 0;
+    const reviewer = createListingReviewer({ ...base, ready: async () => { ready++; }, details: async () => summary,
+        images: async urls => { loaded++; return base.images(urls); },
+        readSaved: readReviewContext, save: saveReviewContext,
+        read: async () => assert.fail("one held photo cannot qualify for a raw condition check"),
+        saveReceipt: async () => assert.fail("no identity reading to save") });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const result = await reviewer(local);
+        assert.equal(ready, attempt); assert.equal(loaded, attempt);
+        assert.equal(result.preflightExcluded, true);
+        assert.equal(result.analysisOutcome, "assessed");
+        assert.equal(result.needsFullReview, false);
+        assert.equal(result.eligibleForComparison, false);
+        assert.equal(result.conditionAssessment?.grade, null);
+        assert.equal(result.reviewedPhotoCount, 0);
+        assert.equal(result.availablePhotoCount, 1);
+        assert.deepEqual(result.listingSnapshot?.images, summary.images);
+        const saved = await readReviewContext(local.searchId, local.listingId);
+        assert.equal(saved?.review.preflightExcluded, true);
+        assert.equal(saved?.photoEvidence, undefined);
+    }
+});
+
+test("one sampled photo, unresolved printing and download failures stay on their existing paths", async () => {
+    for (const scenario of ["preview", "broad", "fallback", "unavailable"]) {
+        const count = scenario === "preview" || scenario === "fallback" ? 2 : 1;
+        const summary = { ...details, fromSearchSummary: true, images: details.images.slice(0, count) };
+        const cache = analysisCache();
+        const reviewer = createListingReviewer({ ...base, ...cache, details: async () => summary,
+            images: async urls => scenario === "unavailable" || scenario === "fallback" && urls[0] === summary.images[0]
+                ? [] : base.images(urls) });
+        const report = await reviewer(scenario === "broad" ? { ...input, criteria: { name: "Mewtwo" } } : input);
+        assert.equal(report.preflightExcluded, undefined, scenario);
+        assert.equal(report.analysisOutcome, scenario === "unavailable" ? "no-usable-photos" : "assessed", scenario);
+        assert.equal(cache.calls.length, scenario === "unavailable" ? 0 : 1, scenario);
+        if (scenario === "fallback") assert.equal(report.photos[0]?.url, summary.images[1]);
+    }
+});
+
 test("one-photo galleries skip the paid condition check; two or more use only the single combined full call", async () => {
     for (const count of [1, 2, 3]) {
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :

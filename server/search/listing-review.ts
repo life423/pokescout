@@ -851,7 +851,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     ...(identifiedCard && { identifiedCard }),
                     ...(identityConfirmed && identifiedCard && { resolvedCriteria }),
                     eligibleForComparison: Boolean(reviewStage === "condition" && result.eligibleForComparison && complete),
-                    needsFullReview: !preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
+                    needsFullReview: !result.preflightExcluded && resultMode !== "deep" && analysisOutcome === "assessed" && result.verdict !== "conflicting-evidence" };
                 observe(() => listingRows(details, review, photoEvidence?.photos ?? [], TEXT_MODEL, searchId));
                 const saved = analysisOutcome === "assessed" ? await dependencies.save(searchId, criteria, review, photoEvidence) : review;
                 return saved === review ? review : { ...saved, listingSnapshot, refreshedTerms: freshTerms };
@@ -912,6 +912,19 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const result = reconcileListingReading({ observations: [], issues: [] }, details, criteria, [], at, destination);
                 const remainingQuestions = [...result.remainingQuestions!, "No usable seller photos were available. Open the listing to inspect the available evidence."];
                 return finish({ ...result, summary: "No usable seller photos were available. No photo check was run.", remainingQuestions, warnings: remainingQuestions, eligibleForComparison: false }, unknownCondition("Assessment unavailable: no seller images could be loaded. Retry the image downloads."), "no-usable-photos", resultMode === "deep" ? "condition" : "identity");
+            }
+            // rankOffers already excludes a complete single-photo gallery from raw
+            // grading. Skip paid triage only after loading that entire held gallery.
+            // Broad searches still need identity for grouping, even on one photo.
+            if (mode === "initial" && !graded && criteria.set && criteria.number &&
+                details.fromSearchSummary && details.buyingOption === "FIXED_PRICE" &&
+                !receipt && (!savedContext || savedContext.review.preflightExcluded) && !replaySavedAiOnly() &&
+                details.images.length === 1 && images.length === 1 && photoCoverage.failed === 0 && photoCoverage.omitted === 0) {
+                identityTriage = "rejected";
+                listingSnapshot.match = "candidate";
+                const result = reconcileListingReading({ observations: [], issues: [] }, details, criteria, [], at, destination);
+                const summary = "Only one seller photo was available. A condition check needs two views.";
+                return finish({ ...result, preflightExcluded: true, summary, remainingQuestions: [summary], eligibleForComparison: false });
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
             // Condition comes only from the photos: no seller condition wording reaches the AI.
