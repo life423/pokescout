@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { priceAxis, railPosition, railState, ruledOutReasons, stemLevels, type CheckedPhoto } from "../../client/src/search-progress-view.ts";
+import { priceAxis, railPosition, railState, ruledOutReasons, seatRail, startCheck, type CheckedPhoto } from "../../client/src/search-progress-view.ts";
 
 const photo = (id: string, verdict: CheckedPhoto["verdict"], note?: string): CheckedPhoto => ({ id, image: "", verdict, look: "identity", note });
 
@@ -34,8 +34,30 @@ test("a field spanning hundreds to thousands of dollars gets a logarithmic axis"
     assert.equal(railPosition(5, axis), 0);
 });
 
+const seats = (at: number[], rows: number, seated?: Map<string, number>, room = 50) => seatRail(at.map((value, i) => ({ id: String(i), at: value, room })), rows, seated);
+
 test("kept copies at close prices step up so their thumbnails don't overlap", () => {
-    assert.deepEqual(stemLevels([.1, .2, .5, .13], .05), [0, 0, 0, 1]);
-    assert.deepEqual(stemLevels([.1, .12, .5, .13], .05), [0, -1, 0, 1], "a raised stem keeps clear of the label below it");
-    assert.deepEqual(stemLevels([.1, .14, .15, .5], .05, 2), [0, 1, -1, 0], "a copy with no room becomes a point only");
+    assert.deepEqual([...seats([100, 200, 500, 130], 3).entries()].sort(), [["0", 0], ["1", 0], ["2", 0], ["3", 1]]);
+    assert.equal(seats([100, 120, 500, 130], 3).get("1"), -1, "a raised stem keeps clear of the label below it");
+    assert.equal(seats([100, 140, 150, 500], 2).get("2"), -1, "a copy with no room becomes a point only");
+});
+
+test("a kept copy never loses its photo to a new arrival", () => {
+    const before = new Map([["0", 0]]);
+    assert.deepEqual([...seats([100, 90], 1, before).entries()], [["0", 0], ["1", -1]]);
+    assert.equal(seats([100, 90], 1).get("0"), -1, "without the seat the cheaper newcomer would have taken it");
+    assert.equal(seats([100], 1, new Map([["0", 1]])).get("0"), 0, "a row that no longer exists is seated again");
+});
+
+test("a copy that passed stays kept through its condition check, then follows the new verdict", () => {
+    const next = { id: "a", image: "", look: "condition" as const };
+    const checking = startCheck([photo("b", "busy"), photo("a", "pass", "Your card")], next);
+    assert.deepEqual(checking.map(item => item.id), ["a", "b"]);
+    assert.equal(checking[0]!.verdict, "busy");
+    assert.equal(railState(checking[0]), "kept");
+    assert.equal(railState(startCheck(checking, next)[0]), "kept", "a retried check changes nothing");
+    assert.equal(railState({ ...checking[0]!, verdict: "fail" }), "ruled-out");
+    assert.equal(railState({ ...checking[0]!, verdict: "unchecked" }), "unsure");
+    for (const verdict of ["fail", "unchecked"] as const) assert.equal(railState(startCheck([photo("a", verdict)], next)[0]), "busy");
+    assert.equal(railState(startCheck([], next)[0]), "busy");
 });

@@ -12,7 +12,7 @@ import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import orbitStyles from "./Orbit.module.css";
 import { foilTilt } from "../foil.ts";
 import { SearchProgress } from "./SearchProgress";
-import type { CheckedPhoto, RailListing } from "../search-progress-view";
+import { startCheck, type CheckedPhoto, type RailListing } from "../search-progress-view";
 import { PriceRail } from "./PriceRail";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
@@ -446,7 +446,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 const source = workflow.current?.data, listing = source && [...source.verified, ...source.candidates].find(item => item.id === id), image = listing?.image;
                 // A listing that already has a first look is back for its condition check.
                 const look = usesGradedQueue(workflow.current?.criteria ?? criteria) ? "label" as const : workflow.current?.reviews[id]?.result ? "condition" as const : "identity" as const;
-                if (image) setCheckedPhotos(previous => [{ id, image, title: listing?.title, verdict: "busy" as const, look }, ...previous.filter(photo => photo.id !== id)]);
+                if (image) setCheckedPhotos(previous => startCheck(previous, { id, image, title: listing?.title, look }));
             } },
             reviewed: (id, entry) => { if (active() && workflow.current) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
