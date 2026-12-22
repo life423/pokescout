@@ -1,4 +1,5 @@
 import { auditSearch, type RunMetrics } from "../db/search-audit.ts";
+import { referenceForChoice } from "../db/catalog-images.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
@@ -286,7 +287,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             phase: (phase: WorkflowPhase, total: number) => emit(run, { type: "phase", phase, total }),
             started: (listingId: string) => emit(run, { type: "started", listingId }),
             reviewed: (listingId: string, entry: ReviewEntry, completed: number) => emit(run, { type: "reviewed", listingId, entry, completed }),
-            resolved: (group: PrintingGroup) => emit(run, { type: "resolved", group }),
+            resolved: (group: PrintingGroup) => emit(run, { type: "resolved", group: { ...group,
+                card: referenceForChoice(group.card, group.criteria.edition, group.criteria.finish) } }),
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
             preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
         };

@@ -15,6 +15,7 @@ import { ownerWarnings } from "./accounts/owner.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
+import { catalogLibrary } from "./db/catalog-images.ts";
 import { shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
 import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";
@@ -94,6 +95,7 @@ const searchAccess = createSearchAccess({ balance });
 const dependencies = defaultAccountDependencies();
 const accounts = accountRoutes({ ...dependencies, balance });
 app.use("/api", accounts.gate);
+app.get("/api/catalog/photos/:id/:edition/:finish", catalogLibrary.metadata);
 // Card photos for the in-person grader are larger than any other request body.
 app.use("/api/photo-grade", express.json({ limit: "34mb" }));
 app.use("/api/value/scan", express.json({ limit: "6mb" }));
@@ -174,6 +176,11 @@ app.use(accounts.callback);
 app.use("/api", (req, res) => {
     res.status(404).json({ error: "Not found" });
 });
+
+// Approved display assets only. Regular image tags cannot send the local API marker.
+app.use("/catalog/images", rateLimit({ windowMs: 60_000, max: 300 }));
+app.get("/catalog/images/:digest.webp", catalogLibrary.image);
+app.use("/catalog/images", (_req, res) => { res.sendStatus(404); });
 
 const favorites = await createFavorites();
 app.get("/favorites/catalog.json", (_req, res) => {
@@ -273,7 +280,7 @@ server.listen(PORT, LISTEN_HOST, () => {
     }
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
     // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
-    void startDatabase(shutdown.signal);
+    void startDatabase(shutdown.signal).then(db => db && catalogLibrary.refresh());
     snipes.start();
     keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
     // A no-op unless MOVERS_ENABLED=true, and never in tests or replay.

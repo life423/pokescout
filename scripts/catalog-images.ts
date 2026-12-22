@@ -1,0 +1,80 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import sql from "mssql";
+import sharp from "sharp";
+import { dbSettings } from "../server/db/config.ts";
+import { getPool, closePool } from "../server/db/pool.ts";
+import { validFront, type CatalogFront } from "../server/db/catalog-images.ts";
+
+// Operator-only, outside the web app. A reviewed local front, never a URL.
+// preview <review.json> <front.jpg> | publish <review.json> <front.jpg> <preview SHA-256> | revoke <SHA-256>
+type Review = Omit<CatalogFront,"digest"|"width"|"height"> & {
+    sourceHash: string; frontVerified: boolean; permission: "owner-approved" | "licensed";
+};
+const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+export async function prepareFront(original: Buffer, review: Review) {
+    if (original.length > 12_000_000 || review.frontVerified !== true ||
+        !["owner-approved","licensed"].includes(review.permission) || review.sourceHash !== sha(original))
+        throw Error("Check source hash, permission and front approval.");
+    const input = sharp(original,{limitInputPixels:24_000_000});
+    const m = await input.metadata();
+    if (!["jpeg","png","webp"].includes(m.format) || (m.pages ?? 1) !== 1)
+        throw Error("Use one reviewed still front.");
+    // No generative fill or retouching. Strip source metadata, preserve card borders.
+    const { data:bytes, info } = await input.autoOrient().resize(1600,2200,{fit:"inside",withoutEnlargement:true})
+        .webp({lossless:true}).toBuffer({resolveWithObject:true});
+    const {catalogId,language,name,set,number,edition,finish} = review;
+    const photo = {catalogId,language,name,set,number,edition,finish,digest:sha(bytes),width:info.width,height:info.height};
+    if (!validFront(photo) || bytes.length > 2_097_152 || info.width/info.height < 0.65 || info.width/info.height > 0.8)
+        throw Error("Check exact printing, size and full-card framing.");
+    return {photo,bytes};
+}
+
+export async function publishFront(pool:sql.ConnectionPool, review:Review, original:Buffer, approvedDigest:string) {
+    const { photo,bytes } = await prepareFront(original,review);
+    if (photo.digest !== approvedDigest) throw Error("Preview has changed. Review the prepared image.");
+    const result = await pool.request().input("hash",sql.Char(64),photo.digest)
+        .input("catalog",sql.VarChar(40),photo.catalogId).input("name",sql.NVarChar(120),photo.name)
+        .input("set",sql.NVarChar(120),photo.set).input("number",sql.VarChar(24),photo.number)
+        .input("edition",sql.VarChar(20),photo.edition).input("finish",sql.VarChar(16),photo.finish)
+        .input("w",sql.Int,photo.width).input("h",sql.Int,photo.height)
+        .input("webp",sql.VarBinary(sql.MAX),bytes).input("original",sql.Char(64),review.sourceHash)
+        .input("permission",sql.VarChar(32),review.permission)
+        .query(`INSERT INTO catalog.reference_images
+            (image_sha, catalog_id, lang, card_name, set_name, collector_number, edition, finish,
+             width, height, webp, original_sha, permission)
+            SELECT @hash, @catalog, 'en', @name, @set, @number, @edition, @finish, @w, @h, @webp, @original, @permission
+            WHERE NOT EXISTS (SELECT 1 FROM catalog.reference_images WITH (UPDLOCK,HOLDLOCK)
+                WHERE image_sha=@hash AND revoked_at IS NULL AND catalog_id=@catalog AND lang='en'
+                AND edition=@edition AND finish=@finish AND card_name=@name AND set_name=@set
+                AND collector_number=@number AND original_sha=@original AND permission=@permission)`);
+    return { photo, inserted:result.rowsAffected[0] };
+}
+
+async function main([mode, manifest, input, digest]:string[]) {
+    const settings = dbSettings();
+    if (mode === "revoke" && settings && /^[a-f0-9]{64}$/.test(manifest)) {
+        const pool = await getPool(settings);
+        const result = await pool.request().input("hash",sql.Char(64),manifest)
+            .query("UPDATE catalog.reference_images SET revoked_at=SYSUTCDATETIME() WHERE image_sha=@hash AND revoked_at IS NULL");
+        console.log({revoked:result.rowsAffected[0]});
+        return;
+    }
+    if (!manifest || !input || !["preview","publish"].includes(mode)) throw Error("Supply preview or publish, review file and photo.");
+    const review = JSON.parse(await readFile(manifest,"utf8")) as Review;
+    const original = await readFile(input);
+    if (mode === "preview") {
+        const {photo,bytes} = await prepareFront(original,review);
+        console.log({photo,size:bytes.length});
+        return;
+    }
+    if (!settings || !digest) throw Error("Publish requires SQL and an approved preview hash.");
+    console.log(await publishFront(await getPool(settings),review,original,digest));
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    main(process.argv.slice(2)).catch(err => {
+        console.error("Catalog operation failed.",err.number ?? err.code ?? err.message);
+        process.exitCode=1;
+    }).finally(closePool);
+}

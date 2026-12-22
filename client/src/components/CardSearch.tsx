@@ -1,6 +1,6 @@
 import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import { rawConditionFilters, type RawConditionFilter } from "../../../shared/card-search.ts";
-import { catalogPhotosForEdition, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isLibraryImage, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
@@ -61,25 +61,30 @@ const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => rang
 function SearchIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>; }
 /** Catalog reference photos are restricted to catalog hosts and the individually verified reference scan. */
 function catalogPhoto(value: string | undefined): string | null {
-    if (value && isVerifiedCatalogPhoto(value)) return value;
+    if (value && (isVerifiedCatalogPhoto(value) || isLibraryImage(value))) return value;
     try {
         const url = new URL(value ?? "");
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
     } catch { return null; }
 }
-function CatalogArtwork({ card, edition, pulled = false }: { card: CatalogChoice; edition: string; pulled?: boolean }) {
+function thumbnail(card: CatalogChoice, edition: string, finish: string) {
+    return catalogPhotosForEdition(card, edition, finish).map(catalogPhoto).find(Boolean) ?? null;
+}
+function CatalogArtwork({ card, edition, finish, pulled = false }: { card: CatalogChoice; edition: string; finish: string; pulled?: boolean }) {
     // Catalog artwork is a reference. Seller photos determine the actual printing.
-    const sources = catalogPhotosForEdition(card, edition).map(catalogPhoto).filter((url): url is string => Boolean(url))
+    const sources = catalogPhotosForEdition(card, edition, finish).map(catalogPhoto).filter((url): url is string => Boolean(url))
         .flatMap(url => url.startsWith("https://assets.tcgdex.net/") && url.endsWith("/low.webp")
             ? [url.replace("/low.webp", "/high.webp"), url] : [url]);
     const [attempt, setAttempt] = useState(0);
-    useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage, edition]);
+    useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage, card.referenceImage?.url, edition, finish]);
     const image = sources[attempt];
     return <figure className={`${styles.referenceArtwork} ${pulled ? styles.pulled : ""}`}>
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setAttempt(value => value + 1)} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
-        {image && <figcaption>Catalog photo. Edition may vary.</figcaption>}
+        {image && <figcaption>{isLibraryImage(image)
+            ? <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
+            : "Catalog photo. Edition may vary."}</figcaption>}
     </figure>;
 }
 
@@ -601,13 +606,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             set: form.condition !== "any", meter: form.condition.includes("mint") ? 4 : form.condition === "lightly-played" ? 3 : form.condition === "moderately-played" ? 2 : form.condition === "heavily-played" ? 1 : undefined }] : []),
         { key: "price", label: "Price", value: priceValue, set: priceValue !== "Any" },
         { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any",
-            set: Boolean(selectedCard && !choicesOpen || form.set || form.number), thumb: selectedCard && !choicesOpen ? catalogPhotosForEdition(selectedCard, form.edition).map(catalogPhoto).find(Boolean) ?? null : null },
+            set: Boolean(selectedCard && !choicesOpen || form.set || form.number), thumb: selectedCard && !choicesOpen ? thumbnail(selectedCard, form.edition, form.finish) : null },
         { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish, set: form.finish !== "any", swatch: form.finish },
         { key: "edition", label: "Edition", value: form.edition === "any" ? "Any" : editionLabel, set: form.edition !== "any" },
     ];
     const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
     const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
-    const summaryThumb = selectedCard ? catalogPhotosForEdition(selectedCard, form.edition).map(catalogPhoto).find(Boolean) ?? null : null;
+    const summaryThumb = selectedCard ? thumbnail(selectedCard, form.edition, form.finish) : null;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
     const folded = busy || Boolean(result);
     // Progress sits above the results; a finished summary comes after them in the page (beside them on wide screens).
@@ -711,7 +716,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 onSkip={zipPrompt === "search" ? () => { skippedZip.current = true; setZipPrompt(false); void search(); } : undefined} />}
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
-            <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} pulled={pulledCard === selectedCard.catalogId} />
+            <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} finish={form.finish} pulled={pulledCard === selectedCard.catalogId} />
             <div key={`info-${selectedCard.catalogId}`} className={`${styles.yourCardInfo} ${pulledCard === selectedCard.catalogId ? styles.rolledIn : ""}`}>
                 <p className={styles.matched}>Catalog reference</p>
                 <h3 id="your-card-name" ref={planHeading} tabIndex={-1}>{selectedCard.name}</h3>
@@ -724,7 +729,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <div className={styles.lookingFor}><span>Looking for</span>{!slab ? <><span className={styles.pill}>Ungraded</span><span className={styles.pill}>{conditionLabel}</span></> : <SlabLabel grader={slab.grader} grade={slab.grade} size="sm" />}<span className={styles.pill}>{editionLabel}</span></div>
                 <div className={styles.notThis}><span>Not this card?</span>
                     {plan.choices.filter(card => card.catalogId !== selectedCard.catalogId).slice(0, 3).map(card => <button key={card.catalogId} type="button" className={styles.altCard} {...orbitHandlers} onClick={() => { setPulledCard(card.catalogId); chooseCard(card); }}>
-                        {catalogPhoto(card.image ?? card.fallbackImage) && <span className={styles.peek} aria-hidden="true"><img src={catalogPhoto(card.image ?? card.fallbackImage)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
+                        {thumbnail(card, form.edition, form.finish) && <span className={styles.peek} aria-hidden="true"><img src={thumbnail(card, form.edition, form.finish)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
@@ -742,7 +747,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
             <p>{plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
             {plan.choices.length > 0 && <div className={styles.catalogChoices}>{plan.choices.map(card => <button key={card.catalogId} type="button" onClick={() => chooseCard(card)} aria-pressed={selectedCatalogId === card.catalogId}>
-                {catalogPhoto(card.image ?? card.fallbackImage) && <span className={styles.choiceThumb} aria-hidden="true"><img src={catalogPhoto(card.image ?? card.fallbackImage)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
+                {thumbnail(card, form.edition, form.finish) && <span className={styles.choiceThumb} aria-hidden="true"><img src={thumbnail(card, form.edition, form.finish)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
                 <span className={styles.choiceText}><strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span></span>
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>}

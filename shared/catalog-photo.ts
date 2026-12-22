@@ -50,17 +50,23 @@ export function printingPhoto(card: PhotoCard & { image?: string | null; imageEd
     return card.image && card.imageEdition === wanted ? card.image : null;
 }
 
+export const isLibraryImage = (url?: string) => !!url && /^\/catalog\/images\/[a-f0-9]{64}\.webp$/.test(url);
+
 /** The catalog photos worth showing, best first. For a multi-edition card and a selected
  * edition, only photos confirmed to show that edition qualify; otherwise the card tile shows. */
-export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition">, edition: string): string[] {
+export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition" | "referenceImage"> & Partial<Pick<CatalogChoice, "finishes">>, edition: string, finish?: string): string[] {
+    const reference = card.referenceImage;
+    const selectedFinish = finish && finish !== "any" ? finish : card.finishes?.length === 1 ? card.finishes[0] : undefined;
+    const local = reference && reference.edition === edition && reference.finish === selectedFinish &&
+        isLibraryImage(reference.url) ? [reference.url] : [];
     const verified = verifiedFor(card);
     const selected = edition === "any" ? card.edition ?? "any" : edition;
     if (verified) {
-        if (selected === "unlimited" || selected === "any") return [verified.unlimited];
-        if (selected === "first-edition" && verified.first) return [verified.first];
+        if (selected === "unlimited" || selected === "any") return [...local, verified.unlimited];
+        if (selected === "first-edition" && verified.first) return [...local, verified.first];
     }
-    const strict = EDITIONS.includes(edition) && isTwoEditionSet(card.set);
-    return ([[card.image, card.imageEdition], [card.fallbackImage, card.fallbackImageEdition]] as const)
-        .filter(([url, shown]) => Boolean(url) && (!strict || shown === edition))
-        .map(([url]) => url!);
+    const strict = EDITIONS.includes(selected) && isTwoEditionSet(card.set);
+    return [...local, ...([[card.image, card.imageEdition], [card.fallbackImage, card.fallbackImageEdition]] as const)
+        .filter(([url, shown]) => Boolean(url) && !isLibraryImage(url) && (!strict || shown === selected))
+        .map(([url]) => url!)];
 }

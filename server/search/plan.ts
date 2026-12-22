@@ -6,6 +6,7 @@ import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { planSearch } from "./interpret.ts";
 import { resolveCatalog } from "./catalog.ts";
 import { withCatalogPhotoEditions } from "./catalog-photo-edition.ts";
+import { referenceForChoice } from "../db/catalog-images.ts";
 
 // Slow preparation can precede any listing audit. Only log the phase and time.
 async function timed<T>(phase: "interpret" | "catalog" | "stock-photo", task: () => Promise<T>) {
@@ -91,7 +92,8 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const requiresReview = graded
             ? !readyToSearch && (found.candidates.length > 0 || !(criteria.set && criteria.number))
             : !readyToSearch && found.candidates.length > 0;
-        const choices = await timed("stock-photo", () => referencePhotos(found.candidates, criteria.edition, photoEditions, signal, photoDeadline));
+        const references = found.candidates.map(c => referenceForChoice(c, criteria.edition, criteria.finish));
+        const choices = await timed("stock-photo", () => referencePhotos(references, criteria.edition, photoEditions, signal, photoDeadline));
         signal?.throwIfAborted();
         return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview,
             catalogStatus: found.status, ...(found.truncated && { truncated: true }), choices, notes };

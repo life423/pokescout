@@ -243,7 +243,7 @@ export async function printingsFromChoices(choices: readonly CatalogChoice[], ge
                 ? [standard, { ...base, finish, firstEdition: true, edition: "first-edition" as const }] : [standard];
         });
         return Promise.all(printings.map(async option => ({ ...option,
-            image: await photoForPrinting({ ...base, image: choice.image ?? null }, option.edition, { label: once, log }) })));
+            image: await photoForPrinting({ ...base, finish: option.finish, image: choice.image ?? null }, option.edition, { label: once, log }) })));
     }));
     return lists.flat();
 }

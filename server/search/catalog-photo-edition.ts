@@ -4,6 +4,7 @@ function recordLabel(card: { name: string; set: string; number: string }, url: s
         photoKey: digest(url), printing: projectPrinting(card), edition } }));
 }
 import { randomUUID } from "node:crypto";
+import { catalogLibrary } from "../db/catalog-images.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, printingEdition, printingPhoto } from "../../shared/catalog-photo.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
@@ -84,9 +85,11 @@ export const labelCatalogPhoto: PhotoLabel = async (url, set, signal) => photoEd
 /** The stock photo for one exact printing (Check value), or null when none is confirmed to show it.
  * A set printed once needs no check; on a two-edition set the photo is checked once (saved forever),
  * and each time it shows another edition (or can't be read) that is logged for our own photo table. */
-export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null; catalogId?: string },
-    edition: Edition | null | undefined, options: { signal?: AbortSignal; label?: PhotoLabel; log?: LogWrongEdition; where?: WrongEdition["where"] } = {}): Promise<string | null> {
+export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null; catalogId?: string; finish?: string },
+    edition: Edition | null | undefined, options: { signal?: AbortSignal; label?: PhotoLabel; log?: LogWrongEdition; where?: WrongEdition["where"]; library?: typeof catalogLibrary } = {}): Promise<string | null> {
     const { signal, label = labelCatalogPhoto, log = logWrongEdition, where = "check-value" } = options;
+    const reference = (options.library ?? catalogLibrary).lookup(card, printingEdition(card.set, edition), card.finish);
+    if (reference) return reference.url;
     const known = printingPhoto(card, edition);
     const wanted = printingEdition(card.set, edition);
     if (known || !card.image || !wanted) return known;
@@ -118,7 +121,7 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
     return Promise.all(choices.map(async card => {
         // An unrestricted search does not need a paid edition check at all.
         if (!edition || edition === "any" || !isTwoEditionSet(card.set) ||
-            catalogPhotosForEdition(card, edition).some(isVerifiedCatalogPhoto)) return card;
+            card.referenceImage?.edition === edition || catalogPhotosForEdition(card, edition).some(isVerifiedCatalogPhoto)) return card;
         signal?.throwIfAborted();
         const imageEdition = card.imageEdition ?? await label(card.set, card.image);
         signal?.throwIfAborted();

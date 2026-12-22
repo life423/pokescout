@@ -17,6 +17,8 @@ export interface CatalogChoice {
     /** The edition each catalog photo shows, for WOTC cards printed in more than one edition. */
     imageEdition?: "first-edition" | "unlimited" | "shadowless";
     fallbackImageEdition?: "first-edition" | "unlimited" | "shadowless";
+    /** Display only. Never used for listing identification, condition or price. */
+    referenceImage?: { url: string; edition: NonNullable<CatalogChoice["edition"]>; finish: CatalogChoice["finishes"][number] };
     provider?: "PKMNPrices" | "TCGdex";
     /** Additional catalog evidence used to resolve a missing year or finish. */
     metadataSourceUrl?: string;
