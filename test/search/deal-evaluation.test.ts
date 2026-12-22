@@ -1324,6 +1324,93 @@ test("[critical:tear] Dark Slowbro corner tear blocks a pick even with a valid p
     }
 });
 
+function holoPair(visible: ListingReview, obscured: ListingReview) {
+    for (const copy of [visible, obscured]) {
+        const a = copy.conditionAssessment!;
+        a.condition = "near-mint";
+        a.cgcGrade = 7.5;
+        a.coverage.surface = copy === visible;
+        a.findings = [
+            { area: "corners", severity: "minor", detail: "Small corner nick", photoIndices: [2] },
+            { area: "edges", severity: copy === visible ? "minor" : "none-visible", detail: "Back edges", photoIndices: [2] },
+            { area: "surface", severity: copy === visible ? "minor" : "unassessable", detail: "Holo surface", photoIndices: [1] },
+        ];
+    }
+}
+
+test("a hidden holo over twice the delivered price loses its slot to one equally graded, well photographed copy", async () => {
+    for (const scenario of ["selected", "backup"]) {
+        const rows = [35, 39, 41, 45, 80, 49].map((price, i) => listing(i + 1, price));
+        const checked: string[] = [];
+        const f = fixture(rows, [7, 6, 6, 6, 7, 5], {
+            select: async () => ({ picks: [1, 2, 3, 4, scenario === "backup" ? 6 : 5].map(i => pick(id(i))) }),
+            finalist: async (key: string) => {
+                checked.push(key);
+                const row = { ...rows.find(item => item.id === key)!, retrievedAt: at };
+                if (scenario === "backup" && key === id(6)) row.availability = "UNAVAILABLE";
+                return row;
+            },
+        });
+        holoPair(f.reviews.get(id(1))!, f.reviews.get(id(5))!);
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.deepEqual(result.recommendations.map(p => p.total), scenario === "selected" ? [35, 39, 41, 45, 49] : [35, 39, 41, 45], scenario);
+        assert.deepEqual(checked.sort(), rows.map(row => row.id).sort(), "each finalist checked once");
+        assert.ok(result.evaluatedListingIds.includes(id(5)), "retain the assessed offer as evidence");
+        assert.ok(result.evidence.some(e => e.listingId === id(5)));
+    }
+});
+
+test("a single cheaper offer needs verified comparable terms, both grades and cited mild wear to displace a hidden holo", async () => {
+    for (const scenario of ["exactly twice", "sold", "changed shipping", "changed photo", "missing feedback", "different edition",
+        "non-holo", "higher PSA", "higher CGC",
+        "missing CGC", "lower confidence", "both visible", "both hidden", "uncited surface", "missing corners",
+        "worn edges", "limited back"]) {
+        const rows = [listing(1, 35), listing(2, 80)];
+        const search = { ...criteria, edition: "any" as const };
+        if (scenario === "different edition") {
+            rows[1]!.title = "1999 Mewtwo 10/102 Base Set 1st Edition Holo";
+            rows[1]!.aspects.Edition = "1st Edition";
+        }
+        if (scenario === "non-holo") {
+            search.finish = "non-holo";
+            for (const row of rows) {
+                row.title = row.title.replace(" Holo", " Non-Holo");
+                row.aspects.Finish = "Non-Holo";
+            }
+        }
+        if (scenario === "exactly twice") rows[0]!.shipping = 5;
+        const f = fixture(rows, [7, 7], {
+            context: async (_search: string, key: string) => ({ criteria: search, review: f.reviews.get(key)! }),
+            finalist: async (key: string) => {
+                const row = { ...rows.find(item => item.id === key)!, retrievedAt: at };
+                if (key === id(1) && scenario === "sold") row.availability = "UNAVAILABLE";
+                if (key === id(1) && scenario === "changed shipping") row.shipping = 1;
+                if (key === id(1) && scenario === "changed photo") row.images = row.images.slice(0, 1);
+                if (key === id(1) && scenario === "missing feedback") row.seller = { ...row.seller!, feedbackPercentage: null };
+                return row;
+            },
+        });
+        const cheap = f.reviews.get(id(1))!, premium = f.reviews.get(id(2))!;
+        holoPair(cheap, premium);
+        const a = cheap.conditionAssessment!, b = premium.conditionAssessment!;
+        if (scenario === "exactly twice") Object.assign(cheap.refreshedTerms!, { shipping: 5, total: 40 });
+        if (scenario === "different edition") premium.resolvedIdentity![0]!.value = "1st Edition";
+        if (scenario === "higher PSA") b.grade = 8;
+        if (scenario === "higher CGC") b.cgcGrade = 8;
+        if (scenario === "missing CGC") { delete a.cgcGrade; delete b.cgcGrade; }
+        if (scenario === "lower confidence") a.confidence = "medium";
+        if (scenario === "both visible") b.coverage.surface = true;
+        if (scenario === "both hidden") a.coverage.surface = false;
+        if (scenario === "uncited surface") a.findings[2]!.photoIndices = [];
+        if (scenario === "missing corners") a.findings.shift();
+        if (scenario === "worn edges") a.findings[1]!.severity = "moderate";
+        if (scenario === "limited back") cheap.backBorderRisk = "unresolved";
+        const result = await f.evaluate({ ...request(), criteria: search });
+        assert.ok(result.recommendations.some(p => p.listingId === premium.listingId), scenario);
+        assert.equal(result.recommendations.length, ["sold", "changed shipping", "changed photo"].includes(scenario) ? 1 : 2, scenario);
+    }
+});
+
 test("Slowking skips a $765 duplicate when two verified LP copies under $82 have equal grades", async () => {
     for (const scenario of ["selected", "backup", "better grade", "cheaper offers sold"]) {
         const rows = [50, 71.53, 81, 81.69, 765, 55].map((price, i) => listing(i + 1, price));

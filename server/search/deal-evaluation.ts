@@ -698,10 +698,19 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         checkedPicks.some(other => other?.listingId === row.details.id));
                     if (strongerOffers(candidate, sound, criteria, 1, "upgrade").length) return true;
                 }
-                const cheaper = pool.filter(row =>
-                    checkedPicks.some(other => other?.listingId === row.details.id && other.total * 2 < pick.total) &&
-                    (assessment.confidence !== "high" || row.review.conditionAssessment!.confidence === "high"));
-                return strongerOffers(candidate, cheaper, criteria, 2).length === 2;
+                const currentOffer = checkedOffers.get(pick.listingId)!;
+                const cheaper = checkedPicks.flatMap(other => other ? [checkedOffers.get(other.listingId)!] : [])
+                    .filter(row => centsOf(row) * 2 < centsOf(currentOffer) &&
+                        (assessment.confidence !== "high" || row.review.conditionAssessment!.confidence === "high"));
+                const equivalents = strongerOffers(currentOffer, cheaper, criteria, 2);
+                if (equivalents.length === 2) return true;
+                // A hidden holo surface cannot justify more than double a
+                // single comparable offer with well-supported, mild wear.
+                const peer = equivalents[0];
+                return !!peer && criteria.finish === "holo" && !assessment.coverage.surface &&
+                    cgcGradeOf(currentOffer) !== null && cgcGradeOf(peer) !== null &&
+                    !peer.review.backBorderRisk && !peer.review.conditionAssessment!.findings.some(observedCrease) &&
+                    ["surface", "corners", "edges"].every(area => visibleWear(peer, area) <= wear.minor);
             };
             if (!deterministic && criteria.grader === "raw") {
                 for (const [index, pick] of checkedPicks.entries()) {
