@@ -39,6 +39,10 @@ test("border marks distinguish a specific unresolved fold from ordinary wear and
     for (const detail of ["Possible crease near the lower border.", "A horizontal line may indicate a crease.",
         "A crease-like mark on the right edge.", "The line appears to be a crease.", "A line crosses the card. Is it a crease?",
         "A short horizontal line may be glare or a crease.", "A fold cannot be ruled out near the right edge.",
+        "Cannot tell if the line is a crease on the card or on the sleeve.",
+        "Possible creasing near the border.", "A fold is possible at this spot.", "No creases, possible bend on the back.",
+        "A faint crease or reflection across the border.", "Crease?", "Could the mark be a fold?",
+        "A crease is possible near the lower edge.", "The line looks like a crease.", "Possible bends or folds.",
         "A line crosses the front. Cannot determine whether it is a crease or reflection."]) {
         const result = read(detail);
         assert.deepEqual([result.grade, result.cgcGrade, result.condition], [null, null, null], detail);
@@ -52,7 +56,10 @@ test("border marks distinguish a specific unresolved fold from ordinary wear and
     }
     for (const detail of ["No definite crease is visible.", "A scratch, not a crease.", "A visible print line. No fold.",
         "A crease in the sleeve.", "A possible crease on the holder.", "The reflection moves with the sleeve.",
-        "A small scratch, no dents or creases.", "No creases, bends or folds.", "A crease-free front."]) {
+        "A small scratch, no dents or creases.", "No creases, bends or folds.", "A crease-free front.",
+        "A line may be glare, not a crease.", "The sleeve has a crease. The card is intact.",
+        "Possible dust with no evidence of a crease.", "The scratch is not a card crease.",
+        "No creasing.", "Possible creasing in the sleeve."]) {
         const result = read(detail);
         assert.ok(result.grade && result.grade > 3, detail);
         assert.notEqual(result.condition, "damaged", detail);

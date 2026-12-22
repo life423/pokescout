@@ -15,6 +15,17 @@ const celebrations = (): PrintingAssessment => ({ release: "celebrations", editi
     { feature: "front-layout", value: "present", photoIndices: [1], evidence: "The complete front is visible." },
 ] });
 
+test("an abbreviated photographed set queries its precise EX expansion and still checks returned sets", async () => {
+    const copy = { ...observed, name: "Rayquaza ex", number: "97/97", set: "Pokémon Dragon" };
+    const response = (set: string) => resolveObservedIdentity(copy, { catalog: async query => {
+        assert.equal(query.set, "EX Dragon");
+        return result([card({ name: copy.name, number: copy.number, set })]);
+    } });
+    assert.equal((await response("EX Dragon")).status, "matched");
+    for (const set of ["EX Dragon Frontiers", "EX Sandstorm", "Dragon (Promo)", "EX Dragon (World Championships)"])
+        assert.equal((await response(set)).status, "not-found", set);
+});
+
 test("observed edition prose cannot become invalid search criteria or invented Unlimited evidence", async () => {
     for (const [value, expected] of [["First Edition", "first-edition"], ["1st-edition", "first-edition"],
         [" unlimited edition ", "unlimited"], ["shadowless", "shadowless"]]) assert.equal(normalizeObservedEdition(value), expected);

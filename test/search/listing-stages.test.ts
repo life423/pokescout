@@ -789,7 +789,9 @@ test("unknown availability preserves the photographic assessment without inventi
 });
 
 test("verify mode cannot keep a matching grade over fresh conflicting photo evidence", async () => {
-    const examples = ["number", "name", "finish", "anniversary", "stamp", "special", "unreadable-stamp", "same"] as const;
+    const examples = ["number", "name", "finish", "anniversary", "stamp", "special", "unreadable-stamp", "same",
+        "number-bad-grade", "finish-bad-concerns", "bad-grade-only", "valid-concern-bad-grade", "possible-fold",
+        "mixed-concerns"] as const;
     for (const [index, example] of examples.entries()) {
         const next = identity();
         const marks = next.printingAssessment.observations;
@@ -797,26 +799,51 @@ test("verify mode cannot keep a matching grade over fresh conflicting photo evid
         if (example === "stamp" || example === "unreadable-stamp")
             marks.push({ feature: "variant-stamp", photoIndices: [1], value: example === "stamp" ? "present" : "unreadable",
                 evidence: example === "stamp" ? "STAFF stamp across art." : "Glare across art." });
-        if (example === "number" || example === "name" || example === "finish") {
-            const value = example === "number" ? "11/102" : example === "name" ? "Raichu" : "reverse-holo";
-            const row = next.observations.find(o => o.field === example)!;
+        const field = example.split("-")[0];
+        if (field === "number" || field === "name" || field === "finish") {
+            const value = field === "number" ? "11/102" : field === "name" ? "Raichu" : "reverse-holo";
+            const row = next.observations.find(o => o.field === field)!;
             Object.assign(row, { value, source: "photo", photoIndex: 1, evidence: "Visible on front: " + value });
         }
         const reply = fullOutput(next);
+        if (example === "possible-fold") reply.conditionAssessment.findings[1]!.detail = "A crease is possible near the lower edge.";
         if (example === "special") Object.assign(reply.identityReading, { issues: ["special-printing"] });
-        const local = { ...input, searchId: "c23e726a-0323-442a-bd36-e57d5bed601" + index };
+        if (example.includes("bad-grade")) reply.conditionAssessment.findings[0]!.photoIndices = [999];
+        if (example === "finish-bad-concerns" || example === "valid-concern-bad-grade")
+            reply.identityConcerns.push({ kind: "different-card", photoIndices: [example === "finish-bad-concerns" ? 999 : 1],
+                evidence: "Different printed number on the other front." });
+        if (example === "mixed-concerns") reply.identityConcerns.push(
+            { kind: "different-card", photoIndices: [1], evidence: "The printed name is different." },
+            { kind: "stock-photo", photoIndices: [999], evidence: "Invalid index." });
+        const local = { ...input, searchId: "c23e726a-0323-442a-bd36-e57d5bed601" + index.toString(16) };
+        let revision = 1;
         const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
             JSON.parse(request.prompt).analysisMode === "verify" ? reply : fullOutput());
-        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext });
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+            images: async urls => urls.map((url, i) => ({ url, dataUrl: "bytes-" + i + "-" + (i === 1 ? revision : 1) })) });
         await reviewer(local);
         const first = await reviewer({ ...local, mode: "deep" });
         assert.equal(first.reviewStatus, "complete", example);
         const checked = await reviewer({ ...local, mode: "verify" });
-        assert.equal(checked.reviewStatus, example === "same" ? "complete" : "insufficient-evidence", example);
-        if (example !== "same") {
+        const keep = example === "same" || example === "bad-grade-only";
+        assert.equal(checked.reviewStatus, keep ? "complete" : "insufficient-evidence", example);
+        if (!keep) {
             assert.equal(checked.eligibleForComparison, false, example);
             assert.equal(checked.conditionAssessment?.grade, null, example);
-            assert.equal((await readReviewContext(local.searchId, local.listingId))?.review.eligibleForComparison, false, example);
+            const stored = await readReviewContext(local.searchId, local.listingId);
+            assert.equal(stored?.review.eligibleForComparison, false, example);
+            assert.equal((await saveReviewContext(local.searchId, criteria, first, stored?.photoEvidence)).eligibleForComparison,
+                false, "a late earlier result cannot restore a withheld grade");
+            const calls = cache.calls.length;
+            for (const mode of ["deep", "initial", "deep"]) {
+                const repeated = await reviewer({ ...local, mode });
+                assert.equal(repeated.eligibleForComparison, false, example + " replay " + mode);
+                assert.equal(repeated.conditionAssessment?.grade, null, example + " replay " + mode);
+            }
+            assert.equal(cache.calls.length, calls, "unchanged rejected evidence needs no repeat analysis");
+            revision++;
+            const updated = await reviewer({ ...local, mode: "deep" });
+            assert.equal(updated.reviewStatus, "complete", example + " changed gallery");
         }
         assert.equal(cache.calls.filter(r => JSON.parse(r.prompt).analysisMode === "verify").length, 1, example);
     }

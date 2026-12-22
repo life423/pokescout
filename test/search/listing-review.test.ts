@@ -41,6 +41,9 @@ test("EX set abbreviations match only the whole expansion name", () => {
     assert.ok(same("finish", "Rev. Holo", "reverse-holo"));
     assert.ok(conflicts("finish", "Rev. Holo", "holo"));
     assert.ok(same("finish", "Regular Holo", "holo"));
+    assert.ok(same("finish", "Regular Holo Rare", "holo"));
+    assert.ok(same("finish", "Rev. Holo Rare", "reverse-holo"));
+    assert.ok(same("finish", "Non-Holo Rare", "non-holo"));
     assert.ok(conflicts("finish", "Regular Holo", "non-holo"));
 });
 
@@ -57,6 +60,14 @@ test("short EX Dragon titles still need the correct photographed identity and pr
         ordinary.observations.push({ feature: "front-layout", value: "present", photoIndices: [1],
             evidence: "Ordinary e-Reader logo and dot-code border." });
         assert.equal(read(observations, ordinary).verdict, "likely-match");
+        const noTitleSet = observations.filter(o => o.field !== "set");
+        for (const short of ["Dragon", "Pokémon Dragon"]) {
+            const byPhoto = read([...noTitleSet, photo("set", short)], ordinary);
+            assert.equal(byPhoto.eligibleForComparison, true, byPhoto.warnings.join(", "));
+            const byAspect = reconcileListingReading({ observations: noTitleSet, issues: [], printingAssessment: ordinary },
+                { ...seller, aspects: { Set: short } }, target, photos, at);
+            assert.equal(byAspect.eligibleForComparison, true, byAspect.warnings.join(", "));
+        }
         assert.notEqual(read(observations, ordinary, true).verdict, "likely-match");
         for (const [field, value] of [["name", "Golem ex"], ["number", "91/97"], ["number", "97/101"],
             ["set", "EX Dragon Frontiers"], ["set", "World Championships Deck 2004"], ["language", "Japanese"],

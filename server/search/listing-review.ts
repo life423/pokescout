@@ -25,7 +25,7 @@ import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, editionStamps } from "./listing-printing.ts";
-import { readReviewContext, saveReviewContext, type ReviewPhotoEvidence } from "./review-context.ts";
+import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
@@ -317,14 +317,17 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
         ...(Object.hasOwn(value, "conditionAssessment") && { conditionAssessment: validateConditionAssessment(value.conditionAssessment, photos, value.issues as string[], "search") }) };
 }
 
+function validConcern(concern: unknown, photos: number): boolean {
+    return object(concern) && Object.keys(concern).length === 3 && CONCERN_KINDS.includes(concern.kind as any) && short(concern.evidence, 220) &&
+        Array.isArray(concern.photoIndices) && concern.photoIndices.length > 0 && concern.photoIndices.length <= photos &&
+        new Set(concern.photoIndices).size === concern.photoIndices.length &&
+        concern.photoIndices.every(index => Number.isInteger(index) && index >= 1 && index <= photos);
+}
+
 export function validateConditionReading(value: unknown, photos: number): { assessment: ConditionAssessment; concerns: NonNullable<ListingReview["conditionConcerns"]> } {
     if (!object(value) || Object.keys(value).length !== 2 || !validConditionShape(value.conditionAssessment, photos) ||
         !Array.isArray(value.identityConcerns) || value.identityConcerns.length > 8) return fail();
-    for (const concern of value.identityConcerns) {
-        if (!object(concern) || Object.keys(concern).length !== 3 || !CONCERN_KINDS.includes(concern.kind as any) || !short(concern.evidence, 220) ||
-            !Array.isArray(concern.photoIndices) || !concern.photoIndices.length || concern.photoIndices.length > photos ||
-            new Set(concern.photoIndices).size !== concern.photoIndices.length || concern.photoIndices.some(index => !Number.isInteger(index) || index < 1 || index > photos)) return fail();
-    }
+    if (!value.identityConcerns.every(item => validConcern(item, photos))) return fail();
     const supplied = value.identityConcerns as NonNullable<ListingReview["conditionConcerns"]>;
     const { coverage, findings } = value.conditionAssessment;
     const used = new Set(findings.flatMap(f => f.photoIndices));
@@ -816,10 +819,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
                     images: images.map(image => image.dataUrl) }, signal);
                 signal?.throwIfAborted();
-                if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) return graded;
-                const { assessment: fresh, concerns } = validateConditionReading({
-                    conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns,
-                }, images.length);
+                if (!object(output)) return graded;
                 // The reader can report a wrong number or finish without also
                 // filling identityConcerns. Reuse the full check's photo rules
                 // on this gallery without another catalog or provider request.
@@ -834,10 +834,19 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 }
                 const second = reconcileListingReading(reading, details, criteria, photos, at, destination);
                 const conflict = photographicConflict(second, reading);
+                // The independent identity and condition fields can fail validation
+                // separately. Salvage vetoes only. Never grade from a malformed reply.
+                const validGrade = validDualGradeConditionShape(output.conditionAssessment, images.length);
+                const conditionAssessment = validGrade ? output.conditionAssessment : unknownCondition();
+                const identityConcerns = Array.isArray(output.identityConcerns)
+                    ? output.identityConcerns.slice(0, 8).filter(item => validConcern(item, images.length)) : [];
+                const invalidConcerns = !Array.isArray(output.identityConcerns) || identityConcerns.length !== output.identityConcerns.length;
+                const { assessment: fresh, concerns } = validateConditionReading({ conditionAssessment, identityConcerns }, images.length);
                 const printing = reading.printingAssessment;
                 const stamp = printing?.observations.find(item => item.feature === "variant-stamp" && item.value === "present");
                 if (stamp) concerns.push({ kind: "different-release", photoIndices: stamp.photoIndices, evidence: stamp.evidence });
                 const uncertain = incomplete || second.printingStatus === "unresolved";
+                if (!conflict && !uncertain && !concerns.length && !validGrade) return graded;
                 // A valid rejection must supersede the optimistic reading, including
                 // in the saved context used by the next comparison.
                 if (conflict || uncertain || concerns.length || fresh.condition === null || typeof fresh.grade !== "number" || typeof fresh.cgcGrade !== "number") {
@@ -846,7 +855,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                             observations: second.observations, resolvedIdentity: second.resolvedIdentity,
                             unresolvedFields: second.unresolvedFields, printingAssessment: second.printingAssessment,
                             printingStatus: second.printingStatus, warnings: second.warnings,
-                            remainingQuestions: second.remainingQuestions, summary: second.summary,
+                            remainingQuestions: second.remainingQuestions, summary: "The second photo check could not confirm this copy.",
                             identityStatus: conflict ? "conflicting" : "unresolved",
                             verdict: conflict ? "conflicting-evidence" : "unclear",
                             identityTriage: conflict ? "rejected" : "plausible",
@@ -859,6 +868,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     };
                     return dependencies.save(searchId, criteria, rejected, savedContext?.photoEvidence ?? photoEvidence);
                 }
+                if (invalidConcerns) return graded;
                 // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
                 const before = graded.conditionAssessment!;
                 if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;
@@ -908,7 +918,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             // whole current gallery, including views absent from the identity
             // sample, before letting that response skip condition work.
             const verifySavedCondition = savedContext?.review.sourceFingerprint === sourceFingerprint &&
-                savedContext.review.reviewStage === "condition" && savedContext.review.reviewStatus === "complete";
+                savedContext.review.reviewStage === "condition" && (savedContext.review.reviewStatus === "complete" || withheldFullReview(savedContext.review));
             let selected = !graded && mode === "initial" && !verifySavedCondition ? receipt ? receipt.photos.map(photo => photo.url) : selectDistinctPhotos(details.images, 1) : selectReviewPhotos(details.images, "deep");
             // Condition checks use the largest available seller images. The
             // identity-only triage keeps its smaller rendition. Existing saved
@@ -964,6 +974,8 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return finish({ ...result, preflightExcluded: true, summary, remainingQuestions: [summary], eligibleForComparison: false });
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
+            if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence))
+                return { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms };
             // Condition comes only from the photos: no seller condition wording reaches the AI.
             const aspects = Object.fromEntries(Object.entries(withoutConditionSpecifics(details.aspects))
                 .filter(([key]) => !graded || !/^(?:cert|certification|certificate)(?: number| no)?$/.test(norm(key)))

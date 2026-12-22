@@ -12,6 +12,13 @@ export function explicitBaseSetEdition(value: string): string | null {
     return /^(?:1st|first)/.test(match[1]) ? "first-edition" : match[1];
 }
 
+const EX_EXPANSIONS = new Map([["dragon", "EX Dragon"], ["sandstorm", "EX Sandstorm"], ["hidden legends", "EX Hidden Legends"]]);
+
+/** Only whole expansion names, before any catalog helper drops qualifiers. */
+export function exExpansionName(value: string): string | undefined {
+    return EX_EXPANSIONS.get(norm(value).replace(/^(?:pokemon )?(?:ex )?/, ""));
+}
+
 export function normalizedValue(field: IdentityField, value: string): string {
     // Preserve printed forms before ASCII normalization drops the symbols.
     if (field === "name") return norm(value.replace(/♀/g, " female ").replace(/♂/g, " male ")
@@ -19,8 +26,9 @@ export function normalizedValue(field: IdentityField, value: string): string {
     const text = norm(value);
     if (field === "finish") {
         if (/\b(?:reverse|rev) (?:holo|holofoil|holographic|foil)\b/.test(text)) return "reverse-holo";
-        if (/^(?:regular|normal) (?:holo|holofoil|holographic|foil)$/.test(text)) return "holo";
-        if (/\b(?:non holo|nonholo|non holofoil|non holographic|nonholographic|non foil|normal|regular)\b/.test(text)) return "non-holo";
+        if (/\bnon ?(?:holo|holofoil|holographic|foil)\b/.test(text)) return "non-holo";
+        if (/\b(?:regular|normal) (?:holo|holofoil|holographic|foil)\b/.test(text)) return "holo";
+        if (/\b(?:normal|regular)\b/.test(text)) return "non-holo";
         if (/\b(?:holo|holofoil|holographic|foil)\b/.test(text)) return "holo";
     }
     if (field === "edition") {
@@ -32,10 +40,8 @@ export function normalizedValue(field: IdentityField, value: string): string {
         // Sellers often include the printing in the set name. Compare the set
         // separately; reconciliation retains that explicit edition as evidence.
         if (explicitBaseSetEdition(value)) return "base set";
-        // Only these complete expansion names have a known short form. Never
-        // strip EX from a card name or accept a longer expansion by prefix.
-        const expansion = text.match(/^(?:pokemon )?(?:ex )?(dragon|sandstorm|hidden legends)$/);
-        if (expansion) return "ex " + expansion[1];
+        const expansion = exExpansionName(value);
+        if (expansion) return norm(expansion);
         const aliases: Record<string, string> = { base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151",
             "sword shield evolving skies": "evolving skies", "swsh evolving skies": "evolving skies", "swsh07 evolving skies": "evolving skies" };
         return aliases[text] ?? text;

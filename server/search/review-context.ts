@@ -15,6 +15,23 @@ import { validateConditionAssessment } from "./listing-condition.ts";
 /** Private proof of downloaded bytes, separate from the AI's inspected sample. */
 export interface ReviewPhotoEvidence { version: 1; photos: { url: string; hash: string }[] }
 export interface ReviewContext { criteria: CardSearchRequest; review: ListingReview; photoEvidence?: ReviewPhotoEvidence }
+
+/** A completed full-gallery assessment withheld the grade. A weaker receipt,
+ * a missing download or a repeat of the same photos cannot resolve it. */
+export function withheldFullReview(review: ListingReview): boolean {
+    return review.mode === "deep" && review.identityAnalysis === "full-photo-assessment" &&
+        review.analysisOutcome === "assessed" && review.reviewStage === "condition" &&
+        review.conditionStatus === "insufficient-evidence" && review.reviewStatus === "insufficient-evidence" &&
+        !review.eligibleForComparison && review.conditionAssessment?.grade === null;
+}
+
+export function repeatsWithheldReview(previous: ReviewContext, criteria: CardSearchRequest, fingerprint: string,
+    evidence: ReviewPhotoEvidence | undefined): boolean {
+    if (!fingerprint || previous.review.sourceFingerprint !== fingerprint || !previous.photoEvidence?.photos.length ||
+        !withheldFullReview(previous.review) || JSON.stringify(previous.criteria) !== JSON.stringify(criteria)) return false;
+    const prior = new Map(previous.photoEvidence.photos.map(p => [normalizedPhoto(p.url), p.hash]));
+    return !evidence || evidence.photos.every(p => prior.get(normalizedPhoto(p.url)) === p.hash);
+}
 /** A selected photographed group can narrow an existing search; it cannot
  * silently change its budget, condition or explicit printing constraints. */
 export function reviewCriteriaCompatible(original: CardSearchRequest, narrowed: CardSearchRequest, review: ListingReview, forFullAssessment = false): boolean {
@@ -56,6 +73,10 @@ function identityFacts(review: ListingReview): string {
 export async function saveReviewContext(searchId: string, criteria: CardSearchRequest, review: ListingReview, photoEvidence?: ReviewPhotoEvidence): Promise<ListingReview> {
     return locked(key(searchId, review.listingId), async () => {
         const previous = await readReviewContext(searchId, review.listingId);
+        // Recheck under the write lock in case an older deep read finishes
+        // after the verification that rejected this same evidence.
+        if (previous && !review.preflightExcluded && repeatsWithheldReview(previous, criteria, review.sourceFingerprint ?? "", photoEvidence))
+            return previous.review;
         const sameSource = previous && JSON.stringify(previous.criteria) === JSON.stringify(criteria) &&
             Boolean(previous.review.sourceFingerprint) && previous.review.sourceFingerprint === review.sourceFingerprint;
         const previousPhotos = new Map(previous?.photoEvidence?.photos.map(photo => [normalizedPhoto(photo.url), photo.hash]));

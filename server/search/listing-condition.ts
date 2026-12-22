@@ -137,17 +137,27 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     return withinFindings(reading, usage);
 }
 
-// Photo prose only. A seller's disclosure follows its own veto rules.
-// Keep lists of negated defects intact, but separate a subsequent negative
-// clause so "crease on back, no dents" retains the affirmative observation.
+// Match uncertainty on either side of the same defect. Keep the original
+// wording for the affirmative check and for any explanation shown to buyers.
+function possiblePhotoFold(part: string): boolean {
+    const words = part.toLowerCase().replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold");
+    if (!/\bfold\b/.test(words)) return false;
+    const alternative = /\b(?:or|versus|vs)\b/.test(words);
+    const holder = /\b(?:on|in|of) (?:the |a )?(?:sleeve|holder|toploader|slab|case)\b|\b(?:sleeve|holder|toploader|slab|case) (?:has|is|shows|fold)\b/.test(words);
+    if (holder && !(alternative && /\bcard\b/.test(words))) return false;
+    if (/\b(?:not (?:a |an )?|no (?:evidence of (?:a )?|visible |definite |possible |clear )?|without (?:a )?)(?:card )?fold\b|\bfold[- ]free\b/.test(words)) return false;
+    return words.includes("?") || /\bfold[- ]like\b/.test(words) ||
+        /\b(?:possible|possibly|potential|suspected|may|might|could|appears to be|looks like|cannot|can't|unable to|unclear|uncertain|unconfirmed)\b.{0,70}\bfold\b/.test(words) ||
+        /\bfold (?:is |remains )?(?:possible|suspected|uncertain|unconfirmed|(?:cannot|can't|could not) be (?:ruled out|excluded|confirmed))\b/.test(words) ||
+        /\bfold or (?:a |an )?(?:reflection|glare|print line|scratch|sleeve|scuff)\b/.test(words);
+}
+
+// Photo prose only. Keep negative lists together, but separate "crease,
+// no dents" and "no creases, possible bend" into independent claims.
 function photoStructure(text: string): "confirmed" | "unresolved" | "none" {
     let unresolved = false;
-    for (const part of text.split(/[.!;]|\b(?:but|however)\b|,\s*(?=(?:no|without)\b)/i)) {
-        const fold = /\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s)?)\b/i.test(part);
-        if (fold && !/\b(?:on|in|of) (?:the |a )?(?:sleeve|holder|toploader|slab|case)\b|\b(?:sleeve|holder|toploader|slab|case) (?:has|is|shows|crease|fold)\b/i.test(part) &&
-            !/\b(?:not (?:a |an )?|no (?:visible |definite |possible |clear )?|without (?:a )?)(?:card )?(?:crease|bend|fold)s?\b|\b(?:crease|bend|fold)[- ]free\b/i.test(part) &&
-            (/\b(?:possible|possibly|potential|suspected|may|might|could|appears to be|cannot|can't|unable to|unclear|uncertain|unconfirmed)\b[^;]{0,70}\b(?:crease[ds]?|bend|bent|fold)\b/i.test(part) ||
-             /\b(?:crease|bend|fold)(?:[- ]like|\s+(?:cannot|can't|could not) be (?:ruled out|excluded|confirmed))\b/i.test(part) || part.includes("?"))) {
+    for (const part of text.split(/[.!;]|(?<=\?)|\b(?:but|however)\b|,\s*(?=(?:no|without|possible|potential|suspected)\b)/i)) {
+        if (possiblePhotoFold(part)) {
             unresolved = true;
             continue;
         }
