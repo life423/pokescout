@@ -494,6 +494,8 @@ test("[critical:photoCrease] a crease-like line after a denied scratch still wit
     };
     for (const detail of ["No scratches, crease-like line at the edge.", "No scratches or dents, fold-like mark near the border."])
         assert.equal(grade(detail), null, detail);
-    for (const detail of ["No scratches, creases or dents.", "No crease-like lines are visible."])
+    for (const detail of ["No scratches, creases or dents.", "No crease-like lines are visible.",
+        "No scratches, crease on either side.", "No stains, crease at any corner."])
         assert.equal(grade(detail), 8, detail);
+    assert.equal(grade("No scratches, crease at the lower corner."), 3);
 });
