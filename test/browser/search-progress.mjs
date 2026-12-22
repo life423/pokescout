@@ -67,12 +67,15 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
 
         const update = states => page.evaluate(states => window.progress(states), states);
         await update([]);
-        const row = page.locator("[data-photo-id]").first();
+        const row = page.locator('[data-photo-id="v1|0|0"]');
         await row.waitFor();
         await row.locator("img").evaluate(img => img.decode());
         await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
             Number.isFinite(a.effect.getTiming().iterations)).map(a => a.finished.catch(() => {}))));
         const flights = () => page.evaluate(() => document.getAnimations().filter(a => a.id === "price-rail-transfer").length);
+        // Capture the pre-verdict position. The source itself shrinks and
+        // moves as it turns green, even while the rail animation is paused.
+        const from = await row.locator("img").boundingBox();
         await update(["pass", "unchecked", "fail"]);
         await page.waitForFunction(() => {
             const flight = document.getAnimations().find(a => a.id === "price-rail-transfer");
@@ -82,7 +85,6 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
             window.flight = flight;
             return true;
         });
-        const from = await row.locator("img").boundingBox();
         const landing = page.locator('[data-kept-id="v1|0|0"] img');
         const start = await landing.boundingBox();
         assert.ok(Math.abs(start.x - from.x) < 3 && Math.abs(start.y - from.y) < 6, "starts on the checked photo");

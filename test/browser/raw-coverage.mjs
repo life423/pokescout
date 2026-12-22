@@ -126,6 +126,115 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     assert.deepEqual(errors, []);
 });
 
+test("Mint search waits for one photographed printing before reporting a result", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const criteria = { name: "Alakazam", number: "", set: "", edition: "any", finish: "any", grader: "raw",
+        condition: "mint", year: 0, grade: "", minPrice: null, maxPrice: null };
+    const data = { searchId: "offline", shippingDestination: "12345", query: "Alakazam", searched: 596,
+        detailChecks: 158, verified: [], candidates: [], checkedAt: new Date().toISOString() };
+    const group = (set, number, finish, count) => ({
+        key: JSON.stringify([criteria.name, set, number, finish]),
+        card: { catalogId: set, name: criteria.name, set, number, year: null, finishes: [finish] },
+        criteria: { ...criteria, set, number, finish }, listingIds: Array.from({ length: count }, (_, i) => set + i)
+    });
+    const base = group("Base Set", "001/102", "holo", 11);
+    const expedition = group("Expedition", "033/165", "reverse-holo", 5);
+    const outcome = { criteria, evaluation: null, reviews: {}, status: "needs-selection", groups: [base, expedition], note: "Choose a printing." };
+    for (const width of [320, 448, 820, 1440]) {
+        const page = await browser.newPage({ viewport: { width, height: 832 }, hasTouch: true, serviceWorkers: "block",
+            reducedMotion: width === 448 ? "no-preference" : "reduce" });
+        page.setDefaultTimeout(6000);
+        const errors = [], searches = [], selections = [];
+        page.on("pageerror", error => errors.push(error.message));
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+                body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px 16px 96px"></main>' });
+            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: criteria.name,
+                criteria, year: null, source: "ai", catalogStatus: "unavailable", choices: [], requiresReview: false, notes: [] } });
+            const stream = events => route.fulfill({ contentType: "application/x-ndjson", body: events.map(event => JSON.stringify(event) + "\n").join("") });
+            if (url.pathname === "/api/card-search/run") {
+                searches.push(route.request().postDataJSON().condition);
+                return stream([{ type: "batch", criteria, data }, { type: "outcome", outcome }]);
+            }
+            if (url.pathname === "/api/card-search/run/continue") {
+                const body = route.request().postDataJSON();
+                selections.push(body);
+                // Lost request before the server received a choice. Reattaching
+                // should replay the picker on the same run, never start another.
+                if (width === 448 && selections.length === 1) return route.abort();
+                if (body.selected === undefined)
+                    return stream([{ type: "batch", criteria, data }, { type: "outcome", outcome }]);
+                const selected = outcome.groups.find(g => g.key === body.selected);
+                if (!selected) return route.abort();
+                return stream([{ type: "batch", criteria, data }, { type: "resolved", group: selected },
+                    { type: "outcome", outcome: { ...outcome, criteria: selected.criteria, status: "no-eligible", groups: [], note: "" } }]);
+            }
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345", costUsd: 0 } });
+            if (url.pathname === "/favorites/catalog.json") return route.fulfill({ json: [] });
+            return route.continue();
+        });
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
+            createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
+        });
+        const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
+        await button(/Ships to 12345/).waitFor();
+        await page.locator("#card-name").fill("Alakazam");
+        await button(/^Condition/).tap();
+        await button("Mint").tap();
+        await button("Close options").tap();
+        await button("Find deals").tap();
+        const picker = page.getByRole("region", { name: "Choose a photographed printing" });
+        await picker.waitFor();
+        await page.getByText("Choose a version to continue").waitFor();
+        assert.equal(await page.getByText(/No Mint copy|No matching offers|search a shorter card name|No recommendation/).count(), 0);
+        assert.equal(await page.getByRole("region", { name: "Search results" }).count(), 0);
+        const title = picker.getByRole("heading");
+        async function checkPicker() {
+            await page.waitForFunction(() => document.activeElement?.textContent === "Which version are you looking for?");
+            assert.ok(await title.evaluate(el => el.getBoundingClientRect().top >= 0));
+            const first = picker.getByRole("button").first();
+            assert.ok(await first.evaluate(el => {
+                const box = el.getBoundingClientRect();
+                return box.height >= 44 && box.top >= 0 && box.bottom <= innerHeight - 76;
+            }), "first printing is above the mobile dock before any touch or automated scrolling");
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        await checkPicker();
+        if (process.env.POKESCOUT_UI_AUDIT === "1")
+            await page.screenshot({ path: "output/find-printing-" + width + ".png", animations: "disabled" });
+        const choice = width === 820 ? expedition : base;
+        const option = picker.getByRole("button", { name: new RegExp(choice.card.set) });
+        if (width === 1440) {
+            await page.keyboard.press("Tab");
+            assert.ok(await option.evaluate(el => el === document.activeElement));
+            await page.keyboard.press("Enter");
+        } else await option.tap();
+        if (width === 448) {
+            await button("Resume search").tap();
+            await checkPicker();
+            assert.equal(await page.getByRole("region", { name: "Search results" }).count(), 0);
+            await option.tap();
+        }
+        await page.getByText("No Mint copy passed the checks").waitFor();
+        assert.equal(await picker.count(), 0);
+        await button(new RegExp("^Printing " + choice.card.set + " " + choice.card.number)).waitFor();
+        await button("Condition Mint").waitFor();
+        await button(choice === base ? "Finish Holo" : "Finish Reverse holo").waitFor();
+        assert.deepEqual(searches, ["mint"]);
+        const request = { searchId: data.searchId, selected: choice.key };
+        assert.deepEqual(selections, width === 448 ? [request, { searchId: data.searchId }, request] : [request]);
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+});
+
 test("responsive raw results show seller risk, readable shipping prices, safe status inset, stopped and partial outcomes", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });

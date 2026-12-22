@@ -339,3 +339,66 @@ test("the box sends only the years that were typed or shown, also after a failed
     assert.equal(await box.inputValue(), "Pikachu McDonald's Collection 2021 25/25 Holo 2020", "the words stay for a correction");
     assert.deepEqual(errors, []);
 });
+
+test("the full title shows while the search is still checking, however the card was found", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const blastoise = { ...charizard, catalogId: "pkmnprices-6", name: "Blastoise", number: "002/102" };
+    // Named by the catalog before listings are read, or by the seller photos partway through.
+    for (const found of ["catalog", "photos"]) for (const width of [390, 1440]) {
+        const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: width < 1000 });
+        page.setDefaultTimeout(5000);
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        const criteria = { name: "Blastoise", set: "", number: "", finish: "any", edition: "any", grader: "raw", grade: null, condition: "mint", minPrice: null, maxPrice: null };
+        const exact = { ...criteria, set: blastoise.set, number: blastoise.number, finish: "holo" };
+        await page.route("**/*", route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== new URL(origin).origin) return route.abort();
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+                body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { preparationId: "fixture", input: "Blastoise", year: null, source: "ai", notes: [],
+                choices: found === "catalog" ? [blastoise] : [], requiresReview: false, catalogStatus: found === "catalog" ? "matched" : "skipped", criteria: found === "catalog" ? exact : criteria } });
+            if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true, costUsd: 0 } });
+            if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
+            return route.continue();
+        });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            // The run stays open, so every check below happens during the search.
+            const real = window.fetch;
+            window.fetch = (input, init) => String(input).includes("/api/card-search/run")
+                ? Promise.resolve(new Response(new ReadableStream({ start: stream => { window.send = event => stream.enqueue(new TextEncoder().encode(JSON.stringify(event) + "\n")); } }),
+                    { headers: { "Content-Type": "application/x-ndjson" } })) : real(input, init);
+            const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
+            createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
+        });
+        const box = page.locator("#card-name"), send = event => page.evaluate(event => window.send(event), event);
+        const full = "Blastoise Base Set 002/102 1999 Holo", at = `${found} at ${width}`;
+        const shows = text => page.waitForFunction(text => document.querySelector("#card-name").value === text, text);
+        await box.fill("Blastoise");
+        await box.press("Enter");
+        await page.waitForFunction(() => window.send);
+        const start = found === "catalog" ? exact : criteria;
+        await send({ type: "batch", criteria: start, data: { searchId: "offline", shippingDestination: "12345", query: "Blastoise", searched: 15, detailChecks: 0, verified: [], candidates: [], checkedAt: new Date().toISOString() } });
+        if (found === "photos") {
+            await send({ type: "phase", phase: "reviewing", total: 1 });
+            assert.equal(await box.inputValue(), "Blastoise", "no card is named before one is found");
+            await send({ type: "resolved", group: { key: "one", card: blastoise, criteria: { ...exact, year: 1999 }, listingIds: [] } });
+        }
+        await send({ type: "phase", phase: "assessing", total: 1 });
+        await page.getByRole("button", { name: /Checking condition/ }).waitFor();
+        await shows(full).catch(() => {});
+        assert.equal(await box.inputValue(), full, at);
+        assert.equal(await page.locator("form[aria-busy=true]").count(), 1, "still searching, " + at);
+        if (picture) await page.screenshot({ path: `${picture}-running-${found}-${width}.png` });
+        await send({ type: "outcome", outcome: { criteria: { ...exact, year: 1999 }, evaluation: null, reviews: {}, groups: [], status: "no-listings", note: "" } });
+        await page.locator("form[aria-busy=false]").waitFor();
+        assert.equal(await box.inputValue(), full, "finished, " + at);
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+});

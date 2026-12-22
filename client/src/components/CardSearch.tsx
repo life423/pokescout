@@ -198,6 +198,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const titleParts = useRef({ set: "", number: "" });
     const planHeading = useRef<HTMLHeadingElement>(null);
     const printingHeading = useRef<HTMLHeadingElement>(null);
+    const choosingPrinting = printingGroups.length > 0;
+    useEffect(() => {
+        if (!choosingPrinting || !printingHeading.current) return;
+        // Only one next step. Keep the first choice in reach without moving
+        // the buttons under a finger while a long picker is coming into view.
+        printingHeading.current.focus({ preventScroll: true });
+        printingHeading.current.closest("section")?.scrollIntoView({ block: "start", behavior: "instant" });
+    }, [choosingPrinting]);
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
         ? "Maximum price must be at least the minimum price." : "";
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
@@ -526,7 +534,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
-        if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));
         return result;
     }
     /** Reattach to a search after a refresh. A finished run replays; a running one continues. */
@@ -809,7 +816,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
                     : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />}
         </Drawer>}
-        {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
+        {plan && !choosingPrinting && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
             <p>{plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
@@ -818,13 +825,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <span className={styles.choiceText}><strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span></span>
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>}
-        </section>}
-        {printingGroups.length > 0 && <section className={styles.interpretation} aria-label="Choose a photographed printing">
-            <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
-            <p>These versions were identified in the seller photos. Choose one to compare {graded ? "graded copies and prices" : "condition and price"}.</p>
-            <div className={styles.catalogChoices}>{printingGroups.map(group => <button type="button" key={group.key} onClick={() => void continueWorkflow(group)}>
-                <strong>{group.card.name} · {group.card.number}</strong><span>{group.card.set} · {!group.criteria.finish || group.criteria.finish === "any" ? "Any finish" : finishLabels[group.criteria.finish]} · {group.listingIds.length} {group.listingIds.length === 1 ? "listing" : "listings"}</span>
-            </button>)}</div>
         </section>}
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
@@ -837,6 +837,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         <div className={styles.lay} data-rail={showSummary || undefined}>
         {!showSummary && statusBlock}
         <div className={styles.layMain}>
+        {choosingPrinting && <section className={`${styles.interpretation} ${styles.printingPicker}`} aria-label="Choose a photographed printing">
+            <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
+            <p>Choose a version from the seller photos to compare {graded ? "graded copies and prices" : "condition and price"}.</p>
+            <div className={styles.catalogChoices}>{printingGroups.map(group => <button type="button" key={group.key} onClick={() => void continueWorkflow(group)}>
+                <span className={styles.choiceText}><strong>{group.card.name} · {group.card.number}</strong><span>{group.card.set} · {!group.criteria.finish || group.criteria.finish === "any" ? "Any finish" : finishLabels[group.criteria.finish]} · {group.listingIds.length}{"\u00a0"}{group.listingIds.length === 1 ? "listing" : "listings"}</span></span>
+                <span className={styles.choiceGo} aria-hidden="true">Select →</span>
+            </button>)}</div>
+        </section>}
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
             <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
@@ -847,7 +855,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
                 onClick={() => void (canReattach ? continueWorkflow() : search())}>{canReattach ? "Resume search" : "Try search again"}</button>}
         </div>}
-        {result && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
+        {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}

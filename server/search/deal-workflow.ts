@@ -214,9 +214,27 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             return { status: "limited", note: message, groups, criteria, reviews, evaluation };
         }
         if (status === "no-eligible" && (failedListings.size || unusableAssessments.size)) {
-            status = "partial";
-            const unresolved = new Set([...failedListings, ...unusableAssessments]).size;
-            note = `We couldn't verify ${unresolved} ${unresolved === 1 ? "listing" : "listings"}. Completed checks are retained. Choose Finish checking to retry.`;
+            const retryable = new Set(failedListings);
+            let excluded = 0;
+            for (const id of unusableAssessments) {
+                if (retryable.has(id)) continue;
+                const report = reviews[id]?.result;
+                const coverage = report?.photoCoverage;
+                // Repeating an invalid paid reading returns the cached answer.
+                // Recovering a failed download can supply different evidence.
+                const unchangedEvidence = report?.analysisOutcome === "invalid-response" ? !coverage?.failed
+                    : coverage?.failed === 0 && coverage.omitted === 0;
+                if (unchangedEvidence) excluded++;
+                else retryable.add(id);
+            }
+            if (retryable.size) {
+                status = "partial";
+                note = `We couldn't verify ${retryable.size} ${retryable.size === 1 ? "listing" : "listings"}. Completed checks are retained. Choose Finish checking to retry.`;
+            } else if (data.partialReason) {
+                status = "partial";
+                note = "Only part of the eBay search could be checked.";
+            }
+            if (excluded) note += ` We excluded ${excluded} ${excluded === 1 ? "listing" : "listings"} because the available photo evidence could not be verified.`;
         }
         if (reviewTimedOut && status !== "needs-selection" && status !== "no-listings") {
             status = "partial";
