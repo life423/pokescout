@@ -349,6 +349,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             continue;
         }
         await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });
+        assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 1999 Unlimited Holo", "a reattached search names its card");
         await page.evaluate(() => window.finishFixture());
         if (disconnect) {
             const alert = page.getByRole("alert");
@@ -414,6 +415,15 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await row.waitFor({ timeout: 3000 });
         assert.ok(await row.evaluate(button => document.activeElement === button));
         const jump = page.getByRole("button", { name: "See 2 checked offers" });
+        // Enter in the search box does what the button does: it shows the offers and never starts a paid search.
+        const sent = [], watch = request => { if (/interpret|\/run/.test(request.url())) sent.push(request.url()); };
+        page.on("request", watch);
+        const handled = await page.evaluate(() => window.searchRequests.length);
+        await page.locator("#card-name").press("Enter");
+        await page.waitForFunction(() => document.activeElement?.tagName === "H2", null, { timeout: 3000 });
+        await page.waitForTimeout(100);
+        assert.deepEqual([sent, await page.evaluate(() => window.searchRequests.length)], [[], handled]);
+        page.off("request", watch);
         await jump.click({ timeout: 3000 });
         const heading = page.getByRole("heading", { name: "Copies that passed" });
         // The jump focuses the heading below the status inset; give layout a moment to settle before reading it.
@@ -435,6 +445,13 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             else await option.press("Enter", { timeout: 2000 });
             assert.equal(await option.getAttribute("aria-pressed"), "true");
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        await panel.getByRole("button", { name: "Close options" }).click();
+        // A reattached card's title follows the filters and keeps its year.
+        for (const [chip, choice, title] of [["Edition", "1st Edition", "1999 1st Edition Holo"], ["Finish", "Reverse holo", "1999 1st Edition Reverse holo"]]) {
+            await page.getByRole("button", { name: new RegExp("^" + chip) }).first().click({ timeout: 3000 });
+            await panel.getByRole("button", { name: choice, exact: true }).click({ timeout: 3000 });
+            assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 " + title);
         }
         await panel.getByRole("button", { name: "Close options" }).click();
 
