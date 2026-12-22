@@ -485,3 +485,15 @@ test("multiple whitened back corners plus nicks on both faces are distributed we
         assert.ok(findingsCeiling(unchanged) > 5, detail);
     }
 });
+
+test("[critical:photoCrease] a crease-like line after a denied scratch still withholds the grade", () => {
+    const grade = (detail: string) => {
+        const input = assessment();
+        Object.assign(input.findings.find(f => f.area === "edges")!, { detail, photoIndices: [1, 2] });
+        return validateConditionAssessment(input, 4).grade;
+    };
+    for (const detail of ["No scratches, crease-like line at the edge.", "No scratches or dents, fold-like mark near the border."])
+        assert.equal(grade(detail), null, detail);
+    for (const detail of ["No scratches, creases or dents.", "No crease-like lines are visible."])
+        assert.equal(grade(detail), 8, detail);
+});

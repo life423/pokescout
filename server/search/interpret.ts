@@ -42,6 +42,10 @@ function wearList(text: string): boolean {
         /^(?:damaged|dmg|creases?|bends?|folds?|scratch(?:es)?|whitening|stamps?)$/i.test(term));
 }
 
+// The last word of "no major creases" or "no surface scratches" ends the
+// exclusion, so a finish that follows it is the one the user wants.
+const EXCLUDED_FLAW = /\b(?:damage|wear|whitening|peeling|creas(?:es?|ing)|bends?|folds?|dents?|scratch(?:es)?|scuffs?|stains?|tears?|marks?|lines?|writing|ink|stamps?|lots?|slabs?|prox(?:y|ies)|fakes?|reprints?|reserve)$/i;
+
 function excludesDamage(input: string): boolean {
     for (const clause of input.split(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+/i).slice(1)) {
         const list = clause.match(/^([^,;.!?]*?\b(?:damaged|dmg))\b/i);
@@ -65,7 +69,7 @@ function requestedFinish(input: string): Reading["finish"] {
         const modifier = negative?.[1].trim().toLowerCase();
         // Only unambiguous wear or stamp exclusions end before a positive
         // finish. "Not the shiny reverse holo" is still ambiguous.
-        const excludesOther = modifier && wearList(modifier);
+        const excludesOther = modifier && (wearList(modifier) || EXCLUDED_FLAW.test(modifier));
         if (modifier && !excludesOther && modifier !== "a" && modifier !== "the")
             return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
         const negated: boolean = Boolean(negative && !excludesOther) ||

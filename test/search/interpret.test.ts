@@ -146,6 +146,15 @@ test("Crystal Guardians keeps the requested holo and rejects the explicitly excl
         assert.throws(() => validateInterpretation(reading({ ...exact, ...change }), input), SearchInterpretationError);
 });
 
+test("ruling out a flaw or a lot keeps the finish named after it", () => {
+    for (const flaw of ["no dents", "no major creases", "no surface scratches", "no creases or dents", "no edge wear", "no damage",
+        "without print lines", "no writing", "no proxies", "no lots"])
+        for (const finish of ["holo", "reverse-holo"])
+            assert.equal(validateInterpretation(reading({ finish }), `Charizard ${flaw} ${finish.replace("-", " ")}`).criteria.finish, finish, flaw);
+    for (const text of ["no dents or reverse holo", "not a reverse holo"])
+        assert.throws(() => validateInterpretation(reading({ finish: "reverse-holo" }), "Charizard " + text), /finish/, text);
+});
+
 test("negated finishes do not choose another printing or weaken contradictory requests", () => {
     for (const phrase of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse",
         "Reverse - Holo", "Rev. - Holo", "Reverse  Holo", "ReverseHolo", "Rev. – Holo", "Reverse\tHolo"]) {
