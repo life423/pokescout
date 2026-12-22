@@ -22,7 +22,7 @@ function details(n: number, hours: number, extra: Partial<ListingDetails> = {}):
         ...extra } as unknown as ListingDetails;
 }
 function review(id: string, condition: "near-mint" | "lightly-played" = "near-mint", extra: Partial<ListingReview> = {}): ListingReview {
-    return { listingId: id, checkedAt: NOW.toISOString(), verdict: "likely-match", summary: "", observations: [], warnings: [], photos: [], limitations: "",
+    return { listingId: id, checkedAt: NOW.toISOString(), verdict: "likely-match", summary: "", observations: [], warnings: [], photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/x/s-l1600.jpg" }], limitations: "",
         identityStatus: "confirmed", identityTriage: "plausible",
         conditionAssessment: { condition, grade: 7, summary: "", confidence: "medium", coverage: { front: true, back: true, surface: true }, findings: [] },
         ...extra } as ListingReview;
