@@ -137,16 +137,23 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     return withinFindings(reading, usage);
 }
 
-// Match uncertainty on either side of the same defect. Keep the original
-// wording for the affirmative check and for any explanation shown to buyers.
-function possiblePhotoFold(part: string): boolean {
-    const words = part.toLowerCase().replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold");
+// Consume only negated wear lists. An arbitrary span after "no" can swallow
+// a second, independent finding ("no scratch on front and a crease on back").
+function photoClaim(part: string): string {
+    return part.toLowerCase()
+        .replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold")
+        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|damage|fold|or|and)[\s,]+){0,12}fold\b/g, "no mark")
+        .replace(/\b(card|copy) in (?:a |the )?(?:clear )?(?:sleeve|holder|toploader)\b/g, "$1");
+}
+
+function possiblePhotoFold(words: string): boolean {
     if (!/\bfold\b/.test(words)) return false;
     const alternative = /\b(?:or|versus|vs)\b/.test(words);
     const holder = /\b(?:on|in|of) (?:the |a )?(?:sleeve|holder|toploader|slab|case)\b|\b(?:sleeve|holder|toploader|slab|case) (?:has|is|shows|fold)\b/.test(words);
-    if (holder && !(alternative && /\bcard\b/.test(words))) return false;
+    if (holder && !(alternative && /\bcard\b/.test(words)) &&
+        !/\b(?:cannot|can't|unable to)\s+(?:tell|determine|exclude|rule out)\b/.test(words)) return false;
     if (/\b(?:not (?:a |an )?|no (?:evidence of (?:a )?|visible |definite |possible |clear )?|without (?:a )?)(?:card )?fold\b|\bfold[- ]free\b/.test(words)) return false;
-    return words.includes("?") || /\bfold[- ]like\b/.test(words) ||
+    return words.includes("?") || /\bfold[- ]like\b|\bfold (?:is |was )?not (?:confirmed|ruled out|excluded)\b/.test(words) ||
         /\b(?:possible|possibly|potential|suspected|may|might|could|appears to be|looks like|cannot|can't|unable to|unclear|uncertain|unconfirmed)\b.{0,70}\bfold\b/.test(words) ||
         /\bfold (?:is |remains )?(?:possible|suspected|uncertain|unconfirmed|(?:cannot|can't|could not) be (?:ruled out|excluded|confirmed))\b/.test(words) ||
         /\bfold or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:reflection|glare|print line|scratch|sleeve|scuff)\b/.test(words) ||
@@ -157,12 +164,16 @@ function possiblePhotoFold(part: string): boolean {
 // no dents" and "no creases, possible bend" into independent claims.
 function photoStructure(text: string): "confirmed" | "unresolved" | "none" {
     let unresolved = false;
-    for (const part of text.split(/[.!;]|(?<=\?)|\b(?:but|however)\b|,\s*(?=(?:no|without|possible|potential|suspected)\b)/i)) {
-        if (possiblePhotoFold(part)) {
+    // Qualifiers about how far a known crease extends, lost colour or
+    // visibility from the other side do not negate the crease itself.
+    const parts = text.split(/[.!;]|(?<=\?)|\b(?:but|however|although|though)\b|,\s*(?=(?:no|without|possible|potential|suspected|not visible from)\b)|\band\s+(?=(?:(?:a |an )?(?:possible|potential|suspected|confirmed)\b|a (?:visible|clear|crease|bend|fold)\b|(?:may|might|could) (?:reach|extend|continue)\b))|\bwithout (?=colou?r loss\b)/i);
+    for (const part of parts) {
+        const words = photoClaim(part);
+        if (possiblePhotoFold(words)) {
             unresolved = true;
             continue;
         }
-        if (structuralDamage(part)) return "confirmed";
+        if (structuralDamage(words)) return "confirmed";
     }
     return unresolved ? "unresolved" : "none";
 }

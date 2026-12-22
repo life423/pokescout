@@ -50,10 +50,13 @@ function requestedFinish(input: string): Reading["finish"] {
         // a desired printing from an ambiguous modifier after a negation.
         const negative = prefix.match(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+([^,;.!?]*)$/i);
         const modifier = negative?.[1].trim().toLowerCase();
-        const excludesDamage = modifier === "damaged" || modifier === "dmg";
-        if (modifier && !excludesDamage && modifier !== "a" && modifier !== "the")
+        // Only unambiguous wear or stamp exclusions end before a positive
+        // finish. "Not the shiny reverse holo" is still ambiguous.
+        const excludesOther = modifier?.split(/\s+(?:or|and)\s+/).every(term =>
+            /^(?:damaged|dmg|creases?|bends?|folds?|scratch(?:es)?|whitening|stamps?)$/.test(term));
+        if (modifier && !excludesOther && modifier !== "a" && modifier !== "the")
             return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
-        const negated: boolean = Boolean(negative && !excludesDamage) ||
+        const negated: boolean = Boolean(negative && !excludesOther) ||
             lastExcluded && /^\s*,?\s*(?:or|nor|and|\/|&)\s*$/i.test(prefix);
         (negated ? excluded : requested).add(finish);
         lastExcluded = negated;

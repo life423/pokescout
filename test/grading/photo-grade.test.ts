@@ -35,6 +35,15 @@ const answer = (overrides: Record<string, unknown> = {}) => ({
 const retakeAnswer = () => answer({ photoCheck: { usable: false, problems: ["glare", "glare"], retakePhoto: 1, advice: "Tilt the card away from the lamp." },
     conditionAssessment: assessment({ condition: null, grade: null, cgcGrade: null, confidence: "low", summary: "Glare hides the surface." }) });
 
+test("Grade preserves denied wear lists and withholds a separate possible crease", () => {
+    const findings = assessment().findings.map(f => f.area === "front" ? { ...f, detail:"Full front with light wear." } : f);
+    const grade = (summary: string) => photoGradeResult("id",answer({conditionAssessment:assessment({findings,summary})}),["front","back"]);
+    const sound = grade("No definite scratch or crease.");
+    assert.equal(sound.status,"graded");
+    if (sound.status === "graded") assert.equal(sound.psa,7);
+    assert.notEqual(grade("No crease on the front and a possible crease on the back.").status,"graded");
+});
+
 test("the in-person grader reuses the listing condition rubric, and its instructions are registered", () => {
     assert.ok(PHOTO_GRADE_INSTRUCTIONS.includes(DUAL_GRADE_CONDITION_INSTRUCTIONS));
     assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@4`,

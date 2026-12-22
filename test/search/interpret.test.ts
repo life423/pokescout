@@ -103,6 +103,20 @@ test("omitted explicit fields, changed grades and stripped printed forms are rej
     assert.throws(() => validateInterpretation(reading({ name: "Vulpix" }), "Alolan Vulpix"), /omitted part/);
     assert.throws(() => validateInterpretation(reading({ name: "Garchomp" }), "Garchomp LV.X"), /omitted part/);
 });
+test("negation of wear and stamps leaves an explicit finish intact", () => {
+    for (const [phrase,finish] of [["no creases holo","holo"],["no stamp holo","holo"],
+        ["without whitening reverse holo","reverse-holo"],["no scratches or bends non-holo","non-holo"]] as const) {
+        const text = "Charizard " + phrase;
+        assert.equal(validateInterpretation(reading({finish}),text).criteria.finish,finish);
+        for (const other of ["holo","reverse-holo","non-holo",null]) if (other !== finish)
+            assert.throws(()=>validateInterpretation(reading({finish:other}),text),SearchInterpretationError);
+    }
+    for (const text of ["not the shiny reverse holo", "no stamp, not reverse holo", "without reverse holo",
+        "no creases and not holo", "no holo or non-holo"]) {
+        assert.throws(()=>validateInterpretation(reading({ finish:"holo" }),"Charizard "+text),SearchInterpretationError);
+    }
+});
+
 test("Crystal Guardians keeps the requested holo and rejects the explicitly excluded reverse", async () => {
     const input = "Charizard 4/100 EX Crystal Guardians, holo, not reverse holo";
     const exact = { name: "Charizard", set: "EX Crystal Guardians", number: "4/100", finish: "holo" };

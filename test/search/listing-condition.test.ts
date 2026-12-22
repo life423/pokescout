@@ -68,6 +68,42 @@ test("border marks distinguish a specific unresolved fold from ordinary wear and
     }
 });
 
+test("negated wear lists do not hide independent damage in the same description", () => {
+    const read = (detail: string) => {
+        const source = assessment();
+        source.findings[0] = { ...source.findings[0], severity:"minor", detail };
+        return validateConditionAssessment(source,4,[],"search");
+    };
+    for (const detail of ["No definite scratch or crease.", "No clear deep scratch or crease is visible.",
+        "No obvious stains, scratches or bends.", "Without a distinct scratch or fold.",
+        "No crease on the front and no bend on the back.", "A scratch, not a crease.",
+        "No scratches, creases and bends.", "No crease or dent visible.", "No crease and no pressure marks.",
+        "No clearly discernible scratch or crease.", "No other obvious major scratch or crease.",
+        "No clear severe scratch or bend.", "The surface appears intact without an observed crease or scratch.",
+        "A possible crease in the sleeve.", "The sleeve has a crease, not the card.",
+        "Looks like glare. No identifiable scratch or bend."]) {
+        assert.ok(read(detail).grade! > 3,detail);
+    }
+    for (const detail of ["No crease on the front and a possible crease on the back.",
+        "No scratch or crease, but a possible fold at the edge.", "No creases, cannot rule out a bend.",
+        "Vertical line on the back of the card in a sleeve, cannot rule out a crease.",
+        "A faint line crosses the back of the card in the holder; unable to tell whether it is a crease in the sleeve.",
+        "A possible crease on the card in the sleeve.", "A scratch or crease near the lower right.",
+        "A crease or glare on the back, no crease on the front.", "A crease is not confirmed."]) {
+        const a = read(detail);
+        assert.deepEqual([a.grade,a.cgcGrade,a.condition],[null,null,null],detail);
+    }
+    for (const detail of ["A crease crosses the lower right corner, not visible from the front.",
+        "A crease runs through the lower border and may reach the text box.",
+        "Small crease at top right corner without colour loss.",
+        "No crease on front, but a visible crease on back.", "No scratches and a crease crosses the back.",
+        "No definite scratch or crease on front. A crease crosses the back.",
+        "A clear crease on the card in a sleeve."]) {
+        const a = read(detail);
+        assert.deepEqual([a.grade,a.cgcGrade,a.condition],[3,3,"damaged"],detail);
+    }
+});
+
 test("[critical:photoCrease] Bellossom: an unresolved bend in a cited line is neither an ordinary grade nor proven damage", () => {
     const read = (detail: string) => {
         const source = assessment();
