@@ -104,6 +104,7 @@ test("negated wear lists do not hide independent damage in the same description"
         "No scratches or marks, a noticeable dent on the lower edge.",
         "No scratches, a clear crease on the back.",
         "No concerns, crease visible at the lower edge.", "No concerns and a crease at the corner.",
+        "No concerns, crease is visible on the back.",
         "No scratches, clear crease crosses the back.", "No scratches, crease runs across the front.",
         "No scratches, a crease on the back.",
         "No definite scratch or crease on front. A crease crosses the back.",

@@ -117,12 +117,15 @@ test("negation of wear and stamps leaves an explicit finish intact", () => {
     }
 });
 
-test("a damage exclusion at the end of a wear list never requests a damaged card", () => {
-    for (const [phrase, finish] of [["no creases or damaged holo", "holo"],
+test("a damage exclusion alone or at the end of a wear list never requests a damaged card", () => {
+    for (const [phrase, finish] of [["not damaged", null], ["no creases or damaged", null],
+        ["not DMG holo", "holo"], ["excluding damaged reverse holo", "reverse-holo"],
+        ["no creases or damaged holo", "holo"],
         ["without bends and DMG reverse holo", "reverse-holo"], ["no scratches or damaged", null],
         ["no scratches and no damaged", null]] as const) {
         const text = "Charizard " + phrase;
-        assert.throws(() => validateInterpretation(reading({ finish, condition: "damaged" }), text), SearchInterpretationError);
+        for (const condition of ["damaged", null] as const)
+            assert.throws(() => validateInterpretation(reading({ finish, condition }), text), SearchInterpretationError);
         assert.equal(validateInterpretation(reading({ finish, condition: "exclude-damaged" }), text).criteria.condition, "exclude-damaged");
     }
     assert.equal(validateInterpretation(reading({ finish: "holo", condition: "damaged" }),

@@ -43,7 +43,7 @@ function wearList(text: string): boolean {
 }
 
 function excludesDamage(input: string): boolean {
-    for (const clause of input.split(/\b(?:exclude|no|without)\s+/i).slice(1)) {
+    for (const clause of input.split(/\b(?:not|no|without|exclude|excluding|except|rather than|instead of)\s+/i).slice(1)) {
         const list = clause.match(/^([^,;.!?]*?\b(?:damaged|dmg))\b/i);
         if (list && wearList(list[1])) return true;
     }
