@@ -28,12 +28,13 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
     await t.test("all three lines are solid and unbroken", async () => {
         const { page, chart } = await open("full");
         const days = Number(await chart.getAttribute("aria-valuemax")) + 1;
-        // One polyline each, with a point for every day of the chart, and one entry each in the legend.
-        for (const line of ["line", "ebayLine", "pokescoutLine"]) {
+        // The estimate starts 88 days back. The dense sample for the two sources starts 83 days back.
+        assert.equal(days, 89);
+        for (const [line, span] of [["line", 84], ["ebayLine", 84], ["pokescoutLine", days]]) {
             const drawn = page.locator(`polyline[class*="${line}"]`);
             assert.equal(await drawn.count(), 1, line);
             assert.equal(await drawn.evaluate(element => getComputedStyle(element).strokeDasharray), "none");
-            assert.equal(await drawn.evaluate(element => element.points.numberOfItems), days, line);
+            assert.equal(await drawn.evaluate(element => element.points.numberOfItems), span, line);
         }
         assert.equal(await page.locator("polyline").count(), 3);
         assert.equal(await page.locator("figure > p").getByText("Pokescout").count(), 1);
@@ -85,6 +86,96 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
             }
         }
     });
+    await t.test("the Value response supplies the LP estimate across ranges and source tabs, isolated from Any and PSA", async () => {
+        const { page, chart, reading } = await open("response");
+        const points = page.locator('polyline[class*="pokescoutLine"]');
+        const figure = page.locator("figure");
+        const choose = name => page.getByRole("button", { name, exact: true }).click();
+        await chart.focus();
+        await chart.press("End");
+        assert.match(await reading(), /^Dec 20, Lightly Played\. Pokescout estimate \$409\.15, 2 sales · Last sold Dec 16/);
+        await chart.press("ArrowRight");
+        assert.equal(await chart.getAttribute("aria-valuenow"), await chart.getAttribute("aria-valuemax"));
+        assert.doesNotMatch(await reading(), /Dec 21|9,500/);
+        await chart.press("ArrowLeft");
+        assert.match(await reading(), /Dec 19, .*\$381\.25, No new estimate, kept from Oct 31/);
+        for (const [label, days] of [["30D", 31], ["180D", 51], ["1Y", 51], ["90D", 51]]) {
+            await choose(label);
+            await chart.waitFor();
+            assert.equal(await page.getByRole("button", { name: label, exact: true }).getAttribute("aria-pressed"), "true");
+            assert.equal(await points.evaluate(el => el.points.numberOfItems), days, label);
+        }
+        const source = page.getByRole("tab", { name: "TCGplayer" });
+        await source.click();
+        await page.getByRole("tabpanel", { name: "TCGplayer" }).waitFor();
+        await source.press("Home");
+        await page.getByRole("tabpanel", { name: "eBay sales" }).waitFor();
+        assert.equal(await points.count(), 1);
+        for (const [name, title] of [["Any condition", "Any condition"], ["PSA", "PSA 9"]]) {
+            await choose(name);
+            await figure.getByText("Price over time · " + title, { exact: true }).waitFor();
+            await figure.locator("svg").waitFor();
+            assert.equal(await points.count(), 0);
+            assert.doesNotMatch(await figure.innerText(), /Pokescout/);
+        }
+        await choose("Lightly Played");
+        await chart.waitFor();
+        await chart.press("End");
+        assert.match(await reading(), /Dec 20, Lightly Played\. Pokescout estimate \$409\.15/);
+        await page.close();
+    });
+
+    await t.test("an earlier estimate extends the axis without inventing older eBay or TCGplayer prices", async () => {
+        const { page, chart, reading } = await open("response-late-sources");
+        const purple = chart.locator('polyline[class*="pokescoutLine"]');
+        assert.equal(await chart.getAttribute("aria-valuemax"), "50");
+        assert.equal(await purple.evaluate(el => el.points.numberOfItems), 51);
+        const firstX = await purple.evaluate(el => el.points.getItem(0).x);
+        for (const source of ["ebayLine", "line"]) {
+            const drawn = chart.locator(`polyline[class*="${source}"]`);
+            assert.equal(await drawn.evaluate(el => el.points.numberOfItems), 24);
+            assert.ok(await drawn.evaluate(el => el.points.getItem(0).x) > firstX);
+        }
+        await chart.press("Home");
+        assert.match(await reading(), /^Oct 31, Lightly Played\. Pokescout estimate \$381\.25/);
+        assert.doesNotMatch(await reading(), /eBay \$|TCGplayer|0 sold/);
+        await chart.press("End");
+        assert.match(await reading(), /eBay \$.*TCGplayer/);
+        await page.getByRole("button", { name: "Moderately Played", exact: true }).click();
+        const noEstimate = page.getByRole("slider", { name: /Moderately Played prices by day/ });
+        await noEstimate.waitFor();
+        assert.equal(await noEstimate.getAttribute("aria-valuemax"), "23");
+        assert.equal(await noEstimate.locator('polyline[class*="pokescoutLine"]').count(), 0);
+        await page.close();
+    });
+
+    await t.test("one received sales estimate draws one purple point with its date and price", async () => {
+        const { page, chart, reading } = await open("response-single", { viewport: { width: 390, height: 844 } });
+        const point = chart.locator('circle[class*="pokescoutPoint"]');
+        assert.equal(await point.count(), 1);
+        assert.ok(await point.isVisible());
+        assert.equal(await chart.locator('polyline[class*="pokescoutLine"]').count(), 0);
+        const key = page.locator('figure > p [class*="keyPokescout"]');
+        assert.equal(await point.evaluate(el => getComputedStyle(el).fill), await key.evaluate(el => getComputedStyle(el).backgroundColor));
+        const legend = await page.locator("figure").innerText();
+        assert.match(legend, /Pokescout estimate · Dec 20 · \$125\.25/);
+        assert.doesNotMatch(legend, /No Pokescout estimate/);
+        await chart.press("End");
+        assert.match(await reading(), /Dec 20, Lightly Played\. Pokescout estimate \$125\.25, Recent sales only/);
+        await page.close();
+    });
+
+    await t.test("an unavailable volume feed cannot turn Any into zero sales or revive the LP estimate", async () => {
+        const { page } = await open("response-no-volume");
+        await page.getByRole("button", { name: "Any condition", exact: true }).click();
+        const figure = page.locator("figure");
+        await figure.getByText("Sales volume unavailable", { exact: true }).waitFor();
+        await figure.locator("svg").press("End");
+        assert.match(await figure.getByRole("status").innerText(), /Sales volume unavailable/);
+        assert.doesNotMatch(await figure.innerText(), /Pokescout|0 sold|Sold per day · most/);
+        await page.close();
+    });
+
     assert.deepEqual(errors, []);
     assert.deepEqual(calls, [], "the fixture never reaches a server");
 });

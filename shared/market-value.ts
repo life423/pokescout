@@ -103,7 +103,12 @@ export interface SoldSummary {
     conditions?: ConditionSales[];
 }
 
+/** UTC observation of Pokescout's item-price estimate for one printing and raw condition. */
+export type EstimateDay = { date: string; price: number } &
+    ({ evidence: "sales"; salesUsed?: number; lastSale?: string; limited?: boolean } | { evidence: "offers"; offers: number });
+
 export interface CardValue {
+    pokescoutDays?: EstimateDay[];
     sold?: SoldSummary[];
     printing: CardPrinting;
     target: ValueTarget;

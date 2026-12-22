@@ -738,7 +738,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </div>
         </section>}
         {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
-            {valueOpen && <AnyCardValue catalogId={selectedCard.catalogId} finishes={selectedCard.finishes} finish={form.finish !== "any" ? form.finish as "holo" : undefined}
+            {valueOpen && <AnyCardValue key={JSON.stringify([selectedCard.catalogId, form.finish, form.edition])}
+                catalogId={selectedCard.catalogId} finishes={selectedCard.finishes}
+                edition={form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : selectedCard.edition}
+                finish={form.finish !== "any" ? form.finish as "holo" : undefined}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
                     : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />}
         </Drawer>}

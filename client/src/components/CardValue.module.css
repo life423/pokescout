@@ -67,10 +67,11 @@
 .bar[data-on] { fill: var(--text-soft); }
 .grid, .baseline { stroke: var(--border-soft); stroke-width: 1; }
 .axis { fill: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-/* Two solid lines in two colors: TCGplayer's price (cyan) and eBay sold prices (gold). */
+/* TCGplayer uses cyan, eBay uses gold, and Pokescout's estimate uses violet. */
 .line { fill: none; stroke: var(--foil-cyan); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .ebayLine { fill: none; stroke: var(--foil-gold); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .pokescoutLine { fill: none; stroke: var(--line-pokescout); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.pokescoutPoint { fill: var(--line-pokescout); stroke: var(--bg); stroke-width: 1.5; }
 .tip { position: absolute; top: 0; transform: translateX(-50%); display: grid; gap: 2px; min-width: 11rem; max-width: 17rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); font-size: var(--text-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
 .tip strong { font-weight: 700; }
 .tip span { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }

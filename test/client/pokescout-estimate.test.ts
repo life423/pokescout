@@ -18,9 +18,27 @@ test("an estimate from before the chart is kept from its first day, and no estim
     assert.deepEqual(estimateLine([], date(1), date(9)), []);
 });
 
+test("a single observation stays on its actual day, even if it is the first and last chart day", () => {
+    assert.deepEqual(estimateLine([sales(4)], date(1), date(4)), [sales(4)]);
+    assert.deepEqual(estimateLine([sales(4)], date(4), date(4)), [sales(4)]);
+    assert.deepEqual(estimateLine([sales(4)], date(4), date(3)), []);
+});
+
+test("a malformed date, invalid offer count or conflicting same-day inputs never seed a price", () => {
+    const invalid = [{ ...sales(1), date: "2026-02-30" }, { ...sales(1), date: "" },
+        { ...sales(1), date: "2026-12-01T19:00:00Z" }, offers(2, 80, 0), offers(3, 80, 1.5), offers(4, 80, -1)];
+    assert.deepEqual(estimateLine(invalid, date(2), date(6)), []);
+    const conflicting = [sales(1, 50), sales(1, 30), offers(2), sales(2), sales(3), sales(3)];
+    assert.deepEqual(estimateLine(conflicting, date(1), date(3)), [sales(3)]);
+    assert.deepEqual(estimateLine(conflicting.reverse(), date(1), date(3)), [sales(3)]);
+    assert.deepEqual(estimateLine([sales(1)], "2026-11-31", date(6)), []);
+});
+
 test("the evidence is named in words", () => {
     const text = (day: Parameters<typeof evidenceText>[0]) => evidenceText(day, value => value.slice(5));
     assert.equal(text(sales(1)), "Recent sales only");
+    assert.equal(text({date:date(20),price:12,evidence:"sales",salesUsed:1,lastSale:date(2)}), "1 sale · Last sold 12-02");
+    assert.equal(text({date:date(20),price:12,evidence:"sales",salesUsed:6,lastSale:date(18)}), "6 sales · Last sold 12-18");
     assert.equal(text(offers(1, 100, 1)), "Backed by 1 checked live offer");
     assert.equal(text(offers(1)), "Backed by 3 checked live offers");
     assert.equal(text({ date: date(4), price: 100, evidence: "kept", from: date(2) }), "No new estimate, kept from 12-02");

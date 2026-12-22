@@ -19,7 +19,11 @@ const CASES = {
     ended: { sales: Array.from({ length: 60 }, (_, i) => Math.floor(i * 1.5)), offersOn: back => back < 40 ? null : back < 48 ? 2 : 0 },
     none: { sales: Array.from({ length: 30 }, (_, i) => i * 3), offersOn: () => null },
 };
-const { sales: saleDays, offersOn } = CASES[new URLSearchParams(location.search).get("case")] ?? CASES.full;
+const caseName = new URLSearchParams(location.search).get("case");
+const fromResponse = caseName?.startsWith("response");
+const lateSources = caseName === "response-late-sources";
+const { sales: saleDays, offersOn } = lateSources ? { ...CASES.sparse, sales: [4, 23] }
+    : fromResponse ? CASES.sparse : CASES[caseName] ?? CASES.full;
 
 const printing = { catalogId: "synthetic", name: "Sample Dragon", set: "Synthetic Set", number: "1/100", finish: "holo", edition: null, image: null };
 const tcgplayer = ["NM", "LP", "MP", "HP", "DMG"].map(condition => ({ condition, price: (trend(0) + 28) * FACTOR[condition], asOf: TODAY }));
@@ -30,15 +34,29 @@ function value(target) {
     return { printing, tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales, anyConditionSaleIds: [], conditions: [], mix: { LP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
         estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: 90 } };
 }
+function valueStream(target) {
+    // These cases exercise the production response contract without passing the prototype callback.
+    const days = target.kind !== "raw" || target.condition === "any" ? undefined
+        : target.condition !== "LP" ? []
+        : caseName === "response-single" ? [{ date: TODAY, price: 125.25, evidence: "sales" }]
+        : [{ date: dayAgo(50), price: 381.25, evidence: "sales" },
+            { date: TODAY, price: 409.15, evidence: "sales", salesUsed: 2, lastSale: "2026-12-16" },
+            { date: dayAgo(-1), price: 9500, evidence: "sales" }];
+    const primary = { ...value(target), pokescoutDays: days };
+    return new Response(JSON.stringify({ value: primary }) + "\n" + JSON.stringify({ sold: [] }) + "\n",
+        { headers: { "Content-Type": "application/x-ndjson" } });
+}
 const answers = {
     "/api/value/prices": () => ({ printing, tcgplayer }),
-    "/api/value/history": query => ({ days: history(query.get("condition"), Number(query.get("days"))) }),
+    "/api/value/history": query => ({ days: history(query.get("condition"), lateSources ? 23 : Number(query.get("days"))) }),
     "/api/value/volume": () => ({ days: saleDays.map(back => ({ date: dayAgo(back), sales: 1 + back % 4, median: trend(back) * FACTOR.any })) }),
     "/api/value": (_, body) => value(body.target),
 };
 window.fetch = async (url, init) => {
     const { pathname, searchParams } = new URL(url, location.origin);
     if (!answers[pathname]) throw new Error("The fixture has no answer for " + pathname);
+    if (fromResponse && pathname === "/api/value") return valueStream(JSON.parse(init.body).target);
+    if (caseName === "response-no-volume" && pathname === "/api/value/volume") return Response.json({ error: "Unavailable" }, { status: 503 });
     return Response.json(answers[pathname](searchParams, init?.body && JSON.parse(init.body)));
 };
 
@@ -49,5 +67,5 @@ const estimatesFor = target => Array.from({ length: 366 }, (_, back) => back).fl
 
 createRoot(document.querySelector("main")).render(<>
     <p style={{ marginBottom: 16, color: "var(--text-muted)", fontSize: "var(--text-sm)" }}>Prototype with synthetic data. No real card, sale, offer or price.</p>
-    <CardValuePanel catalogId="synthetic" finish="holo" initialTarget={{ kind: "raw", condition: "LP" }} estimatesFor={estimatesFor} />
+    <CardValuePanel catalogId="synthetic" finish="holo" initialTarget={{ kind: "raw", condition: "LP" }} {...fromResponse ? {} : { estimatesFor }} />
 </>);
