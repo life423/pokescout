@@ -6,7 +6,7 @@ import { replayMode } from "../lib/dev-replay.ts";
 import { parseSale } from "./market-data.ts";
 import { checkSales, namesNumber } from "./clean.ts";
 import { namesCard, titleEdition } from "./printing.ts";
-import { freezeForecast, type Printing } from "./market-calibration.ts";
+import { freezeForecast, type Printing, type ReportStudyMiss } from "./market-calibration.ts";
 import { prepareSales } from "./market-input.ts";
 import type { MarketAsk } from "./market-models.ts";
 
@@ -70,7 +70,7 @@ export function verifiedSales(printing: Printing, rows: SoldSale[]) {
 }
 
 export function finalistForecast(asOf: string, comparisons: readonly MarketComparison[],
-    subject: VerifiedPeer, finalists: readonly VerifiedPeer[]) {
+    subject: VerifiedPeer, finalists: readonly VerifiedPeer[], miss?: ReportStudyMiss) {
     // A heavy-wear disclosure can coexist with an optimistic photo estimate.
     // Keep the photo verdict but don't price a better band from that disagreement.
     const valid = (o: VerifiedPeer) => o.eligible && (!o.sellerWarning || o.band === "HP" || o.band === "DMG") &&
@@ -78,9 +78,10 @@ export function finalistForecast(asOf: string, comparisons: readonly MarketCompa
         o.edges != null && o.destination === subject.destination && matches(o.identity,subject.identity) &&
         o.psa < 9 && Date.parse(asOf) >= Date.parse(o.quotedAt) && Date.parse(asOf) - Date.parse(o.quotedAt) <= 300000;
     // Sold NM pools 7–10. Do not extrapolate a Mint-specific premium.
-    if (!subject.destination || !valid(subject)) return;
+    if (!subject.destination || !valid(subject)) return miss?.("no-reliable-subject");
     const sources = pages.get(comparisons)?.filter(s => matches(s.printing,subject.identity));
-    if (sources?.length !== 1) return;
+    if (!sources?.length) return miss?.("no-exact-paid-page");
+    if (sources.length !== 1) return miss?.("ambiguous-paid-page");
     const { printing, page } = sources[0];
     const exclude = new Set([subject,...finalists].map(o => o.id.split("|")[1] ?? o.id));
     const sales: SoldSale[] = [];
@@ -97,5 +98,6 @@ export function finalistForecast(asOf: string, comparisons: readonly MarketCompa
         const strict = freezeForecast(printing, h, peers.filter(o => !o.limitedViews), subject);
         if (strict) return strict;
     }
-    return freezeForecast(printing, h, peers, subject, "two-view");
+    // Report a miss only when both the strict and two-view cohorts fail.
+    return freezeForecast(printing, h, peers, subject, "two-view", miss);
 }

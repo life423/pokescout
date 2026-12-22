@@ -141,3 +141,24 @@ test("a delayed terminal callback from an older run cannot replace the newer out
     await audit({ ...run("a", "stopped"), startedAt: 10 });
     assert.deepEqual(rows.map(row => row.data.status), ["complete"]);
 });
+
+test("only raw Find winners store private study misses and projection failures never persist details", async () => {
+    const { trackMarket, studyForAudit } = await import("../../server/value/market-calibration.ts");
+    const rows: Observation[] = [];
+    const audit = createSearchAudit(async () => totals, project => rows.push(...project()));
+    const raw = {...run("raw","complete",1), criteria:{grader:"raw"}};
+    const evaluation = raw.events[0].outcome!.evaluation;
+    let reads = 0;
+    trackMarket(evaluation, () => { reads++; throw new Error("private seller, listing id and destination"); });
+    await audit(raw);
+    assert.equal(studyForAudit(evaluation), undefined);
+    await audit(raw);
+    assert.equal(reads,1);
+    await audit({...run("graded","complete",1), criteria:{grader:"PSA"}});
+    await audit({...run("empty","partial",0), criteria:{grader:"raw"}});
+    await audit({...run("untracked","complete",1), criteria:{grader:"raw"}});
+    assert.deepEqual(rows.map(row => row.data.marketStudyMiss),
+        ["projection-error", "projection-error", undefined, undefined, "untracked-winner"]);
+    assert.doesNotMatch(JSON.stringify(rows), /private seller|listing id|destination/);
+    assert.doesNotMatch(JSON.stringify(evaluation), /marketStudy|projection-error/);
+});

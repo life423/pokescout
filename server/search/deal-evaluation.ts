@@ -1,6 +1,6 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { sellerDamageWarning } from "../../shared/condition-wording.ts";
+import { sellerConditionClass, sellerDamageWarning } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
@@ -186,14 +186,15 @@ function losesBackVisibility(challenger: Candidate, baseline: Candidate) {
     return !!challenger.review.backBorderRisk && !baseline.review.backBorderRisk;
 }
 function strongerOffers(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number,
-    priceRule: "lower" | "upgrade" = "lower"): Candidate[] {
+    priceRule: "lower" | "upgrade" | "same" = "lower"): Candidate[] {
     const better: Candidate[] = [];
     const edition = photographedEdition(candidate.review);
     const printing = edition && marketPrinting({ ...criteria, edition }, candidate.review);
     const feedback = candidate.details.seller?.feedbackPercentage;
     if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return better;
     for (const other of candidates) {
-        const acceptablePrice = priceRule === "upgrade" ? withinUpgradePremium(other, candidate) : centsOf(other) < centsOf(candidate);
+        const acceptablePrice = priceRule === "upgrade" ? withinUpgradePremium(other, candidate) :
+            priceRule === "same" ? centsOf(other) === centsOf(candidate) : centsOf(other) < centsOf(candidate);
         if (!acceptablePrice || gradeOf(other) < gradeOf(candidate) || losesBackVisibility(other, candidate)) continue;
         if (criteria.finish === "holo" && candidate.review.conditionAssessment!.coverage.surface && !other.review.conditionAssessment!.coverage.surface) continue;
         const otherEdition = photographedEdition(other.review);
@@ -248,6 +249,27 @@ export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.
     return { id: review.listingId, seller: seller.toLowerCase(), price: t.price, shipping: t.shipping, total: t.total,
         band, psa: a.grade, cgc: a.cgcGrade, limitedViews: !!review.backBorderRisk || !a.coverage.surface ||
             (a.confidence !== "high" && views <= 2), surface: level("surface"), corners: level("corners"), edges: level("edges") };
+}
+
+// When the final eBay condition field directly contradicts a better photo
+// grade, prefer a matching disclosure only in a verified tie. Seller wording
+// never sets either grade. A title alone cannot trigger a swap.
+function undisputedTie(leader: Candidate, peers: Candidate[], criteria: Required<CardSearchRequest>) {
+    const a = leader.review.conditionAssessment!, cgc = cgcGradeOf(leader);
+    if (!sellerDamageWarning("", leader.details.cardCondition) || !a.condition ||
+        conditionOrder[a.condition] <= conditionOrder["heavily-played"] || cgc === null) return;
+    const ties = strongerOffers(leader, peers, criteria, peers.length, "same").filter(row => {
+        const b = row.review.conditionAssessment!;
+        return gradeOf(row) === gradeOf(leader) && cgcGradeOf(row) === cgc && b.condition === a.condition &&
+            sellerConditionClass(row.details.cardCondition) === b.condition &&
+            !sellerDamageWarning(row.details.title, row.details.cardCondition) &&
+            (a.confidence !== "high" || b.confidence === "high") && !row.review.backBorderRisk &&
+            !b.findings.some(f => f.severity === "major" || observedCrease(f)) &&
+            ["surface", "corners", "edges"].every(area => Number.isFinite(visibleWear(row, area))) &&
+            ["surface", "corners", "edges", "front", "back", "centering"].every(area =>
+                visibleWear(row, area) <= visibleWear(leader, area));
+    });
+    return ties.sort((x, y) => x.details.id.localeCompare(y.details.id))[0];
 }
 
 function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
@@ -772,6 +794,15 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     }
                 }
             }
+            // Swap just the two tied positions, after withdrawals and quote checks.
+            if (verified.length > 1) {
+                const [leader, ...peers] = verified.map(pick => checkedOffers.get(pick.listingId)!);
+                const alternate = undisputedTie(leader, peers, criteria);
+                if (alternate) {
+                    const index = verified.findIndex(pick => pick.listingId === alternate.details.id);
+                    [verified[0], verified[index]] = [verified[index], verified[0]];
+                }
+            }
             result.recommendations = verified
                 .map((pick, index) => {
                     const comparedId = selected.comparisons[pick.listingId];
@@ -791,10 +822,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     pick === winner ? undefined : assessments.get(winner.listingId)));
             }
             result.checkedAt = finalAt.toISOString();
-            if (winner && criteria.grader === "raw" && destination) {
+            if (winner && criteria.grader === "raw") {
                 // Only rechecked recommendations. Rejected alternates cannot move the estimate.
                 const asOf = deps.now().toISOString();
-                trackMarket(result, () => {
+                trackMarket(result, miss => {
+                    if (!destination) return miss("no-reliable-subject");
                     const peers: VerifiedPeer[] = [];
                     for (const pick of result.recommendations) {
                         const row = checkedOffers.get(pick.listingId);
@@ -812,7 +844,8 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                             identity: { name: exact.name, set: exact.set, number: exact.number, edition: exact.edition, finish: exact.finish } });
                     }
                     const subject = peers.find(o => o.id === winner.listingId);
-                    return subject && finalistForecast(asOf, result.marketComparisons, subject, peers);
+                    if (!subject) return miss("no-reliable-subject");
+                    return finalistForecast(asOf, result.marketComparisons, subject, peers, miss);
                 });
             }
             result.omittedAlternativeCount = selected.omittedAlternatives + redundant.size;

@@ -1577,3 +1577,83 @@ test("Find records a private live comparison only from confirmed finalists with 
     assert.doesNotMatch(JSON.stringify(result), /floorDynamic|marketStudy/);
     assert.equal(reads, 2);
 });
+
+test("raw Find winner records a missing paid page privately without changing picks or retrying", async () => {
+    const { marketAuditFields } = await import("../../server/value/market-calibration.ts");
+    let requests = 0;
+    const f = fixture([listing()], [8], { market: async () => { requests++; return []; } });
+    for (const area of ["surface","corners"])
+        f.reviews.get(id(1))!.conditionAssessment!.findings.push({ area, severity:"none-visible", photoIndices:[1], detail:"Clean" });
+    const result = await f.evaluate(request([id(1)]));
+    assert.equal(result.recommendations[0].listingId, id(1));
+    assert.deepEqual(marketAuditFields(result), { marketStudyMiss: "no-exact-paid-page" });
+    assert.doesNotMatch(JSON.stringify(result), /marketStudy|no-exact-paid-page/);
+    assert.equal(requests, 1);
+});
+
+function disputedTie(labels: string[], order: number[], deterministic = false) {
+    const rows = labels.map((_,i) => listing(i + 1, 1.49));
+    const checked: string[] = [];
+    const f = fixture(rows, rows.map(() => 6), {
+        ...(deterministic && { rawBands: [] }),
+        select: async () => ({ picks: order.map(i => pick(id(i))) }),
+        finalist: async key => {
+            checked.push(key);
+            const i = rows.findIndex(r => r.id === key);
+            return { ...rows[i], cardCondition: labels[i] };
+        },
+    });
+    for (const r of f.reviews.values()) {
+        const a = r.conditionAssessment!;
+        a.cgcGrade = 6.5;
+        a.findings[0].severity = "minor";
+        a.findings.push({ area:"corners", severity:"minor", photoIndices:[2], detail:"Slight whitening" },
+            { area:"surface", severity:"none-visible", photoIndices:[1], detail:"Clean surface" });
+    }
+    return { ...f, checked, run: () => f.evaluate(request(order.map(id))) };
+}
+
+test("Meowth: a verified seller conflict breaks an exact tie without changing either photo grade", async () => {
+    const labels = ["Heavily played (Poor)", "Moderately played (Very Good)", "Moderately played (Very Good)",
+        "Lightly played (Excellent)", "Lightly played (Excellent)"];
+    for (const order of [[1,2,3,4,5],[1,3,2,5,4]]) for (const deterministic of [false,true]) {
+        const f = disputedTie(labels,order,deterministic);
+        const result = await f.run();
+        const picks = result.recommendations;
+        assert.equal(picks[0].listingId,id(4));
+        assert.equal(picks[0].label,"best-overall");
+        assert.equal(picks[0].sellerCondition,labels[3]);
+        assert.equal(picks.find(p => p.listingId === id(1))?.label,"good-deal");
+        assert.deepEqual(f.checked.sort(),order.map(id).sort());
+        assert.deepEqual(picks.map(p => p.listingId).sort(),order.map(id).sort());
+        for (const r of f.reviews.values()) {
+            const a = r.conditionAssessment!;
+            assert.deepEqual([a.condition,a.grade,a.cgcGrade],["lightly-played",6,6.5]);
+        }
+    }
+});
+
+test("an HP tie cannot promote weaker, differently priced or unconfirmed alternatives", async () => {
+    for (const change of ["price","grade","cgc","surface","corners","risk","confidence","edition","withdrawn","label","title-only"]) {
+        const labels = ["Heavily played (Poor)", "Lightly played (Excellent)"];
+        const f = disputedTie(labels,[1,2]);
+        const r = f.reviews.get(id(2))!, a = r.conditionAssessment!;
+        if (change === "price") { f.rows[1].price = 1.50; r.refreshedTerms!.price = r.refreshedTerms!.total = 1.50; }
+        if (change === "grade") a.grade = 5;
+        if (change === "cgc") a.cgcGrade = 6;
+        if (change === "surface") a.coverage.surface = false;
+        if (change === "corners") a.findings[1].severity = "moderate";
+        if (change === "risk") r.backBorderRisk = "unresolved";
+        if (change === "confidence") a.confidence = "medium";
+        if (change === "edition") { r.resolvedIdentity = []; r.printingAssessment = undefined; }
+        if (change === "withdrawn") f.rows[1].availability = "OUT_OF_STOCK";
+        if (change === "label") labels[1] = "Moderately played (Very Good)";
+        if (change === "title-only") {
+            labels[0] = labels[1];
+            f.rows[0].title += " HP";
+            f.reviews.get(id(1))!.sourceFingerprint = listingSourceFingerprint(f.rows[0]);
+        }
+        const result = await f.run();
+        assert.equal(result.recommendations[0]?.listingId,id(1),change);
+    }
+});

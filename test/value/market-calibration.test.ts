@@ -164,3 +164,30 @@ test("separate front-and-back study requires two supported views and leaves stri
     assert.equal(calculate(first,[{...two,edges:null}]),undefined);
     assert.equal(calculate(first,[{...two,seller:"a"}]),undefined);
 });
+
+test("private Find study identifies the failed evidence gate after strict and two-view attempts", async () => {
+    const { marketAuditFields } = await import("../../server/value/market-calibration.ts");
+    const first = candidate("subject",175), peer = candidate("other-seller",230);
+    function audit(group = comparison(), winner = first, other = peer) {
+        const result = {};
+        trackMarket(result, miss => finalistForecast(time,group,winner,[winner,other],miss));
+        const forecast = studyForAudit(result);
+        const fields = marketAuditFields(result);
+        assert.equal(fields.marketStudy, forecast);
+        assert.deepEqual(result, {});
+        return fields;
+    }
+    assert.deepEqual(audit([],first), {marketStudyMiss:"no-exact-paid-page"});
+    assert.deepEqual(audit(comparison(),{...first,sellerWarning:true}), {marketStudyMiss:"no-reliable-subject"});
+    const ambiguous = comparison();
+    rememberPaidPage(ambiguous,printing,{data:ambiguous[0].sales});
+    assert.deepEqual(audit(ambiguous), {marketStudyMiss:"ambiguous-paid-page"});
+    const mismatched = comparison();
+    mismatched[0].sales[0].title = "Example 1/10 MP";
+    assert.deepEqual(audit(mismatched), {marketStudyMiss:"no-matching-condition-sales"});
+    for (const bad of [{seller:"SUBJECT"}, {band:"NM"}, {shipping:null}, {limitedViews:true}])
+        assert.deepEqual(audit(comparison(),first,{...peer,...bad}), {marketStudyMiss:"no-verified-competing-seller"});
+    const rescued = audit(comparison(),first,{...peer,limitedViews:true,twoViews:true});
+    assert.equal(rescued.marketStudy?.coverage, "two-view");
+    assert.equal(rescued.marketStudyMiss, undefined);
+});

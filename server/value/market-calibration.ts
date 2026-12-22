@@ -6,21 +6,34 @@ import { compareMarket, substitutes, type MarketAsk, type SaleHistory } from "./
 
 // Only the private, post-run audit requests projections. No quotes on the public
 // evaluation object, extra provider calls, or waits for another database write.
-const studies = new WeakMap<DealEvaluation, () => Forecast | undefined>();
-export function trackMarket(result: DealEvaluation, project: () => Forecast | undefined) {
+type StudyMiss = "no-reliable-subject" | "no-exact-paid-page" | "ambiguous-paid-page" |
+    "no-matching-condition-sales" | "no-verified-competing-seller" | "invalid-forecast" |
+    "projection-error" | "untracked-winner";
+export type ReportStudyMiss = (reason: StudyMiss) => undefined;
+type Projection = (miss: ReportStudyMiss) => Forecast | undefined;
+type StudyFields = { marketStudy?: Forecast; marketStudyMiss?: StudyMiss };
+const studies = new WeakMap<DealEvaluation, Projection | StudyFields>();
+export function trackMarket(result: DealEvaluation, project: Projection) {
     studies.set(result, project);
 }
-export function studyForAudit(result?: DealEvaluation | null) {
-    if (!result) return;
+export function marketAuditFields(result: DealEvaluation): StudyFields {
     const project = studies.get(result);
-    if (!project) return;
-    // Release references to in-memory finalists as soon as projection finishes.
+    if (!project) return { marketStudyMiss: "untracked-winner" };
+    if (typeof project !== "function") return project;
+    // Retain only the forecast or the first failed evidence gate. Release
+    // the closure over finalists, even on failure. Never log exception text.
     studies.delete(result);
+    let fields: StudyFields;
     try {
-        const forecast = project();
-        if (forecast) studies.set(result, () => forecast);
-        return forecast;
-    } catch { return undefined; }
+        let reason: StudyMiss = "invalid-forecast";
+        const forecast = project(code => { reason = code; return undefined; });
+        fields = forecast ? { marketStudy: forecast } : { marketStudyMiss: reason };
+    } catch { fields = { marketStudyMiss: "projection-error" }; }
+    studies.set(result, fields);
+    return fields;
+}
+export function studyForAudit(result?: DealEvaluation | null) {
+    return result ? marketAuditFields(result).marketStudy : undefined;
 }
 
 export type Printing = Omit<CardPrinting, "image" | "cardId"> & {edition: NonNullable<CardPrinting["edition"]>};
@@ -35,15 +48,16 @@ function median(values: number[]) {
 // Persist our own forecasts and coarse five-log-point bins. No row, exact
 // replacement price, seller, listing ID, title, image or destination leaves here.
 export function freezeForecast(p: Printing, h: SaleHistory, asks: readonly MarketAsk[],
-    subject: Pick<MarketAsk, "id" | "seller">, coverage: "strict" | "two-view" = "strict") {
+    subject: Pick<MarketAsk, "id" | "seller">, coverage: "strict" | "two-view" = "strict", miss?: ReportStudyMiss) {
     const group = substitutes(h, asks, subject);
-    if (!p.edition || !p.variant || !/^pkmnprices-\d+$/.test(p.catalogId) ||
-        !group.length || !h.current || h.current <= 0 || !h.samples.length) return;
+    if (!p.edition || !p.variant || !/^pkmnprices-\d+$/.test(p.catalogId)) return miss?.("invalid-forecast");
+    if (!h.current || h.current <= 0 || !h.samples.length) return miss?.("no-matching-condition-sales");
+    if (!group.length) return miss?.("no-verified-competing-seller");
     const main = compareMarket(h, group, subject);
     const floor = compareMarket(h, [group[0]], subject);
     const zero = compareMarket(h, group, subject, 0);
     if (![main.dynamic, main.kalman, floor.dynamic, zero.dynamic, h.current]
-        .every(n => n && n > 0 && Number.isFinite(n))) return;
+        .every(n => n && n > 0 && Number.isFinite(n))) return miss?.("invalid-forecast");
     const { catalogId, name, set, number, variant, edition, finish } = p;
     const gaps = group.map(row => Math.log(row.price / h.current!));
     const bin = (logGap: number) => Math.round(logGap * 20);
