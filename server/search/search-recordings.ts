@@ -133,7 +133,7 @@ const words = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^
 /** Development replay: a typed search that names a recorded one plans exactly that search, with no AI
  * interpretation, so its criteria match the recording. Anything else is planned as usual. */
 export function replayPlanner(prepare: typeof prepareCardSearch, recordings: SearchRecordings = searchRecordings): typeof prepareCardSearch {
-    return async (input, signal) => {
+    return async (input, signal, photoDeadline) => {
         const text = typeof (input as { input?: unknown } | null)?.input === "string" ? (input as { input: string }).input : "";
         const typed = words(text);
         if (typed.length) for (const item of await recordings.list()) {
@@ -143,6 +143,6 @@ export function replayPlanner(prepare: typeof prepareCardSearch, recordings: Sea
             return { input: text.trim(), criteria, year: criteria.year || null, source: "local", requiresReview: false, catalogStatus: "skipped", choices: [],
                 notes: [`Replay: this plays the recorded search “${item.label}”.`] };
         }
-        return prepare(input, signal);
+        return prepare(input, signal, photoDeadline);
     };
 }

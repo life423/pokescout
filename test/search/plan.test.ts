@@ -8,6 +8,56 @@ import { createSearchInterpreter } from "../../server/search/interpret.ts";
 
 const interpreted: SearchInterpretation = { input: "1999 Charizard holo", criteria: { name: "Charizard", finish: "holo" }, year: 1999, source: "ai", ambiguous: ["set", "number", "edition"], notes: [] };
 const card = { catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo" as const], image: "https://assets.tcgdex.net/en/base/base1/4/low.webp", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" };
+test("a stalled stock-photo check cannot time out a resolved Find printing", async () => {
+    const cutoff = new AbortController();
+    let photoSignal: AbortSignal | undefined;
+    const raw = { ...card, set: "Jungle", name: "Scyther", number: "26/64", catalogId: "jungle-26",
+        finishes: ["non-holo" as const], fallbackImage: "https://example.invalid/unconfirmed" };
+    const prepare = createSearchPlanner({
+        interpret: async () => ({ ...interpreted, criteria: { name: raw.name, edition: "unlimited", finish: "non-holo" } }),
+        catalog: async () => ({ status: "matched", candidates: [raw], truncated: false }),
+        photoEditions: async (_choices, signal) => {
+            photoSignal = signal;
+            cutoff.abort();
+            // A provider may ignore cancellation while reconciling accepted spend.
+            return new Promise<never>(() => {});
+        }
+    });
+    const plan = await prepare({ input: raw.name }, undefined, cutoff.signal);
+    assert.equal(plan.requiresReview, false);
+    assert.equal(plan.catalogStatus, "matched");
+    assert.equal(plan.criteria.edition, "unlimited");
+    assert.equal(photoSignal?.aborted, true);
+    assert.equal(plan.criteria.number, "26/64");
+    assert.equal(plan.choices[0]?.catalogId, raw.catalogId);
+    assert.equal(plan.choices[0]?.image, undefined);
+    assert.equal(plan.choices[0]?.fallbackImage, undefined);
+    assert.ok(raw.image);
+});
+
+test("a late catalog match keeps a verified scan and never starts another photo read", async () => {
+    const prepare = createSearchPlanner({ interpret: async () => interpreted,
+        catalog: async () => ({ status: "matched", candidates: [{ ...card, imageEdition: "unlimited" }], truncated: false }),
+        photoEditions: async () => assert.fail("optional photo budget already expired") });
+    const plan = await prepare({ input: interpreted.input, overrides: { edition: "unlimited" } }, undefined, AbortSignal.abort());
+    assert.equal(plan.choices[0]?.image, card.image);
+    assert.equal(plan.choices[0]?.imageEdition, "unlimited");
+});
+
+test("the optional photo cutoff never masks a cancelled search or a storage error", async () => {
+    for (const cancelled of [true, false]) {
+        const controller = new AbortController();
+        const prepare = createSearchPlanner({ interpret: async () => interpreted,
+            catalog: async () => ({ status: "matched", candidates: [card], truncated: false }),
+            photoEditions: async () => {
+                if (cancelled) { controller.abort(); return [card]; }
+                throw new StorageUnavailableError();
+            } });
+        await assert.rejects(prepare({ input: interpreted.input, overrides: { edition: "unlimited" } }, controller.signal),
+            cancelled ? { name: "AbortError" } : StorageUnavailableError);
+    }
+});
+
 test("Ampharos Aquapolis reaches its catalog with no inherited Blastoise identity", async () => {
     const prepare = createSearchPlanner({ interpret: createSearchInterpreter({ interpret: async () => ({
         name: "Ampharos", set: "Aquapolis", number: null, year: null, finish: null,

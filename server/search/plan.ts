@@ -1,9 +1,45 @@
 import type { CardSearchRequest } from "../../shared/card-search.ts";
-import type { SearchPlan } from "../../shared/search-plan.ts";
+import type { CatalogChoice, SearchPlan } from "../../shared/search-plan.ts";
+import { catalogPhotosForEdition, isTwoEditionSet } from "../../shared/catalog-photo.ts";
+import { waitForRoute } from "./wait-for-route.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
 import { planSearch } from "./interpret.ts";
 import { resolveCatalog } from "./catalog.ts";
 import { withCatalogPhotoEditions } from "./catalog-photo-edition.ts";
+
+// Slow preparation can precede any listing audit. Only log the phase and time.
+async function timed<T>(phase: "interpret" | "catalog" | "stock-photo", task: () => Promise<T>) {
+    const start = performance.now();
+    try { return await task(); }
+    finally {
+        const ms = Math.round(performance.now() - start);
+        if (ms >= 1000) console.info("find-prepare-ms", { phase, ms });
+    }
+}
+
+// An edition label is required to display a stock image, never to search for
+// an already resolved printing. Limit this optional step independently of the
+// request deadline. Do not schedule a backup read once its signal expires.
+async function referencePhotos(choices: CatalogChoice[], edition: string, read: typeof withCatalogPhotoEditions,
+    signal?: AbortSignal, photoDeadline?: AbortSignal) {
+    const photoLimit = AbortSignal.timeout(6_000);
+    const optional = AbortSignal.any([photoLimit, ...(photoDeadline ? [photoDeadline] : []), ...(signal ? [signal] : [])]);
+    try {
+        return await waitForRoute(optional, () => read(choices, optional, undefined, edition));
+    } catch (error) {
+        signal?.throwIfAborted();
+        if (!optional.aborted || error !== optional.reason) throw error;
+        // Some choice thumbnails still use the raw URLs directly.
+        return choices.map(card => {
+            if (edition === "any" || !isTwoEditionSet(card.set)) return card;
+            const allowed = catalogPhotosForEdition(card, edition);
+            const copy = { ...card };
+            if (copy.image && !allowed.includes(copy.image)) { delete copy.image; delete copy.imageEdition; }
+            if (copy.fallbackImage && !allowed.includes(copy.fallbackImage)) { delete copy.fallbackImage; delete copy.fallbackImageEdition; }
+            return copy;
+        });
+    }
+}
 
 const allowedOptions = ["number", "set", "finish", "condition", "grader", "grade", "edition", "minPrice", "maxPrice"] as const;
 function searchOptions(value: unknown = {}): Partial<CardSearchRequest> {
@@ -13,18 +49,19 @@ function searchOptions(value: unknown = {}): Partial<CardSearchRequest> {
 }
 
 export function createSearchPlanner({ interpret = planSearch, catalog = resolveCatalog, photoEditions = withCatalogPhotoEditions } = {}) {
-    return async (input: unknown, signal?: AbortSignal): Promise<SearchPlan> => {
+    return async (input: unknown, signal?: AbortSignal, photoDeadline?: AbortSignal): Promise<SearchPlan> => {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Enter a card to search for.");
         const body = input as { input?: unknown; defaults?: unknown; overrides?: unknown };
         if (typeof body.input !== "string" || !body.input.trim() || body.input.length > 240) throw new SearchInputError("Describe your card in 240 characters or fewer.");
         const defaults = searchOptions(body.defaults), manual = searchOptions(body.overrides);
         // A grade and its grader may come from separate edits. Validate the pair before dispatch.
         parseCardSearch({ name: "Card", ...defaults, ...manual });
-        const parsed = await interpret(body.input.trim(), signal);
+        const text = body.input.trim();
+        const parsed = await timed("interpret", () => interpret(text, signal));
         signal?.throwIfAborted();
         const criteria = parseCardSearch({ ...defaults, ...parsed.criteria, year: parsed.year ?? 0, ...manual });
-        const found = await catalog({ name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
-            number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition }, { signal });
+        const found = await timed("catalog", () => catalog({ name: criteria.name, year: parsed.year ?? undefined, set: criteria.set || undefined,
+            number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition }, { signal }));
         signal?.throwIfAborted();
         const notes = [...parsed.notes], graded = criteria.grader !== "raw";
         const exactCard = found.status === "matched" && found.candidates.length === 1 && !found.truncated;
@@ -54,8 +91,10 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         const requiresReview = graded
             ? !readyToSearch && (found.candidates.length > 0 || !(criteria.set && criteria.number))
             : !readyToSearch && found.candidates.length > 0;
+        const choices = await timed("stock-photo", () => referencePhotos(found.candidates, criteria.edition, photoEditions, signal, photoDeadline));
+        signal?.throwIfAborted();
         return { input: parsed.input, criteria, year: parsed.year, source: parsed.source, requiresReview,
-            catalogStatus: found.status, ...(found.truncated && { truncated: true }), choices: await photoEditions(found.candidates, signal, undefined, criteria.edition), notes };
+            catalogStatus: found.status, ...(found.truncated && { truncated: true }), choices, notes };
     };
 }
 export const prepareCardSearch = createSearchPlanner();

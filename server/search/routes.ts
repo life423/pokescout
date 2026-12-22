@@ -14,23 +14,7 @@ import { browseSearchAllowance } from "../ebay/search-budget.ts";
 import { createSearchRuns, type SearchRunDependencies } from "./search-run.ts";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
-
-// The HTTP deadline must finish even when a dependency does not reject on
-// abort. Accepted provider work may still finish its own durable accounting;
-// the race handles its eventual result/rejection without sending it twice.
-async function waitForRoute<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-    signal.throwIfAborted();
-    let onAbort!: () => void;
-    const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = () => reject(signal.reason);
-        signal.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-        const result = await Promise.race([work(), aborted]);
-        signal.throwIfAborted();
-        return result;
-    } finally { signal.removeEventListener("abort", onAbort); }
-}
+import { waitForRoute } from "./wait-for-route.ts";
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
@@ -107,6 +91,8 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const cancelled = new AbortController();
         const abort = () => { if (!res.writableEnded) cancelled.abort(); };
         req.once("aborted", abort); res.once("close", abort);
+        // Leave five seconds for the search response even after slow admission.
+        const photoDeadline = AbortSignal.timeout(40_000);
         const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(45_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
         try {
             const input = req.body?.input;
@@ -116,7 +102,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             if (typeof permit !== "string") { res.status(permit.status).json(permit.body); return; }
             signal.throwIfAborted();
             const result = await waitForRoute(signal, () => withProviderContext({ searchId: permit },
-                () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal))));
+                () => withAiUsageContext({ searchId: permit }, () => prepare(req.body, signal, photoDeadline))));
             if (!res.destroyed) res.json({ ...result, ...(access && { preparationId: permit }) });
         }
         catch (error) {
