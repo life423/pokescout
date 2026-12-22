@@ -1,7 +1,8 @@
 import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText } from "../../client/src/search-workflow.ts";
+import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, keptTitleParts, withoutTitleParts } from "../../client/src/search-workflow.ts";
+import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates } from "../../shared/search-pipeline.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -52,6 +53,42 @@ test("repeat searches reinterpret the original year and preserve the chosen cata
         assert.equal(interpretationText(intent, fields.name), "1999 mewtwo unlimited");
     assert.equal(interpretationText(intent, "ampharos aquapolis"), "ampharos aquapolis");
     assert.equal(interpretationText(null, " Ampharos Aquapolis "), "Ampharos Aquapolis");
+});
+
+test("an identified card's title names its set, number, year, edition and finish, and skips what is unknown", () => {
+    const charizard = { name: "Charizard", set: "Base Set", number: "4/102" };
+    assert.equal(cardTitle(charizard, 1999, false, "Holo"), "Charizard · Base Set · 4/102 · 1999 Holo");
+    assert.equal(cardTitle(charizard, 1999, "1st Edition", "Holo"), "Charizard · Base Set · 4/102 · 1999 1st Edition Holo");
+    assert.equal(cardTitle(charizard, null, false, false), "Charizard · Base Set · 4/102");
+    assert.equal(cardTitle({ name: "Pikachu", set: "McDonald's Collection 2021", number: "25/25" }, 2021, false, "Holo"),
+        "Pikachu · McDonald's Collection 2021 · 25/25 · Holo", "a request may state only one year");
+});
+
+test("an edited title keeps an untouched set and number, and drops a changed or deleted one", () => {
+    const parts = { set: "Base Set", number: "4/102" };
+    assert.deepEqual(keptTitleParts("Blastoise · Base Set · 4/102 · 1999 Holo", parts), parts);
+    assert.deepEqual(keptTitleParts("Charizard · Base Set 2 · 4/102 · 1999 Holo", parts), { set: "", number: "4/102" });
+    assert.deepEqual(keptTitleParts("Charizard · Base Set · 4/10", parts), { set: "Base Set", number: "" });
+    assert.deepEqual(keptTitleParts("Ampharos Aquapolis", parts), { set: "", number: "" });
+    assert.deepEqual(keptTitleParts("Base Set", parts), { set: "", number: "" }, "the first part is always the card's name");
+    assert.deepEqual(keptTitleParts("Charizard ·  · 4/102", { set: "", number: "" }), { set: "", number: "" });
+    assert.equal(withoutTitleParts("Blastoise · Base Set · 4/102 · 1999 Holo", parts), "Blastoise · 1999 Holo");
+    assert.equal(withoutTitleParts("1999 Charizard holo", { set: "", number: "" }), "1999 Charizard holo");
+});
+
+test("adding to a shown title passes the real request check even when the set reads like part of a card name", async () => {
+    for (const [name, set, number, year] of [["Charizard ex", "Paldean Fates", "234/091", 2024], ["Lucario", "Mega Evolution", "77/132", 2025],
+        ["Flygon", "EX Dragon", "4/97", 2003], ["Pikachu", "McDonald's Collection 2021", "25/25", 2021], ["Mew", "Wizards Black Star Promos", "8", 2000]] as const) {
+        const title = cardTitle({ name, set, number }, year, false, "Holo") + " near mint";
+        const parts = keptTitleParts(title, { set, number });
+        assert.deepEqual(parts, { set, number });
+        const input = withoutTitleParts(title, parts);
+        const shownYear = Number(input.match(/\b(?:19|20)\d{2}\b/)?.[0]) || null;
+        const read = createSearchInterpreter({ interpret: async () => ({ name, set: null, number: null, year: shownYear, finish: "holo",
+            edition: null, grader: null, grade: null, condition: "near-mint", unsupported: [] }) });
+        const { criteria } = await read(input);
+        assert.deepEqual([criteria.name, criteria.finish, criteria.condition], [name, "holo", "near-mint"]);
+    }
 });
 
 test("browser price inputs canonicalize to the same identity as parsed server numbers", () => {

@@ -27,7 +27,8 @@
 .searchInput { flex: 1 1 26rem; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: 60px; padding: 0 var(--space-4); border-radius: 12px; background: var(--bg); border: 1px solid var(--border-control); color: var(--text-muted); }
 .searchInput:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .searchInput svg { flex-shrink: 0; }
-.searchInput input { flex: 1; min-width: 0; height: 58px; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 1.25rem; }
+/* One line for a short search; a full card title wraps instead of being cut off. */
+.searchInput textarea { flex: 1; min-width: 0; min-height: 58px; padding: 16px 0; border: 0; outline: 0; resize: none; overflow: hidden; field-sizing: content; background: transparent; color: var(--text); font: inherit; font-size: 1.25rem; line-height: 26px; }
 .chipRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: 12px; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 @media (max-width: 40rem) {

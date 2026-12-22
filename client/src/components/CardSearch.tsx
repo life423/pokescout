@@ -1,7 +1,7 @@
 import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import { rawConditionFilters, type RawConditionFilter } from "../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isLibraryImage, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import { ZipPrompt } from "./ZipPrompt";
@@ -23,7 +23,7 @@ import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
-import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
+import { listingChatReady, selectedReference, interpretationText, photoCheckNote, cardTitle, keptTitleParts, withoutTitleParts } from "../search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
@@ -55,6 +55,9 @@ function fieldsFor(criteria: CardSearchRequest): SearchInput {
 const searchCostText = (usd: number) => usd < 1 ? `${(usd * 100).toFixed(1)}¢` : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(usd);
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const finishLabels = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
+const editionLabels: Record<string, string> = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" };
+const titleFor = (card: { name: string; set: string; number: string }, { edition, finish }: SearchInput, year: number | null | undefined) =>
+    cardTitle(card, year, edition !== "any" && (editionLabels[edition] ?? edition), finish !== "any" && (finishLabels[finish as keyof typeof finishLabels] ?? finish));
 const time = (value: string) => new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => range.minPrice === null ? `Up to ${money(range.maxPrice)}`
     : range.maxPrice === null ? `${money(range.minPrice)} and up` : `${money(range.minPrice)}–${money(range.maxPrice)}`;
@@ -164,7 +167,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
     const controller = useRef<AbortController | null>(null);
-    const searchField = useRef<HTMLInputElement>(null);
+    const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const searchBar = useRef<HTMLDivElement>(null);
     const maxPriceField = useRef<HTMLInputElement>(null);
@@ -175,6 +178,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     // A previously selected filter is a default when the buyer types a new description.
     const changedAfterText = useRef(new Set<keyof SearchInput>());
     const originalIntent = useRef<{ input: string; name: string } | null>(null);
+    // What the box says for the current fields: the words that were searched, or a reattached card's year.
+    const [boxWords, setBoxWords] = useState<{ name: string; set: string; number: string } & ({ text: string } | { year: number | undefined }) | null>(null);
+    const titleParts = useRef({ set: "", number: "" });
     const planHeading = useRef<HTMLHeadingElement>(null);
     const printingHeading = useRef<HTMLHeadingElement>(null);
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
@@ -223,6 +229,20 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         window.addEventListener("storage", storage);
         return () => { active = false; shipping.abort(); seq.current++; galleryRequests.current.forEach(request => request.abort()); controller.current?.abort(); window.removeEventListener(SHIPPING_DESTINATION_SAVED, saved); window.removeEventListener("focus", saved); window.removeEventListener("storage", storage); };
     }, []);
+    // An identified card shows its whole title. Until then the box keeps the words that were searched.
+    const selectedCard = selectedReference(plan, selectedCatalogId, form);
+    const boxText = selectedCard ? titleFor(selectedCard, form, selectedCard.year)
+        : boxWords && boxWords.name === form.name && boxWords.set === form.set && boxWords.number === form.number
+            ? "text" in boxWords ? boxWords.text : titleFor(form, form, boxWords.year) : form.name;
+    // The box grows to fit a long title. Browsers without field-sizing get the height set here.
+    useLayoutEffect(() => {
+        const box = searchField.current;
+        if (!box || CSS.supports("field-sizing", "content")) return;
+        const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; };
+        fit();
+        window.addEventListener("resize", fit);
+        return () => window.removeEventListener("resize", fit);
+    }, [boxText]);
     function clearReviews() {
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
@@ -234,15 +254,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (key === "name") {
             originalIntent.current = null;
             changedAfterText.current.clear();
+            // The first edit of a shown title starts from the card it names.
+            if (boxText !== form.name) titleParts.current = selectedCard ?? form;
+            setBoxWords(null);
         } else changedAfterText.current.add(key);
         if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
         manualFields.current.add(key);
         if (["name", "number", "set"].includes(key)) { setPlan(null); setSelectedCatalogId(null); setChoicesOpen(true); }
+        const kept = keptTitleParts(value, titleParts.current);
         setForm(previous => {
             const next = { ...previous, [key]: value };
             // A new name also replaces an unsubmitted favorite's automatic printing.
             if (key === "name") for (const field of ["number", "set", "finish", "edition", "grader", "grade", "condition"] as const) {
-                if (!manualFields.current.has(field)) next[field] = initial[field];
+                if (!manualFields.current.has(field)) next[field] = field === "set" || field === "number" ? kept[field] : initial[field];
             }
             return next;
         });
@@ -253,6 +277,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setSelectedCatalogId(null);
         setOpenOption(null);
         setError("");
+        setBoxWords(null); titleParts.current = { set: "", number: "" };
         originalIntent.current = null;
         changedAfterText.current.clear();
         const keepLabel = form.grader !== "raw" && (manualFields.current.has("grader") || manualFields.current.has("grade"));
@@ -284,6 +309,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         event?.preventDefault();
         const input = selection?.fields ?? form;
         if (!input.name.trim() || busy && !selection) return;
+        const shownWords = boxText.trim();
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
@@ -314,7 +340,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     else if (manualFields.current.has(key) || key === "grade" || body[key] !== initial[key]) defaults[key] = body[key];
                 }
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-                    body: JSON.stringify({ input: interpretationText(originalIntent.current, body.name), defaults, overrides }), signal: request.signal });
+                    body: JSON.stringify({ input: interpretationText(originalIntent.current, withoutTitleParts(body.name, body)), defaults, overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
                 if (understood.status === 402 && current === seq.current && !request.signal.aborted) {
                     setLimitNote(prepared.error || "No searches are available right now.");
@@ -326,6 +352,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 originalIntent.current = { input: prepared.input, name: prepared.criteria.name };
                 const next = fieldsFor(prepared.criteria);
                 setForm(next); setSubmitted(JSON.stringify(next)); setTypedGrade(null);
+                setBoxWords({ text: shownWords, name: next.name, set: next.set, number: next.number });
                 if (prepared.catalogStatus !== "skipped" || prepared.requiresReview) {
                     setPlan(prepared);
                     const exactChoice = prepared.catalogStatus === "matched" && prepared.choices.length === 1;
@@ -491,6 +518,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
+                if (fields.set && fields.number) setBoxWords({ name: fields.name, set: fields.set, number: fields.number, year: criteria.year });
                 setResultCriteria({ ...fields, year: criteria.year ?? 0 });
             });
         } catch (cause) {
@@ -519,6 +547,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
         // Keep a collector's explicit choice across cards. A condition parsed from one query belongs to that card.
         const keepCondition = form.grader === "raw" && manualFields.current.has("condition") && form.condition !== "any";
+        setBoxWords(null); titleParts.current = { set: "", number: "" };
         originalIntent.current = null; manualFields.current.clear(); changedAfterText.current.clear();
         if (keepCondition) manualFields.current.add("condition");
         setForm(keepCondition ? { ...initial, condition: form.condition } : initial); setPlan(null); setSelectedCatalogId(null);
@@ -595,9 +624,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const setAside = ranked?.rows.filter(item => !priceOnly(item) && !deferred(item) && !checkedCopy(item.id) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result).length;
     const assessedCount = Object.values(reviewStates).filter(entry => entry.result?.reviewStage === "condition" && entry.result.analysisOutcome === "assessed").length;
-    const selectedCard = selectedReference(plan, selectedCatalogId, form);
     const conditionLabel = !slab ? conditionNames[form.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
-    const editionLabel = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[form.edition] ?? form.edition;
+    const editionLabel = editionLabels[form.edition] ?? form.edition;
     const priceValue = form.minPrice && form.maxPrice ? `$${form.minPrice}–$${form.maxPrice}` : form.minPrice ? `From $${form.minPrice}` : form.maxPrice ? `Up to $${form.maxPrice}` : "Any";
     // A chip you have set is filled and carries a small picture; a chip left on Any stays a quiet outline.
     const optionChips: { key: OptionKey; label: string; value: string; set?: boolean; thumb?: string | null; swatch?: string; meter?: number }[] = [
@@ -652,7 +680,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         </div></div></div>
         <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
             <div ref={searchBar} className={styles.searchRow}><span className={orbitStyles.glow} aria-hidden="true" />
-                <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
+                <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><textarea id="card-name" ref={searchField} name="card-name" rows={1} enterKeyHint="search" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={boxText}
+                    onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) event.currentTarget.form?.querySelector<HTMLButtonElement>("button[type=submit]")?.click(); } }}
+                    onChange={event => update("name", event.target.value.replace(/[\r\n]+/g, " "))} /></label>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </div>
