@@ -1,6 +1,6 @@
 /** Preserve independent affirmative clauses before normalizing denied wear lists. */
 export function separateDamageClaims(text: string): string {
-    return text.replace(/,\s*(?=(?:no returns?\b|(?:a |one )?(?:visible|noticeable|confirmed|clear)\s+(?:crease|bend|dent|fold)|(?:the )?(?:card|copy) (?:has|is|shows)))/gi, "; ");
+    return text.replace(/,\s*(?=(?:no returns?\b|(?:(?:a |one )?(?:visible|noticeable|confirmed)|(?:a |one )clear)\s+(?:crease|bend|dent|fold)|(?:the )?(?:card|copy) (?:has|is|shows)))/gi, "; ");
 }
 
 /** Only positive claims about the card can impose a structural damage cap. */

@@ -78,6 +78,8 @@ test("negated wear lists do not hide independent damage in the same description"
         "No obvious stains, scratches or bends.", "Without a distinct scratch or fold.",
         "No crease on the front and no bend on the back.", "A scratch, not a crease.",
         "No scratches, creases and bends.", "No crease or dent visible.", "No crease and no pressure marks.",
+        "No scratches, clear creases, or dents were found.",
+        "No scratches, clear bends or folds.",
         "No clearly discernible scratch or crease.", "No other obvious major scratch or crease.",
         "No clear severe scratch or bend.", "The surface appears intact without an observed crease or scratch.",
         "A possible crease in the sleeve.", "The sleeve has a crease, not the card.",
