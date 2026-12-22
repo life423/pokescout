@@ -2,7 +2,7 @@ import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
-import { runDealWorkflow, rawPriceCeilingReached, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
+import { runDealWorkflow, rawPriceCeilingReached, prioritizeRawListings, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
 import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
@@ -1297,6 +1297,65 @@ for (const issue of ["surface hidden by holder", "offer sold", "price increased"
         else fifth.refreshedTerms!.price = fifth.refreshedTerms!.total = 155;
         assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), false);
     });
+
+test("raw 1st Edition queue finds exact claims among cheaper editions while preserving exploratory slots", () => {
+    const target = { ...broad, name: "Eevee", number: "051/64", set: "Jungle", edition: "first-edition" as const };
+    const make = (i: number, label: string) => ({ ...listing(i), title: "Eevee 51/64 Jungle " + label });
+    const unrestricted = Array.from({ length: 150 }, (_, i) => make(i, i % 2 ? "Unlimited" : ""));
+    const other = { ...listing(999), title: "Mystery single" };
+    const matching = [make(205, "1st Edition"), make(202, "First-Edition"), make(202, "1st Ed.")];
+    matching[2]!.id = "v1|123000000000|0";
+    const rows = [...unrestricted, ...matching, other];
+    const scheduled = prioritizeRawListings(rows, target);
+    assert.deepEqual(scheduled.slice(0, 4), [matching[1], matching[2], unrestricted[0], other]);
+    assert.ok(scheduled.indexOf(matching[0]!) < 6);
+    assert.deepEqual(prioritizeRawListings([...rows].reverse(), target), scheduled);
+    assert.deepEqual(scheduled.length, rows.length);
+    assert.deepEqual(new Set(scheduled), new Set(rows));
+    assert.deepEqual(prioritizeRawListings(unrestricted, target), unrestricted, "no cue keeps the ordinary queue");
+    assert.deepEqual(prioritizeRawListings(rows, { ...target, edition: "any" }).slice(0, 3), unrestricted.slice(0, 3));
+});
+
+test("raw edition hints ignore contradictory claims and never override price bounds or unknown shipping", () => {
+    const row = (i: number, label: string) => ({ ...listing(i), title: "Gastly Base Set 50/102 " + label });
+    for (const edition of ["shadowless", "first-edition"] as const) {
+        const criteria = { ...broad, name: "Gastly", number: "50/102", set: "Base Set", edition };
+        const cue = edition === "shadowless" ? "Shadowless" : "1st Edition";
+        const ambiguous = ["Not " + cue, cue + " Unlimited", "Japanese " + cue,
+            edition === "shadowless" ? "1st Edition Shadowless" : "Non-1st Edition",
+            edition === "shadowless" ? "1stEdition Shadowless" : "Not 1stEdition"].map((text, i) => row(i, text));
+        const exact = row(10, cue);
+        const unknown = { ...row(7, cue), shipping: null, total: null };
+        const input = [...ambiguous, unknown, exact];
+        assert.equal(prioritizeRawListings(input, criteria)[0], exact);
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [...ambiguous, unknown, exact]);
+    }
+});
+
+for (const late of [false, true]) {
+    test("1st Edition gets a shipping check ahead of richer generic galleries " + (late ? "on a late page" : "at opening"), async () => {
+        const eevee = card({ name: "Eevee", number: "51/64", set: "Jungle", finishes: ["non-holo"] });
+        const f = harness(Array.from({ length: 12 }, () => eevee));
+        const target = f.rows.at(-1)!;
+        for (const row of f.rows) {
+            row.title = "Eevee Jungle 51/64 " + (row === target ? "1st Edition" : "Unlimited");
+            row.shipping = row.total = null;
+            if (row !== target && (!late || row === f.rows.at(-2)))
+                row.images = Array.from({ length: 8 }, (_, n) => row.image + "?n=" + n);
+        }
+        const quotes: string[] = [];
+        f.services.recover = async id => { quotes.push(id); return null; };
+        // In the late case four initial checks finish before the final page
+        // introduces both a rich generic gallery and the requested edition.
+        const first = late ? { ...f.data, candidates: f.rows.slice(0, -2), identityCandidateIds: f.rows.slice(0, -2).map(row => row.id) } : f.data;
+        async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
+        const outcome = await runDealWorkflow(first, { ...exact(eevee), edition: "first-edition" }, f.services, f.events,
+            new AbortController().signal, { workers: 1, incoming: late ? later() : undefined });
+        assert.equal(quotes.length, 5);
+        assert.equal(quotes[late ? 4 : 0], target.id);
+        assert.equal(outcome.evaluation, null, "a matching title never substitutes for a quote");
+    });
+}
 
 test("Ditto holo quotes favor compatible titles over explicit non-holo titles without discarding either", async () => {
     const ditto = card({ name: "Ditto", set: "Fossil", number: "3/62", catalogId: "base3-3" });

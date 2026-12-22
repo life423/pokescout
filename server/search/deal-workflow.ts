@@ -7,6 +7,7 @@ import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdent
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
+import { plainText } from "../../shared/text.ts";
 import { foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 
 /** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
@@ -73,20 +74,44 @@ function byTotal(a: SearchListing, b: SearchListing) {
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+// Discovery deliberately leaves the edition out of Browse. Give explicit
+// early-print titles a head start without requiring one or trusting it as proof.
+function editionHint(row: SearchListing, criteria: CardSearchRequest): boolean {
+    if (criteria.grader && criteria.grader !== "raw") return false;
+    if (criteria.edition !== "first-edition" && criteria.edition !== "shadowless") return false;
+    const title = plainText(row.title).replace(/\b(1st|first)ed(?:ition)?\b/g, "$1 edition");
+    if (/\bunlimited\b|\b(?:not|no|non|without)\s+(?:a\s+)?(?:first|1st|shadowless)\b/.test(title) ||
+        foreignLanguageTitle(title)) return false;
+    if (criteria.edition === "first-edition") return /\b(?:first|1st) ed(?:ition)?\b/.test(title);
+    // First Edition Base Set can also say "Shadowless". A standalone
+    // Shadowless request is for the unstamped printing.
+    return /\bshadowless\b/.test(title) && !/\b(?:first|1st)\b/.test(title);
+}
+
+function interleave(preferred: SearchListing[], rest: SearchListing[], count: number): SearchListing[] {
+    if (!preferred.length) return rest;
+    if (!rest.length) return preferred;
+    const ordered: SearchListing[] = [];
+    for (let i = 0; i * count < preferred.length || i < rest.length; i++) {
+        ordered.push(...preferred.slice(i * count, (i + 1) * count));
+        if (rest[i]) ordered.push(rest[i]!);
+    }
+    return ordered;
+}
+
 function orderByPrinting(rows: SearchListing[], criteria: CardSearchRequest): SearchListing[] {
     const number = criteria.number?.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
     const sorted = [...rows].sort(byTotal);
     if (!number) return sorted;
-    const relevant: SearchListing[] = [], other: SearchListing[] = [];
+    const declared: SearchListing[] = [], relevant: SearchListing[] = [], other: SearchListing[] = [];
     for (const row of sorted) {
-        (matchesPrintingTitle(row, criteria, number) ? relevant : other).push(row);
+        if (!matchesPrintingTitle(row, criteria, number)) other.push(row);
+        else if (editionHint(row, criteria)) declared.push(row);
+        else relevant.push(row);
     }
-    const ordered: SearchListing[] = [];
-    for (let i = 0; i * 3 < relevant.length || i < other.length; i++) {
-        ordered.push(...relevant.slice(i * 3, i * 3 + 3));
-        if (other[i]) ordered.push(other[i]!);
-    }
-    return ordered;
+    // Within the existing three matching slots, keep one for a missing
+    // or mislabeled edition. The fourth still explores other titles.
+    return interleave(interleave(declared, relevant, 2), other, 3);
 }
 
 // A small item-price difference is weak evidence before shipping is known.
@@ -273,14 +298,21 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const number = criteria.number.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
                     const exact = (row: SearchListing) => !!number && !conflicts.has(row) && !disclosed(row) &&
                         matchesPrintingTitle(row, criteria, number);
-                    prioritizeQuoteGalleries(candidates, exact);
+                    // Each edition group is price sorted independently. A rich
+                    // generic gallery must not take a declared edition's slot.
+                    const declared = new Set(candidates.filter(row => editionHint(row, criteria) && exact(row)));
+                    if (declared.size) prioritizeQuoteGalleries(candidates, row => declared.has(row));
+                    prioritizeQuoteGalleries(candidates, row => !declared.has(row) && exact(row));
                     // Also allow one detailed gallery from outside the opening price band.
                     if (number && !detailedProbeStarted && candidates.length > quoteLimit - metrics.attempted - pendingProbes) {
                         const rich = candidates.slice(0, 20).filter(row => (row.images?.length ?? 0) >= 6 && exact(row))
                             .sort((a,b) => b.images!.length - a.images!.length)[0];
                         const index = rich ? candidates.indexOf(rich) : -1;
                         detailedId = rich?.id;
-                        const position = Math.max(0, 2 - metrics.unpriced);
+                        // The last late-page quote may be the first chance at
+                        // the selected edition. Preserve its place at the front.
+                        const protectFirst = rich && !declared.has(rich) && declared.has(candidates[0]!);
+                        const position = Math.max(protectFirst ? 1 : 0, 2 - metrics.unpriced);
                         if (index > position) candidates.splice(position, 0, ...candidates.splice(index, 1));
                     }
                     const opening = candidates.splice(0, Math.max(0, 10 - metrics.unpriced));

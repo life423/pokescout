@@ -775,3 +775,60 @@ test("Neo Genesis keeps cited printing evidence when the Base Set shadow test is
     for (const bad of [{value:"present"},{value:"absent"},{photoIndices:[2]},{evidence:""}])
         assert.throws(()=>check(bad),ListingReviewError);
 });
+
+// A raw reader can supply the visual edition-stamp feature without repeating
+// that observation as a standalone "edition" field. Title claims alone cannot
+// establish the printing of a two-edition card.
+function rawStampReview(stamp: "present" | "absent" | "unreadable", options: {
+    edition?: "first-edition" | "unlimited" | "any"; claim?: string; set?: string; photoEdition?: string;
+    low?: boolean; special?: boolean; anniversary?: boolean; contradictory?: boolean; stale?: boolean;
+} = {}) {
+    const set = options.set ?? "Jungle";
+    const target = parseCardSearch({ name: "Eevee", number: "51/64", set, finish: "non-holo", edition: options.edition ?? "first-edition" });
+    const listing = { ...details, title: ("Eevee 51/64 " + set + " Non-Holo " + (options.claim ?? "")).trim(),
+        aspects: { "Card Name": "Eevee", "Card Number": "51/64", Set: set, Language: "English" } };
+    const field = options.photoEdition ? [photo("edition", options.photoEdition)] : [];
+    const reading = validateListingReading({
+        observations: [photo("name", "Eevee"), photo("number", "51/64"), photo("language", "English"), photo("set", set),
+            photo("finish", "non-holo"), photo("grader", "raw"), ...field], issues: [],
+        unreadableFields: ["year", "grade", ...(field.length ? [] : ["edition"])],
+        printingAssessment: { release: "other", edition: options.contradictory ? "unlimited" : null,
+            confidence: options.low ? "low" : "high", observations: [
+                { feature: "edition-stamp", value: stamp, photoIndices: [1], evidence: "1st Edition stamp under the artwork: " + stamp },
+                { feature: "variant-stamp", value: options.special ? "present" : "absent", photoIndices: [1], evidence: "Checked for event stamps." },
+                { feature: "anniversary-mark", value: options.anniversary ? "present" : "absent", photoIndices: [1], evidence: "Checked for Pikachu logos." },
+            ] } }, listing, 1);
+    return reconcileListingReading(reading, listing, target, options.stale ? [{ ...photos[0]!, index: 2 }] : photos, at);
+}
+
+test("raw Jungle uses the cited edition stamp even when the seller omits the edition", () => {
+    for (const edition of ["first-edition", "unlimited"] as const) {
+        const result = rawStampReview(edition === "first-edition" ? "present" : "absent", { edition });
+        assert.equal(result.eligibleForComparison, true);
+        const proof = result.resolvedIdentity?.find(item => item.field === "edition");
+        assert.deepEqual([proof?.value, proof?.source, proof?.photoIndices], [edition, "photo", [1]]);
+    }
+});
+
+test("raw Jungle rejects 1st Edition seller claims contradicted by an unstamped front", () => {
+    const result = rawStampReview("absent", { claim: "1st Edition" });
+    assert.equal(result.verdict, "conflicting-evidence");
+    assert.equal(result.eligibleForComparison, false);
+    assert.equal(rawStampReview("present", { edition: "unlimited", claim: "Unlimited" }).eligibleForComparison, false);
+});
+
+test("weak or missing raw stamp evidence stays unresolved even with a matching seller title", () => {
+    for (const options of [{}, { low: true }, { stale: true }]) {
+        const result = rawStampReview(options.low || options.stale ? "present" : "unreadable", { claim: "1st Edition", ...options });
+        assert.equal(result.verdict, "unclear");
+        assert.equal(result.eligibleForComparison, false);
+    }
+    assert.equal(rawStampReview("unreadable", { edition: "any" }).eligibleForComparison, true);
+    assert.equal(rawStampReview("unreadable", { set: "Single Edition Set", edition: "any" }).eligibleForComparison, true);
+});
+
+test("the raw edition stamp cannot erase another photo conflict or bypass variant and anniversary checks", () => {
+    for (const options of [{ contradictory: true }, { special: true }, { anniversary: true }])
+        assert.equal(rawStampReview("present", { claim: "1st Edition", ...options }).eligibleForComparison, false);
+    assert.equal(rawStampReview("absent", { edition: "any", photoEdition: "first-edition" }).eligibleForComparison, false);
+});

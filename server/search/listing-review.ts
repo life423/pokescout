@@ -422,7 +422,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const slab = requiresBaseSet ? baseSlabEvidence(reading, criteria, photos, views) : null;
     const stamp = criteria.grader === "raw" && reading.printingAssessment?.observations.some(item => item.feature === "variant-stamp")
         ? variantStampState(reading.printingAssessment, photos) : "absent";
-    const printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
+    let printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
         ? "The seller photos show a special printing stamp." : "The photos do not clearly show the special stamp area."] }
         : printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
         slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false);
@@ -448,9 +448,22 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
             stated.push({ field: "edition", value: observedEdition, source: "photo", photoIndex: edition.photoIndices[0]!, evidence: edition.evidence });
         }
     }
-    if (!printing && criteria.grader !== "raw" && twoPrintings(criteria.set)) {
-        for (const stamp of editionStamps(reading.printingAssessment, photos))
-            stated.push({ field: "edition", source: "photo", ...stamp });
+    if (!printing && twoPrintings(criteria.set)) {
+        // Jungle, Fossil and the other two-edition sets have no Shadowless
+        // print. A clear stamp region can therefore establish either edition
+        // independently of the title. Keep the separate slab-label rules.
+        const assessment = reading.printingAssessment;
+        const stamps = editionStamps(assessment, photos);
+        const raw = criteria.grader === "raw";
+        if (raw && (!stamps.length || assessment?.confidence === "low")) {
+            if (criteria.edition !== "any") printing = { supported: false, conflict: false,
+                reasons: ["The photos do not clearly show the 1st Edition stamp area."] };
+        } else if (raw && assessment?.edition && stamps.some(item => item.value !== assessment.edition)) {
+            printing = { supported: false, conflict: false,
+                reasons: ["The photographed edition and stamp reading disagree."] };
+        } else {
+            for (const item of stamps) stated.push({ field: "edition", source: "photo", ...item });
+        }
     }
     const matchingKnownReprint = Boolean(printing?.supported && reading.printingAssessment &&
         ["celebrations", "base-set-2", "evolutions"].includes(reading.printingAssessment.release));
