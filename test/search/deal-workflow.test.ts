@@ -794,6 +794,29 @@ test("reused failed assessments keep comparison coverage partial without a repla
     assert.deepEqual(f.calls.filter(call => call.id === f.rows[0]!.id).map(call => call.stage), ["initial"]);
 });
 
+test("an exact Mint search ends with the excluded photo count and offers a retry only when downloads can change the result", async () => {
+    for (const scenario of [
+        { outcome: "invalid-response", failed: 0, retry: false },
+        { outcome: "no-usable-photos", failed: 0, retry: false },
+        { outcome: "no-usable-photos", failed: 1, retry: true },
+        { outcome: "invalid-response", failed: 1, retry: true },
+    ] as const) {
+        const f = harness([card(), card()]), review = f.services.review;
+        f.services.review = async (...args) => {
+            const value = await review(...args);
+            if (args[0].id !== f.rows[0]!.id || args[2] !== "deep") return value;
+            return { ...value, analysisOutcome: scenario.outcome, conditionAssessment: undefined,
+                conditionStatus: "failed", reviewStatus: "insufficient-evidence", eligibleForComparison: false,
+                photoCoverage: { attempted: 1, failed: scenario.failed, omitted: 0, duplicates: 0 } };
+        };
+        const outcome = await runDealWorkflow(f.data, { ...exact(card()), condition: "mint" }, f.services, f.events, new AbortController().signal);
+        assert.equal(outcome.status, scenario.retry ? "partial" : "no-eligible");
+        assert.match(outcome.note, /1 listing/);
+        assert.equal(outcome.note.includes("Finish checking"), scenario.retry);
+        assert.equal(outcome.evaluation?.recommendations.length ?? 0, 0);
+    }
+});
+
 test("a stopped summary-based search resumes accepted identity without another photo request", async () => {
     const f = harness();
     const complete = identity(f.rows[0]!, card(), exact(card()));
