@@ -1,6 +1,10 @@
 /** Preserve independent affirmative clauses before normalizing denied wear lists. */
 export function separateDamageClaims(text: string): string {
-    return text.replace(/,\s*(?=(?:no returns?\b|(?:(?:a |one )?(?:visible|noticeable|confirmed)|(?:a |one )clear)\s+(?:crease|bend|dent|fold)|(?:the )?(?:card|copy) (?:has|is|shows)))/gi, "; ");
+    // Keep "no scratches, clear creases, or dents" together. A new location
+    // or predicate supplies separate evidence even in terse photo captions.
+    return text.replace(/,\s*(?=no returns?\b|(?:the )?(?:card|copy) (?:has|is|shows)\b)/gi, "; ")
+        .replace(/,\s*(?=(?:a |one )?(?:visible|noticeable|confirmed)\s+(?:crease|bend|dent|fold))/gi, "; ")
+        .replace(/,\s*(?=(?:a |one )?(?:clear )?(?:crease|bend|dent|fold)\s+(?:crosses|runs|extends|reaches|on|at|across|through)\b)/gi, "; ");
 }
 
 /** Only positive claims about the card can impose a structural damage cap. */
