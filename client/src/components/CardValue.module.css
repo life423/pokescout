@@ -74,6 +74,21 @@
 .tip strong { font-weight: 700; }
 .tip span { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .tip small { color: var(--text-muted); font-size: var(--text-xs); }
+/* With Pokescout's line the tooltip sits beside the day instead of over it. Below a desktop's width it goes under the chart, clear of the finger. */
+.tip[data-side] { gap: var(--space-1) var(--space-4); width: max-content; max-width: 22rem; }
+.tip[data-side="right"] { transform: translateX(12px); }
+.tip[data-side="left"] { transform: translateX(calc(-100% - 12px)); }
+.tip[data-side] span { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0; align-items: center; align-content: start; }
+.tip[data-side] b { font-weight: 700; }
+.tip[data-side] small { grid-column: 2; }
+.tipHint { display: none; }
+@media (max-width: 63.99rem) {
+    .tip[data-side], .tipHint { position: static; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-content: start; width: auto; max-width: none; min-height: 7rem; margin-top: var(--space-2); transform: none; }
+    .tip[data-side] strong { grid-column: 1 / -1; }
+    .tipHint { display: grid; place-content: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-control); color: var(--text-muted); font-size: var(--text-sm); }
+}
+@media (max-width: 40rem) { .tip[data-side], .tipHint { min-height: 11rem; } }
+.lineName { fill: var(--text-soft); stroke: var(--bg); stroke-width: 4; paint-order: stroke; font-size: 12.5px; font-weight: 650; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); color: var(--text-muted); font-size: var(--text-xs); }
 .legend > span { display: inline-flex; align-items: center; }
 .keyLine, .keyBar, .keyEbay { display: inline-block; vertical-align: middle; margin-right: 6px; flex: none; }
