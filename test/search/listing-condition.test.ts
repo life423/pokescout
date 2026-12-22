@@ -97,6 +97,9 @@ test("negated wear lists do not hide independent damage in the same description"
         "A crease runs through the lower border and may reach the text box.",
         "Small crease at top right corner without colour loss.",
         "No crease on front, but a visible crease on back.", "No scratches and a crease crosses the back.",
+        "No scratches, a visible crease crosses the back.", "No scuffs, one confirmed bend.",
+        "No scratches or marks, a noticeable dent on the lower edge.",
+        "No scratches, a clear crease on the back.",
         "No definite scratch or crease on front. A crease crosses the back.",
         "A clear crease on the card in a sleeve."]) {
         const a = read(detail);

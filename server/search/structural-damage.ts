@@ -1,7 +1,11 @@
+/** Preserve independent affirmative clauses before normalizing denied wear lists. */
+export function separateDamageClaims(text: string): string {
+    return text.replace(/,\s*(?=(?:no returns?\b|(?:a |one )?(?:visible|noticeable|confirmed|clear)\s+(?:crease|bend|dent|fold)|(?:the )?(?:card|copy) (?:has|is|shows)))/gi, "; ");
+}
+
 /** Only positive claims about the card can impose a structural damage cap. */
 export function structuralDamage(text: string): boolean {
-    const scoped = text.replace(/\bif (?:held|viewed|seen) (?:up )?(?:to|under|in) (?:the )?(?:bright |direct )?light\b/gi, "")
-        .replace(/,\s*(?=(?:no returns?\b|(?:a |one )?(?:visible|noticeable|confirmed)\s+(?:crease|bend|dent|fold)|(?:the )?(?:card|copy) (?:has|is|shows)))/gi, "; ");
+    const scoped = separateDamageClaims(text.replace(/\bif (?:held|viewed|seen) (?:up )?(?:to|under|in) (?:the )?(?:bright |direct )?light\b/gi, ""));
     return scoped.split(/[.!?;]|\b(?:but|however)\b/i).some(part => {
         const card = part.replace(/\b(?:visible |seen |viewed )?through (?:the |a )?(?:clear )?(?:sleeve|holder|toploader)\b/gi, "")
             // On a trading card the text box is part of the face, not its packaging.

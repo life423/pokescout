@@ -1,4 +1,4 @@
-import { structuralDamage } from "./structural-damage.ts";
+import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
 
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
@@ -166,7 +166,7 @@ function photoStructure(text: string): "confirmed" | "unresolved" | "none" {
     let unresolved = false;
     // Qualifiers about how far a known crease extends, lost colour or
     // visibility from the other side do not negate the crease itself.
-    const parts = text.split(/[.!;]|(?<=\?)|\b(?:but|however|although|though)\b|,\s*(?=(?:no|without|possible|potential|suspected|not visible from)\b)|\band\s+(?=(?:(?:a |an )?(?:possible|potential|suspected|confirmed)\b|a (?:visible|clear|crease|bend|fold)\b|(?:may|might|could) (?:reach|extend|continue)\b))|\bwithout (?=colou?r loss\b)/i);
+    const parts = separateDamageClaims(text).split(/[.!;]|(?<=\?)|\b(?:but|however|although|though)\b|,\s*(?=(?:no|without|possible|potential|suspected|not visible from)\b)|\band\s+(?=(?:(?:a |an )?(?:possible|potential|suspected|confirmed)\b|a (?:visible|clear|crease|bend|fold)\b|(?:may|might|could) (?:reach|extend|continue)\b))|\bwithout (?=colou?r loss\b)/i);
     for (const part of parts) {
         const words = photoClaim(part);
         if (possiblePhotoFold(words)) {

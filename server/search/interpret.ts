@@ -37,6 +37,19 @@ interface Reading { name: string; set: string | null; number: string | null; yea
     finish: CardSearchRequest["finish"] | null; edition: CardSearchRequest["edition"] | null;
     grader: CardSearchRequest["grader"] | null; grade: string | null; condition: CardSearchRequest["condition"] | null; unsupported: string[] }
 
+function wearList(text: string): boolean {
+    return text.trim().split(/\s+(?:or|and)\s+/i).every(term =>
+        /^(?:damaged|dmg|creases?|bends?|folds?|scratch(?:es)?|whitening|stamps?)$/i.test(term));
+}
+
+function excludesDamage(input: string): boolean {
+    for (const clause of input.split(/\b(?:exclude|no|without)\s+/i).slice(1)) {
+        const list = clause.match(/^([^,;.!?]*?\b(?:damaged|dmg))\b/i);
+        if (list && wearList(list[1])) return true;
+    }
+    return false;
+}
+
 /** Read the longest finish phrases first so the "holo" in "not reverse
  * holo" cannot supply either a positive reverse or a positive standard foil. */
 function requestedFinish(input: string): Reading["finish"] {
@@ -52,8 +65,7 @@ function requestedFinish(input: string): Reading["finish"] {
         const modifier = negative?.[1].trim().toLowerCase();
         // Only unambiguous wear or stamp exclusions end before a positive
         // finish. "Not the shiny reverse holo" is still ambiguous.
-        const excludesOther = modifier?.split(/\s+(?:or|and)\s+/).every(term =>
-            /^(?:damaged|dmg|creases?|bends?|folds?|scratch(?:es)?|whitening|stamps?)$/.test(term));
+        const excludesOther = modifier && wearList(modifier);
         if (modifier && !excludesOther && modifier !== "a" && modifier !== "the")
             return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
         const negated: boolean = Boolean(negative && !excludesOther) ||
@@ -102,7 +114,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     // Strip collector fractions first so “4/102 HP” keeps HP but “120 HP” is a health stat.
     const wearText = input.replace(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/gi, " ")
         .replace(/\b\d{2,3}\s*hp\b|\bhp\s*\d{2,3}\b/gi, " ");
-    const condition = /\b(?:exclude|no|without)\s+(?:damaged|dmg)\b/i.test(input) ? "exclude-damaged"
+    const condition = excludesDamage(input) ? "exclude-damaged"
         : /\b(?:mint\s*(?:or|\/|and)\s*(?:near[ -]mint|nm)|(?:near[ -]mint|nm)\s*(?:or|\/|and)\s*mint)\b/i.test(input) ? "mint-or-near-mint"
         : /\b(?:near[ -]mint|nm)\b/i.test(input) ? "near-mint" : !slab && /\bmint\b/i.test(input) ? "mint" : /\b(?:lightly[ -]played|lp)\b/i.test(input) ? "lightly-played"
         : /\b(?:moderately[ -]played|mp)\b/i.test(input) ? "moderately-played"
