@@ -1,6 +1,8 @@
 import type { MarketComparison } from "../../shared/deals.ts";
 import type { SoldSale } from "../../shared/market-value.ts";
 import type { RawOffer } from "../search/raw-rank.ts";
+import { digest, type Observation } from "../db/observations.ts";
+import { replayMode } from "../lib/dev-replay.ts";
 import { parseSale } from "./market-data.ts";
 import { checkSales, namesNumber } from "./clean.ts";
 import { namesCard, titleEdition } from "./printing.ts";
@@ -12,15 +14,36 @@ import type { MarketAsk } from "./market-models.ts";
 // of client payloads and avoid guessing a catalog ID from a search string.
 type Source = { printing: Printing; page: unknown[] };
 const pages = new WeakMap<readonly MarketComparison[], Source[]>();
-export function rememberPaidPage(results: readonly MarketComparison[], printing: Printing, value: unknown) {
+export function rememberPaidPage(results: readonly MarketComparison[], printing: Printing, value: unknown,
+    asOf?: string, saveSales?: (rows: Observation[]) => void) {
     if (!value || typeof value !== "object" || !("data" in value) ||
         !Array.isArray(value.data) || value.data.length > 8) return;
     const group = pages.get(results) ?? [];
     group.push({ printing, page: value.data });
     pages.set(results, group);
+    // A normal Find can supply a later outcome even when it has no new forecast.
+    // Project the paid page only. Keep neither the listing nor the searcher's data.
+    if (!saveSales || !asOf) return;
+    const page = value.data;
+    setImmediate(() => {
+        try {
+            if (replayMode() !== "off") return;
+            const day = asOf.slice(0, 10);
+            const parsed = page.map(parseSale).filter((s): s is SoldSale => !!s && s.id > 0 && !!s.itemId &&
+                s.soldOn <= day && Date.parse(day) - Date.parse(s.soldOn) <= 90 * 86400000);
+            const rows: Observation[] = [];
+            for (const s of verifiedSales(printing, parsed)) {
+                const id = String(s.id);
+                const sale = { id, printing, condition: s.condition, day: s.soldOn, price: s.price, saleType: s.saleType };
+                rows.push({ table: "value_snapshots", key: digest("find-paid-sale:" + id),
+                    data: { kind: "find-paid-sale", sale } });
+            }
+            if (rows.length) void Promise.resolve(saveSales(rows)).catch(() => {});
+        } catch { /* Optional evidence must never delay or fail Find. */ }
+    });
 }
 type Identity = MarketComparison["identity"];
-export type VerifiedPeer = RawOffer & MarketAsk & { identity: Identity; destination: string; twoViews?: boolean };
+export type VerifiedPeer = RawOffer & MarketAsk & { identity: Identity; destination: string; twoViews?: boolean; sellerWarning?: boolean };
 const matches = (a: Identity, b: Identity) => a.name === b.name && a.number === b.number &&
     a.set === b.set && a.finish === b.finish && a.edition === b.edition;
 
@@ -48,7 +71,10 @@ export function verifiedSales(printing: Printing, rows: SoldSale[]) {
 
 export function finalistForecast(asOf: string, comparisons: readonly MarketComparison[],
     subject: VerifiedPeer, finalists: readonly VerifiedPeer[]) {
-    const valid = (o: VerifiedPeer) => o.eligible && (!o.limitedViews || o.twoViews === true) && o.surface != null && o.corners != null &&
+    // A heavy-wear disclosure can coexist with an optimistic photo estimate.
+    // Keep the photo verdict but don't price a better band from that disagreement.
+    const valid = (o: VerifiedPeer) => o.eligible && (!o.sellerWarning || o.band === "HP" || o.band === "DMG") &&
+        (!o.limitedViews || o.twoViews === true) && o.surface != null && o.corners != null &&
         o.edges != null && o.destination === subject.destination && matches(o.identity,subject.identity) &&
         o.psa < 9 && Date.parse(asOf) >= Date.parse(o.quotedAt) && Date.parse(asOf) - Date.parse(o.quotedAt) <= 300000;
     // Sold NM pools 7–10. Do not extrapolate a Mint-specific premium.

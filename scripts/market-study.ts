@@ -1,6 +1,6 @@
 // Read-only. Run with the app's normal database environment:
 // node --import tsx scripts/market-study.ts
-// Sale coverage depends on subsequent normal Value lookups. A missing result
+// Sale coverage depends on later normal Find and Value lookups. A missing result
 // means no observed comparable sale, never evidence that nothing sold.
 import { dbSettings } from "../server/db/config.ts";
 import { getPool, closePool } from "../server/db/pool.ts";
@@ -45,12 +45,23 @@ try {
         }
     }
     const sales: Observation[] = [];
+    // Use PKMNPrices' own sale ID on both paths so the same transaction can
+    // never gain extra weight by also appearing in an ordinary Value lookup.
+    if (ids.length) {
+        const found = await pool.request().input("ids",JSON.stringify(ids)).query<{ sale: string }>(`
+            SELECT JSON_QUERY(payload,'$.sale') AS sale FROM dbo.value_snapshots
+            WHERE recorded_at >= DATEADD(day,-91,SYSUTCDATETIME())
+              AND JSON_VALUE(payload,'$.kind') = 'find-paid-sale'
+              AND CONCAT(JSON_VALUE(payload,'$.sale.printing.catalogId'), ':', JSON_VALUE(payload,'$.sale.printing.variant'))
+                  IN (SELECT value FROM OPENJSON(@ids))`);
+        for (const row of found.recordset) sales.push(JSON.parse(row.sale));
+    }
     for (const p of cards.values()) {
         const rows = byCard.get((p.catalogId + ":" + p.variant).toLowerCase()) ?? [];
         for (const sale of verifiedSales(p,rows)) {
             if (sale.condition && sale.condition !== "unknown") sales.push({
                 printing:p, day:sale.soldOn, price:sale.price, condition:sale.condition,
-                id:sale.itemId || String(sale.id)
+                id:String(sale.id)
             });
         }
     }

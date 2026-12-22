@@ -1,5 +1,7 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { trackMarket } from "../value/market-calibration.ts";
+import { sellerDamageWarning } from "../../shared/condition-wording.ts";
+import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
@@ -797,6 +799,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         const twoViews = a.confidence === "medium" && !row.review.backBorderRisk && a.coverage.surface &&
                             new Set(row.review.photos.filter(photo => cited.has(photo.index)).map(photo => photo.index)).size === 2;
                         peers.push({ ...offer, twoViews, eligible: true, destination, quotedAt: row.review.refreshedTerms!.checkedAt,
+                            sellerWarning: sellerDamageWarning(row.details.title, row.details.cardCondition),
                             identity: { name: exact.name, set: exact.set, number: exact.number, edition: exact.edition, finish: exact.finish } });
                     }
                     const subject = peers.find(o => o.id === winner.listingId);
@@ -883,7 +886,10 @@ function marketPrinting(criteria: Required<CardSearchRequest>, review: ListingRe
 }
 
 export async function loadDealMarketComparisons(criteria: Required<CardSearchRequest>, reviews: readonly ListingReview[], signal?: AbortSignal,
-    dependencies = { catalog: resolvePkmnPricesCatalog, get: pkmnPricesGet, now: () => new Date() }): Promise<MarketComparison[]> {
+    dependencies: { catalog: typeof resolvePkmnPricesCatalog; get: typeof pkmnPricesGet; now: () => Date;
+        saveSales?: (rows: Observation[]) => void } = {
+        catalog: resolvePkmnPricesCatalog, get: pkmnPricesGet, now: () => new Date(), saveSales: rows => observe(() => rows)
+    }): Promise<MarketComparison[]> {
     return withPriceResearchSignal(signal, async () => {
         signal?.throwIfAborted();
         const printings = new Map<string, { criteria: Required<CardSearchRequest>; groups: Map<string, SaleGroup> }>();
@@ -933,11 +939,12 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
                     let page = pages.get(path);
                     if (!page) { page = dependencies.get(path, 6); pages.set(path, page); }
                     const value = await page;
-                    const parsed = parseDealSales(value, group, exact, dependencies.now().toISOString(), variant);
+                    const now = dependencies.now().toISOString();
+                    const parsed = parseDealSales(value, group, exact, now, variant);
                     if (parsed) results.push(parsed);
                     if (group.grader === "raw") {
                         rememberPaidPage(results, { catalogId: card.catalogId, name: exact.name, set: exact.set, number: exact.number,
-                            edition: exact.edition, finish: exact.finish, variant }, value);
+                            edition: exact.edition, finish: exact.finish, variant }, value, now, dependencies.saveSales);
                     }
                 } catch (error) { preserveFatalFailure(error); }
             }

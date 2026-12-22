@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
 import { loadDealMarketComparisons } from "../../server/search/deal-evaluation.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
+import { scoreForecasts } from "../../server/value/market-calibration.ts";
 import { finalistForecast } from "../../server/value/market-evidence.ts";
 
 const now = "2026-12-21T12:00:00Z";
 const dual = ["1st Edition Holofoil", "Unlimited Holofoil"];
 
-async function run(labels: string[], edition = "unlimited", set = "Base Set", finish = "holo", rarity = "Rare") {
+async function run(labels: string[], edition = "unlimited", set = "Base Set", finish = "holo", rarity = "Rare", saveSales?) {
     const card = { id: 1, name: "Mewtwo", number: "10", total_set_number: "102", set: { id: 1, name: set }, rarity,
         prices: labels.map(variant => ({ variant })) };
     const exact = parseCardSearch({ name: card.name, set, number: "10/102", edition, finish, condition: "any" });
@@ -27,7 +28,7 @@ async function run(labels: string[], edition = "unlimited", set = "Base Set", fi
         return { data: [sale, { ...sale, id: 2, variant: "Holofoil", price: 180, listing_url: "https://www.ebay.com/itm/111111111112" }] };
     };
     const results = await loadDealMarketComparisons(exact, [{ conditionAssessment: {grade: 8} }], undefined,
-        { catalog: (q, signal) => resolvePkmnPricesCatalog(q, signal, {get}), get, now: () => new Date(now) });
+        { catalog: (q, signal) => resolvePkmnPricesCatalog(q, signal, {get}), get, saveSales, now: () => new Date(now) });
     assert.equal(calls.length, 3 + variants.length, "reuse the original listing catalog detail");
     return { variants, results, exact };
 }
@@ -41,6 +42,10 @@ test("Find uses the actual edition label consistently for the only lookup, displ
     const forecast = finalistForecast(now, results, offer("a"), [offer("b")]);
     assert.equal(forecast?.printing.variant, "Unlimited Holofoil");
     assert.equal(forecast?.current, 90);
+    const disputed = { ...offer("b"), sellerWarning: true };
+    assert.equal(finalistForecast(now, results, offer("a"), [disputed]), undefined);
+    assert.equal(finalistForecast(now, results, disputed, [offer("a")]), undefined);
+    assert.equal(finalistForecast(now, results, offer("a"), [disputed, offer("c")])?.sellers, 1);
 });
 
 test("catalog label selection honors both editions, exact finish and the narrow Shadowless exception", async () => {
@@ -54,4 +59,47 @@ test("catalog label selection honors both editions, exact finish and the narrow 
     assert.deepEqual((await run(["Holofoil","Unlimited Holofoil"])).variants, []);
     assert.deepEqual((await run(["Reverse Holofoil"])).variants, []);
     assert.deepEqual((await run([])).variants, []);
+});
+
+test("Find can score a prior forecast from its existing PKMNPrices page even without a new winning pair", async () => {
+    const saved = [];
+    const capture = (rows) => { saved.push(...rows); return new Promise(() => {}); };
+    const { results, exact } = await run(dual, "unlimited", "Base Set", "holo", "Rare", capture);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(saved.length, 1);
+    const observation = saved[0];
+    assert.equal(observation.table, "value_snapshots");
+    const { kind, sale } = observation.data;
+    assert.equal(kind, "find-paid-sale");
+    assert.deepEqual(Object.keys(sale).sort(), ["condition", "day", "id", "price", "printing", "saleType"]);
+    assert.equal(sale.price, 90);
+    assert.equal(sale.day, "2026-12-19");
+    assert.equal(sale.id, "1");
+    assert.equal(sale.saleType, "fixed_price");
+    assert.doesNotMatch(JSON.stringify(saved), /111111111111|ebay.com|seller|title|shipping|image/i);
+    assert.equal(sale.printing.variant, dual[1]);
+    assert.equal(sale.printing.edition, exact.edition);
+    assert.equal(results[0].median, 90);
+    const earlier = { asOf: "2026-12-18T12:00:00Z", printing: sale.printing, condition: sale.condition,
+        current: 80, dynamic: 90, kalman: 85, floorDynamic: 80, noDiscount: 94 };
+    const scored = scoreForecasts([earlier], [sale, { ...sale }], "2026-12-20");
+    assert.equal(scored.matched, 1);
+    assert.equal(scored.metrics.dynamic.medianUsd, 0);
+    assert.equal(scoreForecasts([earlier], [sale], "2026-12-19").matched, 0);
+    await run(dual, "unlimited", "Base Set", "holo", "Rare", capture);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(saved[1].key, observation.key);
+});
+
+test("Find never persists an ambiguous page and its price comparison survives a failed background write", async () => {
+    let writes = 0;
+    const broken = async () => { writes++; throw new Error("SQL unavailable"); };
+    await run(["Holofoil", "Unlimited Holofoil"], "unlimited", "Base Set", "holo", "Rare", broken);
+    await run(dual, "first-edition", "Jungle", "holo", "Rare", broken);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 0);
+    const { results } = await run(dual, "unlimited", "Base Set", "holo", "Rare", broken);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 1);
+    assert.equal(results[0].median, 90);
 });
