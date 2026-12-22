@@ -18,7 +18,7 @@ function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: num
     const energy = squares - sum * sum / AREA;
     if (energy < MIN_ENERGY) return null;
     const bx = Math.round(x * b.width / a.width), by = Math.round(y * b.height / a.height);
-    let best = -Infinity, hit: Hit | false = false;
+    let best = -Infinity, hit: Hit | false = false, comparable = false;
     for (let dy = -range; dy <= range; dy++) for (let dx = -range; dx <= range; dx++) {
         let total = 0, power = 0, product = 0;
         for (let j = -RADIUS; j <= RADIUS; j++) {
@@ -30,6 +30,7 @@ function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: num
         }
         const other = power - total * total / AREA;
         if (other < MIN_ENERGY) continue;
+        comparable = true;
         const similarity = (product - total * sum / AREA) / Math.sqrt(energy * other);
         // Prefer nearby matches for repeating artwork.
         const score = similarity - .00015 * (dx * dx + dy * dy);
@@ -38,7 +39,8 @@ function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: num
             best = score;
         }
     }
-    return hit;
+    // A textureless candidate supplies no evidence of a different print.
+    return comparable ? hit : null;
 }
 
 /** Only a strong match blocks a manual shot. Inconclusive frames need
@@ -47,6 +49,13 @@ export function likelySamePrint(a: LumaFrame, b: LumaFrame): boolean | null {
     const min = Math.min(a.width, a.height, b.width, b.height);
     if (min < 56 || Math.abs(a.width / b.width - 1) > .15 || Math.abs(a.height / b.height - 1) > .15) return null;
     const range = Math.min(14, Math.floor(min * .1));
+    const forward = compareTiles(a, b, range);
+    // A textured patch near an otherwise blank target can make a one-way
+    // comparison look decisive. Require agreement in either capture order.
+    return forward !== null && forward === compareTiles(b, a, range) ? forward : null;
+}
+
+function compareTiles(a: LumaFrame, b: LumaFrame, range: number): boolean | null {
     const hits: Hit[] = [];
     let misses = 0;
     for (const v of CENTRES) for (const u of CENTRES) {

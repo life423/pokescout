@@ -317,6 +317,25 @@ async function server(options: { unlimited?: boolean; answers: unknown[]; email?
     return { balance, directory, post, call, base, calls: () => calls, as: (id: string) => { accountId = id; }, close: () => { listener.close(); process.env.POKESCOUT_UNLIMITED_EMAILS = prior; } };
 }
 
+test("a malformed answer permits an unchanged user retry without spending a grade or caching the error", async () => {
+    const app = await server({ answers: [{ invalid: true }, answer()] });
+    try {
+        const photos = { front: jpeg("one"), back: jpeg("two") };
+        const before = await app.balance.photoGradeStatus("user-1");
+        const first = await app.post({ photos });
+        assert.equal(first.status, 502);
+        assert.equal(first.body.code, "GRADE_RESPONSE_INVALID");
+        assert.equal(app.calls(), 1, "no automatic retry");
+        assert.deepEqual(await app.balance.photoGradeStatus("user-1"), before);
+        assert.equal(fs.existsSync(path.join(app.directory, "training")), false);
+        const retry = await app.post({ photos });
+        assert.equal(retry.body.status, "graded");
+        assert.equal(retry.body.reused, false);
+        assert.equal((await app.post({ photos })).body.reused, true);
+        assert.equal(app.calls(), 2);
+    } finally { app.close(); }
+});
+
 test("a delivered grade spends from the pack; a retake or repeat costs nothing", async () => {
     const app = await server({ answers: [retakeAnswer(), answer()] });
     try {

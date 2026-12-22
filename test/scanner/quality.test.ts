@@ -50,7 +50,21 @@ test("small reframes of the same printing match while different prints with the 
     }
     assert.equal(likelySamePrint(reference, art(.03, 2, 0, true)), false);
     const blank = frame(); blank.data.fill(100);
-    assert.equal(likelySamePrint(reference, blank), false, "low contrast cannot prove a match");
+    assert.equal(likelySamePrint(reference, blank), null, "low contrast cannot prove a difference");
+    assert.equal(likelySamePrint(blank, reference), null);
+});
+
+test("a low-contrast reframe is inconclusive in both orders even when still and sharp", () => {
+    const [first, second] = [[140, 140, 160, 160], [142, 157, 157, 142]].map(levels => {
+        const f = frame();
+        for (let y = onGuide.top; y <= onGuide.bottom; y++) for (let x = onGuide.left; x <= onGuide.right; x++)
+            f.data[y * WIDTH + x] = levels[y % 4]!;
+        return f;
+    });
+    assert.equal(assessShot(second!, { kind: "back", holder: "none" }).verdict, "good");
+    assert.ok(faceChange(first!, second!)! > 7);
+    assert.equal(likelySamePrint(first!, second!), null);
+    assert.equal(likelySamePrint(second!, first!), null);
 });
 
 test("matching just the top half of an image is insufficient to reject the other face", () => {

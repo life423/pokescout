@@ -167,6 +167,25 @@ test("a bulk view in slot seven keeps the entire visible frame and an unknown ta
     assert.deepEqual(errors, []);
 });
 
+test("unreadable answer allows unchanged retry and partly unseen edges cannot show Clean", async t => {
+    const result = { ...graded, areas: [{ area: "edges", severity: "unassessable",
+        notes: ["Front edges clear.", "Back edge hidden."] }] };
+    const { page, posts, errors } = await openGrade(t, true, [
+        { error: "Try again with the same photos.", code: "GRADE_RESPONSE_INVALID" }, result]);
+    const [front, , back] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back]);
+    await button(page, "Grade my card").tap();
+    await page.getByRole("alert").waitFor();
+    assert.equal(posts.length, 1);
+    assert.ok(await button(page, "Grade my card").isEnabled());
+    await button(page, "Grade my card").tap();
+    await page.getByText("Limited view", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Clean", { exact: true }).count(), 0);
+    assert.ok(await page.getByText("Back edge hidden.").isVisible());
+    assert.deepEqual(posts[0], posts[1]);
+    assert.deepEqual(errors, []);
+});
+
 test("cancel keeps the draft and a late result cannot displace it", async t => {
     const late = Promise.withResolvers();
     t.after(() => late.resolve(graded));
