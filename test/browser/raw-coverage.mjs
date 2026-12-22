@@ -19,7 +19,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
             return route.abort();
         }
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
-            body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px"></main>' });
+            body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px 16px 96px"></main>' });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "12345" } });
         if (url.pathname === "/favorites/catalog.json") return route.fulfill({ json: [] });
         if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
@@ -62,6 +62,15 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.locator("#card-name").fill("Alakazam");
     for (const [label, choice] of [["Condition", "Mint"], ["Finish", "Reverse holo"], ["Edition", "1st Edition"]]) {
         await filter(label).tap();
+        if (label === "Condition") {
+            // Test before Playwright scrolls an offscreen option into view for the next tap.
+            await panel.waitFor();
+            const visible = await panel.evaluate(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.top >= 0 && rect.bottom <= innerHeight - 76;
+            });
+            assert.equal(visible, true, "opening Condition should show choices above the mobile navigation");
+        }
         await panel.getByRole("button", { name: choice, exact: true }).tap();
         if (label === "Condition") await layout(393, "open");
         await panel.getByRole("button", { name: "Close options" }).tap();

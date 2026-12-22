@@ -169,6 +169,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const controller = useRef<AbortController | null>(null);
     const searchField = useRef<HTMLInputElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
+    const optionPanel = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!openOption || !window.matchMedia("(max-width: 40rem)").matches) return;
+        // Reveal only as much as needed. A touch should not focus a price
+        // or printing field and summon the keyboard before it is chosen.
+        optionPanel.current?.scrollIntoView({ block: "nearest",
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }, [openOption]);
     const searchBar = useRef<HTMLDivElement>(null);
     const maxPriceField = useRef<HTMLInputElement>(null);
     const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -687,7 +695,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 </span>
             </div>
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
-                <div id="search-option-panel" role="group" aria-label={optionChips.find(chip => chip.key === shownOption)?.label} data-option={shownOption} className={styles.optionPanel}>
+                <div ref={optionPanel} id="search-option-panel" role="group" aria-label={optionChips.find(chip => chip.key === shownOption)?.label} data-option={shownOption} className={styles.optionPanel}>
                     <button type="button" className={styles.closePanel} aria-label="Close options" onClick={closeOption}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button>
                     {shownOption === "card" && <>
                         <div><p className={styles.panelTitle}>Card type</p><div className={styles.choiceGrid}>{([["raw", "Ungraded"], ["PSA", "PSA"], ["CGC", "CGC"], ["BGS", "BGS"]] as const).map(([value, label]) => <button key={value} type="button" className={styles.choice} aria-pressed={form.grader === value} onClick={() => { update("grader", value); if (value !== "raw" && !labelGrades(value).includes(form.grade)) update("grade", "9"); }}>{label}</button>)}</div></div>
