@@ -5,6 +5,7 @@ import { runTextStructured } from "../ai/text.ts";
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { aiSpendingFailure } from "../ai/spending.ts";
 import { tidyCardText } from "../../shared/card-text.ts";
+import { normalizeObservedFinish, REQUEST_FINISH } from "./identity-values.ts";
 
 export class SearchInterpretationError extends Error {
     constructor(message: string, readonly code = "SEARCH_INTERPRETATION", readonly status = 422, options?: ErrorOptions) {
@@ -40,10 +41,10 @@ interface Reading { name: string; set: string | null; number: string | null; yea
  * holo" cannot supply either a positive reverse or a positive standard foil. */
 function requestedFinish(input: string): Reading["finish"] {
     const requested = new Set<Reading["finish"]>(), excluded = new Set<Reading["finish"]>();
-    const phrases = /\b(?:(?:reverse|rev\.?)[ -]?(?:holo(?:graphic|foil)?|foil)|reverse|non[ -]?(?:holo(?:graphic|foil)?|foil)|(?:(?:regular|normal)[ -]+)?holo(?:graphic|foil)?)\b/gi;
     let lastEnd = 0, lastExcluded = false;
-    for (const match of input.matchAll(phrases)) {
-        const finish = /^rev/i.test(match[0]) ? "reverse-holo" : /^non/i.test(match[0]) ? "non-holo" : "holo";
+    for (const match of input.matchAll(REQUEST_FINISH)) {
+        const finish = /^reverse$/i.test(match[0]) ? "reverse-holo" : normalizeObservedFinish(match[0]);
+        if (!finish) return fail("Choose one finish for this search. Enter holo, reverse holo or non-holo.");
         const prefix = input.slice(lastEnd, match.index);
         // A list of exclusions does not select its last member. Don't infer
         // a desired printing from an ambiguous modifier after a negation.

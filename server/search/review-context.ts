@@ -119,11 +119,12 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
         if (strongerAlreadyConfirmed && identityEvidenceStrength(review.identityAnalysis) < identityEvidenceStrength(previous.review.identityAnalysis)) return previous.review;
         // A stronger pass can start earlier but finish after a quick ordinary
         // request. Timestamp ordering alone must not choose weaker evidence.
-        // Request start time cannot prove that a grade still describes newly
-        // downloaded bytes. Keep normal ordering, except when this same listing
-        // supplied different bytes (or its legacy grade has no byte proof).
+        // An earlier request may invalidate a grade when it sees different
+        // bytes. It cannot replace a newer, byte-backed grade with its own.
+        const invalidatesChangedGallery = sameSource && photoEvidence && !sameEvidence &&
+            (review.reviewStatus !== "complete" || review.reviewStage !== "condition" || !previous.photoEvidence?.photos.length);
         if (previous && !review.preflightExcluded && Date.parse(previous.review.checkedAt) > Date.parse(review.checkedAt) && !incomingStronger &&
-            !(sameSource && photoEvidence && !sameEvidence)) return previous.review;
+            !invalidatesChangedGallery) return previous.review;
         // A later initial pass of unchanged evidence cannot erase the fuller
         // accepted analysis. A genuine conflict or changed copy still invalidates it.
         if (sameEvidence && !incomingStronger &&

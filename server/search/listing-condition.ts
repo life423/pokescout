@@ -149,8 +149,8 @@ function possiblePhotoFold(part: string): boolean {
     return words.includes("?") || /\bfold[- ]like\b/.test(words) ||
         /\b(?:possible|possibly|potential|suspected|may|might|could|appears to be|looks like|cannot|can't|unable to|unclear|uncertain|unconfirmed)\b.{0,70}\bfold\b/.test(words) ||
         /\bfold (?:is |remains )?(?:possible|suspected|uncertain|unconfirmed|(?:cannot|can't|could not) be (?:ruled out|excluded|confirmed))\b/.test(words) ||
-        /\bfold or (?:a |an )?(?:reflection|glare|print line|scratch|sleeve|scuff)\b/.test(words) ||
-        /\b(?:reflection|glare|print line|scratch|sleeve|scuff) or (?:a |an )?(?:card )?fold\b/.test(words);
+        /\bfold or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:reflection|glare|print line|scratch|sleeve|scuff)\b/.test(words) ||
+        /\b(?:reflection|glare|print line|scratch|sleeve|scuff) or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:card )?fold\b/.test(words);
 }
 
 // Photo prose only. Keep negative lists together, but separate "crease,

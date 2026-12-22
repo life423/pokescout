@@ -862,6 +862,13 @@ test("verify mode cannot keep a matching grade over fresh conflicting photo evid
             revision++;
             const updated = await reviewer({ ...local, mode: "deep" });
             assert.equal(updated.reviewStatus, "complete", example + " changed gallery");
+            if (example === "number-changed-photo") {
+                const latest = await readReviewContext(local.searchId, local.listingId);
+                await saveReviewContext(local.searchId, local.criteria, first, original?.photoEvidence);
+                const after = await readReviewContext(local.searchId, local.listingId);
+                assert.equal(after?.review.checkedAt, updated.checkedAt, "an older complete grade cannot displace the new one");
+                assert.deepEqual(after?.photoEvidence, latest?.photoEvidence);
+            }
         }
         assert.equal(cache.calls.filter(r => JSON.parse(r.prompt).analysisMode === "verify").length, 1, example);
     }

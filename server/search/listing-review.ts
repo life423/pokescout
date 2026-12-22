@@ -31,7 +31,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same } from "./identity-values.ts";
+import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
 import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./graded/certificate.ts";
@@ -391,7 +391,7 @@ function titleReadings(title: string): Reading[] {
         }
     };
     add("edition", /\b(?:(?:1st|first)[ -]+edition|shadowless|unlimited)\b/gi);
-    add("finish", /\b(?:(?:reverse|rev\.?)[ -]+(?:holofoil|holographic|holo|foil)|non[ -]?(?:holofoil|holographic|holo|foil)|holofoil|holographic|holo|foil)\b/gi);
+    add("finish", TITLE_FINISH);
     add("year", /\b(?:19|20)\d{2}\b/g);
     for (const match of title.matchAll(/\b[a-zA-Z-]*\d+[a-zA-Z]*\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*\b/g))
         observations.push({ field: "number", value: match[0], source: "title", photoIndex: null, evidence: match[0] });

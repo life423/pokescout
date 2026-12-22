@@ -19,13 +19,21 @@ export function exExpansionName(value: string): string | undefined {
     return EX_EXPANSIONS.get(norm(value).replace(/^(?:pokemon )?(?:ex )?/, ""));
 }
 
+// Consume the complete qualifier before matching bare "holo". The title
+// reader keeps the original span so the evidence and normalized value agree.
+const reverseSuffix = /(?:\s*\(\s*(?:reverse|rev)\.?\s*\)|\s*\[\s*(?:reverse|rev)\.?\s*\]|[ -]+(?:reverse|rev)\b)/i;
+const foil = /(?:holo(?:graphic|foil)?|foil)\b/i;
+const explicitFinish = String.raw`\b(?:(?:reverse|rev\.?|non)[ -]?${foil.source}|(?:(?:regular|normal)[ -]+)?${foil.source}${reverseSuffix.source}?)`;
+export const TITLE_FINISH = new RegExp(explicitFinish, "gi");
+export const REQUEST_FINISH = new RegExp(explicitFinish + "|\\breverse\\b", "gi");
+
 export function normalizedValue(field: IdentityField, value: string): string {
     // Preserve printed forms before ASCII normalization drops the symbols.
     if (field === "name") return norm(value.replace(/♀/g, " female ").replace(/♂/g, " male ")
         .replace(/[★☆]/g, " star ").replace(/δ/gi, " delta "));
     const text = norm(value);
     if (field === "finish") {
-        if (/\b(?:reverse|rev) (?:holo|holofoil|holographic|foil)\b|\b(?:holo|holofoil|holographic|foil) (?:reverse|rev)\b/.test(text)) return "reverse-holo";
+        if (/\b(?:reverse|rev) ?(?:holo|holofoil|holographic|foil)\b|\b(?:holo|holofoil|holographic|foil) (?:reverse|rev)\b/.test(text)) return "reverse-holo";
         if (/\bnon ?(?:holo|holofoil|holographic|foil)\b/.test(text)) return "non-holo";
         if (/\b(?:regular|normal) (?:holo|holofoil|holographic|foil)\b/.test(text)) return "holo";
         if (/\b(?:normal|regular)\b/.test(text)) return "non-holo";

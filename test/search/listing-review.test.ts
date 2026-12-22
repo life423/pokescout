@@ -62,6 +62,14 @@ test("short EX Dragon titles still need the correct photographed identity and pr
         ordinary.observations.push({ feature: "front-layout", value: "present", photoIndices: [1],
             evidence: "Ordinary e-Reader logo and dot-code border." });
         assert.equal(read(observations, ordinary).verdict, "likely-match");
+        const noFinish = observations.filter(row => row.field !== "finish");
+        for (const finish of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse"]) {
+            const evidence = { observations: noFinish, issues: [], printingAssessment: ordinary };
+            const listing = { ...seller, title: seller.title.replace(/Holo$/, finish) };
+            const regular = reconcileListingReading(evidence, listing, target, photos, at);
+            assert.equal(regular.eligibleForComparison, false, listing.title);
+            assert.ok(regular.observations.some(o => o.field === "finish" && o.source === "title" && o.value === "reverse-holo"), listing.title);
+        }
         const noTitleSet = observations.filter(o => o.field !== "set");
         for (const short of ["Dragon", "Pokémon Dragon"]) {
             const byPhoto = read([...noTitleSet, photo("set", short)], ordinary);
