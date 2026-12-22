@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { analysisSize, assessShot, faceChange, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
 import { frame, onGuide, WIDTH, HEIGHT } from "./fixtures.ts";
+import { likelySamePrint } from "../../shared/scanner/face-match.ts";
 
 test("exposure and contrast changes alone are not a card flip", () => {
     const first = frame(), shifted = frame({ shift: 3 });
     const brighter = { ...first, data: first.data.map(x => 20 + x * 1.1) };
     assert.ok(faceChange(first, brighter)! < 0.01);
-    assert.ok(faceChange(first, shifted)! > 7);
+    assert.ok(likelySamePrint(first, shifted));
+    assert.ok(likelySamePrint(first, brighter));
     assert.equal(faceChange(first, { ...shifted, width: 80 }), null);
 });
 
@@ -19,6 +21,7 @@ test("the auto shutter distinguishes different patterns at identical brightness 
     }
     for (const [a, b] of [[front, back], [back, front]] as const) {
         assert.ok(faceChange(a, b)! > 7);
+        assert.ok(!likelySamePrint(a, b));
         for (const delta of [12, -22]) {
             const changed = { ...a, data: a.data.map(p => p + delta) };
             assert.ok(faceChange(a, changed)! < 7);
@@ -27,11 +30,34 @@ test("the auto shutter distinguishes different patterns at identical brightness 
     }
 });
 
+test("small reframes of the same printing match while different prints with the same border do not", () => {
+    function art(angle: number, offset: number, perspective: number, other = false) {
+        const f = frame();
+        for (let y = 15; y < HEIGHT - 15; y++) for (let x = 12; x < WIDTH - 12; x++) {
+            const u = x - WIDTH / 2, v = y - HEIGHT / 2, scale = 1 + perspective * v;
+            const a = (u * Math.cos(angle) - v * Math.sin(angle) + offset) / scale;
+            const b = (v * Math.cos(angle) + u * Math.sin(angle)) / scale;
+            f.data[y * WIDTH + x] = 115 + 43 * Math.sin(a * (other ? .91 : .39) + Math.sin(b * .37))
+                + 36 * Math.cos(b * (other ? .24 : .57)) + 21 * Math.sin((a + b) * .3);
+        }
+        return f;
+    }
+    const reference = art(0, 0, 0);
+    for (const candidate of [art(0, 5, 0), art(.09, 1, 0), art(-.06, -2, .001)]) {
+        candidate.data = candidate.data.map(v => 18 + v * .8);
+        assert.equal(likelySamePrint(reference, candidate), true);
+        assert.equal(likelySamePrint(candidate, reference), true);
+    }
+    assert.equal(likelySamePrint(reference, art(.03, 2, 0, true)), false);
+    const blank = frame(); blank.data.fill(100);
+    assert.equal(likelySamePrint(reference, blank), false, "low contrast cannot prove a match");
+});
+
 test("scanner quality: a sharp, bright card on the guide is good", () => {
     const report = assessShot(frame(), { kind: "front", holder: "none" });
     assert.equal(report.verdict, "good", JSON.stringify(report));
     assert.equal(report.metrics.sidesFound, 4);
-    assert.equal(report.checkVersion, "scanner-quality-2");
+    assert.equal(report.checkVersion, "scanner-quality-3");
     assert.equal(headline(report), null);
 });
 
@@ -90,6 +116,18 @@ test("each close-up needs two meeting edges in the requested orientation", () =>
             const report = assessShot(close, { kind: requested, holder: "none" });
             assert.equal(report.verdict === "good", kind === requested, kind + " as " + requested);
         }
+    }
+});
+
+test("an interior artwork rectangle with printed detail outside it is not proof of physical corners", () => {
+    for (const kind of ["front", "back", "corner-top-left"] as const) {
+        const full = kind !== "corner-top-left";
+        const box = full ? onGuide : { left: 30, top: 42, right: 117, bottom: 163 };
+        const crop = frame({ card: box });
+        for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++)
+            if (x < box.left || x > box.right || y < box.top || y > box.bottom)
+                crop.data[y * WIDTH + x] = 58 + (x * 3 + y * 7) % 46;
+        assert.notEqual(assessShot(crop, { kind, holder: "none" }).verdict, "good", kind);
     }
 });
 

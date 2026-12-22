@@ -8,6 +8,8 @@ import path from "node:path";
 
 const allowance = { gradesLeft: 2, unlimited: false, gradesPerSearch: 5, canOpenPack: true };
 const retake = { id: "test", status: "retake", retake: { photo: 2, role: "back", problems: ["glare"], advice: "Photograph the back again." } };
+const graded = { id: "result", status: "graded", psa: 7, cgc: 7.5, condition: "NM", confidence: "medium",
+    card: null, areas: [], summary: "Minor edge wear.", costUsd: null, savedForTraining: false, savedToGrades: true };
 async function openGrade(t, mobile, replies = [retake], unavailable = false) {
     const server = await fixtureServer(t);
     const origin = new URL(server.resolvedUrls.local[0]).origin;
@@ -18,14 +20,14 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
     page.setDefaultTimeout(6500);
     const posts = [], errors = [];
     page.on("pageerror", e => errors.push(e.message));
-    await page.route("**/*", route => {
+    await page.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
         if (url.pathname === "/api/photo-grade/allowance") return unavailable
             ? route.fulfill({ status: 503, json: { error: "offline" } }) : route.fulfill({ json: allowance });
         if (url.pathname === "/api/photo-grade" && route.request().method() === "POST") {
             posts.push(route.request().postDataJSON().photos);
-            const json = replies.shift() ?? retake;
+            const json = await (replies.shift() ?? retake);
             return route.fulfill({ json, status: json.error ? 502 : 200 });
         }
         if (url.pathname.startsWith("/api/")) { errors.push(url.pathname); return route.abort(); }
@@ -37,7 +39,7 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
         const canvas = document.createElement("canvas");
         canvas.width = 780; canvas.height = 1200;
         const ctx = canvas.getContext("2d");
-        window.paint = (side, brightness = 0) => {
+        window.paint = (side, brightness = 0, offset = 0) => {
             const box = document.querySelector("video").parentElement.getBoundingClientRect();
             const guide = guideRect(box.width, box.height, "card");
             const k = Math.max(box.width / canvas.width, box.height / canvas.height);
@@ -53,7 +55,7 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
             // Both sides have identical light and dark levels. Only the print pattern changes.
             const level = 210 + brightness;
             ctx.fillStyle = "rgb(" + [level,level,level] + ")"; ctx.fillRect(0, 0, w, h);
-            for (let y = 45; y < h - 50; y += 16) {
+            for (let y = 45 + offset; y < h - 50; y += 16) {
                 ctx.fillStyle = "rgb(" + [1,2,3].map(() => 110 + brightness) + ")";
                 if (side === "front") ctx.fillRect(50, y, w - 100, 7);
                 else if (y < w - 45) ctx.fillRect(y, 45, 7, h - 90);
@@ -74,6 +76,74 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: typeof name === "string" });
+async function prints(page) {
+    const data = await page.evaluate(() => ["front", "shift", "back", "extra", "new"].map(side => {
+        const canvas = document.createElement("canvas"); canvas.width = 240; canvas.height = 330;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = side === "shift" ? "#ddd" : "#bbb"; ctx.fillRect(0,0,240,330);
+        ctx.fillStyle = side === "shift" ? "#777" : "#555";
+        for (let i = 0; i < 330; i += 18) {
+            if (side === "back") ctx.fillRect(i, 0, 9, 330);
+            else if (side === "front" || side === "shift") ctx.fillRect(0, i + (side === "shift" ? 5 : 0), 240, 9);
+            else ctx.fillRect(i, i / 2, side === "extra" ? 8 : 12, 20);
+        }
+        return canvas.toDataURL(side === "shift" ? "image/jpeg" : "image/png").split(",")[1];
+    }));
+    return data.map((value, i) => ({ name: i + (i === 1 ? ".jpg" : ".png"),
+        mimeType: i === 1 ? "image/jpeg" : "image/png", buffer: Buffer.from(value, "base64") }));
+}
+
+test("a generic bulk view stays generic through re-upload and a targeted mobile retake", async t => {
+    const request = { ...retake, retake: { photo: 3, role: "close-up", problems: ["glare"], advice: "Reduce glare." } };
+    const { page, posts, errors } = await openGrade(t, true, [request, graded]);
+    const [front, shifted, back, extra, next] = await prints(page);
+    const picker = page.locator("input[type=file]");
+    await picker.setInputFiles([front, shifted]);
+    await page.getByText(/matches the other side/).waitFor();
+    assert.ok(await button(page, "Grade my card").isDisabled());
+    await picker.setInputFiles([back, extra]);
+    await button(page, /3\. Close-up 1/).waitFor();
+    await button(page, "Grade my card").tap();
+    await button(page, "Retake close-up 1").tap();
+    await page.getByText("Close-up 1 · 3 of 7").waitFor();
+    const review = page.getByRole("dialog", { name: "Your photos" });
+    await button(page, "Back to your photos").tap();
+    assert.equal(await button(review, "Grade my card").count(), 0);
+    await button(review, "Add the close-up 1").tap();
+    await picker.setInputFiles(extra);
+    await page.getByText(/same photo/).waitFor();
+    await picker.setInputFiles(next);
+    await button(review, "Retake the close-up 1 photo").waitFor();
+    await button(review, "Grade my card").tap();
+    await page.getByText("Estimated grade").waitFor();
+    assert.equal(posts.length, 2);
+    for (const p of posts) {
+        assert.equal(p.capture[2].kind, "close-up");
+        assert.ok(!p.capture[2].issues.includes("corner-missing"));
+    }
+    assert.notEqual(posts[0].closeUps[0], posts[1].closeUps[0]);
+    assert.deepEqual(errors, []);
+});
+
+test("cancel keeps the draft and a late result cannot displace it", async t => {
+    const late = Promise.withResolvers();
+    t.after(() => late.resolve(graded));
+    const { page, posts, errors } = await openGrade(t, true, [late.promise, graded]);
+    const [front, , back] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back]);
+    const submitted = page.waitForRequest(req => req.method() === "POST");
+    await button(page, "Grade my card").tap();
+    await submitted;
+    await button(page, "Cancel").tap();
+    await page.getByText("2 of 7 taken").waitFor();
+    late.resolve(retake);
+    await button(page, "Grade my card").tap();
+    await page.getByText("Estimated grade").waitFor();
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[0], posts[1]);
+    assert.deepEqual(errors, []);
+});
+
 async function checkLayout(page, name, sizes) {
     for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });
@@ -95,7 +165,7 @@ async function checkLayout(page, name, sizes) {
 }
 
 test("Grade waits for a changed face, reviews once, submits once and returns a requested back to review", async t => {
-    const { page, posts, errors } = await openGrade(t, true);
+    const { page, posts, errors } = await openGrade(t, true, [retake, { error: "Try again shortly." }, graded]);
     const start = button(page, "Start the photo guide");
     await start.waitFor();
     const bounds = await start.boundingBox();
@@ -111,6 +181,11 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
         await page.waitForTimeout(1150);
         assert.ok(await page.getByText("Back · 2 of 7").isVisible(), "lighting alone must not trigger the back");
     }
+    await page.evaluate(() => window.paint("front", 13, 7));
+    await page.waitForTimeout(1250);
+    assert.ok(await page.getByText("Back · 2 of 7").isVisible(), "a stable shift must not fill the back");
+    await button(page, /Take the back photo/).tap();
+    await page.getByText(/matches the other side/).waitFor();
     await page.evaluate(() => window.paint("back"));
     const review = page.getByRole("dialog", { name: "Your photos" });
     await review.waitFor();
@@ -138,17 +213,27 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
     assert.ok(posts[0].capture[2].issues.includes("corner-missing"));
     await button(page, "Retake back").tap();
     await page.locator("video").waitFor();
+    assert.equal(await button(page, "Done").count(), 0);
+    await button(page, /Back to your photos|^Back$/).tap();
+    await review.waitFor();
+    assert.equal(await button(review, "Grade my card").count(), 0);
+    await button(review, "Add the back").tap();
+    await page.locator("video").waitFor();
     await page.evaluate(() => window.paint("back", 25));
     await page.waitForTimeout(300);
     await button(page, /Take the back photo/).tap();
     await review.waitFor();
     assert.equal(await review.getByLabel("Notes for the grader").inputValue(), "Check the edge");
-    await button(review, "Close camera").tap();
-    assert.equal(posts.length, 1);
+    await button(review, "Grade my card").evaluate(b => { b.click(); b.click(); });
+    await page.getByRole("alert").waitFor();
+    assert.equal(posts.length, 2, "one submission for a double click");
     await page.getByText("3 of 7 taken").waitFor();
     await button(page, "Grade my card").tap();
-    await button(page, "Retake back").waitFor();
-    assert.equal(posts.length, 2);
+    await page.getByText("Estimated grade").waitFor();
+    assert.ok(await page.getByText("7.5", { exact: true }).isVisible());
+    assert.equal(posts.length, 3);
+    assert.deepEqual(posts[2], posts[1], "a transport failure may retry the same photos");
+    await checkLayout(page, "grade-result", [[360,740],[820,1180],[1440,900],[390,844]]);
     assert.equal(posts[0].front, posts[1].front);
     assert.notEqual(posts[0].back, posts[1].back);
     assert.deepEqual(posts[0].closeUps, posts[1].closeUps);
@@ -177,7 +262,11 @@ test("desktop duplicate uploads, server failure, retry and result retake preserv
     await button(page, "Retake back").waitFor();
     const chooser = page.waitForEvent("filechooser");
     await button(page, "Retake back").click();
-    await (await chooser).setFiles(next);
+    await (await chooser).setFiles(back);
+    await page.getByText(/different photo|same photo/).first().waitFor();
+    assert.ok(await button(page, "Grade my card").isDisabled());
+    assert.equal(posts.length, 2);
+    await picker.setInputFiles(next);
     await button(page, "Grade my card").click();
     await button(page, "Retake back").waitFor();
     assert.equal(posts.length, 3);

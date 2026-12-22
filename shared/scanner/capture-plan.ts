@@ -22,6 +22,8 @@ export type FrameGuide = "card" | "corner" | "label" | "slab";
 
 export interface CaptureStep {
     kind: ShotKind;
+    /** A bulk upload uses this slot without identifying the region. */
+    unassigned?: boolean;
     /** Shown at the top of the viewfinder, e.g. "Top left corner". */
     title: string;
     /** For the review grid under each thumbnail. */

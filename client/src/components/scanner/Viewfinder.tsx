@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Dispatch } from "react";
 import { imageFiles } from "../../photo-capture.ts";
 import { canFinishEarly, repeatsOtherFace, stepIndex, type CaptureAction, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
+import { likelySamePrint } from "../../../../shared/scanner/face-match.ts";
 import { assessShot, faceChange, frameChange, SCAN_ISSUE_TEXT, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
 import type { CameraState } from "./GuidedCapture.tsx";
 import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
@@ -27,9 +28,9 @@ function chipsFor(report: QualityReport | null, kind: string): Chip[] {
     return chips;
 }
 
-export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack }: {
+export function Viewfinder({ state, dispatch, camera, reference, rejected, onBack }: {
     state: CaptureState; dispatch: Dispatch<CaptureAction>; camera: CameraState; reference: LumaFrame | null;
-    onTake: (shot: CapturedShot, luma: LumaFrame | null) => void; onBack: () => void;
+    rejected?: CapturedShot; onBack: () => void;
 }) {
     const index = stepIndex(state), step = state.plan[index]!;
     const video = useRef<HTMLVideoElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), shutter = useRef<HTMLButtonElement>(null);
@@ -42,10 +43,11 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
     const matchesOther = (frame: LumaFrame) => {
         if (!auto || !other || !reference) return false;
         const difference = faceChange(reference, frame);
-        return difference === null ? null : difference < STILL_LIMIT;
+        return difference === null ? null : difference < STILL_LIMIT || likelySamePrint(reference, frame);
     };
     const live_ = camera.status === "live";
-    const context = { kind: step.kind, holder: state.holder, inset: step.guide === "corner" ? undefined : INSET, reference: step.kind === "tilt" ? reference : null };
+    const context = { kind: step.unassigned ? "front" as const : step.kind, holder: state.holder, inset: step.guide === "corner" ? undefined : INSET,
+        reference: step.kind === "tilt" ? reference : null, checkFraming: !step.unassigned };
 
     useEffect(() => {
         const element = video.current;
@@ -71,15 +73,20 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
     function keep(still: Still, source: CapturedShot["source"]) {
         if (taken.current) return;
         if (!still.luma) { setError("This photo couldn't be checked. Try another photo."); return; }
-        if (repeatsOtherFace(state.shots, step.kind, still.image.dataUrl)) {
+        if (rejected?.kind === step.kind && rejected.image.dataUrl === still.image.dataUrl) {
+            setError("That's the same photo. Take a new one or choose a different photo.");
+            return;
+        }
+        if (repeatsOtherFace(state.shots, step.kind, still.image.dataUrl) || other && reference && likelySamePrint(reference, still.luma)) {
             setError(`That matches the other side. Turn the card over and capture the ${step.kind}.`);
             return;
         }
-        const quality = assessShot(still.luma, { ...context, checkFraming: source !== "file" });
+        const quality = assessShot(still.luma, { ...context, checkFraming: source !== "file" && !step.unassigned });
         if (source === "camera-auto" && (quality.verdict !== "good" || matchesOther(still.luma) !== false)) return;
         taken.current = true;
         if (source === "camera-auto") navigator.vibrate?.(30);
-        onTake({ kind: step.kind, image: still.image, source, capturedAt: new Date().toISOString(), retakes: 0, quality }, still.luma);
+        dispatch({ type: "take", shot: { kind: step.kind, unassigned: step.unassigned, image: still.image, source,
+            capturedAt: new Date().toISOString(), retakes: rejected?.kind === step.kind ? rejected.retakes + 1 : 0, quality } });
     }
     function capture(source: "camera" | "camera-auto") {
         const element = video.current;
@@ -120,7 +127,8 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
             const change = previous ? frameChange(luma, previous) : null;
             previous = luma;
             setLive(report);
-            const unchanged = matchesOther(luma);
+            // Search for a shifted copy only on steady frames, off the moving preview.
+            const unchanged = change !== null && change < STILL_LIMIT ? matchesOther(luma) : null;
             setSameFace(unchanged);
             streak = auto && unchanged === false && report.verdict === "good" && change !== null && change < STILL_LIMIT ? streak + 1 : 0;
             if (streak >= STEADY_TICKS) { streak = 0; capture("camera-auto"); }
@@ -156,10 +164,10 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
             onDrop={event => { event.preventDefault(); setDragging(false); void pick(imageFiles(event.dataTransfer.files)); }}>
             {live_ && <video ref={video} className={styles.video} poster={BLANK_POSTER} data-playing={playing || undefined} playsInline muted autoPlay
                 onLoadedMetadata={() => setReady(true)} onPlaying={() => setPlaying(true)} aria-hidden="true" />}
-            {live_ && rect && <div className={styles.guide} data-guide={step.guide} data-locked={locked || undefined} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
+            {live_ && rect && !step.unassigned && <div className={styles.guide} data-guide={step.guide} data-locked={locked || undefined} style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
                 <span data-corner="tl" /><span data-corner="tr" /><span data-corner="bl" /><span data-corner="br" />
             </div>}
-            {live_ && step.guide === "corner" && <>
+            {live_ && step.guide === "corner" && !step.unassigned && <>
                 <div className={styles.bracket} style={{ transform: CORNER_TRANSFORM[step.corner!] }} aria-hidden="true" />
                 <div className={styles.mini} data-corner={step.corner} aria-hidden="true"><i /></div>
             </>}

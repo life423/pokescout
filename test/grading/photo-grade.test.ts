@@ -107,9 +107,63 @@ test("legacy repeated grades reuse identical images with absent, empty or generi
     assert.equal(calls, 3);
 });
 
+const mintEvidence = () => ["front", "back", "surface", "corners", "edges", "centering"].map(area =>
+    ({ area, detail: "Clear view.", severity: "none-visible", photoIndices: ["corners", "edges"].includes(area) ? [1, 2] : [area === "back" ? 2 : 1] }));
+
+test("high estimates require cited corners and edges on the back, even when both faces are visible", () => {
+    for (const missing of ["corners", "edges", "back"]) {
+        const findings = mintEvidence();
+        findings.find(f => f.area === missing)!.photoIndices = [1];
+        const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings, summary: "Clearly shown.",
+            condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
+        assert.equal(result.retake?.photo, 2, missing);
+        assert.deepEqual([result.psa, result.cgc, result.condition], [null, null, null]);
+    }
+});
+
+test("a close-up alone cannot establish the back region, but a corroborated back view can", () => {
+    for (const [indices, supported] of [[[3], false], [[1, 3], false], [[1, 2, 3], true]] as const) {
+        const findings = mintEvidence();
+        findings.find(f => f.area === "edges")!.photoIndices = [...indices];
+        const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings,
+            summary: "Clear views.", condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back", "close-up"]);
+        if (supported) assert.equal(result.psa, 10);
+        else assert.deepEqual([result.psa, result.retake?.photo], [null, 2]);
+    }
+});
+
+test("an unlocated visibility gap blocks a high grade without inventing a side", () => {
+    const findings = mintEvidence();
+    findings.push({ area: "edges", detail: "Glare hides an edge.", severity: "unassessable", photoIndices: [] });
+    const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings, summary: "Clear views.",
+        condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
+    assert.deepEqual([result.psa, result.cgc, result.condition, result.retake], [null, null, null, null]);
+    assert.equal(result.status, "ungradable");
+});
+
+test("an unindexed back-specific failure never sends the collector to the front", () => {
+    for (const usable of [true, false]) for (const photoIndices of [[], [2]]) {
+        const findings = mintEvidence();
+        findings.push({ area: "corners", detail: "Glare hides the back corners.", severity: "unassessable", photoIndices });
+        const result = photoGradeResult("id", answer({
+            photoCheck: { usable, retakePhoto: null, problems: ["glare"], advice: "" },
+            conditionAssessment: assessment({ findings, condition: null, grade: null, cgcGrade: null })
+        }), ["front", "back"]);
+        assert.equal(result.retake?.photo, 2);
+        assert.equal(result.retake?.role, "back");
+    }
+});
+
+test("both back perimeter areas unassessable still target the back after validation clears the grades", () => {
+    const findings = mintEvidence().map(f => ["corners", "edges"].includes(f.area)
+        ? { ...f, severity: "unassessable", photoIndices: [2], detail: "Obscured." } : f);
+    const result = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings }) }), ["front", "back"]);
+    assert.equal(result.retake?.photo, 2);
+    assert.equal(result.psa, null);
+});
+
 test("a visible front cannot hide an explicitly unassessable back edge behind a mint grade", () => {
-    const findings = ["front", "back", "surface", "corners", "edges", "centering"].map(area =>
-        ({ area, detail: "Clear view.", severity: "none-visible", photoIndices: [area === "back" ? 2 : 1] }));
+    const findings = mintEvidence();
     const mint = () => photoGradeResult("id", answer({ conditionAssessment: assessment({ findings,
         summary: "Clearly shown.", condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
     assert.equal(mint().psa, 10);

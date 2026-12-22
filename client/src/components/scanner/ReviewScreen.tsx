@@ -4,8 +4,10 @@ import { SCAN_ISSUE_TEXT } from "../../../../shared/scanner/quality.ts";
 import { CheckIcon, CloseIcon, TipIcon } from "./icons.tsx";
 import styles from "./GuidedCapture.module.css";
 import { MAX_NOTES_LENGTH } from "../../../../shared/scanner/grade-notes.ts";
+import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
 
 export interface GradeReview {
+    replace?: CapturedShot;
     notes: string;
     onNotes: (notes: string) => void;
     allowance: string | null;

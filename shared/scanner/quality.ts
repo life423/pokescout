@@ -7,7 +7,7 @@
 import { isHardHolder, type Holder, type ShotKind } from "./capture-plan.ts";
 
 /** Bumped whenever a threshold or rule changes, so a bundle says which checks passed it. */
-export const CHECK_VERSION = "scanner-quality-2";
+export const CHECK_VERSION = "scanner-quality-3";
 
 /** The client draws each photo's guide area into a frame this long on its long side before checking it. */
 export const ANALYSIS_LONG_SIDE = 192;
@@ -193,15 +193,19 @@ function cornerInFrame(frame: LumaFrame, right: boolean, bottom: boolean, close:
         const length = Math.round((horizontal ? width : height) * (close ? 0.38 : 0.16));
         const sample = (along: number, across: number) =>
             horizontal ? at(x + along, y + across) : at(x + across, y + along);
-        let positive = 0, negative = 0, count = 0;
+        let positive = 0, negative = 0, count = 0, texture = 0;
         for (let d = radius * 2; d <= length; d++) {
-            const delta = sample(d, radius) - sample(d, -radius);
+            const outside = sample(d, -radius);
+            const delta = sample(d, radius) - outside;
+            // Detail continuing outside an apparent edge could be printed
+            // artwork. Prompt for a plain background instead of auto-taking it.
+            if (Math.abs(outside - sample(d - 2, -radius)) > 12) texture++;
             if (delta >= LIMITS.edgeStep) positive++;
             if (delta <= -LIMITS.edgeStep) negative++;
             count++;
         }
         // Repeating bars continue past the apparent corner.
-        return count > 0 && Math.max(positive, negative) >= count * 0.8 &&
+        return count > 0 && texture <= count * .25 && Math.max(positive, negative) >= count * 0.8 &&
             Math.abs(sample(-radius, radius) - sample(-radius, -radius)) < LIMITS.edgeStep;
     }
     for (let y = Math.max(radius, Math.floor(height * start)); y <= height * end; y += radius) {

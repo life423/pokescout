@@ -3,8 +3,7 @@ import { canScanCards, liveCameraAvailable } from "../../photo-capture.ts";
 import { captureReducer, initialCapture, resumeCapture, buildBundle, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CaptureBundle, CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
 import type { Holder, ShotKind } from "../../../../shared/scanner/capture-plan.ts";
-import type { LumaFrame } from "../../../../shared/scanner/quality.ts";
-import { bundleId, capturePlatform } from "./frames.ts";
+import { bundleId, capturePlatform, referenceFor } from "./frames.ts";
 import { SetupScreen } from "./SetupScreen.tsx";
 import { Viewfinder } from "./Viewfinder.tsx";
 import { ReviewScreen, type GradeReview } from "./ReviewScreen.tsx";
@@ -49,10 +48,9 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     onSend: (bundle: CaptureBundle) => void; onCancel: (shots: CaptureState["shots"]) => void;
 }) {
     const [state, dispatch] = useReducer(captureReducer, undefined, () => startAt
-        ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade }) : initialCapture(holder, holo));
+        ? resumeCapture({ holder, holo, startAt, shots, at: new Date().toISOString(), reviewAfterFaces: !!grade, replace: grade?.replace }) : initialCapture(holder, holo));
     const camera = useCamera(state.screen === "shoot");
-    const faces = useRef<Partial<Record<"front" | "back", LumaFrame | null>>>({});
-    const reference = faces.current[state.current === "front" ? "back" : "front"] ?? null;
+    const reference = referenceFor(state.shots[state.current === "front" ? "back" : "front"]?.image);
     const dialog = useRef<HTMLDivElement>(null);
 
     // Escape and the close button: from a step, back (keeping every photo); from setup or review, close.
@@ -83,10 +81,6 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     }, []);
     useEffect(() => { dialog.current?.focus(); }, [state.screen]);
 
-    function take(shot: CapturedShot, luma: LumaFrame | null) {
-        if (shot.kind === "front" || shot.kind === "back") faces.current[shot.kind] = luma;
-        dispatch({ type: "take", shot });
-    }
     function send(current: CaptureState) {
         onSend(buildBundle(current, { id: bundleId(), at: new Date().toISOString(), platform: capturePlatform() }));
     }
@@ -94,7 +88,8 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     const label = state.screen === "setup" ? "Set up the photos" : state.screen === "review" ? "Your photos" : "Take a photo";
     return <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={label} ref={dialog} tabIndex={-1}>
         {state.screen === "setup" && <SetupScreen state={state} dispatch={dispatch} onClose={back} />}
-        {state.screen === "shoot" && <Viewfinder key={state.current} state={state} dispatch={dispatch} camera={camera} reference={reference} onTake={take} onBack={back} />}
+        {state.screen === "shoot" && <Viewfinder key={state.current} state={state} dispatch={dispatch} camera={camera} reference={reference}
+            rejected={grade?.replace} onBack={back} />}
         {state.screen === "review" && <ReviewScreen state={state} dispatch={dispatch} grade={grade} onClose={back} onSend={() => send(state)} />}
     </div>;
 }

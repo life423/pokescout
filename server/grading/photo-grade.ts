@@ -118,6 +118,40 @@ export function validPhotoGradeOutput(output: unknown, photoCount: number): bool
     return validDualGradeConditionShape(output.conditionAssessment, photoCount);
 }
 
+type Reading = ReturnType<typeof validateConditionAssessment>;
+
+// A missing index is allowed for unassessable findings. Use the affected
+// side only when the evidence identifies one. Advice can route a retake,
+// never establish that a region was visible.
+function obscuredPhoto(reading: Reading, advice: string): number | null {
+    const targets = new Set<number>();
+    function namedSide(text: string) {
+        const front = /\bfront\b/i.test(text), back = /\b(?:back|reverse)\b/i.test(text);
+        if (front !== back) targets.add(back ? 2 : 1);
+    }
+    for (const f of reading.findings) {
+        if (f.severity !== "unassessable") continue;
+        if (f.area === "front" || f.area === "back") targets.add(f.area === "front" ? 1 : 2);
+        else if (f.photoIndices.length === 1) targets.add(f.photoIndices[0]!);
+        else namedSide(f.detail);
+    }
+    if (!targets.size && reading.coverage.front !== reading.coverage.back) targets.add(reading.coverage.front ? 2 : 1);
+    if (!targets.size) namedSide(advice);
+    return targets.size === 1 ? [...targets][0]! : null;
+}
+
+function missingPerimeter(reading: Reading): number | null {
+    // Close-ups have no verified face or region binding. They can corroborate
+    // a finding, but cannot replace evidence from the corresponding face.
+    for (const [photo, side] of [[2, "back"], [1, "front"]] as const) {
+        for (const area of [side, "corners", "edges"]) {
+            if (!reading.findings.some(f => f.area === area && f.severity !== "unassessable" && f.photoIndices.includes(photo)))
+                return photo;
+        }
+    }
+    return null;
+}
+
 /** The result shown to the user, from a validated answer. */
 export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]): Omit<PhotoGradeResult, "reused" | "savedForTraining" | "costUsd" | "allowance"> {
     const photoCount = roles.length;
@@ -128,33 +162,31 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
         card: { name: string | null; number: string | null; set: string | null }; conditionAssessment: unknown };
     const card = value.card.name || value.card.number || value.card.set ? value.card : null;
     const assessment = validateConditionAssessment(value.conditionAssessment, photoCount);
-    const photo = value.photoCheck.retakePhoto ?? (assessment.coverage.front && !assessment.coverage.back && roles[1] === "back" ? 2 : 1);
-    const advice = value.photoCheck.advice.trim() || (photo === 2 ? "Photograph the whole back again in even light." :
-        "Fill the frame with the card, lay it flat, and keep bright light off its surface.");
-    if (!value.photoCheck.usable)
-        return { ...empty, card, status: "retake", retake: { problems: [...new Set(value.photoCheck.problems)], advice, photo, role: roles[photo - 1] },
-            summary: (value.conditionAssessment as { summary?: string }).summary ?? advice };
-    const graded = assessment.condition !== null && typeof assessment.grade === "number";
-    if (graded && (!assessment.coverage.front || !assessment.coverage.back || roles[0] !== "front" || roles[1] !== "back")) {
-        const role = !assessment.coverage.front || roles[0] !== "front" ? "front" : "back";
-        const advice = "Photograph the whole " + role + " again with all four corners visible.";
-        return { ...empty, card, status: "retake", retake: { photo: role === "front" ? 1 : 2, role, problems: [], advice }, summary: advice };
+    const check = value.photoCheck;
+    const target = check.retakePhoto ?? obscuredPhoto(assessment, check.advice);
+    function retry(photo: number | null, status: "retake" | "ungradable" = "retake") {
+        const role = photo && roles[photo - 1];
+        if (!photo || !role) return { ...empty, card, status: "ungradable" as const, retake: null,
+            summary: check.advice.trim() || "Review both photos. Show all four corners and edges in even light." };
+        const advice = check.advice.trim() || (role === "close-up" ? "Retake this close-up in even light." :
+            `Photograph the whole ${role} in even light with all four corners and edges visible.`);
+        return { ...empty, card, status, retake: { problems: [...new Set(check.problems)], advice, photo, role },
+            summary: status === "retake" ? advice : assessment.summary };
     }
+    if (!check.usable) return retry(target);
+    const graded = assessment.condition !== null && typeof assessment.grade === "number";
+    if (!graded) return retry(target, "ungradable");
+    if (!assessment.coverage.front || !assessment.coverage.back || roles[0] !== "front" || roles[1] !== "back")
+        return retry(target);
     // A clear face cannot cancel an explicitly obscured region on the other
     // face. Ask for evidence instead of treating poor visibility as wear.
-    if (graded && Math.max(assessment.grade ?? 0, assessment.cgcGrade ?? 0) >= 9) {
-        const hidden = assessment.findings.find(f => f.severity === "unassessable" &&
-            (f.area === "back" || f.area === "front" || f.photoIndices.includes(2) || f.photoIndices.includes(1)));
-        if (hidden) {
-            const back = hidden.area === "back" || (hidden.area !== "front" && hidden.photoIndices.includes(2));
-            const role = back ? "back" : "front";
-            const advice = `Photograph the whole ${role} in even light with all four corners and edges visible.`;
-            return { ...empty, card, status: "retake", retake: { photo: back ? 2 : 1, role, problems: [], advice }, summary: advice };
-        }
+    if (Math.max(assessment.grade ?? 0, assessment.cgcGrade ?? 0) >= 9) {
+        const missing = missingPerimeter(assessment);
+        if (missing || assessment.findings.some(f => f.severity === "unassessable"))
+            return retry(check.retakePhoto ?? missing ?? target);
     }
     return {
-        id, status: graded ? "graded" : "ungradable",
-        retake: graded ? null : { problems: [...new Set(value.photoCheck.problems)], photo, role: roles[photo - 1], advice },
+        id, status: "graded", retake: null,
         card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: assessment.summary,
         areas: areaNotes(assessment.findings),

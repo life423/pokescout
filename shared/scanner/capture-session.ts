@@ -48,12 +48,23 @@ export function initialCapture(holder: Holder = "none", holo = false): CaptureSt
  * Opens the camera straight at one step, keeping photos already taken (from the Grade page's photo
  * guide, where each step is a button). After that photo it carries on to the next open step.
  */
-export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string; reviewAfterFaces?: boolean }): CaptureState {
+export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string; reviewAfterFaces?: boolean; replace?: CapturedShot }): CaptureState {
     const base = initialCapture(options.holder, options.holo);
     const shots = Object.fromEntries((options.shots ?? []).filter(shot => base.plan.some(step => step.kind === shot.kind)).map(shot => [shot.kind, shot])) as CaptureState["shots"];
     const startAt = base.plan.some(step => step.kind === options.startAt) ? options.startAt : base.plan[0]!.kind;
-    return { ...base, screen: "shoot", current: startAt, shots, startedAt: options.at,
-        reviewed: !!shots[startAt], reviewAfterFaces: options.reviewAfterFaces };
+    const plan = base.plan.map((step, index) => {
+        const rejected = options.replace?.kind === step.kind ? options.replace : undefined;
+        if (rejected && shots[step.kind]?.image.dataUrl === rejected.image.dataUrl) delete shots[step.kind];
+        const required = !!rejected || step.required;
+        if (shots[step.kind]?.unassigned || rejected?.unassigned) {
+            const title = "Close-up " + (index - 1);
+            return { ...step, title, shortLabel: title, unassigned: true, required, autoCapture: false,
+                tip: "Show the same detail clearly and tap the shutter." };
+        }
+        return rejected ? { ...step, required, autoCapture: false } : step;
+    });
+    return { ...base, plan, screen: "shoot", current: startAt, shots, startedAt: options.at,
+        reviewed: !!shots[startAt] || options.replace?.kind === startAt, reviewAfterFaces: options.reviewAfterFaces };
 }
 
 /** Compare the encoded image bytes, ignoring the data URL's media type. */
