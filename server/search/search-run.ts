@@ -43,6 +43,8 @@ interface Run {
     controller: AbortController;
     finished: Promise<void>;
     done: boolean;
+    /** Only an original, prepared Buy now run may have duplicate viewers. */
+    preparedDestination?: string | null;
     data?: CardSearchResponse;
     criteria?: CardSearchRequest;
     reviews: Record<string, ReviewEntry>;
@@ -58,7 +60,7 @@ interface Run {
 
 /** A new search retrieves listings; a continuation reuses the search's saved state. */
 export type SearchRunJob =
-    | { kind: "new"; criteria: unknown }
+    | { kind: "new"; criteria: unknown; prepared?: boolean }
     | { kind: "continue"; selected?: string };
 
 export interface SearchRunDependencies {
@@ -249,6 +251,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             // normalized bounds for discovery, scheduling and streamed results.
             const criteria = parseCardSearch(job.criteria);
             run.criteria = criteria;
+            if (job.prepared) run.preparedDestination = configuredShippingZip();
             const raw = job.criteria as Record<string, unknown>;
             console.info("search-start", { build: build ?? "dev", minType: typeof raw.minPrice, maxType: typeof raw.maxPrice,
                 minimum: criteria.minPrice, maximum: criteria.maxPrice, zipSet: !!configuredShippingZip(), zipSource: shippingSource() });
@@ -370,6 +373,15 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         async redactSellers(searchId: string) {
             const run = runs.get(searchId);
             if (run) await activeSellerPrivacy.redactLive([run.events, run.data, run.reviews, run.groups]);
+        },
+        /** Check again at attachment, after the asynchronous privacy read.
+         * A continuation can replace a finished run under the same ID. */
+        async prepareDuplicateWatch(searchId: string) {
+            const original = runs.get(searchId);
+            if (!original || original.preparedDestination === undefined ||
+                original.preparedDestination !== configuredShippingZip()) return null;
+            await this.redactSellers(searchId);
+            return () => runs.get(searchId) === original && !original.controller.signal.aborted && this.replayable(searchId);
         },
         /** Replay this run's events, then follow it until it ends. Returns null when no run is known. */
         watch(searchId: string, listener: (event: SearchRunEvent) => void): { done: Promise<void>; close: () => void } | null {

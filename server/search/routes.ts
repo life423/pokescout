@@ -15,6 +15,7 @@ import { createSearchRuns, type SearchRunDependencies } from "./search-run.ts";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
 import { waitForRoute } from "./wait-for-route.ts";
+import { createKeyedLock } from "../lib/keyed-lock.ts";
 
 export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
@@ -119,15 +120,21 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             res.status(signal.aborted ? 504 : invalid ? 400 : 503).json({ error: message });
         } finally { req.off("aborted", abort); res.off("close", abort); }
     });
-    /** Charge or refuse a new search. Returns its ID, or null once a refusal was sent. */
-    async function admitSearch(req: Request, res: Response): Promise<string | null> {
+    /** Legacy discovery cannot share a stream. A matching repeat on /run
+     * is only eligible to watch, never permission to restart a search. */
+    async function admitSearch(req: Request, res: Response, streaming = false) {
         const preparationId: unknown = access && req.body?.preparationId;
         const prepared = typeof preparationId === "string";
         const searchId = prepared ? preparationId : randomUUID();
         try {
             const admitted = await access?.begin(req, res, searchId, req.body, prepared);
-            if (admitted !== undefined && typeof admitted !== "string") { res.status(admitted.status).json(admitted.body); return null; }
-            return admitted || searchId;
+            if (admitted !== undefined && typeof admitted !== "string") {
+                if (streaming && prepared && admitted.sameSearch && validSearchId(searchId))
+                    return { searchId, duplicate: admitted };
+                res.status(admitted.status).json(admitted.body);
+                return null;
+            }
+            return { searchId: admitted || searchId };
         } catch {
             res.status(503).json({ error: "Your searches could not be checked. Try again in a moment." });
             return null;
@@ -135,6 +142,7 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
     }
     /** Send a run's events as NDJSON. Closing the connection stops watching, not the search. */
     async function streamRun(req: Request, res: Response, searchId: string) {
+        if (res.destroyed || res.writableEnded) return;
         res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
         res.flushHeaders();
         const send = (event: SearchRunEvent) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + "\n"); };
@@ -146,13 +154,31 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         if (!res.destroyed && !res.writableEnded) res.end();
     }
     const validSearchId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-    // The server runs the whole search; the browser watches one event stream.
+    // Only serialize admission through registration. Waiting for the first
+    // stream to finish here would keep the other panes from seeing progress.
+    const register = createKeyedLock();
     router.post("/run", async (req, res) => {
         res.set("Cache-Control", "no-store");
-        const searchId = await admitSearch(req, res);
-        if (!searchId) return;
-        await runs.start(searchId, { kind: "new", criteria: req.body });
-        await streamRun(req, res, searchId);
+        const permit = req.body?.preparationId;
+        const start = async () => {
+            const ticket = await admitSearch(req, res, true);
+            if (ticket && !ticket.duplicate) await runs.start(ticket.searchId, {
+                kind: "new", criteria: req.body, prepared: !!access && ticket.searchId === permit,
+            });
+            return ticket;
+        };
+        const ticket = access && validSearchId(permit) ? await register(permit, start) : await start();
+        if (!ticket) return;
+        if (ticket.duplicate) {
+            try {
+                const ready = await runs.prepareDuplicateWatch(ticket.searchId);
+                if (!ready?.()) { res.status(ticket.duplicate.status).json(ticket.duplicate.body); return; }
+            } catch {
+                res.status(503).json({ error: "This search could not be reopened safely. Try again shortly." });
+                return;
+            }
+        }
+        await streamRun(req, res, ticket.searchId);
     });
     // Reattach after a refresh, choose a printing, or retry unfinished checks.
     router.post("/run/continue", async (req, res) => {
@@ -178,8 +204,9 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         const timeout = AbortSignal.timeout(120_000);
         const signal = AbortSignal.any([cancelled.signal, timeout, ...(shutdownSignal ? [shutdownSignal] : [])]);
         const streaming = req.accepts(["application/x-ndjson", "application/json"]) === "application/x-ndjson" && req.get("Accept")?.includes("application/x-ndjson");
-        const searchId = await admitSearch(req, res);
-        if (!searchId) { req.off("aborted", abort); res.off("close", abort); return; }
+        const ticket = await admitSearch(req, res);
+        if (!ticket) { req.off("aborted", abort); res.off("close", abort); return; }
+        const { searchId } = ticket;
         const emit = async (value: unknown) => {
             signal.throwIfAborted();
             // Headers go out with the first batch; setting them again throws.

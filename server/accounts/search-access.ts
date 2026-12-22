@@ -8,7 +8,12 @@ import type { Account } from "./users.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 import { isUnlimited } from "./unlimited.ts";
 
-interface Refusal { status: number; body: Record<string, unknown> }
+interface Refusal {
+    status: number;
+    body: Record<string, unknown>;
+    /** Server-only. The same owner already paid for exactly these normalized criteria. */
+    sameSearch?: true;
+}
 export interface SearchAccess {
     prepare(req: Request, res: Response, input: string): Promise<string | Refusal>;
     /** The ID the search runs under, or why it may not start. */
@@ -81,7 +86,10 @@ export function createSearchAccess({ required = () => true, balance = createBala
                     // a different card starts on its own; the same card again is a duplicate.
                     if (!prepared || !(error instanceof InvalidPlanError)) throw error;
                     const started = (await balance.snapshot()).searches[searchId];
-                    if (started?.accountId !== id || started.criteria === criteria) throw error;
+                    if (started?.accountId !== id) throw error;
+                    // Still a refusal to start work. Only a stream capable of
+                    // watching that exact run may use this distinction.
+                    if (started.criteria === criteria) return { ...refusal(error), sameSearch: true as const };
                     const own = randomUUID();
                     await balance.charge(id, own, criteria, options);
                     return own;

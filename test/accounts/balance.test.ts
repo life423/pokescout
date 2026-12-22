@@ -11,8 +11,11 @@ import { centralDay, createBalanceStore, networkOf, nextCentralMidnight, NoSearc
 import { createVpnCheck } from "../../server/accounts/vpn-check.ts";
 import { createSearchAccess } from "../../server/accounts/search-access.ts";
 import { cardSearchRoutes } from "../../server/search/routes.ts";
+import { createSearchRuns, type SearchRunDependencies } from "../../server/search/search-run.ts";
 import { getBudgetContext } from "../../server/ai/usage-context.ts";
 import { createAiSpendingGuard } from "../../server/ai/spending.ts";
+import { shippingDestination } from "../../server/ebay/shipping-destination.ts";
+import { activeSellerPrivacy } from "../../server/ebay/seller-privacy.ts";
 
 const fresh = (clock: { now: number }) => createBalanceStore(path.join(isolatedDataDir, `balance-${Math.random()}.json`), () => clock.now);
 const criteria = (name: string) => JSON.stringify({ name });
@@ -44,7 +47,7 @@ test("one free search a day; a repeat within 12 hours is free", async () => {
     await assert.rejects(balance.charge("b", "s8", criteria("Lugia"), { freeAllowed: false }), NoSearchesLeftError, "no free search while free searches are paused");
 });
 
-async function serve(t: test.TestContext, search: (body: any, signal?: AbortSignal, onBatch?: any, options?: { searchId?: string }) => Promise<any>, spentUsd = async () => 0, vpn = async () => false) {
+async function serve(t: test.TestContext, search: (body: any, signal?: AbortSignal, onBatch?: any, options?: { searchId?: string }) => Promise<any>, spentUsd = async () => 0, vpn = async () => false, run?: Partial<SearchRunDependencies>) {
     const clock = { now: Date.parse("2026-12-01T18:00:00Z") };
     const balance = fresh(clock);
     const access = createSearchAccess({ required: () => true, balance,
@@ -53,7 +56,7 @@ async function serve(t: test.TestContext, search: (body: any, signal?: AbortSign
     const seen: string[] = [];
     const app = express().use(express.json());
     app.use((req, res, next) => { const id = req.get("x-account") ?? "a"; res.locals.account = { id, email: `${id}@example.com`, status: "active" }; next(); });
-    app.use("/api/card-search", cardSearchRoutes({ access, prepare: async () => {
+    app.use("/api/card-search", cardSearchRoutes({ access, run, prepare: async () => {
         planned.push(getBudgetContext().searchId!);
         return { input: "Lugia", year: null, criteria: { name: "Lugia" }, choices: [], source: "ai",
             notes: [], requiresReview: true, catalogStatus: "ambiguous" };
@@ -63,7 +66,7 @@ async function serve(t: test.TestContext, search: (body: any, signal?: AbortSign
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/card-search`;
     const post = (route: string, body: unknown, account = "a", device = `device-${account}`) => fetch(base + route, { method: "POST",
         headers: { "Content-Type": "application/json", "x-account": account, cookie: `ps_device=${device}` }, body: JSON.stringify(body) });
-    return { post, seen, balance, planned };
+    return { post, seen, balance, planned, clock };
 }
 const card = (name: string) => ({ name, number: "2/102", set: "Base Set", grader: "raw" });
 const found = { candidates: [{ id: "v1|123456789|0" }] };
@@ -164,6 +167,110 @@ test("preparation, edits and a catalog choice share a single server ID and one c
     assert.ok(repeat.preparationId && repeat.preparationId !== id);
     assert.equal((await post("", { ...request, preparationId: repeat.preparationId })).status, 200);
     assert.equal((await balance.snapshot()).searches[repeat.preparationId].kind, "repeat");
+});
+
+const emptyBatch = (searchId: string) => ({ searchId, query: "Alakazam", checkedAt: new Date().toISOString(),
+    shippingDestination: null, totalFound: 0, searched: 0, detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] });
+
+test("mirrored Buy now panes watch one prepared run before its first batch and after completion", async t => {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const { post, seen, balance } = await serve(t, async (_body, _signal, _batch, options) => {
+        await wait;
+        return emptyBatch(options!.searchId!);
+    });
+    const ids = await Promise.all([1, 2, 3].map(async () => (await (await post("/interpret", { input: "Alakazam" })).json()).preparationId));
+    assert.equal(new Set(ids).size, 1);
+    const request = { ...card("Alakazam"), number: "1/102", condition: "mint", preparationId: ids[0] };
+    const panes = await Promise.all(ids.map(() => post("/run", request))).finally(release);
+    assert.deepEqual(panes.map(r => r.status), [200, 200, 200]);
+    const streams = await Promise.all(panes.map(r => r.text()));
+    assert.match(streams[0]!, /"type":"outcome"/);
+    assert.equal(new Set(streams).size, 1);
+    const again = await post("/run", { ...request, minPrice: "" });
+    assert.equal(again.status, 200);
+    assert.equal(await again.text(), streams[0]);
+    assert.equal((await post("/run", request, "another-account")).status, 409);
+    assert.equal((await post("/run", { ...request, maxPrice: 50 })).status, 402, "edited criteria need their own allowance");
+    assert.equal((await post("", request)).status, 409, "legacy discovery must not watch or start");
+    assert.deepEqual(seen, [ids[0]]);
+    assert.deepEqual(Object.keys((await balance.snapshot()).searches), [ids[0]]);
+    assert.equal((await balance.status("a")).freeToday, false);
+    assert.equal((await balance.status("another-account")).freeToday, true);
+});
+
+test("disconnecting an extra viewer during a photo check does not cancel or repeat that check", async t => {
+    let entered!: () => void, release!: () => void, checks = 0;
+    const reviewing = new Promise<void>(resolve => { entered = resolve; });
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const { post, seen } = await serve(t, async (_body, _signal, _batch, options) => ({
+        ...emptyBatch(options!.searchId!), totalFound: 1, searched: 1, identityCandidateIds: ["copy"],
+        candidates: [{ id: "copy", title: "Alakazam 1/102", image: "fixture.jpg", images: [], price: 10, shipping: 0,
+            total: 10, condition: null, seller: null, match: "candidate", reasons: [] }],
+    }), undefined, undefined, {
+        admit: async () => {},
+        review: async () => { checks++; entered(); await wait; throw new Error("offline fixture"); },
+    });
+    const id = (await (await post("/interpret", { input: "Alakazam" })).json()).preparationId;
+    const body = { ...card("Alakazam"), number: "1/102", preparationId: id };
+    const first = await post("/run", body);
+    const completed = first.text();
+    try {
+        await Promise.race([reviewing, completed.then(() => assert.fail("never entered review"))]);
+        const other = await post("/run", body);
+        assert.equal(other.status, 200);
+        await other.body!.cancel();
+    } finally { release(); }
+    const stream = await completed;
+    assert.match(stream, /"type":"reviewed"/);
+    assert.match(stream, /"type":"outcome"/);
+    assert.equal(checks, 1);
+    assert.deepEqual(seen, [id]);
+    assert.equal((await post("/run", body)).status, 409, "a partial outcome cannot be restarted by a duplicate");
+});
+
+test("a duplicate cannot follow a replacement run under the same ID", async () => {
+    const id = randomUUID();
+    const runs = createSearchRuns({ search: async () => ({ ...emptyBatch(id), mode: "discovery" as const }) });
+    await runs.start(id, { kind: "new", prepared: true, criteria: card("Alakazam") });
+    await runs.watch(id, () => {})!.done;
+    const ready = await runs.prepareDuplicateWatch(id);
+    assert.equal(ready?.(), true);
+    await runs.start(id, { kind: "continue" });
+    assert.equal(ready?.(), false);
+    await runs.watch(id, () => {})!.done;
+    assert.equal(await runs.prepareDuplicateWatch(id), null);
+});
+
+test("a duplicate cannot recover a run for another destination, or bypass seller redaction", async t => {
+    const zip = t.mock.method(shippingDestination, "readLocal", () => ({ zip: null as string | null }));
+    const { post, seen } = await serve(t, async (_b, _s, _e, options) => emptyBatch(options!.searchId!));
+    const id = (await (await post("/interpret", { input: "Alakazam" })).json()).preparationId;
+    const body = { ...card("Alakazam"), preparationId: id };
+    await (await post("/run", body)).text();
+    zip.mock.mockImplementation(() => ({ zip: "12345" }));
+    assert.equal((await post("/run", body)).status, 409);
+    zip.mock.mockImplementation(() => ({ zip: null }));
+    const redaction = t.mock.method(activeSellerPrivacy, "redactLive", async () => { throw new Error("privacy offline"); });
+    assert.equal((await post("/run", body)).status, 503);
+    assert.equal(redaction.mock.callCount(), 1);
+    assert.deepEqual(seen, [id]);
+});
+
+test("an expired, missing, legacy or failed preparation never starts more work through /run", async t => {
+    const { post, seen, clock } = await serve(t, async () => { throw new Error("fixture failure"); });
+    const expired = (await (await post("/interpret", { input: "Lugia" })).json()).preparationId;
+    clock.now += 86_400_000;
+    for (const preparationId of [expired, randomUUID()])
+        assert.equal((await post("/run", { ...card("Lugia"), preparationId })).status, 409);
+    for (const path of ["", "/run"]) {
+        const preparationId = (await (await post("/interpret", { input: "Lugia" })).json()).preparationId;
+        const body = { ...card("Lugia"), preparationId };
+        const first = await post(path, body);
+        await first.text();
+        assert.equal((await post("/run", body)).status, 409);
+    }
+    assert.equal(seen.length, 2);
 });
 
 test("a burst of edits stops before the seventh interpretation reaches a provider", async t => {
