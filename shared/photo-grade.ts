@@ -76,7 +76,8 @@ export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[]
             .map(item => item.severity).reduce((worst, next) => SEVERITY_ORDER.indexOf(next) > SEVERITY_ORDER.indexOf(worst) ? next : worst);
         const notes = items.map(item => (item.area === "front" || item.area === "back") && !/^(front|back)\b/i.test(item.detail)
             ? `${item.area === "front" ? "Front" : "Back"}: ${item.detail}` : item.detail);
-        return { area, severity, notes: [...new Set(notes)] };
+        const partlyHidden = severity === "none-visible" && assessed.length !== items.length;
+        return { area, severity: partlyHidden ? "unassessable" as const : severity, notes: [...new Set(notes)] };
     });
 }
 

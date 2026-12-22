@@ -8,9 +8,15 @@ import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts"
 
 export interface GradeReview {
     replace?: CapturedShot;
+    unresolved?: { shots: CapturedShot[]; reason: string };
     notes: string;
     onNotes: (notes: string) => void;
     allowance: string | null;
+}
+
+export function unchangedEvidence(current: CaptureState["shots"], previous: GradeReview["unresolved"]) {
+    return !!previous && previous.shots.length === Object.values(current).filter(Boolean).length &&
+        previous.shots.every(shot => current[shot.kind]?.image.dataUrl === shot.image.dataUrl);
 }
 
 /** The set before sending. Whatever is here can be sent: tips are advice, skipped steps are fine. */
@@ -21,7 +27,8 @@ export function ReviewScreen({ state, dispatch, grade, onClose, onSend }: { stat
         ?? state.plan.find(step => state.shots[step.kind]?.quality.verdict === "warn");
     const tipShot = tipStep ? state.shots[tipStep.kind] : undefined;
     const tipIssue = tipShot ? tipShot.quality.issues[0] ?? tipShot.quality.warnings[0] : undefined;
-    const sendable = readyToSend(state);
+    const unchanged = unchangedEvidence(state.shots, grade?.unresolved);
+    const sendable = readyToSend(state) && !unchanged;
     // A needed photo still missing (the back, after stepping out early): offer it instead of a dead Send button.
     const missing = sendable ? undefined : state.plan.find(step => step.required && !state.shots[step.kind]);
     return <div className={styles.screen}>
@@ -49,7 +56,7 @@ export function ReviewScreen({ state, dispatch, grade, onClose, onSend }: { stat
                     })}
                 </ul>
                 {tipStep && tipIssue && <p className={styles.tipBox}><strong>Tip for {tipStep.shortLabel.toLowerCase()}:</strong> {SCAN_ISSUE_TEXT[tipIssue]} Retake it if you like.</p>}
-                <p className={styles.info}>{missing ? `The ${missing.shortLabel.toLowerCase()} is needed too. Tap any photo to redo it.` :
+                <p className={styles.info}>{unchanged ? grade?.unresolved?.reason : missing ? `The ${missing.shortLabel.toLowerCase()} is needed too. Tap any photo to redo it.` :
                     grade ? "Tap a photo to retake it. Front corner photos and a tilt are optional." : "Tap any photo to redo it. We use whatever you send."}</p>
                 {grade && !missing && <>
                     <label className={styles.reviewNotes}>Notes for the grader

@@ -58,7 +58,9 @@ export function resumeCapture(options: { holder?: Holder; holo?: boolean; startA
         const required = !!rejected || step.required;
         if (shots[step.kind]?.unassigned || rejected?.unassigned) {
             const title = "Close-up " + (index - 1);
-            return { ...step, title, shortLabel: title, unassigned: true, required, autoCapture: false,
+            // The corner crop keeps the whole visible frame. Do not apply
+            // a hidden card-shaped crop to a generic view in the tilt slot.
+            return { ...step, title, shortLabel: title, guide: "corner" as const, unassigned: true, required, autoCapture: false,
                 tip: "Show the same detail clearly and tap the shutter." };
         }
         return rejected ? { ...step, required, autoCapture: false } : step;

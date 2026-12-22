@@ -7,7 +7,9 @@ import type { LumaFrame } from "./quality.ts";
 const RADIUS = 4, AREA = (2 * RADIUS + 1) ** 2, MIN_ENERGY = AREA * 8 ** 2;
 const CENTRES = [.22, .41, .59, .78];
 
-function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: number): boolean | null {
+type Hit = { x: number; y: number; dx: number; dy: number };
+
+function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: number): Hit | false | null {
     let sum = 0, squares = 0;
     for (let j = -RADIUS; j <= RADIUS; j++) for (let i = -RADIUS; i <= RADIUS; i++) {
         const p = a.data[(y + j) * a.width + x + i]!;
@@ -16,6 +18,7 @@ function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: num
     const energy = squares - sum * sum / AREA;
     if (energy < MIN_ENERGY) return null;
     const bx = Math.round(x * b.width / a.width), by = Math.round(y * b.height / a.height);
+    let best = -Infinity, hit: Hit | false = false;
     for (let dy = -range; dy <= range; dy++) for (let dx = -range; dx <= range; dx++) {
         let total = 0, power = 0, product = 0;
         for (let j = -RADIUS; j <= RADIUS; j++) {
@@ -26,21 +29,39 @@ function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: num
             }
         }
         const other = power - total * total / AREA;
-        if (other >= MIN_ENERGY && product - total * sum / AREA >= .94 * Math.sqrt(energy * other)) return true;
+        if (other < MIN_ENERGY) continue;
+        const similarity = (product - total * sum / AREA) / Math.sqrt(energy * other);
+        // Prefer nearby matches for repeating artwork.
+        const score = similarity - .00015 * (dx * dx + dy * dy);
+        if (similarity >= .94 && score > best) {
+            hit = { x, y, dx, dy };
+            best = score;
+        }
     }
-    return false;
+    return hit;
 }
 
-/** Only a strong match blocks a manual shot. A miss cannot prove the opposite side. */
-export function likelySamePrint(a: LumaFrame, b: LumaFrame): boolean {
+/** Only a strong match blocks a manual shot. Inconclusive frames need
+ * a manual shutter. Even a clear difference cannot establish identity. */
+export function likelySamePrint(a: LumaFrame, b: LumaFrame): boolean | null {
     const min = Math.min(a.width, a.height, b.width, b.height);
-    if (min < 56 || Math.abs(a.width / b.width - 1) > .15 || Math.abs(a.height / b.height - 1) > .15) return false;
+    if (min < 56 || Math.abs(a.width / b.width - 1) > .15 || Math.abs(a.height / b.height - 1) > .15) return null;
     const range = Math.min(14, Math.floor(min * .1));
-    let hits = 0, misses = 0;
+    const hits: Hit[] = [];
+    let misses = 0;
     for (const v of CENTRES) for (const u of CENTRES) {
         const match = patchMatch(a, b, Math.round(u * a.width), Math.round(v * a.height), range);
-        if (match) hits++;
-        if (match === false && ++misses > 4) return false;
+        if (match) hits.push(match);
+        if (match === false) misses++;
     }
-    return hits >= 8 && hits >= 3 * misses;
+    if (hits.length + misses < 8) return null;
+    if (hits.length < 4) return false;
+    if (hits.length < 8) return null;
+    // Nearby patches on one card must move together. Allow a little
+    // rotation and scale change, and require support in every quadrant.
+    const consistent = hits.filter(h => hits.filter(k =>
+        Math.hypot(k.dx - h.dx, k.dy - h.dy) <= 3 + .18 * Math.hypot(k.x - h.x, k.y - h.y)
+    ).length >= .75 * hits.length);
+    const quadrants = new Set(consistent.map(h => Number(h.x > a.width / 2) + 2 * Number(h.y > a.height / 2)));
+    return quadrants.size === 4 && consistent.length >= Math.max(8, .75 * (hits.length + misses)) ? true : null;
 }

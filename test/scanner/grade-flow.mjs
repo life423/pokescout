@@ -45,6 +45,11 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
             const k = Math.max(box.width / canvas.width, box.height / canvas.height);
             const w = guide.width / k, h = guide.height / k;
             ctx.fillStyle = "#202020"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if (side === "marker") {
+                ctx.fillStyle = "#eee";
+                ctx.fillRect((canvas.width - box.width / k) / 2, 0, .045 * box.width / k, canvas.height);
+                return;
+            }
             if (side === "stripes") {
                 ctx.fillStyle = "#aaa";
                 for (let x = 0; x < 780; x += 30) ctx.fillRect(x, 0, 15, 1200);
@@ -122,6 +127,43 @@ test("a generic bulk view stays generic through re-upload and a targeted mobile 
         assert.ok(!p.capture[2].issues.includes("corner-missing"));
     }
     assert.notEqual(posts[0].closeUps[0], posts[1].closeUps[0]);
+    assert.deepEqual(errors, []);
+});
+
+test("a bulk view in slot seven keeps the entire visible frame and an unknown target prompts review", async t => {
+    const request = { ...retake, retake: { photo: 7, role: "close-up", problems: ["glare"], advice: "Reduce glare." } };
+    const unclear = { ...graded, status: "ungradable", psa: null, cgc: null, retake: null, summary: "Show the surface clearly." };
+    const { page, posts, errors } = await openGrade(t, true, [request, unclear]);
+    const [front, , back, extra, next] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back, extra, next, extra, next, extra]);
+    await button(page, "Grade my card").tap();
+    await button(page, "Retake close-up 5").tap();
+    await page.getByText("Close-up 5 · 7 of 7").waitFor();
+    await page.locator("video").waitFor();
+    // Bright marker on the left of the preview, outside the old hidden card crop.
+    await page.evaluate(() => window.paint("marker"));
+    await page.waitForTimeout(350);
+    await button(page, "Take the close-up 5 photo").tap();
+    await button(page, "Grade my card").tap();
+    await button(page, "Review photos").tap();
+    assert.equal(posts[1].capture[6].kind, "close-up");
+    const marker = await page.evaluate(async url => {
+        const img = new Image(); img.src = url; await img.decode();
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.drawImage(img,0,0,100,100);
+        return ctx.getImageData(1,50,1,1).data[0];
+    }, posts[1].closeUps[4]);
+    assert.ok(marker > 180, String(marker));
+    assert.ok(await button(page, "Grade my card").isDisabled());
+    await page.getByText(unclear.summary).waitFor();
+    await button(page, /7\. Close-up 5/).tap();
+    await button(page, "Back to your photos").tap();
+    assert.ok(await button(page, "Grade my card").isDisabled());
+    await button(page, "Retake the close-up 5 photo").tap();
+    await page.locator("input[type=file]").setInputFiles(next);
+    await page.getByRole("dialog", { name: "Your photos" }).waitFor();
+    assert.ok(await button(page, "Grade my card").isEnabled());
+    assert.equal(posts.length, 2);
     assert.deepEqual(errors, []);
 });
 

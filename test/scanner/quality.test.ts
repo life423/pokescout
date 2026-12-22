@@ -53,6 +53,19 @@ test("small reframes of the same printing match while different prints with the 
     assert.equal(likelySamePrint(reference, blank), false, "low contrast cannot prove a match");
 });
 
+test("matching just the top half of an image is insufficient to reject the other face", () => {
+    const a = frame(), b = frame();
+    for (let y = HEIGHT / 2; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++) {
+        a.data[y * WIDTH + x] = 112;
+        b.data[y * WIDTH + x] = x % 8 < 4 ? 210 : 80;
+    }
+    assert.equal(likelySamePrint(a, b), null, "require manual confirmation");
+    assert.equal(likelySamePrint(b, a), null);
+    for (let y = HEIGHT / 4; y < HEIGHT / 2; y++) for (let x = 0; x < WIDTH; x++)
+        a.data[y * WIDTH + x] = 112;
+    assert.equal(likelySamePrint(a, { ...a, data: a.data.map(p => p + 12) }), null, "too little texture for automatic acceptance");
+});
+
 test("scanner quality: a sharp, bright card on the guide is good", () => {
     const report = assessShot(frame(), { kind: "front", holder: "none" });
     assert.equal(report.verdict, "good", JSON.stringify(report));

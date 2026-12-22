@@ -132,6 +132,32 @@ test("a close-up alone cannot establish the back region, but a corroborated back
     }
 });
 
+test("numeric high grades need visible surface evidence even under a near-mint label", () => {
+    for (const [grade, cgcGrade] of [[9, 9], [8, 9]]) {
+        const evaluate = (findings: ReturnType<typeof mintEvidence>, surface: boolean) => photoGradeResult("id",
+            answer({ conditionAssessment: assessment({ findings, condition: "near-mint", grade, cgcGrade, summary: "Shown.",
+                confidence: "high", coverage: { front: true, back: true, surface } }) }), ["front", "back"]);
+        const findings = mintEvidence();
+        assert.equal(evaluate(findings, true).psa, grade);
+        const missing = evaluate(findings.filter(f => f.area !== "surface"), false);
+        assert.deepEqual([missing.psa, missing.cgc, missing.retake], [null, null, null]);
+        const contradictory = evaluate(findings.map(f => f.area === "back" ?
+            { ...f, severity: "moderate", detail: "Visible back wear." } : f), true);
+        assert.deepEqual([contradictory.psa, contradictory.cgc], [null, null]);
+    }
+});
+
+test("movement advice is not a photo identity and a partially hidden edge isn't clean", () => {
+    const result = photoGradeResult("id", answer({ photoCheck: { usable: false, retakePhoto: null,
+        problems: ["cropped"], advice: "Move back slightly." } }), ["front", "back"]);
+    assert.equal(result.retake, null);
+    const findings = assessment().findings;
+    const mixed = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings: [...findings,
+        { area: "edges", severity: "unassessable", detail: "Back obscured.", photoIndices: [2] }] }) }), ["front", "back"]);
+    assert.equal(mixed.psa, 5);
+    assert.equal(mixed.areas.find(a => a.area === "edges")?.severity, "unassessable");
+});
+
 test("an unlocated visibility gap blocks a high grade without inventing a side", () => {
     const findings = mintEvidence();
     findings.push({ area: "edges", detail: "Glare hides an edge.", severity: "unassessable", photoIndices: [] });

@@ -10,6 +10,7 @@ import { assessShot, SCAN_ISSUE_TEXT } from "../../../shared/scanner/quality.ts"
 import { GradeSetup } from "./scanner/GradeSetup";
 import { GUIDE_STEPS } from "./scanner/PhotoGuide";
 import { GuidedCapture } from "./scanner/GuidedCapture";
+import { unchangedEvidence, type GradeReview } from "./scanner/ReviewScreen";
 import { referenceFor, stillFromFile } from "./scanner/frames";
 import { NotesAnswered, GradeResultActions } from "./scanner/NotesAnswered";
 import { GradeHistory } from "./collection/GradeHistory";
@@ -20,7 +21,7 @@ import styles from "./PhotoGrader.module.css";
 const AREA_NAMES = { corners: "Corners", edges: "Edges", surface: "Surface", centering: "Centering" } as const;
 const SEVERITY: Record<AreaSeverity, { label: string; tone: string }> = {
     "none-visible": { label: "Clean", tone: "clean" }, minor: { label: "Minor wear", tone: "minor" }, moderate: { label: "Moderate wear", tone: "moderate" },
-    major: { label: "Major", tone: "major" }, unassessable: { label: "Not visible", tone: "unknown" },
+    major: { label: "Major", tone: "major" }, unassessable: { label: "Limited view", tone: "unknown" },
 };
 const PROBLEM_TEXT: Record<PhotoProblem, string> = {
     blurry: "Blurry", glare: "Glare", "too-dark": "Too dark", "too-far": "Too far away", cropped: "Card cut off", angled: "Shot at an angle",
@@ -42,6 +43,7 @@ const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GUIDE_
 export function PhotoGrader() {
     const [shots, setShots] = useState<Shots>({});
     const [rejected, setRejected] = useState<CapturedShot>();
+    const [unresolved, setUnresolved] = useState<GradeReview["unresolved"]>();
     const [notes, setNotes] = useState("");
     const [phase, setPhase] = useState<"setup" | "grading" | "history" | "result">("setup");
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
@@ -129,11 +131,12 @@ export function PhotoGrader() {
     }
     function reset() {
         abort.current?.abort();
-        setShots({}); setRejected(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setPhase("setup");
+        setShots({}); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setPhase("setup");
     }
     async function grade(current: Shots) {
         const front = current.front?.image.dataUrl, back = current.back?.image.dataUrl;
         if (!front || !back || loading.current || phase !== "setup" || (abort.current && !abort.current.signal.aborted)) return;
+        if (unchangedEvidence(current, unresolved)) return;
         if (rejected && (!current[rejected.kind] || current[rejected.kind]?.image.dataUrl === rejected.image.dataUrl)) {
             setError("Replace the " + shotName(rejected) + " before grading."); return;
         }
@@ -145,7 +148,8 @@ export function PhotoGrader() {
             const graded = await gradeCardPhotos({ front, back, capture: submitted.map(captureHint),
                 notes: notes.trim() || null, closeUps: submitted.slice(2).map(s => s.image.dataUrl) }, controller.signal);
             if (controller.signal.aborted) return;
-            if (graded.status === "graded") setRejected(undefined);
+            setRejected(undefined);
+            setUnresolved(graded.status !== "graded" && !graded.retake ? { shots: submitted, reason: graded.summary } : undefined);
             setResult(graded); setPreview(front); setPhase("result");
             if (graded.allowance) setAllowance(graded.allowance);
         } catch (e) {
@@ -159,7 +163,7 @@ export function PhotoGrader() {
     if (phase === "grading") return <div className={styles.grader}><Grading photo={photos.front} count={ordered.length}
         onCancel={() => { abort.current?.abort(); setPhase("setup"); }} /></div>;
     if (camera) return <GuidedCapture startAt={camera} shots={ordered} holo
-        grade={{ notes, onNotes: setNotes, allowance: allowanceText(allowance), replace: rejected }}
+        grade={{ notes, onNotes: setNotes, allowance: allowanceText(allowance), replace: rejected, unresolved }}
         onCancel={draft => { setShots(draft); setCamera(null); }}
         onSend={bundle => {
             const next: Shots = Object.fromEntries(bundle.shots.map(s => [s.kind, s]));
@@ -183,6 +187,7 @@ export function PhotoGrader() {
             onAgain={reset} onMyGrades={mine} /></div> :
         <GradeSetup photos={photos} camera={mobile} notes={notes} onNotes={setNotes} onStep={step} generic={generic}
             replacement={pending && shotName(pending)}
+            unresolved={unchangedEvidence(shots, unresolved) ? unresolved?.reason : undefined}
             onStart={() => mobile ? step(pending?.kind ?? GUIDE_STEPS.find(k => !shots[k]) ?? "front") : upload()}
             onUpload={() => upload()} onFiles={files => void place(files)} onGrade={() => void grade(shots)} busy={reading}
             onRemove={kind => { setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}

@@ -126,7 +126,8 @@ type Reading = ReturnType<typeof validateConditionAssessment>;
 function obscuredPhoto(reading: Reading, advice: string): number | null {
     const targets = new Set<number>();
     function namedSide(text: string) {
-        const front = /\bfront\b/i.test(text), back = /\b(?:back|reverse)\b/i.test(text);
+        const front = /\bfront\b/i.test(text);
+        const back = /\b(?:the|card['’]s|whole) back\b|\bback[- ](?:side|photo|corner|edge|surface|of)\b|\breverse side\b/i.test(text);
         if (front !== back) targets.add(back ? 2 : 1);
     }
     for (const f of reading.findings) {
@@ -164,10 +165,10 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     const assessment = validateConditionAssessment(value.conditionAssessment, photoCount);
     const check = value.photoCheck;
     const target = check.retakePhoto ?? obscuredPhoto(assessment, check.advice);
-    function retry(photo: number | null, status: "retake" | "ungradable" = "retake") {
+    function retry(photo: number | null, status: "retake" | "ungradable" = "retake", reason?: string) {
         const role = photo && roles[photo - 1];
         if (!photo || !role) return { ...empty, card, status: "ungradable" as const, retake: null,
-            summary: check.advice.trim() || "Review both photos. Show all four corners and edges in even light." };
+            summary: reason || check.advice.trim() || "Review both photos. Show all four corners and edges in even light." };
         const advice = check.advice.trim() || (role === "close-up" ? "Retake this close-up in even light." :
             `Photograph the whole ${role} in even light with all four corners and edges visible.`);
         return { ...empty, card, status, retake: { problems: [...new Set(check.problems)], advice, photo, role },
@@ -184,6 +185,13 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
         const missing = missingPerimeter(assessment);
         if (missing || assessment.findings.some(f => f.severity === "unassessable"))
             return retry(check.retakePhoto ?? missing ?? target);
+        // Either estimate can be high even if the accompanying condition is
+        // labelled near mint. Never invent a lower grade from absent evidence.
+        if (!assessment.coverage.surface)
+            return retry(null, "ungradable", "Show the card surface clearly in even light and replace the obscured photo.");
+        const conflict = assessment.findings.find(f => (f.area === "front" || f.area === "back") &&
+            (f.severity === "moderate" || f.severity === "major"));
+        if (conflict) return retry(conflict.area === "back" ? 2 : 1);
     }
     return {
         id, status: "graded", retake: null,

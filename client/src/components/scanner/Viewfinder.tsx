@@ -138,11 +138,11 @@ export function Viewfinder({ state, dispatch, camera, reference, rejected, onBac
     }, [live_, ready, size.width, size.height, step.kind, reference]);
 
     const rect = guideRect(size.width, size.height, step.guide);
-    const chips = live_ ? chipsFor(live, step.kind) : [];
+    const chips = live_ ? chipsFor(live, context.kind) : [];
     const firstProblem = live?.issues[0] ?? live?.warnings[0];
     const tip = error ?? (sameFace ? `Turn the card over to show the ${step.kind}.` :
         live_ && firstProblem ? SCAN_ISSUE_TEXT[firstProblem] :
-            (!auto || sameFace === null) && step.autoCapture ? `Frame the ${step.shortLabel.toLowerCase()} and tap the shutter.` : step.tip);
+            (!auto || sameFace === null) && step.autoCapture ? `Check the ${step.shortLabel.toLowerCase()} is showing and tap the shutter.` : step.tip);
     const locked = auto && sameFace === false && live?.verdict === "good";
     const unavailable = camera.status === "unavailable";
     const fileOnly = unavailable && camera.reason === "file";
