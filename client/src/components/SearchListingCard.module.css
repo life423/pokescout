@@ -1,5 +1,5 @@
 .card { min-width: 0; overflow: hidden; border-radius: var(--radius-card); background: var(--layer-2); box-shadow: var(--elev-2); }
-.best { background: var(--layer-3); box-shadow: var(--elev-3); border-radius: 22px; }
+.best { background: var(--layer-3); box-shadow: var(--elev-3), inset 0 0 0 1px color-mix(in oklch, var(--foil-mint) 45%, transparent); border-radius: 22px; }
 .bestBadge { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 var(--space-2); padding: 5px 12px 5px 9px; border-radius: var(--radius-pill);
     background: color-mix(in oklch, var(--deal) 14%, transparent); color: var(--deal); font-size: var(--text-sm); font-weight: 750; }
 .conditionHeadline { margin: var(--space-1) 0 0; color: var(--text); font-size: clamp(1.375rem, 2.4vw, 1.875rem); font-weight: 750; line-height: 1.15; letter-spacing: -.02em; }
@@ -280,11 +280,10 @@ p.questions { padding-left: 0; }
 .gradeLine { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin-top: var(--space-2); font-variant-numeric: tabular-nums; }
 .gradeLine > span { color: var(--text-muted); font-size: var(--text-sm); }
 .gradePair { display: inline-flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
-.gradeLine strong { white-space: nowrap; color: var(--verified); font-size: var(--text-md); }
-.gradeLine strong + strong { border-left: 1px solid var(--border-control); padding-left: var(--space-3); }
+/* Condition and grade read in lavender, the Grade section color, everywhere on Find. */
+.gradeLine strong { white-space: nowrap; padding: 2px 9px; border-radius: 8px; color: var(--section-grade); background: color-mix(in oklch, var(--section-grade) 14%, transparent); font-size: var(--text-sm); font-weight: 700; }
 .rowText .gradeLine { margin: 0; gap: var(--space-1) var(--space-2); }
 .rowText .gradeLine strong { font-size: var(--text-sm); }
-.rowText .gradeLine strong + strong { padding-left: var(--space-2); }
 .rowPrice { display: flex; flex-direction: column; align-items: flex-end; }
 .rowPrice strong { font-size: 1.1875rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .rowPrice span { color: var(--text-muted); font-size: var(--text-xs); }
