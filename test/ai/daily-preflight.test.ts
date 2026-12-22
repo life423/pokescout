@@ -189,6 +189,39 @@ test("admission waits for an ordinary pending grant instead of reporting an outa
     assert.equal(reads, 1);
 });
 
+test("admission snapshots the unspent balance in the same revision as its total", async () => {
+    const day = "2026-12-22";
+    let allocated = 0;
+    const pool = dailyPool(async (_, need) => {
+        if (need) allocated += chunk;
+        return { allocated, granted: need ? chunk : 0 };
+    });
+    const before = pool.committed(day);
+    // Let the read finish, then fund a hold before the admission promise resolves.
+    for (let i = 0; i < 3; i++) await Promise.resolve();
+    const held = pool.hold(day, {}, 0.02);
+    assert.ok(await held);
+    assert.ok([0, 0.02].includes(await before));
+    assert.equal(await pool.committed(day), 0.02);
+    assert.equal(allocated, chunk);
+});
+
+test("an overlapping read that returns before the grant waits and retries only the read", async () => {
+    const day = "2026-12-22", release = gate();
+    const calls: number[] = [];
+    let allocated = 0;
+    const pool = dailyPool(async (_, need) => {
+        calls.push(need);
+        if (need) { await release.wait; allocated += chunk; }
+        return { allocated, granted: need ? chunk : 0 };
+    });
+    const admission = pool.committed(day);
+    const held = pool.hold(day, {}, 0.02);
+    setImmediate(release.done);
+    assert.deepEqual(await Promise.all([admission, held]), [0.02, true]);
+    assert.deepEqual(calls, [0, 20_000_000, 0]);
+});
+
 test("stored credit needs no extra probe after idle, a cold refill gets a new probe", async () => {
     let at = Date.parse("2026-12-01T20:00:00Z"), allocated = 0;
     const calls: number[] = [];
