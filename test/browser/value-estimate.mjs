@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
 // Pokescout's line on the Value graph, over made-up data (value-estimate-fixture.jsx answers every request itself).
-test("the Value graph draws Pokescout's estimate with gaps and reads each day by keyboard and touch", async t => {
+test("the Value graph draws Pokescout's estimate as one unbroken line and reads each day by keyboard and touch", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
@@ -24,20 +24,19 @@ test("the Value graph draws Pokescout's estimate with gaps and reads each day by
         await chart.waitFor();
         return { page, chart, reading: () => chart.getAttribute("aria-valuetext"), tip: page.locator("figure [data-side]") };
     };
-    const pieces = page => page.locator("[data-evidence]").evaluateAll(all => all.map(piece => [piece.dataset.evidence, piece.dataset.from, piece.dataset.to]));
 
-    await t.test("both source lines stay whole and Pokescout's breaks at each gap", async () => {
-        const { page } = await open("full");
-        for (const line of ["line", "ebayLine"]) {
-            const drawn = page.locator(`polyline[class*="${line}"]:not([data-evidence] *)`);
-            assert.equal(await drawn.count(), 1);
+    await t.test("all three lines are solid and unbroken", async () => {
+        const { page, chart } = await open("full");
+        const days = Number(await chart.getAttribute("aria-valuemax")) + 1;
+        // One polyline each, with a point for every day of the chart, and one entry each in the legend.
+        for (const line of ["line", "ebayLine", "pokescoutLine"]) {
+            const drawn = page.locator(`polyline[class*="${line}"]`);
+            assert.equal(await drawn.count(), 1, line);
             assert.equal(await drawn.evaluate(element => getComputedStyle(element).strokeDasharray), "none");
+            assert.equal(await drawn.evaluate(element => element.points.numberOfItems), days, line);
         }
-        const drawn = (await pieces(page)).sort((a, b) => a[1].localeCompare(b[1]));
-        assert.equal(drawn.at(-1)[0], "offers");
-        assert.equal(drawn.at(-1)[2], "2026-12-20");
-        for (const [from, to] of [["2026-10-20", "2026-10-23"], ["2026-11-17", "2026-11-26"]])
-            assert.ok(drawn.every(([, start, end]) => end < from || start > to), `nothing is drawn from ${from} to ${to}`);
+        assert.equal(await page.locator("polyline").count(), 3);
+        assert.equal(await page.locator("figure > p").getByText("Pokescout").count(), 1);
         for (const name of ["eBay", "TCGplayer", "Pokescout"]) assert.equal(await page.locator("svg text").getByText(name, { exact: true }).count(), 1);
     });
 
@@ -49,8 +48,8 @@ test("the Value graph draws Pokescout's estimate with gaps and reads each day by
         for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowLeft");
         assert.match(await reading(), /^Dec 10, .*Recent sales only/);
         for (let i = 0; i < 14; i++) await page.keyboard.press("ArrowLeft");
-        assert.match(await reading(), /^Nov 26, Lightly Played\. No Pokescout estimate\. eBay \$/);
-        assert.match(await tip.innerText(), /No Pokescout estimate/);
+        assert.match(await reading(), /^Nov 26, Lightly Played\. Pokescout estimate \$[\d.]+, No new estimate, kept from Nov 16\. eBay \$/);
+        assert.match(await tip.innerText(), /No new estimate, kept from Nov 16/);
         await page.keyboard.press("Home");
         assert.equal(await chart.getAttribute("aria-valuenow"), "0");
         await page.keyboard.press("End");
@@ -73,11 +72,12 @@ test("the Value graph draws Pokescout's estimate with gaps and reads each day by
         assert.ok(tipBox.y >= box.y + box.height, "the tooltip sits below the chart, clear of the finger");
     });
 
-    await t.test("sparse, ended and empty histories draw only the days they have, at every width", async () => {
-        for (const [kind, expected] of [["sparse", [["offers", "2026-10-31", "2026-10-31"], ["offers", "2026-12-17", "2026-12-17"], ["sales", "2026-10-03", "2026-10-03"], ["sales", "2026-11-26", "2026-11-27"], ["sales", "2026-12-15", "2026-12-16"]]], ["ended", 2], ["none", []]]) {
-            const { page } = await open(kind);
-            const drawn = (await pieces(page)).sort((a, b) => a.join().localeCompare(b.join()));
-            if (Array.isArray(expected)) assert.deepEqual(drawn, expected); else assert.equal(drawn.length, expected);
+    await t.test("sparse and ended histories still give one whole line, and no estimates give none, at every width", async () => {
+        for (const kind of ["sparse", "ended", "none"]) {
+            const { page, chart } = await open(kind);
+            const line = page.locator('polyline[class*="pokescoutLine"]');
+            assert.equal(await line.count(), kind === "none" ? 0 : 1);
+            if (kind !== "none") assert.equal(await line.evaluate(element => element.points.numberOfItems), Number(await chart.getAttribute("aria-valuemax")) + 1);
             assert.equal(await page.getByText("No Pokescout estimate in this range").count(), kind === "none" ? 1 : 0);
             for (const width of [360, 390, 820, 1440, 2560]) {
                 await page.setViewportSize({ width, height: 900 });

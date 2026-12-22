@@ -1,42 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { estimateDays, estimateRuns, evidenceText, runPoints, spreadLabels, type EstimateDay } from "../../client/src/components/value-estimate/estimate.ts";
+import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "../../client/src/components/pokescout-estimate.ts";
 
-const sales = (day: number, price = 100): EstimateDay => ({ date: `2026-12-${String(day).padStart(2, "0")}`, price, evidence: "sales" });
+const date = (day: number) => `2026-12-${String(day).padStart(2, "0")}`;
+const sales = (day: number, price = 100): EstimateDay => ({ date: date(day), price, evidence: "sales" });
 const offers = (day: number, price = 100, count = 3): EstimateDay => ({ ...sales(day, price), evidence: "offers", offers: count });
-const x = (date: string) => Number(date.slice(-2)) * 10, y = (price: number) => price;
 
-test("estimates outside the chart or without a real price are left as gaps", () => {
-    const days = estimateDays([sales(9), sales(3), sales(1), sales(20), sales(4, 0), sales(5, NaN)], "2026-12-02", "2026-12-10");
-    assert.deepEqual(days.map(day => day.date), ["2026-12-03", "2026-12-09"]);
+test("the line has every day from the first estimate to today, keeping the last estimate where a day has none", () => {
+    const line = estimateLine([offers(6, 120), sales(3, 100), sales(4, 0), sales(5, NaN), sales(20)], date(2), date(8));
+    assert.deepEqual(line.map(day => [day.date, day.price, day.evidence]), [
+        [date(3), 100, "sales"], [date(4), 100, "kept"], [date(5), 100, "kept"], [date(6), 120, "offers"], [date(7), 120, "kept"], [date(8), 120, "kept"]]);
+    assert.deepEqual(line.flatMap(day => day.evidence === "kept" ? [day.from] : []), [date(3), date(3), date(6), date(6)]);
 });
 
-test("a missing day breaks the line and a change of evidence starts a new piece", () => {
-    const runs = estimateRuns([sales(1), sales(2), offers(3), sales(6)]);
-    assert.deepEqual(runs.map(run => [run.evidence, run.days.length]), [["sales", 2], ["offers", 1], ["sales", 1]]);
-    assert.equal(runs[0]!.after?.date, "2026-12-03");
-    assert.equal(runs[1]!.before?.date, "2026-12-02");
-    assert.equal(runs[1]!.after, undefined, "nothing is drawn towards the far side of a gap");
-    assert.equal(runs[2]!.before, undefined);
-});
-
-test("pieces meet halfway, so neither type of evidence claims the other's day", () => {
-    const [first, second] = estimateRuns([sales(1, 100), sales(2, 100), offers(3, 120), offers(4, 120)]);
-    assert.deepEqual(runPoints(first!, x, y, 1, [0, 100]).at(-1), [25, 110]);
-    assert.deepEqual(runPoints(second!, x, y, 1, [0, 100])[0], [25, 110]);
-});
-
-test("a single day stays visible and inside the plot", () => {
-    const points = (day: number) => runPoints(estimateRuns([sales(day)])[0]!, x, y, 12, [10, 100]);
-    assert.deepEqual(points(5), [[44, 100], [56, 100]]);
-    assert.deepEqual(points(1), [[10, 100], [22, 100]]);
-    assert.deepEqual(points(10), [[88, 100], [100, 100]]);
+test("an estimate from before the chart is kept from its first day, and no estimate means no line", () => {
+    assert.deepEqual(estimateLine([sales(1, 90), sales(2, 95)], date(4), date(4)), [{ date: date(4), price: 95, evidence: "kept", from: date(2) }]);
+    assert.deepEqual(estimateLine([], date(1), date(9)), []);
 });
 
 test("the evidence is named in words", () => {
-    assert.equal(evidenceText(sales(1)), "Recent sales only");
-    assert.equal(evidenceText(offers(1, 100, 1)), "Backed by 1 checked live offer");
-    assert.equal(evidenceText(offers(1)), "Backed by 3 checked live offers");
+    const text = (day: Parameters<typeof evidenceText>[0]) => evidenceText(day, value => value.slice(5));
+    assert.equal(text(sales(1)), "Recent sales only");
+    assert.equal(text(offers(1, 100, 1)), "Backed by 1 checked live offer");
+    assert.equal(text(offers(1)), "Backed by 3 checked live offers");
+    assert.equal(text({ date: date(4), price: 100, evidence: "kept", from: date(2) }), "No new estimate, kept from 12-02");
 });
 
 test("line names never overlap or leave the plot", () => {

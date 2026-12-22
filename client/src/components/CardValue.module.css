@@ -70,6 +70,7 @@
 /* Two solid lines in two colors: TCGplayer's price (cyan) and eBay sold prices (gold). */
 .line { fill: none; stroke: var(--foil-cyan); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .ebayLine { fill: none; stroke: var(--foil-gold); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+.pokescoutLine { fill: none; stroke: var(--line-pokescout); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
 .tip { position: absolute; top: 0; transform: translateX(-50%); display: grid; gap: 2px; min-width: 11rem; max-width: 17rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); font-size: var(--text-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
 .tip strong { font-weight: 700; }
 .tip span { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -78,7 +79,7 @@
 .tip[data-side] { gap: var(--space-1) var(--space-4); width: max-content; max-width: 22rem; }
 .tip[data-side="right"] { transform: translateX(12px); }
 .tip[data-side="left"] { transform: translateX(calc(-100% - 12px)); }
-.tip[data-side] span { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0; align-items: center; align-content: start; }
+.tip[data-side] span { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 0; align-items: center; align-content: start; }
 .tip[data-side] b { font-weight: 700; }
 .tip[data-side] small { grid-column: 2; }
 .tipHint { display: none; }
@@ -91,9 +92,10 @@
 .lineName { fill: var(--text-soft); stroke: var(--bg); stroke-width: 4; paint-order: stroke; font-size: 12.5px; font-weight: 650; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); color: var(--text-muted); font-size: var(--text-xs); }
 .legend > span { display: inline-flex; align-items: center; }
-.keyLine, .keyBar, .keyEbay { display: inline-block; vertical-align: middle; margin-right: 6px; flex: none; }
+.keyLine, .keyBar, .keyEbay, .keyPokescout { display: inline-block; vertical-align: middle; margin-right: 6px; flex: none; }
 .keyLine { width: 14px; height: 3px; border-radius: 2px; background: var(--foil-cyan); }
 .keyEbay { width: 14px; height: 3px; border-radius: 2px; background: var(--foil-gold); }
+.keyPokescout { width: 14px; height: 3px; border-radius: 2px; background: var(--line-pokescout); }
 .keyBar { width: 6px; height: 10px; background: var(--border-control); }
 .graphNote { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; }
 

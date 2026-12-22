@@ -2,8 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
 import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
-import { EstimateLegend, EstimateLine, EstimateReading } from "./value-estimate/PokescoutEstimate";
-import { estimateDays, evidenceText, spreadLabels, type EstimateDay } from "./value-estimate/estimate.ts";
+import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
 import styles from "./CardValue.module.css";
 
 // One card's value, laid out by Andrew's rules for this page (test/client/check-value-rules.test.ts checks them):
@@ -13,8 +12,8 @@ import styles from "./CardValue.module.css";
 // - The chart has one TCGplayer line (cyan) and one eBay line (gold), both solid and unbroken, over the same stretch of
 //   days, with dates along the bottom and a readout that follows the pointer. No dots, no dashes. Only real data is drawn:
 //   when a card's history starts later than the range, the chart starts there and says so.
-// - When the panel is given Pokescout estimates, the chart adds them as a third line with its own strokes and real gaps
-//   (value-estimate/). The two source lines keep their own look. Without estimates the chart is unchanged.
+// - When the panel is given Pokescout estimates, the chart adds them as a third line: one solid, unbroken violet line in a
+//   single style (Andrew, Dec 22). What backs a day is said in the tooltip only. The two source lines keep their own look. Without estimates the chart is unchanged.
 // - Sources come in two tabs, eBay sales and TCGplayer. No lists of left-out sales, no shares, no process notes,
 //   no confidence label. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
@@ -256,7 +255,7 @@ const READ_DAYS: Record<typeof RANGES[number], 90 | 180 | 365> = { 30: 90, 90: 1
 /** The selection over time: one solid line for what it sold for on eBay and one for TCGplayer's daily price, over the
  * same days, with each day's sales as bars. A specific condition or grade uses its own matching sales;
  * Any condition uses PKMNPrices' daily medians of raw sales in every condition.
- * Neither line breaks: a day without a price keeps the last one. Pokescout's estimate, when given, breaks where it has none. */
+ * Neither line breaks: a day without a price keeps the last one. The same goes for Pokescout's estimate, when given. */
 function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue; mix: CardValue["mix"] | null; firstEdition: boolean; estimates?: EstimateDay[] }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
@@ -316,8 +315,8 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
     const dataDays = allDays.filter(day => day.date >= start);
     const spanDays = Math.max(1, Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS));
     const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(histories, shares, start, today) : [], [histories, shares, start, today]);
-    const estimateLine = estimateDays(estimates ?? [], start, today);
-    const prices = [...tcgLine, ...ebayLine, ...estimateLine].map(point => point.price);
+    const pokescoutLine = estimateLine(estimates ?? [], start, today);
+    const prices = [...tcgLine, ...ebayLine, ...pokescoutLine].map(point => point.price);
     const [graphRef, width] = useWidth();
     const [hover, setHover] = useState<string | null>(null);
     const what = targetLabel(value.target);
@@ -366,15 +365,12 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
     const ebayOn = hover ? ebayLine.find(point => point.date === hover) : undefined;
     const soldOn = hover ? dataDays.find(day => day.date === hover)?.sales ?? 0 : 0;
     const windowSales = ebayOn?.count ?? 0;
-    const estimateOn = hover ? estimateLine.find(point => point.date === hover) : undefined;
-    // With three lines, each is named where it ends, so no line is told apart by color alone. The names sit right of the
-    // plot; an estimate that stopped well before today is named at its own last day instead, on the side away from the eBay line.
-    const lastEstimate = estimateLine.at(-1), stopped = !!lastEstimate && x(lastEstimate.date) < pad.left + plotW * 0.85;
-    const underEbay = stopped && (ebayLine.find(point => point.date === lastEstimate.date)?.price ?? 0) > lastEstimate.price;
-    const ends = estimates ? spreadLabels([{ name: "eBay", line: ebayLine }, { name: "TCGplayer", line: tcgLine }, { name: "Pokescout", line: stopped ? [] : estimateLine }]
+    const estimateOn = hover ? pokescoutLine.find(point => point.date === hover) : undefined;
+    // With three lines, each is named at its right end, so no line is told apart by color alone.
+    const ends = estimates ? spreadLabels([{ name: "eBay", line: ebayLine }, { name: "TCGplayer", line: tcgLine }, { name: "Pokescout", line: pokescoutLine }]
         .flatMap(({ name, line }) => line.length ? [{ name, y: y(line.at(-1)!.price) }] : []), 16, pad.top + 4, pad.top + plotH) : [];
     const soldText = `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
-    const reading = hover && [`${dayLabel(hover)}, ${what}`, estimateOn ? `Pokescout estimate ${money(estimateOn.price)}, ${evidenceText(estimateOn)}` : "No Pokescout estimate",
+    const reading = hover && [`${dayLabel(hover)}, ${what}`, estimateOn ? `Pokescout estimate ${money(estimateOn.price)}, ${evidenceText(estimateOn, dayLabel)}` : "No Pokescout estimate yet",
         ebayOn && `eBay ${money(ebayOn.price)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
     const slider = estimates && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
@@ -393,9 +389,8 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
                 {dataDays.map(day => { const h = Math.max(1.5, day.sales / maxCount * barsH); const left = Math.max(pad.left, x(day.date) - barW / 2); return <rect key={day.date} className={styles.bar} data-on={day.date === hover || undefined} x={left} y={barsTop + barsH - h} width={Math.min(barW, pad.left + plotW - left)} height={h} />; })}
                 {tcgLine.length > 1 && <polyline className={styles.line} points={path(tcgLine)} />}
                 {ebayLine.length > 1 && <polyline className={styles.ebayLine} points={path(ebayLine)} />}
-                {estimateLine.length > 0 && <EstimateLine days={estimateLine} x={x} y={y} sides={[pad.left, pad.left + plotW]} />}
+                {pokescoutLine.length > 1 && <polyline className={styles.pokescoutLine} points={path(pokescoutLine)} />}
                 {ends.map(end => <text key={end.name} className={styles.lineName} x={W - pad.right + 8} y={end.y + 4}>{end.name}</text>)}
-                {stopped && <text className={styles.lineName} x={Math.max(x(lastEstimate.date), pad.left + 64)} y={underEbay ? Math.min(y(lastEstimate.price) + 20, pad.top + plotH) : Math.max(y(lastEstimate.price) - 10, pad.top + 4)} textAnchor="end">Pokescout</text>}
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={barsTop + barsH} />}
                 <text className={styles.axis} x={pad.left} y={barsTop - 8}>Sold per day · most {maxCount}</text>
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 4} textAnchor={index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
@@ -403,7 +398,8 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
             {hover && <div className={styles.tip} style={{ left: `${estimates ? x(hover) / W * 100 : tipLeft}%` }} role={estimates ? undefined : "status"} aria-hidden={estimates && true}
                 data-side={estimates && (x(hover) > pad.left + plotW / 2 ? "left" : "right")}>
                 <strong>{dayLabel(hover)}{estimates && ` · ${what}`}</strong>
-                {estimates && <EstimateReading day={estimateOn} money={money} />}
+                {estimates && (estimateOn ? <span><i className={styles.keyPokescout} /><b>Pokescout estimate {money(estimateOn.price)}</b><small>{evidenceText(estimateOn, dayLabel)}</small></span>
+                    : <span><i />No Pokescout estimate yet</span>)}
                 {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{specific
                     ? `median of ${windowSales} ${what} ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`
                     : `middle of the daily prices of ${windowSales} raw ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`}</small></span>}
@@ -413,7 +409,7 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
             {estimates && !hover && <p className={styles.tipHint}>Touch the chart to read a day.</p>}
         </div>
         <p className={styles.legend}>
-            {estimates && <EstimateLegend days={estimateLine} />}
+            {estimates && <span>{pokescoutLine.length > 1 ? <><span className={styles.keyPokescout} />Pokescout estimate</> : "No Pokescout estimate in this range"}</span>}
             {ebayLine.length > 1 && <span><span className={styles.keyEbay} />eBay sold, {specific ? what : "every condition"}, running median</span>}
             {tcgLine.length > 1 && <span><span className={styles.keyLine} />{tcgName}, daily</span>}
             <span><span className={styles.keyBar} />{specific ? `${what} sales per day` : "eBay raw sales per day, every condition"}</span>

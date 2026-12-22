@@ -1,6 +1,0 @@
-/* The Pokescout estimate's strokes, shared by the graph, its tooltip and its legend. */
-.sales, .offers, .core { fill: none; stroke: var(--line-pokescout); stroke-linejoin: round; }
-.sales { stroke-width: 2.6; stroke-dasharray: 6 4; }
-.offers { stroke-width: 6.5; }
-.core { stroke: var(--bg); stroke-width: 2.5; }
-.key { display: inline-block; flex: none; width: 24px; height: 8px; margin-right: 6px; }
