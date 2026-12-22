@@ -4,6 +4,39 @@
     box-sizing: border-box;
 }
 
+/* A failed entry script leaves this HTML in place. React replaces it on mount. */
+.startup-retry {
+    display: grid;
+    min-height: 100svh;
+    place-content: center;
+    justify-items: center;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    text-align: center;
+    visibility: hidden;
+    animation: show-retry 0s 8s forwards;
+}
+
+@keyframes show-retry {
+    to { visibility: visible; }
+}
+
+.startup-retry a {
+    display: grid;
+    align-items: center;
+    min-height: var(--tap);
+    padding: var(--space-2) var(--space-5);
+    background: var(--surface-selected);
+    border: 1px solid var(--focus);
+    border-radius: var(--radius-control);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.startup-retry a:is(:hover, :active) {
+    background: var(--surface-selected-strong);
+}
+
 /* Opaque inset for edge-to-edge Android WebViews. */
 body::before {
     content: "";
