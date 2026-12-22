@@ -21,9 +21,9 @@ export function exExpansionName(value: string): string | undefined {
 
 // Consume the complete qualifier before matching bare "holo". The title
 // reader keeps the original span so the evidence and normalized value agree.
-const reverseSuffix = /(?:\s*\(\s*(?:reverse|rev)\.?\s*\)|\s*\[\s*(?:reverse|rev)\.?\s*\]|[ -]+(?:reverse|rev)\b)/i;
+const reverseSuffix = /(?:\s*\(\s*(?:reverse|rev)\.?\s*\)|\s*\[\s*(?:reverse|rev)\.?\s*\]|[\s\u2010-\u2015-]+(?:reverse|rev)\b)/i;
 const foil = /(?:holo(?:graphic|foil)?|foil)\b/i;
-const explicitFinish = String.raw`\b(?:(?:reverse|rev\.?|non)[ -]?${foil.source}|(?:(?:regular|normal)[ -]+)?${foil.source}${reverseSuffix.source}?)`;
+const explicitFinish = String.raw`\b(?:(?:reverse|rev\.?|non)[\s\u2010-\u2015-]*${foil.source}|(?:(?:regular|normal)[ -]+)?${foil.source}${reverseSuffix.source}?)`;
 export const TITLE_FINISH = new RegExp(explicitFinish, "gi");
 export const REQUEST_FINISH = new RegExp(explicitFinish + "|\\breverse\\b", "gi");
 

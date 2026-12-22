@@ -63,7 +63,8 @@ test("short EX Dragon titles still need the correct photographed identity and pr
             evidence: "Ordinary e-Reader logo and dot-code border." });
         assert.equal(read(observations, ordinary).verdict, "likely-match");
         const noFinish = observations.filter(row => row.field !== "finish");
-        for (const finish of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse"]) {
+        for (const finish of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse",
+            "Reverse - Holo", "Rev. - Holo", "Reverse  Holo", "ReverseHolo", "Rev. – Holo", "Reverse\tHolo"]) {
             const evidence = { observations: noFinish, issues: [], printingAssessment: ordinary };
             const listing = { ...seller, title: seller.title.replace(/Holo$/, finish) };
             const regular = reconcileListingReading(evidence, listing, target, photos, at);

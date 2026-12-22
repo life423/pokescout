@@ -118,10 +118,11 @@ test("Crystal Guardians keeps the requested holo and rejects the explicitly excl
 });
 
 test("negated finishes do not choose another printing or weaken contradictory requests", () => {
-    for (const suffix of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse"]) {
-        assert.equal(validateInterpretation(reading({ finish: "reverse-holo" }), "Charizard " + suffix).criteria.finish, "reverse-holo");
-        assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Charizard " + suffix), /finish/);
-        assert.equal(validateInterpretation(reading({ finish: "holo" }), "Charizard holo, not " + suffix).criteria.finish, "holo");
+    for (const phrase of ["Holo (Reverse)", "Holo (Rev)", "Holo [Rev.]", "Holo - Reverse",
+        "Reverse - Holo", "Rev. - Holo", "Reverse  Holo", "ReverseHolo", "Rev. – Holo", "Reverse\tHolo"]) {
+        assert.equal(validateInterpretation(reading({ finish: "reverse-holo" }), "Charizard " + phrase).criteria.finish, "reverse-holo", phrase);
+        assert.throws(() => validateInterpretation(reading({ finish: "holo" }), "Charizard " + phrase), /finish/, phrase);
+        assert.equal(validateInterpretation(reading({ finish: "holo" }), "Charizard holo, not " + phrase).criteria.finish, "holo", phrase);
     }
     assert.equal(validateInterpretation(reading({ finish: "holo", condition: "exclude-damaged" }),
         "Charizard no damaged holo").criteria.finish, "holo");
