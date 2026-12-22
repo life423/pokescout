@@ -1,8 +1,8 @@
 import type { RawConditionFilter } from "./card-search.ts";
 import type { ConditionAssessment } from "./listing-review.ts";
 
-// The in-person photo grader: a user photographs their own card (front, optionally
-// back) and gets estimated PSA and CGC grades, a condition class and per-area notes.
+// The in-person grader needs a front and a back. Additional views are optional.
+// A result includes estimated PSA and CGC grades, condition and per-area notes.
 // The server owns every rule here; the client only shows what it returns.
 
 export const PHOTO_PROBLEMS = ["blurry", "glare", "too-dark", "too-far", "cropped", "angled", "not-a-card", "multiple-cards", "in-thick-holder", "wrong-side"] as const;

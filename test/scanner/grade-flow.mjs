@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "../browser/fixture-server.mjs";
+import { areaNotes } from "../../shared/photo-grade.ts";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -168,8 +169,10 @@ test("a bulk view in slot seven keeps the entire visible frame and an unknown ta
 });
 
 test("unreadable answer allows unchanged retry and partly unseen edges cannot show Clean", async t => {
-    const result = { ...graded, areas: [{ area: "edges", severity: "unassessable",
-        notes: ["Front edges clear.", "Back edge hidden."] }] };
+    const result = { ...graded, areas: areaNotes([
+        { area: "edges", severity: "none-visible", detail: "Front edges clear.", photoIndices: [1] },
+        { area: "edges", severity: "unassessable", detail: "Back edge hidden.", photoIndices: [2] },
+    ]) };
     const { page, posts, errors } = await openGrade(t, true, [
         { error: "Try again with the same photos.", code: "GRADE_RESPONSE_INVALID" }, result]);
     const [front, , back] = await prints(page);

@@ -47,7 +47,8 @@ function patchMatch(a: LumaFrame, b: LumaFrame, x: number, y: number, range: num
  * a manual shutter. Even a clear difference cannot establish identity. */
 export function likelySamePrint(a: LumaFrame, b: LumaFrame): boolean | null {
     const min = Math.min(a.width, a.height, b.width, b.height);
-    if (min < 56 || Math.abs(a.width / b.width - 1) > .15 || Math.abs(a.height / b.height - 1) > .15) return null;
+    const compatible = (x: number, y: number) => Math.abs(x - y) <= .15 * Math.max(x, y);
+    if (min < 56 || !compatible(a.width, b.width) || !compatible(a.height, b.height)) return null;
     const range = Math.min(14, Math.floor(min * .1));
     const forward = compareTiles(a, b, range);
     // A textured patch near an otherwise blank target can make a one-way

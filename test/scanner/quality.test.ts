@@ -54,6 +54,18 @@ test("small reframes of the same printing match while different prints with the 
     assert.equal(likelySamePrint(blank, reference), null);
 });
 
+test("different-sized uploads make the same duplicate decision in either order", () => {
+    function stripes(width: number, height: number) {
+        return { width, height, data: Float32Array.from({ length: width * height },
+            (_, i) => Math.floor(i / width) % 8 < 4 ? 90 : 195) };
+    }
+    const wide = stripes(137, 192), narrow = stripes(118, 192), cropped = stripes(108, 192);
+    assert.equal(likelySamePrint(narrow, wide), true);
+    assert.equal(likelySamePrint(wide, narrow), true);
+    assert.equal(likelySamePrint(wide, cropped), null);
+    assert.equal(likelySamePrint(cropped, wide), null);
+});
+
 test("a low-contrast reframe is inconclusive in both orders even when still and sharp", () => {
     const [first, second] = [[140, 140, 160, 160], [142, 157, 157, 142]].map(levels => {
         const f = frame();
