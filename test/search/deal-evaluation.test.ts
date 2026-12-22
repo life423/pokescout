@@ -74,6 +74,9 @@ test("Raichu: consider an overlooked LP copy against the third pick even when th
     });
     const compare = async () => (await f.evaluate(request(rows.map(row => row.id)))).recommendations.map(p => p.listingId);
     assert.deepEqual(await compare(), [1, 2, 6, 4, 5].map(id));
+    f.reviews.get(id(6))!.backBorderRisk = "unresolved";
+    assert.deepEqual(await compare(), [1, 2, 3, 4, 5].map(id));
+    delete f.reviews.get(id(6))!.backBorderRisk;
     f.reviews.get(id(6))!.conditionAssessment!.confidence = "low";
     assert.deepEqual(await compare(), [1, 2, 3, 4, 5].map(id));
 });
@@ -1172,7 +1175,7 @@ test("Pichu: strong evidence in both estimates beats a large one-point premium a
 });
 
 test("one point does not make a bargain when the cheaper surface is worse or the better grade is well supported", async () => {
-    for (const scenario of ["Jumpluff", "Slowking", "strong grade", "hidden", "major wear", "small premium", "lower CGC", "sold"] as const) {
+    for (const scenario of ["Jumpluff", "Slowking", "strong grade", "hidden", "limited back", "major wear", "small premium", "lower CGC", "sold"] as const) {
         const rows = [listing(1, scenario === "small premium" ? 50.63 : 71.53), listing(2, 42.83)];
         const f = fixture(rows, [7, 6], {
             select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
@@ -1184,6 +1187,7 @@ test("one point does not make a bargain when the cheaper surface is worse or the
         b.confidence = "medium";
         if (scenario === "lower CGC") b.cgcGrade = 5.5;
         if (scenario === "hidden") b.coverage.surface = false;
+        if (scenario === "limited back") f.reviews.get(id(2))!.backBorderRisk = "interrupted";
         for (const c of [a,b]) c.findings.push(
             { area: "corners", severity: c === b && scenario === "major wear" ? "major" : "minor", detail: "Corner wear", photoIndices: [2] },
             { area: "surface", severity: c === b && scenario === "Slowking" ? "moderate" : "none-visible", detail: "Holo visible", photoIndices: [1] });
@@ -1405,6 +1409,36 @@ test("deterministic selection skips a repriced winner, promotes verified replace
         });
         const result = await f.evaluate(request(ordered.map(row => row.id)));
         assert.deepEqual(result.recommendations.map(r => r.listingId), [2, 3, 4, 5, 6].map(id));
+    }
+});
+
+test("limited back visibility cannot force clear evidence behind cheaper copies in live selection", async () => {
+    for (const n of [2, 6]) {
+        const rows = Array.from({ length: n }, (_, i) => listing(i + 1, 100 - i / 10));
+        let prompt = "";
+        const f = fixture(rows, rows.map(() => 8), {
+            verifyEnabled: false,
+            select: async (input: { prompt: string }) => {
+                prompt = input.prompt;
+                return { picks: [pick(id(1))] };
+            },
+        });
+        for (let i = 2; i <= n; i++) f.reviews.get(id(i))!.backBorderRisk = i % 2 ? "unresolved" : "interrupted";
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(result.recommendations[0]?.listingId, id(1));
+        assert.equal(result.recommendations.length, Math.min(5, n));
+        const [clear, affected] = JSON.parse(prompt).candidates;
+        assert.equal(clear.winnerEligible, true);
+        assert.ok(!clear.contextOnly);
+        assert.equal(clear.condition.backBorderVisibility, undefined);
+        assert.equal(affected.condition.backBorderVisibility, "limited");
+        assert.equal(affected.condition.grade, 8);
+        assert.equal(affected.condition.condition, "near-mint");
+        // The signal alone cannot disqualify a copy. Where both have
+        // the same limitation the regular lower-price rule still applies.
+        f.reviews.get(id(1))!.backBorderRisk = "interrupted";
+        const tied = await f.evaluate(request(rows.map(row => row.id)));
+        assert.equal(tied.recommendations[0]?.listingId, id(n));
     }
 });
 

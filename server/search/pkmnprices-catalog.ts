@@ -6,6 +6,7 @@ import { catalogSetName, setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
+import { priceVariants, type PriceVariant } from "../pricing/printing-variants.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { ProviderError } from "../lib/http.ts";
 
@@ -70,19 +71,14 @@ export function catalogEdition(setName: string): CatalogChoice["edition"] {
     if (/\bunlimited\b/i.test(setName)) return "unlimited";
     return undefined;
 }
-function finishes(value: RecordValue): CatalogChoice["finishes"] {
-    if (!Array.isArray(value.prices)) return [];
-    const answer = new Set<CatalogChoice["finishes"][number]>();
-    for (const price of value.prices) {
-        if (!object(price) || typeof price.variant !== "string") continue;
-        const variant = price.variant.trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ")
-            .replace(/^(?:(?:1st|first) edition|unlimited) (?=holo|reverse|normal|non )/, "");
-        if (["holo", "holofoil", "holo foil"].includes(variant)) answer.add("holo");
-        else if (["reverse holo", "reverse holofoil", "reverse holo foil"].includes(variant)) answer.add("reverse-holo");
-        else if (["normal", "non holo", "non holofoil", "non foil"].includes(variant)) answer.add("non-holo");
-        // Edition-only names such as Unlimited do not establish foil finish.
-    }
-    return [...answer];
+// Find can use the resolved detail without another provider request. The public
+// catalog choice remains unchanged and carries no underlying price rows.
+const choices = new WeakMap<CatalogChoice, PriceVariant[]>();
+export function saleVariant(card: CatalogChoice, finish: PriceVariant["finish"], edition: string) {
+    const variants = choices.get(card);
+    if (!variants) return undefined;
+    const matches = variants.filter(v => v.finish === finish && v.first === (edition === "first-edition"));
+    return matches.length === 1 ? matches[0]!.label : null;
 }
 function specialPrinting(value: RecordValue) {
     return ["pattern", "stamp", "distribution", "placement", "stamp_number"].some(key => value[key] != null && value[key] !== "") ||
@@ -164,11 +160,14 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
                     setKey(detailed.set.name) !== setKey(brief.set.name) || catalogEdition(detailed.set.name) !== edition ||
                     !detailNumber || !sameNumber(number, detailNumber) || !sameNumber(detailNumber, number) || specialPrinting(detailed))
                     throw new ProviderError("The card catalog returned conflicting card details.");
-                const knownFinishes = finishes(detailed);
+                const variants = priceVariants(detailed);
+                const knownFinishes = [...new Set(variants.map(v => v.finish))];
                 if (query.finish && query.finish !== "any" && knownFinishes.length && !knownFinishes.includes(query.finish)) continue;
                 const image = pkmnCatalogImage(detailed.image_url ?? brief.image_url);
-                candidates.push({ catalogId: `pkmnprices-${brief.id}`, provider: "PKMNPrices", name: printedCatalogName(detailed), set: set.name, number,
-                    year: null, finishes: knownFinishes, ...(edition && { edition }), ...(image && { image }), sourceUrl: `https://api.pkmnprices.com/v1/cards/${brief.id}` });
+                const choice: CatalogChoice = { catalogId: `pkmnprices-${brief.id}`, provider: "PKMNPrices", name: printedCatalogName(detailed), set: set.name, number,
+                    year: null, finishes: knownFinishes, ...(edition && { edition }), ...(image && { image }), sourceUrl: `https://api.pkmnprices.com/v1/cards/${brief.id}` };
+                choices.set(choice, variants);
+                candidates.push(choice);
             }
         }
         return { status: candidates.length === 1 && !truncated ? "matched" : candidates.length || truncated ? "ambiguous" : "not-found", candidates, truncated };

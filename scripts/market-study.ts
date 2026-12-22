@@ -12,17 +12,19 @@ const config = dbSettings();
 if (!config) throw Error("Market study needs the app database");
 try {
     const pool = await getPool(config);
-    const result = await pool.request().query<{ forecast: string }>(`
-        SELECT JSON_QUERY(payload,'$.marketStudy') AS forecast
+    const result = await pool.request().query<{ forecast: string; source: string }>(`
+        SELECT JSON_QUERY(payload,'$.marketStudy') AS forecast, 'find' AS source
         FROM dbo.search_runs
         WHERE recorded_at >= DATEADD(day,-90,SYSUTCDATETIME())
           AND JSON_VALUE(payload,'$.marketStudy.version') = '1'
         UNION ALL
-        SELECT JSON_QUERY(payload,'$.marketStudy') FROM dbo.value_snapshots
+        SELECT JSON_QUERY(payload,'$.marketStudy'), 'replay' FROM dbo.value_snapshots
         WHERE recorded_at >= DATEADD(day,-90,SYSUTCDATETIME())
           AND JSON_VALUE(payload,'$.kind') = 'raw-study'
           AND JSON_VALUE(payload,'$.marketStudy.version') = '1'`);
-    const forecasts: Forecast[] = result.recordset.map(r => JSON.parse(r.forecast));
+    const find: Forecast[] = [], replay: Forecast[] = [];
+    for (const row of result.recordset) (row.source === "find" ? find : replay).push(JSON.parse(row.forecast));
+    const forecasts = [...find, ...replay];
     const days = new Date().toISOString().slice(0,10);
     const cards = new Map(forecasts.map(f => [JSON.stringify(f.printing), f.printing]));
     const ids = [...new Set([...cards.values()].map(p => p.catalogId + ":" + p.variant))];
@@ -53,8 +55,11 @@ try {
         }
     }
     const score = (fs: Forecast[]) => scoreForecasts(fs,sales,days);
-    console.log(JSON.stringify({ before: days, all: score(forecasts),
-        corroborated: score(forecasts.filter(f => f.sales >= 5 && f.sellers >= 2)) }, null, 2));
+    const strict = find.filter(f => !f.coverage || f.coverage === "strict");
+    console.log(JSON.stringify({ before: days, strict: score(strict),
+        corroborated: score(strict.filter(f => f.sales >= 5 && f.sellers >= 2)),
+        twoView: score(find.filter(f => f.coverage === "two-view")),
+        replay: score(replay) }, null, 2));
 } finally {
     await closePool();
 }

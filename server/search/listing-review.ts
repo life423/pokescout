@@ -881,8 +881,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const savedAtReviewSize = !savedPhotoUrls.length || savedPhotoUrls.some(url => /\/s-l1000\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(url));
             const rendition = graded || mode === "verify" || fullSizePhotos.getStore() || (mode === "initial" && replaySavedAiOnly()) ? undefined
                 : verifySavedCondition ? savedAtReviewSize ? REVIEW_PHOTO_RENDITION : undefined : mode === "deep" ? undefined : TRIAGE_PHOTO_RENDITION;
+            // A new search can have a public full-gallery identity receipt but no
+            // private review yet. Check its exact bytes before reusing identity.
+            // Fresh triage and any fallback gallery still use the small rendition.
+            const verifyFullIdentity = !graded && mode === "initial" && !verifySavedCondition &&
+                receipt?.identityAnalysis === "full-photo-assessment" &&
+                receipt.photos.every(photo => /\/s-l1600\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(photo.url));
             let images = selected.length ? await dependencies.images(selected, signal, { maxImages: graded || mode !== "initial" || selected.length > 6 ? FULL_LISTING_PHOTO_LIMIT : 6, tolerateFailures: true,
-                maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && { rendition }) }) : []; signal?.throwIfAborted();
+                maxTotalBytes: 20 * 1024 * 1024, evidenceVersion: sourceFingerprint, ...(rendition && !verifyFullIdentity && { rendition }) }) : []; signal?.throwIfAborted();
             let audit = "audit" in images ? images.audit : undefined;
             if (!images.length && !graded && mode === "initial" && selected.length < sourcePhotoCount) {
                 const attempted = new Set(selected.map(normalizedPhoto));

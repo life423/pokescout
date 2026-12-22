@@ -116,3 +116,51 @@ test("the descriptive relationship separates an intercept from the share of the 
     assert.equal(result.relationship.floor,null);
     assert.equal(scoreForecasts(fs.slice(0,19),later,"2026-12-24").relationship.mid,null);
 });
+
+test("duplicate provider rows cannot select an arbitrary sale price", () => {
+    const market = comparison(), sale = market[0].sales[0];
+    for (const conflict of [{price:900},{title:"Example 1/10 MP"},{sold_at:"2026-12-20"}]) {
+        const other = {...sale,id:2,...conflict};
+        for(const rows of [[sale,other],[other,sale]]){
+            const group = [];
+            rememberPaidPage(group,printing,{data:rows});
+            assert.equal(finalistForecast(time,group,candidate("a",175),[candidate("b",230)]),undefined);
+        }
+    }
+    const group = [];
+    rememberPaidPage(group,printing,{data:[sale,{...sale,id:2}]});
+    assert.equal(finalistForecast(time,group,candidate("a",175),[candidate("b",230)])?.sales,1);
+});
+
+test("90-day boundary uses closed UTC dates even late in the day", () => {
+    const market = comparison(), sale = market[0].sales[0];
+    const day = (age:number) => new Date(Date.parse(time)-age*86400000).toISOString().slice(0,10);
+    for(const age of [90,91,0]){
+        sale.sold_at=day(age);
+        assert.equal(finalistForecast(time,market,candidate("a",175),[candidate("b",230)])?.current,age===90?190:undefined);
+    }
+});
+
+test("zero-padded collector numbers cannot count the same future result twice", () => {
+    const f = frozen();
+    const padded = {...f, printing:{...printing,number:"001/010"}};
+    const day = "2026-12-23";
+    const rows = [next(day,210), {...next(day,210),printing:padded.printing}];
+    const scores = scoreForecasts([f,padded],rows,"2026-12-25");
+    assert.equal(scores.matched,1);
+    assert.equal(scores.repeated,1);
+});
+
+test("separate front-and-back study requires two supported views and leaves strict estimates untouched", () => {
+    const group = comparison();
+    const first=candidate("a",170), strict=candidate("b",200);
+    const two = {...candidate("c",210),limitedViews:true,twoViews:true};
+    const calculate=(subject,peers)=>finalistForecast(time,group,subject,peers);
+    assert.equal(calculate(first,[two])?.coverage,"two-view");
+    assert.equal(calculate(two,[strict])?.coverage,"two-view");
+    assert.equal(calculate(first,[strict,two])?.coverage,"strict");
+    assert.equal(calculate(first,[strict,two])?.sellers,1);
+    assert.equal(calculate(first,[{...two,twoViews:false}]),undefined);
+    assert.equal(calculate(first,[{...two,edges:null}]),undefined);
+    assert.equal(calculate(first,[{...two,seller:"a"}]),undefined);
+});

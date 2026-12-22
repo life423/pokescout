@@ -20,7 +20,7 @@ export function rememberPaidPage(results: readonly MarketComparison[], printing:
     pages.set(results, group);
 }
 type Identity = MarketComparison["identity"];
-export type VerifiedPeer = RawOffer & MarketAsk & { identity: Identity; destination: string };
+export type VerifiedPeer = RawOffer & MarketAsk & { identity: Identity; destination: string; twoViews?: boolean };
 const matches = (a: Identity, b: Identity) => a.name === b.name && a.number === b.number &&
     a.set === b.set && a.finish === b.finish && a.edition === b.edition;
 
@@ -32,13 +32,23 @@ export function verifiedSales(printing: Printing, rows: SoldSale[]) {
         ["auction","fixed_price","best_offer_accepted"].includes(s.saleType ?? "") &&
         /^\d{4}-\d\d-\d\d$/.test(s.soldOn) && Number.isFinite(Date.parse(s.soldOn)) &&
         (titleEdition(s.title) === printing.edition || (!titleEdition(s.title) && printing.edition === "unlimited")));
-    return checkSales(eligible, { ...printing, cardId: Number(printing.catalogId.slice(11)), image: null },
+    // checkSales ordinarily keeps the newest row per item. For calibration a
+    // conflicting duplicate must not let provider row order pick the outcome.
+    const evidence = new Map<string, string | null>();
+    for (const s of eligible) {
+        const key = s.itemId || "sale-" + s.id;
+        const signature = JSON.stringify([s.price, s.soldOn, s.title, s.saleType, s.sellerCountry]);
+        if (!evidence.has(key)) evidence.set(key, signature);
+        else if (evidence.get(key) !== signature) evidence.set(key, null);
+    }
+    const consistent = eligible.filter(s => evidence.get(s.itemId || "sale-" + s.id) !== null);
+    return checkSales(consistent, { ...printing, cardId: Number(printing.catalogId.slice(11)), image: null },
         { kind:"raw", condition:"any" }).filter(s => s.counted && s.condition && s.condition !== "unknown");
 }
 
 export function finalistForecast(asOf: string, comparisons: readonly MarketComparison[],
     subject: VerifiedPeer, finalists: readonly VerifiedPeer[]) {
-    const valid = (o: VerifiedPeer) => o.eligible && !o.limitedViews && o.surface != null && o.corners != null &&
+    const valid = (o: VerifiedPeer) => o.eligible && (!o.limitedViews || o.twoViews === true) && o.surface != null && o.corners != null &&
         o.edges != null && o.destination === subject.destination && matches(o.identity,subject.identity) &&
         o.psa < 9 && Date.parse(asOf) >= Date.parse(o.quotedAt) && Date.parse(asOf) - Date.parse(o.quotedAt) <= 300000;
     // Sold NM pools 7–10. Do not extrapolate a Mint-specific premium.
@@ -51,9 +61,15 @@ export function finalistForecast(asOf: string, comparisons: readonly MarketCompa
     for (const row of page) {
         const s = parseSale(row);
         if (!s?.itemId || exclude.has(s.itemId) || s.soldOn >= asOf.slice(0,10) ||
-            Date.parse(asOf) - Date.parse(s.soldOn) > 90 * 86400000) continue;
+            Date.parse(asOf.slice(0,10)) - Date.parse(s.soldOn) > 90 * 86400000) continue;
         sales.push(s);
     }
     const h = prepareSales(verifiedSales(printing,sales),subject.band,asOf);
-    return freezeForecast(printing,h,finalists.filter(valid),subject);
+    const peers = finalists.filter(valid);
+    // Keep the primary study unchanged when a strict comparison is possible.
+    if (!subject.limitedViews) {
+        const strict = freezeForecast(printing, h, peers.filter(o => !o.limitedViews), subject);
+        if (strict) return strict;
+    }
+    return freezeForecast(printing, h, peers, subject, "two-view");
 }

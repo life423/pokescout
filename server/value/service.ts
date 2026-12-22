@@ -1,4 +1,6 @@
 import { digest, observe, printing as projectPrinting } from "../db/observations.ts";
+import { finishesOf, variantFor } from "../pricing/printing-variants.ts";
+export { finishesOf, variantFor };
 import { titleEdition } from "./printing.ts";
 import { justTcgSource, soldSummaries } from "./sold.ts";
 import { replayMode } from "../lib/dev-replay.ts";
@@ -35,38 +37,10 @@ type Finish = CardPrinting["finish"];
 
 export class ValueInputError extends Error {}
 
-const FINISH_VARIANTS: Record<Finish, RegExp> = {
-    holo: /^(?:(?:1st|first) edition |unlimited )?holo(?:foil| foil)?$/,
-    "reverse-holo": /^(?:(?:1st|first) edition |unlimited )?reverse holo(?:foil| foil)?$/,
-    "non-holo": /^(?:(?:1st|first) edition |unlimited )?(?:normal|non holo|non holofoil|non foil)$/,
-};
-/** The catalog's own variant label for a finish, as its prices name it. */
-export function variantFor(detail: unknown, finish: Finish, firstEdition = false): string | null {
-    if (!object(detail) || !Array.isArray(detail.prices)) return null;
-    const labels = new Set<string>();
-    for (const row of detail.prices) {
-        if (!object(row) || typeof row.variant !== "string") continue;
-        const normalized = row.variant.trim().toLowerCase().replace(/[-_]/g, " ").replace(/\s+/g, " ");
-        // Base Set Shadowless commons and uncommons have edition-only non-foil labels.
-        const plain = finish === "non-holo" && object(detail.set) && detail.set.name === "Base Set (Shadowless)"
-            && (detail.rarity === "Common" || detail.rarity === "Uncommon") && /^(1st edition|unlimited)$/.test(normalized);
-        if (plain || FINISH_VARIANTS[finish].test(normalized)) labels.add(row.variant.trim());
-    }
-    const first = [...labels].filter(label => /\b(?:1st|first)\b/i.test(label));
-    if (firstEdition) return first.length === 1 ? first[0]! : null;
-    if (labels.size === 1) return [...labels][0]!;
-    // Shadowless records price "1st Edition Holofoil" and "Unlimited Holofoil" side by side: unlimited is the default.
-    const unlimited = [...labels].filter(label => !/\b(?:1st|first)\b/i.test(label));
-    return unlimited.length === 1 ? unlimited[0]! : null;
-}
 /** Whether this finish also has a separately priced 1st Edition (Shadowless records do). */
 export function hasFirstEdition(detail: unknown, finish: Finish): boolean {
     return variantFor(detail, finish, true) !== null && variantFor(detail, finish) !== null && variantFor(detail, finish, true) !== variantFor(detail, finish);
 }
-export function finishesOf(detail: unknown): Finish[] {
-    return (Object.keys(FINISH_VARIANTS) as Finish[]).filter(finish => variantFor(detail, finish));
-}
-
 export function printingFrom(detail: unknown, finish: Finish, firstEdition = false): CardPrinting {
     if (!object(detail) || !Number.isSafeInteger(detail.id) || typeof detail.name !== "string" || !object(detail.set) || typeof detail.set.name !== "string")
         throw new ValueInputError("That card is not in the price catalog.");

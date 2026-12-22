@@ -33,7 +33,7 @@ import { photographedEdition } from "./listing-printing.ts";
 import { createListingReviewer, currentTerms } from "./listing-review.ts";
 import { inspectDetails, inspectDetailsForReview, parseCardSearch, SearchInputError } from "./card-search.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
-import { resolvePkmnPricesCatalog } from "./pkmnprices-catalog.ts";
+import { resolvePkmnPricesCatalog, saleVariant } from "./pkmnprices-catalog.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 
@@ -178,6 +178,11 @@ const cgcGradeOf = (candidate: Candidate): number | null => {
     return typeof grade === "number" && grade >= 1 && grade <= 10 && Number.isInteger(grade * 2) ? grade : null;
 };
 const gradeOf = (candidate: Candidate) => candidate.review.conditionAssessment!.grade!;
+// A limited view is not damage. Keep the offer in the comparison, but
+// don't let price or a grade shortcut override better back-edge evidence.
+function losesBackVisibility(challenger: Candidate, baseline: Candidate) {
+    return !!challenger.review.backBorderRisk && !baseline.review.backBorderRisk;
+}
 function strongerOffers(candidate: Candidate, candidates: Candidate[], criteria: Required<CardSearchRequest>, limit: number,
     priceRule: "lower" | "upgrade" = "lower"): Candidate[] {
     const better: Candidate[] = [];
@@ -187,7 +192,7 @@ function strongerOffers(candidate: Candidate, candidates: Candidate[], criteria:
     if (!printing || feedback == null || !Number.isFinite(feedback) || feedback < MIN_SELLER_FEEDBACK) return better;
     for (const other of candidates) {
         const acceptablePrice = priceRule === "upgrade" ? withinUpgradePremium(other, candidate) : centsOf(other) < centsOf(candidate);
-        if (!acceptablePrice || gradeOf(other) < gradeOf(candidate)) continue;
+        if (!acceptablePrice || gradeOf(other) < gradeOf(candidate) || losesBackVisibility(other, candidate)) continue;
         if (criteria.finish === "holo" && candidate.review.conditionAssessment!.coverage.surface && !other.review.conditionAssessment!.coverage.surface) continue;
         const otherEdition = photographedEdition(other.review);
         const otherPrinting = otherEdition && marketPrinting({ ...criteria, edition: otherEdition }, other.review), otherFeedback = other.details.seller?.feedbackPercentage;
@@ -250,7 +255,7 @@ function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Require
     const leaderSurface = visibleWear(leader, "surface");
     const options = pool.filter(row => {
         const b = row.review.conditionAssessment!, otherCgc = cgcGradeOf(row);
-        if (row === leader || photographedEdition(row.review) !== edition ||
+        if (row === leader || losesBackVisibility(row, leader) || photographedEdition(row.review) !== edition ||
             (row.details.seller?.feedbackPercentage ?? 0) < MIN_SELLER_FEEDBACK ||
             (a.confidence === "high" && b.confidence !== "high") ||
             gradeOf(row) < gradeOf(leader) - 1 || otherCgc === null || otherCgc < cgc - 1 ||
@@ -283,7 +288,8 @@ function isNearbyUpgrade(row: Candidate, current: Candidate): boolean {
     const a = row.review.conditionAssessment!, b = current.review.conditionAssessment!;
     const edition = photographedEdition(row.review);
     const cgc = cgcGradeOf(row), baseline = cgcGradeOf(current);
-    return !!edition && edition === photographedEdition(current.review) && a.coverage.front && a.coverage.back &&
+    return !losesBackVisibility(row, current) && !!edition && edition === photographedEdition(current.review) &&
+        a.coverage.front && a.coverage.back &&
         (row.details.seller?.feedbackPercentage ?? 0) >= MIN_SELLER_FEEDBACK &&
         a.confidence !== "low" && a.condition === "lightly-played" && b.condition === "moderately-played" &&
         gradeOf(row) >= gradeOf(current) && cgc !== null && baseline !== null && cgc >= baseline &&
@@ -571,6 +577,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         gradeBasis: "photo estimate",
                         condition: review.conditionAssessment && { condition: review.conditionAssessment.condition, grade: review.conditionAssessment.grade,
                             confidence: review.conditionAssessment.confidence, coverage: review.conditionAssessment.coverage,
+                            ...(review.backBorderRisk && { backBorderVisibility: "limited" }),
                             ...(review.conditionAssessment.cgcGrade !== undefined && { psaEstimatedGrade: review.conditionAssessment.grade, cgcEstimatedGrade: review.conditionAssessment.cgcGrade }),
                             ...(!review.conditionAssessment.findings.length && { summary: review.conditionAssessment.summary }),
                             findings: review.conditionAssessment.findings.map(({ area, detail, severity }) => ({ area, detail, severity })) },
@@ -580,6 +587,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 const schema = { ...DEAL_SELECTION_SCHEMA, properties: { ...DEAL_SELECTION_SCHEMA.properties,
                     picks: { ...DEAL_SELECTION_SCHEMA.properties.picks, minItems: 1, maxItems: targetCount } } };
                 const output = await deps.select({ schemaName: "card_deal_selection_v2", schema, instructions: INSTRUCTIONS + CITATION_INSTRUCTIONS +
+                    (pool.some(row => row.review.backBorderRisk) ? "\nLimited backBorderVisibility means the back edge is hard to see. Prefer clearer evidence when offers are close. Do not infer damage or change either grade." : "") +
                     (hasContextOnly ? "\nNever select contextOnly copies. At least five cheaper equivalent offers rank ahead of each." : ""),
                     prompt: JSON.stringify({ criteria, currency: "USD", priceBasis: "current item plus quoted destination shipping before tax",
                         candidates: offers }) }, signal);
@@ -785,7 +793,10 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         const offer = rawOffer(row.review, row.details.seller.username);
                         if (!exact || exact.edition === "any" || exact.finish === "any" ||
                             !a?.coverage.front || !a.coverage.back || !offer || offer.total !== pick.total) continue;
-                        peers.push({ ...offer, eligible: true, destination, quotedAt: row.review.refreshedTerms!.checkedAt,
+                        const cited = new Set(a.findings.filter(f => f.severity !== "unassessable").flatMap(f => f.photoIndices));
+                        const twoViews = a.confidence === "medium" && !row.review.backBorderRisk && a.coverage.surface &&
+                            new Set(row.review.photos.filter(photo => cited.has(photo.index)).map(photo => photo.index)).size === 2;
+                        peers.push({ ...offer, twoViews, eligible: true, destination, quotedAt: row.review.refreshedTerms!.checkedAt,
                             identity: { name: exact.name, set: exact.set, number: exact.number, edition: exact.edition, finish: exact.finish } });
                     }
                     const subject = peers.find(o => o.id === winner.listingId);
@@ -808,11 +819,12 @@ type SaleGroup = { grader: "raw" | "PSA" | "CGC" | "BGS"; grade: string | null }
 const variantFor = { holo: "Holofoil", "reverse-holo": "Reverse Holofoil", "non-holo": "Normal" };
 /** Official contract: https://www.pkmnprices.com/docs/ebay-listings. A recorded
  * sale is not a shipped asking total; uncertain attribution/price/tier is excluded. */
-export function parseDealSales(value: unknown, group: SaleGroup, criteria: Required<CardSearchRequest>, checkedAt: string): MarketComparison | null {
+export function parseDealSales(value: unknown, group: SaleGroup, criteria: Required<CardSearchRequest>, checkedAt: string,
+    catalogVariant?: string): MarketComparison | null {
     if (!object(value) || !Array.isArray(value.data) || value.data.length > 8 || !criteria.set || !criteria.number.includes("/") ||
         criteria.finish === "any" || criteria.edition === "any") return null;
     const seen = new Set<number>(), now = Date.parse(checkedAt), sales: MarketSale[] = [];
-    const expectedVariant = variantFor[criteria.finish].toLowerCase();
+    const expectedVariant = (catalogVariant ?? variantFor[criteria.finish]).toLowerCase();
     for (const row of value.data) {
         if (!object(row) || !Number.isSafeInteger(row.id) || row.id <= 0 || seen.has(row.id) || row.attribution !== "exact" || row.currency !== "USD" ||
             typeof row.price !== "number" || !Number.isFinite(row.price) || !Number.isSafeInteger(Math.round(row.price * 100)) || row.price <= 0 ||
@@ -904,10 +916,15 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
                     compareCardNumbers(card.number, exact.number) !== true || setKey(card.set) !== setKey(exact.set) || card.edition && card.edition !== exact.edition ||
                     !card.finishes.includes(exact.finish as "holo" | "reverse-holo" | "non-holo")) continue;
             } catch (error) { preserveFatalFailure(error); continue; }
+            if (exact.finish === "any" || exact.edition === "any") continue;
+            const bound = saleVariant(card, exact.finish, exact.edition);
+            // An ambiguous or conflicting provider label must never fall back to generic foil.
+            if (bound === null) continue;
+            const variant = bound ?? variantFor[exact.finish];
             for (const group of plan.groups.values()) {
                 if (signal?.aborted) break;
                 const query = new URLSearchParams({ graded: String(group.grader !== "raw"), period: "90d", sort: "date_desc", limit: "8",
-                    variant: variantFor[exact.finish as keyof typeof variantFor], sale_type: "auction,fixed_price,best_offer_accepted", grade_qualifier: "none" });
+                    variant, sale_type: "auction,fixed_price,best_offer_accepted", grade_qualifier: "none" });
                 if (group.grader !== "raw") { query.set("grader", group.grader); query.set("grade", group.grade!); }
                 const path = `/cards/${card.catalogId.slice(11)}/listings/ebay?${query}`;
                 try {
@@ -916,11 +933,11 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
                     let page = pages.get(path);
                     if (!page) { page = dependencies.get(path, 6); pages.set(path, page); }
                     const value = await page;
-                    const parsed = parseDealSales(value, group, exact, dependencies.now().toISOString());
+                    const parsed = parseDealSales(value, group, exact, dependencies.now().toISOString(), variant);
                     if (parsed) results.push(parsed);
-                    if (group.grader === "raw" && exact.edition !== "any" && exact.finish !== "any") {
+                    if (group.grader === "raw") {
                         rememberPaidPage(results, { catalogId: card.catalogId, name: exact.name, set: exact.set, number: exact.number,
-                            edition: exact.edition, finish: exact.finish, variant: variantFor[exact.finish] }, value);
+                            edition: exact.edition, finish: exact.finish, variant }, value);
                     }
                 } catch (error) { preserveFatalFailure(error); }
             }

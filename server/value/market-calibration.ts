@@ -1,3 +1,4 @@
+import { normalizeCardNumber } from "../../shared/card-number.ts";
 import type { CardPrinting } from "../../shared/market-value.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
@@ -24,7 +25,7 @@ export function studyForAudit(result?: DealEvaluation | null) {
 
 export type Printing = Omit<CardPrinting, "image" | "cardId"> & {edition: NonNullable<CardPrinting["edition"]>};
 const key = (p: Printing, condition: ConditionCode) =>
-    JSON.stringify([p.catalogId, p.set, p.number, p.name, p.finish, p.edition, p.variant, condition]);
+    JSON.stringify([p.catalogId, p.set, normalizeCardNumber(p.number), p.name, p.finish, p.edition, p.variant, condition]);
 const dayMs = 86400000;
 function median(values: number[]) {
     const a = [...values].sort((x,y) => x-y);
@@ -34,7 +35,7 @@ function median(values: number[]) {
 // Persist our own forecasts and coarse five-log-point bins. No row, exact
 // replacement price, seller, listing ID, title, image or destination leaves here.
 export function freezeForecast(p: Printing, h: SaleHistory, asks: readonly MarketAsk[],
-    subject: Pick<MarketAsk, "id" | "seller">) {
+    subject: Pick<MarketAsk, "id" | "seller">, coverage: "strict" | "two-view" = "strict") {
     const group = substitutes(h, asks, subject);
     if (!p.edition || !p.variant || !/^pkmnprices-\d+$/.test(p.catalogId) ||
         !group.length || !h.current || h.current <= 0 || !h.samples.length) return;
@@ -47,7 +48,7 @@ export function freezeForecast(p: Printing, h: SaleHistory, asks: readonly Marke
     const gaps = group.map(row => Math.log(row.price / h.current!));
     const bin = (logGap: number) => Math.round(logGap * 20);
     return {
-        version: 1 as const, asOf: new Date(h.asOf).toISOString(), condition: h.condition,
+        version: 1 as const, coverage, asOf: new Date(h.asOf).toISOString(), condition: h.condition,
         printing: { catalogId, name, set, number, variant, edition, finish },
         sales: main.sales, sellers: main.sellers, weightPct: Math.round(main.listingWeight * 100),
         mid: bin(median(gaps)), floor: bin(gaps[0]),

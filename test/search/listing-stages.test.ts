@@ -587,6 +587,44 @@ test("a failed full-gallery read keeps the original thumbnail identity, but inva
     assert.equal((await saved())?.review.conditionAssessment?.grade, null);
 });
 
+test("a new search rechecks full-size receipt bytes and falls back to one identity photo on a changed back", async () => {
+    const cache = analysisCache();
+    const loads: string[][] = [];
+    let backRevision = 1;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache,
+        images: async (urls, _signal, options) => {
+            assert.ok(urls.length <= options!.maxImages!);
+            assert.equal(options?.maxTotalBytes, 20 * 1024 * 1024);
+            const actual = urls.map(url => options?.rendition ? url.replace("s-l1600", `s-l${options.rendition}`) : url);
+            loads.push(actual);
+            return actual.map((url, i) => ({ url, dataUrl: `bytes:${url}:${i === 1 ? backRevision : 1}` }));
+        } });
+    await reviewer(input);
+    const full = await reviewer({ ...input, mode: "deep" });
+    assert.equal(full.conditionStatus, "complete");
+    assert.deepEqual(loads[0], [details.images[0]!.replace("s-l1600", "s-l500")]);
+    assert.deepEqual(loads[1], details.images);
+
+    // Only the public identity receipt is available in this new search.
+    cache.accepted.clear();
+    const repeat = { ...input, searchId: "ca9e726a-0323-442a-bd36-e57d5bed6015" };
+    const same = await reviewer(repeat);
+    assert.equal(cache.calls.length, 2, "matching bytes must not buy another identity read");
+    assert.deepEqual(loads[2], details.images);
+    assert.equal(same.identityAnalysis, "full-photo-assessment");
+    assert.equal(same.reviewStage, "identity");
+    assert.equal(same.conditionAssessment?.grade, null);
+    assert.equal(same.eligibleForComparison, false);
+
+    backRevision++;
+    const changed = await reviewer({ ...repeat, searchId: "da9e726a-0323-442a-bd36-e57d5bed6015" });
+    assert.equal(changed.identityAnalysis, "standard");
+    assert.equal(changed.eligibleForComparison, false);
+    assert.equal(changed.conditionAssessment?.grade, null);
+    assert.deepEqual(cache.calls.map(c => c.images.length), [1, details.images.length, 1]);
+    assert.deepEqual(loads.slice(2), [details.images, details.images]);
+});
+
 test("a full-size saved condition review reuses its own photo rendition", async () => {
     const local = { ...input, searchId: "a83e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(), sizes: (number | undefined)[] = [];
