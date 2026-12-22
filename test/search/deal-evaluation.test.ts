@@ -176,6 +176,57 @@ test("an older held raw search page can rank candidates, but only a freshly chec
     assert.equal(regrades, 0);
 });
 
+test("raw finalist clock checks the quote at receipt after a slow request", async () => {
+    for (const skew of [0, 30_001]) {
+        const row = listing();
+        let now = Date.parse(at), reads = 0;
+        const f = fixture([row], [8], { now: () => new Date(now), summary: () => row,
+            finalist: async () => {
+                reads++;
+                now += 31_000;
+                return { ...row, retrievedAt: new Date(now + skew).toISOString() };
+            } });
+        const result = await f.evaluate(request([row.id]));
+        assert.equal(result.recommendations.length, skew ? 0 : 1, "only an actual future quote fails");
+        assert.equal(result.checkedAt, new Date(now).toISOString());
+        assert.equal(reads, 1);
+    }
+});
+
+test("raw finalist clock expires a recovered quote while other picks or backups finish, without extra reads", async () => {
+    for (const backup of [false, true]) for (const delay of [1_001, 1_000]) {
+        const rows = Array.from({ length: 7 }, (_, i) => listing(i + 1, 100 + i));
+        const reads: string[] = [];
+        const start = Date.parse(at);
+        let now = start;
+        const f = fixture(rows, rows.map(() => 8), {
+            now: () => new Date(now), summary: (key: string) => rows.find(row => row.id === key),
+            select: async () => ({ picks: rows.slice(0, 5).map(row => pick(row.id)) }),
+            finalist: async (key: string) => {
+                reads.push(key);
+                const row = rows.find(row => row.id === key)!;
+                if (key === id(1)) return { ...row, retrievedAt: new Date(start - 299_000).toISOString() };
+                if (backup && key === id(5)) return { ...row, availability: "UNAVAILABLE" };
+                if (key === id(backup ? 6 : 4)) {
+                    await new Promise<void>(resolve => setImmediate(resolve));
+                    now += delay;
+                }
+                return { ...row, retrievedAt: new Date(now).toISOString() };
+            },
+        });
+        const result = await f.evaluate(request(rows.map(row => row.id)));
+        const expired = delay > 1_000;
+        assert.deepEqual(result.recommendations.map(p => p.listingId),
+            [1, 2, 3, 4, backup ? 6 : 5].slice(expired ? 1 : 0).map(id));
+        assert.equal(result.recommendations[0]!.label, "best-overall");
+        assert.equal(result.excludedListingIds.includes(id(1)), expired);
+        assert.equal(result.evaluatedListingIds.includes(id(1)), !expired);
+        assert.equal(result.evidence.some(e => e.listingId === id(1)), !expired);
+        assert.deepEqual(reads.sort(), rows.slice(0, backup ? 6 : 5).map(row => row.id));
+        assert.equal(result.checkedAt, new Date(now).toISOString());
+    }
+});
+
 test("a sold, changed or uncheckable finalist is never recommended", async () => {
     for (const kind of ["sold", "price", "error"] as const) {
         const row = listing();
