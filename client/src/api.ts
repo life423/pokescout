@@ -91,7 +91,8 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /** Grade one card from the user's own photos: a front, an optional back and close-ups. The photos are kept as training data. */
-export function gradeCardPhotos(photos: { front: string; back: string; notes?: string | null; closeUps?: string[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
+export function gradeCardPhotos(photos: { front: string; back: string; notes?: string | null; closeUps?: string[];
+    capture?: import("../../shared/scanner/capture-bundle.ts").CaptureHint[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
     return request("/api/photo-grade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ photos }), signal, cache: "no-store" });
 }
 export function fetchPhotoGradeAllowance(signal?: AbortSignal): Promise<PhotoGradeAllowance> {

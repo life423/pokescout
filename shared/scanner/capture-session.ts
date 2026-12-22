@@ -19,6 +19,8 @@ export interface CaptureState {
     skipped: ShotKind[];
     /** True once the person has been to review, so a retake goes back there instead of on to the next step. */
     reviewed: boolean;
+    /** The Grade page offers the optional angles at review. */
+    reviewAfterFaces?: boolean;
     certText: string;
     notesText: string;
     grader: Grader | null;
@@ -46,18 +48,26 @@ export function initialCapture(holder: Holder = "none", holo = false): CaptureSt
  * Opens the camera straight at one step, keeping photos already taken (from the Grade page's photo
  * guide, where each step is a button). After that photo it carries on to the next open step.
  */
-export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string }): CaptureState {
+export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string; reviewAfterFaces?: boolean }): CaptureState {
     const base = initialCapture(options.holder, options.holo);
     const shots = Object.fromEntries((options.shots ?? []).filter(shot => base.plan.some(step => step.kind === shot.kind)).map(shot => [shot.kind, shot])) as CaptureState["shots"];
     const startAt = base.plan.some(step => step.kind === options.startAt) ? options.startAt : base.plan[0]!.kind;
-    return { ...base, screen: "shoot", current: startAt, shots, startedAt: options.at };
+    return { ...base, screen: "shoot", current: startAt, shots, startedAt: options.at,
+        reviewed: !!shots[startAt], reviewAfterFaces: options.reviewAfterFaces };
+}
+
+/** Compare the encoded image bytes, ignoring the data URL's media type. */
+export function repeatsOtherFace(shots: CaptureState["shots"], kind: ShotKind, url: string) {
+    const other = (kind === "front" ? shots.back : kind === "back" ? shots.front : undefined)?.image.dataUrl;
+    return !!other && url.slice(url.indexOf(",") + 1) === other.slice(other.indexOf(",") + 1);
 }
 
 const taken = (state: CaptureState) => new Set(Object.keys(state.shots) as ShotKind[]);
 
 /** After a photo or a skip: on to the next open step, or to review when none is left (or when this was a retake). */
 function advance(state: CaptureState): CaptureState {
-    const next = state.reviewed ? null : nextStep(state.plan, taken(state), new Set(state.skipped));
+    const review = state.reviewed || (state.reviewAfterFaces && state.shots.front && state.shots.back);
+    const next = review ? null : nextStep(state.plan, taken(state), new Set(state.skipped));
     return next ? { ...state, screen: "shoot", current: next.kind } : { ...state, screen: "review", current: null, reviewed: true };
 }
 
@@ -73,6 +83,7 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
             return advance({ ...state, startedAt: action.at, shots: {}, skipped: [], reviewed: false });
         case "take": {
             if (state.screen !== "shoot" || action.shot.kind !== state.current) return state;
+            if (repeatsOtherFace(state.shots, action.shot.kind, action.shot.image.dataUrl)) return state;
             const previous = state.shots[action.shot.kind];
             const shot = { ...action.shot, retakes: previous ? previous.retakes + 1 : action.shot.retakes };
             return advance({ ...state, shots: { ...state.shots, [shot.kind]: shot }, skipped: state.skipped.filter(kind => kind !== shot.kind) });
@@ -81,8 +92,8 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
             const step = state.plan.find(item => item.kind === state.current);
             // A required photo can't be skipped: without the front (or a slab's label) there is nothing to identify.
             if (state.screen !== "shoot" || !step || step.required) return state;
-            const { [step.kind]: _dropped, ...shots } = state.shots;
-            return advance({ ...state, shots, skipped: state.skipped.includes(step.kind) ? state.skipped : [...state.skipped, step.kind] });
+            if (state.shots[step.kind]) return advance(state);
+            return advance({ ...state, skipped: state.skipped.includes(step.kind) ? state.skipped : [...state.skipped, step.kind] });
         }
         case "finish":
             if (state.screen !== "shoot" || !canFinish(state.plan, taken(state))) return state;
@@ -104,7 +115,8 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
 export const stepIndex = (state: CaptureState) => state.plan.findIndex(step => step.kind === state.current);
 /** Whether the viewfinder may offer "Done": every required photo is already in. */
 export const canFinishEarly = (state: CaptureState) => state.screen === "shoot" && canFinish(state.plan, taken(state));
-export const readyToSend = (state: CaptureState) => state.screen === "review" && canFinish(state.plan, taken(state));
+export const readyToSend = (state: CaptureState) => state.screen === "review" && canFinish(state.plan, taken(state)) &&
+    !(state.shots.front && repeatsOtherFace(state.shots, "front", state.shots.front.image.dataUrl));
 /** Photos the checks wanted retaken, in plan order. */
 export const needsRetake = (state: CaptureState) => state.plan.filter(step => state.shots[step.kind]?.quality.verdict === "retake").map(step => step.kind);
 

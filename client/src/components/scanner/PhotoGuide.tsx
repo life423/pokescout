@@ -62,6 +62,10 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
         </div>
         <p className={styles.minimum}><strong>Minimum: front and back.</strong> The other {STEPS.length - 2} make the grade more accurate.</p>
         <div className={styles.progress} aria-hidden="true">{STEPS.map(step => <i key={step.kind} data-done={photos[step.kind] ? true : undefined} />)}</div>
+        <div className={styles.buttons}>
+            <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
+            {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
+        </div>
         {GROUPS.map(group => {
             const steps = STEPS.filter(group.kinds);
             return steps.length > 0 && <div key={group.title} className={styles.group}>
@@ -86,10 +90,6 @@ export function PhotoGuide({ photos, camera, onStep, onStart, onUpload, onFiles,
                 </ol>
             </div>;
         })}
-        <div className={styles.buttons}>
-            <button type="button" className={styles.primary} onClick={onStart}>{camera ? taken ? "Continue the guide" : "Start the photo guide" : "Choose photos"}</button>
-            {camera && <button type="button" className={styles.secondary} onClick={onUpload}>Upload instead</button>}
-        </div>
         {!camera && <p className={styles.dropHint}>Or drop photos anywhere on this card.</p>}
         <ul className={styles.tips} aria-label="Tips for good photos">
             <li><strong>Fill the frame</strong>Card edges near the guide</li>

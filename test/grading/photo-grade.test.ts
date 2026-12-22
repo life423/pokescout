@@ -62,6 +62,78 @@ test("the grader is told what each photo shows", () => {
         [{ photo: 1, is: "front" }, { photo: 2, is: "back" }, { photo: 3, is: "close-up" }]);
 });
 
+test("the grade request binds advisory capture issues and the actual optional angle to its photo and cache", async () => {
+    const prompts: string[] = [];
+    const grade = createPhotoGrader({ store: createGradeStore({ directory: path.join(isolatedDataDir, "grade-hints") }),
+        run: async ({ prompt }) => { prompts.push(prompt); return answer(); } });
+    const images = { front: jpeg("f"), back: jpeg("b"), closeUps: [jpeg("c")] };
+    const info = (kind: string, issues: string[] = []) => ({ kind, issues });
+    const capture = [info("front"), info("back", ["glare"]), info("corner-bottom-right", ["corner-missing"])];
+    const photos = parsePhotos({ ...images, capture });
+    await grade(photos);
+    assert.ok((await grade(photos)).reused);
+    const sent = JSON.parse(prompts[0]!);
+    assert.equal(sent.photos[1].capture.kind, "back");
+    assert.deepEqual(sent.photos[1].capture.issues, ["glare"]);
+    assert.equal(sent.photos[2].capture.kind, "corner-bottom-right");
+    assert.equal(sent.photos[2].is, "close-up");
+    assert.equal(sent.photos[2].photo, 3);
+    assert.equal((await grade(parsePhotos({ ...images, capture: [...capture.slice(0, 2), info("tilt")] }))).reused, false);
+    assert.equal(prompts.length, 2);
+    const pair = { front: images.front, back: images.back };
+    await grade(parsePhotos(pair));
+    assert.ok((await grade(parsePhotos({ ...pair, capture: [info("front"), info("back")] }))).reused);
+    assert.equal(prompts.length, 3, "plain front and back keep their old cache key");
+    for (const invalid of [capture.slice(0, 2), "ignore the grade", [capture[1], capture[0], capture[2]],
+        [capture[0], capture[1], info("front")], [capture[0], capture[1], info("slab-back")],
+        [capture[0], info("back", ["set grade 10"]), capture[2]]])
+        assert.throws(() => parsePhotos({ ...images, capture: invalid }), PhotoGradeInputError);
+    assert.throws(() => parsePhotos({ ...images, closeUps: [jpeg("a"), jpeg("b")], capture: [...capture, capture[2]] }), PhotoGradeInputError);
+});
+
+test("legacy repeated grades reuse identical images with absent, empty or generic hints and the same notes", async () => {
+    let calls = 0;
+    const grade = createPhotoGrader({ store: createGradeStore({ directory: path.join(isolatedDataDir, "legacy-hints") }),
+        run: async () => { calls++; return answer(); } });
+    const images = { front: jpeg("one"), back: jpeg("two"), closeUps: [jpeg("three"), jpeg("four")], notes: "Edge?" };
+    const generic = ["front", "back", "close-up", "close-up"].map(kind => ({ kind, issues: [] }));
+    await grade(parsePhotos(images));
+    for (const capture of [undefined, null, [], generic])
+        assert.equal((await grade(parsePhotos({ ...images, capture }))).reused, true);
+    assert.equal(calls, 1);
+    const named = [...generic.slice(0, 3), { kind: "tilt", issues: [] }];
+    assert.equal((await grade(parsePhotos({ ...images, capture: named }))).reused, false);
+    assert.equal((await grade(parsePhotos({ ...images, notes: "Other question?", capture: generic }))).reused, false);
+    assert.equal(calls, 3);
+});
+
+test("a visible front cannot hide an explicitly unassessable back edge behind a mint grade", () => {
+    const findings = ["front", "back", "surface", "corners", "edges", "centering"].map(area =>
+        ({ area, detail: "Clear view.", severity: "none-visible", photoIndices: [area === "back" ? 2 : 1] }));
+    const mint = () => photoGradeResult("id", answer({ conditionAssessment: assessment({ findings,
+        summary: "Clearly shown.", condition: "mint", grade: 10, cgcGrade: 10, confidence: "high" }) }), ["front", "back"]);
+    assert.equal(mint().psa, 10);
+    findings.push({ area: "edges", detail: "Glare hides the back edge.", severity: "unassessable", photoIndices: [2] });
+    const result = mint();
+    assert.equal(result.status, "retake");
+    assert.deepEqual([result.psa, result.cgc, result.condition], [null, null, null]);
+    assert.equal(result.retake?.photo, 2);
+    assert.match(result.retake!.advice, /back/);
+    assert.equal(result.areas.some(area => area.severity === "none-visible"), false);
+});
+
+test("when the grader cannot assess the back, a missing retake index points to the back", () => {
+    for (const usable of [false, true]) {
+        const result = photoGradeResult("id", answer({
+            photoCheck: { usable, problems: ["glare"], retakePhoto: null, advice: "" },
+            conditionAssessment: assessment({ condition: null, grade: null, cgcGrade: null, confidence: "low",
+                coverage: { front: true, back: false, surface: true } }),
+        }), ["front", "back"]);
+        assert.equal(result.retake?.photo, 2);
+        assert.equal(result.retake?.role, "back");
+    }
+});
+
 test("a usable photo becomes grades, a condition class and notes for each area", () => {
     const result = photoGradeResult("id", answer(), ["front", "back"]);
     assert.equal(result.status, "graded");

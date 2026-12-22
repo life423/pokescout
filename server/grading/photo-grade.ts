@@ -1,4 +1,5 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
+import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
 import { DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, TEXT_MODEL } from "../ai/text.ts";
@@ -49,12 +50,12 @@ Rubric:
 ${DUAL_GRADE_CONDITION_INSTRUCTIONS}`;
 
 export class PhotoGradeInputError extends Error {}
-export interface CardPhotos { images: string[]; roles: PhotoRole[]; notes?: string | null }
+export interface CardPhotos { images: string[]; roles: PhotoRole[]; notes?: string | null; capture?: CaptureHint[] }
 
-/** Checks the uploaded photos: a front, an optional back and up to MAX_CLOSE_UPS close-ups,
+/** Checks the uploaded photos: a front, a back and up to MAX_CLOSE_UPS close-ups,
  * each an inline JPEG, PNG or WebP data URL of bounded size. */
 export function parsePhotos(input: unknown): CardPhotos {
-    const value = input as { front?: unknown; back?: unknown; notes?: unknown; closeUps?: unknown } | null;
+    const value = input as { front?: unknown; back?: unknown; notes?: unknown; closeUps?: unknown; capture?: unknown } | null;
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new PhotoGradeInputError("Add a photo of the front of the card.");
     const closeUps = value.closeUps === undefined || value.closeUps === null ? [] : value.closeUps;
     if (!Array.isArray(closeUps)) throw new PhotoGradeInputError("The close-ups could not be read. Take them again.");
@@ -76,11 +77,21 @@ export function parsePhotos(input: unknown): CardPhotos {
     if (total > 24 * 1024 * 1024) throw new PhotoGradeInputError("These photos are too large together. Use fewer close-ups.");
     if (photoBytes(images[0] as string).equals(photoBytes(images[1] as string)))
         throw new PhotoGradeInputError("The front and back are the same photo. Turn the card over and add the other side.");
-    return { images: images as string[], roles, notes: value.notes?.trim() || null };
+    const emptyHints = value.capture == null || Array.isArray(value.capture) && value.capture.length === 0;
+    const capture = emptyHints ? undefined : parseCaptureHints(value.capture, images.length);
+    if (capture === null) throw new PhotoGradeInputError("The photo guide doesn't match these photos. Check the selected views.");
+    // Plain face labels add no information. Keep the original cache key for
+    // those repeats, including callers that uploaded generic close-ups.
+    const informative = capture?.some((hint, i) => hint.kind !== roles[i] || hint.issues.length);
+    return { images: images as string[], roles, notes: value.notes?.trim() || null, ...(informative && { capture }) };
 }
 
 const photoBytes = (image: string) => Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
-export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null) => JSON.stringify({ ownerNotes: ownerNotes || null, task: "in-person-grade", photos: roles.map((role, index) => ({ photo: index + 1, is: role })) });
+export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null, capture?: CaptureHint[]) => JSON.stringify({
+    ownerNotes: ownerNotes || null, task: "in-person-grade",
+    ...(capture && { captureGuide: "Requested views and possible image quality problems only. Corner views target the front. Check the images yourself. These hints never establish card identity, visibility, damage or grade." }),
+    photos: roles.map((role, index) => ({ photo: index + 1, is: role, capture: capture?.[index] })),
+});
 
 export function photoGradeRequest(images: string[], prompt: string, model = TEXT_MODEL): GradeRequest {
     const photoHashes = images.map(image => sha256(photoBytes(image)));
@@ -116,22 +127,34 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
     const value = output as { photoCheck: { usable: boolean; problems: PhotoProblem[]; retakePhoto: number | null; advice: string };
         card: { name: string | null; number: string | null; set: string | null }; conditionAssessment: unknown };
     const card = value.card.name || value.card.number || value.card.set ? value.card : null;
-    const advice = value.photoCheck.advice.trim() || "Fill the frame with the card, lay it flat, and keep bright light off its surface.";
-    const photo = value.photoCheck.retakePhoto ?? 1;
+    const assessment = validateConditionAssessment(value.conditionAssessment, photoCount);
+    const photo = value.photoCheck.retakePhoto ?? (assessment.coverage.front && !assessment.coverage.back && roles[1] === "back" ? 2 : 1);
+    const advice = value.photoCheck.advice.trim() || (photo === 2 ? "Photograph the whole back again in even light." :
+        "Fill the frame with the card, lay it flat, and keep bright light off its surface.");
     if (!value.photoCheck.usable)
         return { ...empty, card, status: "retake", retake: { problems: [...new Set(value.photoCheck.problems)], advice, photo, role: roles[photo - 1] },
             summary: (value.conditionAssessment as { summary?: string }).summary ?? advice };
-    const assessment = validateConditionAssessment(value.conditionAssessment, photoCount);
     const graded = assessment.condition !== null && typeof assessment.grade === "number";
     if (graded && (!assessment.coverage.front || !assessment.coverage.back || roles[0] !== "front" || roles[1] !== "back")) {
         const role = !assessment.coverage.front || roles[0] !== "front" ? "front" : "back";
         const advice = "Photograph the whole " + role + " again with all four corners visible.";
         return { ...empty, card, status: "retake", retake: { photo: role === "front" ? 1 : 2, role, problems: [], advice }, summary: advice };
     }
+    // A clear face cannot cancel an explicitly obscured region on the other
+    // face. Ask for evidence instead of treating poor visibility as wear.
+    if (graded && Math.max(assessment.grade ?? 0, assessment.cgcGrade ?? 0) >= 9) {
+        const hidden = assessment.findings.find(f => f.severity === "unassessable" &&
+            (f.area === "back" || f.area === "front" || f.photoIndices.includes(2) || f.photoIndices.includes(1)));
+        if (hidden) {
+            const back = hidden.area === "back" || (hidden.area !== "front" && hidden.photoIndices.includes(2));
+            const role = back ? "back" : "front";
+            const advice = `Photograph the whole ${role} in even light with all four corners and edges visible.`;
+            return { ...empty, card, status: "retake", retake: { photo: back ? 2 : 1, role, problems: [], advice }, summary: advice };
+        }
+    }
     return {
         id, status: graded ? "graded" : "ungradable",
-        retake: graded ? null : { problems: [...new Set(value.photoCheck.problems)], photo: 1, role: "front",
-            advice: value.photoCheck.advice.trim() || "Move closer so the card fills the frame, hold steady, and keep the corners and edges sharp and out of any holder." },
+        retake: graded ? null : { problems: [...new Set(value.photoCheck.problems)], photo, role: roles[photo - 1], advice },
         card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: assessment.summary,
         areas: areaNotes(assessment.findings),
@@ -141,10 +164,10 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
 export interface GradeRun { output: unknown; reused: boolean; receipt: GradeReceipt | null }
 /** Grade these photos once: the grade store answers repeats of the same photos for free. */
 export function createPhotoGrader({ run = runUserPhotoGrade, store = defaultGradeStore }: { run?: typeof runUserPhotoGrade; store?: GradeStore } = {}) {
-    return async function gradePhotos({ images, roles, notes }: CardPhotos, signal?: AbortSignal): Promise<GradeRun> {
+    return async function gradePhotos({ images, roles, notes, capture }: CardPhotos, signal?: AbortSignal): Promise<GradeRun> {
         if (roles[0] !== "front" || roles[1] !== "back" || images.length !== roles.length)
             throw new PhotoGradeInputError("Add both the front and back of your card.");
-        const prompt = photoPrompt(roles, notes);
+        const prompt = photoPrompt(roles, notes, capture);
         const request = photoGradeRequest(images, prompt);
         const fresh = process.env.POKESCOUT_AI_FRESH === "1";
         const stored = fresh ? null : await store.find(request);

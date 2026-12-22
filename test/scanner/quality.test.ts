@@ -1,13 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analysisSize, assessShot, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
+import { analysisSize, assessShot, faceChange, headline, sidesOnGuide, toLuma, DEFAULT_INSET, ANALYSIS_LONG_SIDE } from "../../shared/scanner/quality.ts";
 import { frame, onGuide, WIDTH, HEIGHT } from "./fixtures.ts";
+
+test("exposure and contrast changes alone are not a card flip", () => {
+    const first = frame(), shifted = frame({ shift: 3 });
+    const brighter = { ...first, data: first.data.map(x => 20 + x * 1.1) };
+    assert.ok(faceChange(first, brighter)! < 0.01);
+    assert.ok(faceChange(first, shifted)! > 7);
+    assert.equal(faceChange(first, { ...shifted, width: 80 }), null);
+});
+
+test("the auto shutter distinguishes different patterns at identical brightness in both directions", () => {
+    const front = frame(), back = frame();
+    for (let i = 0; i < front.data.length; i++) {
+        front.data[i] = Math.floor(i / WIDTH) % 8 < 4 ? 110 : 210;
+        back.data[i] = i % WIDTH % 8 < 4 ? 110 : 210;
+    }
+    for (const [a, b] of [[front, back], [back, front]] as const) {
+        assert.ok(faceChange(a, b)! > 7);
+        for (const delta of [12, -22]) {
+            const changed = { ...a, data: a.data.map(p => p + delta) };
+            assert.ok(faceChange(a, changed)! < 7);
+            assert.ok(faceChange(changed, b)! > 7);
+        }
+    }
+});
 
 test("scanner quality: a sharp, bright card on the guide is good", () => {
     const report = assessShot(frame(), { kind: "front", holder: "none" });
     assert.equal(report.verdict, "good", JSON.stringify(report));
     assert.equal(report.metrics.sidesFound, 4);
-    assert.equal(report.checkVersion, "scanner-quality-1");
+    assert.equal(report.checkVersion, "scanner-quality-2");
     assert.equal(headline(report), null);
 });
 
@@ -51,10 +75,38 @@ test("scanner quality: a hard holder's card may sit a little inside the guide", 
     assert.equal(assessShot(frame({ card: inset }), { kind: "front", holder: "top-loader" }).metrics.sidesFound, 4);
 });
 
-test("scanner quality: corners skip framing and accept softer texture", () => {
+test("texture without the requested corner gets a framing warning", () => {
     const report = assessShot(frame({ card: { left: 0, top: 0, right: WIDTH, bottom: HEIGHT } }), { kind: "corner-top-left", holder: "none" });
     assert.equal(report.metrics.sidesFound, null);
-    assert.equal(report.verdict, "good", JSON.stringify(report));
+    assert.ok(report.warnings.includes("corner-missing"));
+});
+
+test("each close-up needs two meeting edges in the requested orientation", () => {
+    const corners = ["corner-top-left", "corner-top-right", "corner-bottom-left", "corner-bottom-right"] as const;
+    for (const kind of corners) {
+        const left = kind.endsWith("left"), top = kind.includes("-top-");
+        const close = frame({ card: { left: left ? 30 : 0, top: top ? 42 : 0, right: left ? WIDTH : 106, bottom: top ? HEIGHT : 130 } });
+        for (const requested of corners) {
+            const report = assessShot(close, { kind: requested, holder: "none" });
+            assert.equal(report.verdict === "good", kind === requested, kind + " as " + requested);
+        }
+    }
+});
+
+test("stripes, grid texture and missing extremities cannot indicate good whole-card framing", () => {
+    for (const axis of ["x", "y", "both"]) {
+        const stripes = frame();
+        for (let y = 0; y < HEIGHT; y++) for (let x = 0; x < WIDTH; x++)
+            stripes.data[y * WIDTH + x] = 70 + (axis !== "y" && x % 8 < 4 ? 65 : 0) + (axis !== "x" && y % 8 < 4 ? 65 : 0);
+        for (const kind of ["front", "back", "corner-top-left"] as const)
+            assert.notEqual(assessShot(stripes, { kind, holder: "none" }).verdict, "good", axis + kind);
+    }
+    for (const xSide of [0, 1]) for (const ySide of [0, 1]) {
+        const clipped = frame();
+        for (let x = 0; x < 24; x++) for (let y = 0; y < 32; y++)
+            clipped.data[(ySide ? HEIGHT - y - 1 : y) * WIDTH + (xSide ? WIDTH - x - 1 : x)] = 40;
+        assert.notEqual(assessShot(clipped, { kind: "front", holder: "none" }).verdict, "good");
+    }
 });
 
 test("scanner quality: the tilt photo needs shine, and the shine must move from the front photo", () => {

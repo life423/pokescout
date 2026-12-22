@@ -172,12 +172,13 @@ test("Grade requires both sides and keeps notes through the result and owner his
     await button(/^1\..*taken/).waitFor();
     assert.ok(await grade.isDisabled());
     await chooser(button(/^2\. Back/i), first);
-    await button(/^2\..*taken/).waitFor();
-    await grade.click();
-    await page.getByText(/two photos match/).waitFor();
+    await page.getByText(/matches the other side/).waitFor();
+    assert.equal(await button(/^2\..*taken/).count(), 0);
+    assert.ok(await grade.isDisabled());
     assert.equal(submitted, undefined);
     await chooser(button(/^2\. Back/i), await photo(1170));
-    await page.getByText(/two photos match/).waitFor({ state: "hidden" });
+    await button(/^2\..*taken/).waitFor();
+    await page.getByText(/matches the other side/).waitFor({ state: "hidden" });
     await chooser(button(/^3\./), first);
     await button(/^Remove .*corner/i).click();
     await page.getByRole("textbox").fill("Scratch?");

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { canScanCards, imageFiles } from "../photo-capture.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
-import { type CapturedShot, toGraderPhotos } from "../../../shared/scanner/capture-bundle.ts";
+import { captureHint, type CapturedShot } from "../../../shared/scanner/capture-bundle.ts";
+import { repeatsOtherFace } from "../../../shared/scanner/capture-session.ts";
 import type { ShotKind } from "../../../shared/scanner/capture-plan.ts";
 import { assessShot, SCAN_ISSUE_TEXT } from "../../../shared/scanner/quality.ts";
 import { GradeSetup } from "./scanner/GradeSetup";
@@ -15,7 +16,6 @@ import guide from "./scanner/GradeGuide.module.css";
 import { ScanValue } from "./ScanValue";
 import styles from "./PhotoGrader.module.css";
 
-const STEPS = ["Checking the photos", "Reading the card", "Looking at the corners", "Running along the edges", "Scanning the surface", "Measuring the centering"];
 const AREA_NAMES = { corners: "Corners", edges: "Edges", surface: "Surface", centering: "Centering" } as const;
 const SEVERITY: Record<AreaSeverity, { label: string; tone: string }> = {
     "none-visible": { label: "Clean", tone: "clean" }, minor: { label: "Minor wear", tone: "minor" }, moderate: { label: "Moderate wear", tone: "moderate" },
@@ -28,7 +28,7 @@ const PROBLEM_TEXT: Record<PhotoProblem, string> = {
 
 const formatCgc = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
 function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
-    if (!allowance) return null;
+    if (!allowance) return "If you're out of photo grades, grading may use 1 search.";
     if (allowance.unlimited) return "Unlimited photo grades";
     if (allowance.gradesLeft > 0) return `${allowance.gradesLeft} photo grade${allowance.gradesLeft === 1 ? "" : "s"} left`;
     if (allowance.canOpenPack) return `Your next grade uses 1 search for ${allowance.gradesPerSearch} photo grades`;
@@ -36,6 +36,7 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
 }
 
 type Shots = Partial<Record<ShotKind, CapturedShot>>;
+const orderedShots = (shots: Shots) => GUIDE_STEPS.flatMap(kind => shots[kind] ?? []);
 export function PhotoGrader() {
     const [shots, setShots] = useState<Shots>({});
     const [notes, setNotes] = useState("");
@@ -51,7 +52,7 @@ export function PhotoGrader() {
     const abort = useRef<AbortController | null>(null);
     const loading = useRef(false);
     const mobile = canScanCards();
-    const ordered = GUIDE_STEPS.flatMap(kind => shots[kind] ?? []);
+    const ordered = orderedShots(shots);
     const photos = Object.fromEntries(ordered.map(shot => [shot.kind, shot.image.dataUrl]));
     useEffect(() => {
         const controller = new AbortController();
@@ -72,8 +73,14 @@ export function PhotoGrader() {
                 const key = slots[i]!;
                 const { image, luma } = await stillFromFile(file);
                 if (!luma) throw new Error("That photo couldn't be read. Choose another.");
-                next[key] = { kind: key, capturedAt: new Date().toISOString(), image, source: "file", retakes: shots[key] ? shots[key]!.retakes + 1 : 0,
-                    quality: assessShot(luma, { kind: key, holder: "none", checkFraming: false }) };
+                if (repeatsOtherFace(next, key, image.dataUrl)) {
+                    setError(`That matches the other side. Choose a different photo of the ${key}.`);
+                    setShots(next);
+                    return;
+                }
+                const unassigned = key !== "front" && key !== "back" && kind !== key;
+                next[key] = { kind: key, unassigned, capturedAt: new Date().toISOString(), image, source: "file", retakes: shots[key] ? shots[key]!.retakes + 1 : 0,
+                    quality: assessShot(luma, { kind: unassigned ? "front" : key, holder: "none", checkFraming: false }) };
             }
             setShots(next);
             if (files.length > slots.length) setError("The guide is full. Extra photos were left out.");
@@ -111,20 +118,22 @@ export function PhotoGrader() {
         abort.current?.abort();
         setShots({}); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setPhase("setup");
     }
-    async function grade() {
-        if (!photos.front || !photos.back || reading || phase !== "setup") return;
-        if (photos.front === photos.back) { setError("The two photos match. Add a different photo of the back."); return; }
+    async function grade(current: Shots) {
+        const front = current.front?.image.dataUrl, back = current.back?.image.dataUrl;
+        if (!front || !back || loading.current || phase !== "setup" || (abort.current && !abort.current.signal.aborted)) return;
+        if (repeatsOtherFace(current, "front", front)) { setError("The two photos match. Add a different photo of the back."); return; }
+        const submitted = orderedShots(current);
         const controller = abort.current = new AbortController();
         setError(null); setPhase("grading");
         try {
-            const graded = await gradeCardPhotos({ front: photos.front, back: photos.back,
-                notes: notes.trim() || null, closeUps: ordered.slice(2).map(s => s.image.dataUrl) }, controller.signal);
+            const graded = await gradeCardPhotos({ front, back, capture: submitted.map(captureHint),
+                notes: notes.trim() || null, closeUps: submitted.slice(2).map(s => s.image.dataUrl) }, controller.signal);
             if (controller.signal.aborted) return;
-            setResult(graded); setPreview(photos.front); setPhase("result");
+            setResult(graded); setPreview(front); setPhase("result");
             if (graded.allowance) setAllowance(graded.allowance);
         } catch (e) {
             if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : "Try grading again."); setPhase("setup"); }
-        }
+        } finally { if (abort.current === controller) abort.current = null; }
     }
     const mine = () => setPhase("history");
     if (phase === "history") return <GradeHistory onNew={reset} onOpen={(saved, url) => {
@@ -132,44 +141,39 @@ export function PhotoGrader() {
     }} />;
     if (phase === "grading") return <div className={styles.grader}><Grading photo={photos.front} count={ordered.length}
         onCancel={() => { abort.current?.abort(); setPhase("setup"); }} /></div>;
-    if (phase === "result" && result) return <div className={styles.grader}><Result result={result} front={preview}
-        retakeName={i => ordered[i - 1]?.kind.replaceAll("-", " ") ?? "front"} onRetake={i => step(ordered[i - 1]?.kind ?? "front")}
-        onAgain={reset} onMyGrades={mine} /></div>;
+    if (camera) return <GuidedCapture startAt={camera} shots={ordered} holo
+        grade={{ notes, onNotes: setNotes, allowance: allowanceText(allowance) }}
+        onCancel={draft => { setShots(draft); setCamera(null); }}
+        onSend={bundle => {
+            const next: Shots = Object.fromEntries(bundle.shots.map(s => [s.kind, s]));
+            setShots(next); setCamera(null);
+            void grade(next);
+        }} />;
     return <>
         <input hidden type="file" accept="image/*" multiple ref={picker} onChange={e => {
             const files = Array.from(e.target.files ?? []);
             e.target.value = "";
             if (files.length) void place(files, target.current);
         }} />
+        {phase === "result" && result ? <div className={styles.grader}><Result result={result} front={preview}
+            retakeName={i => ordered[i - 1]?.kind.replaceAll("-", " ") ?? "front"} onRetake={i => step(ordered[i - 1]?.kind ?? "front")}
+            onAgain={reset} onMyGrades={mine} /></div> :
         <GradeSetup photos={photos} camera={mobile} notes={notes} onNotes={setNotes} onStep={step}
             onStart={() => mobile ? step(GUIDE_STEPS.find(k => !shots[k]) ?? "front") : upload()}
-            onUpload={() => upload()} onFiles={files => void place(files)} onGrade={grade} busy={reading}
+            onUpload={() => upload()} onFiles={files => void place(files)} onGrade={() => void grade(shots)} busy={reading}
             onRemove={kind => { setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}
             allowance={allowanceText(allowance)} message={<>
                 {error && <p role="alert">{error}</p>}
                 {ordered.filter(s => s.quality.issues.length).map(s => <p key={s.kind}>{s.kind.replaceAll("-", " ")} · {SCAN_ISSUE_TEXT[s.quality.issues[0]!]}</p>)}
                 <p>Photos you grade are kept to improve Pokescout's grading.</p>
-            </>} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />
-        {camera && <GuidedCapture startAt={camera} shots={ordered} holo onCancel={() => setCamera(null)}
-            onSend={bundle => {
-                const next: Shots = {};
-                for (const { kind } of toGraderPhotos(bundle)) next[kind] = bundle.shots.find(s => s.kind === kind);
-                setShots(next); setError(null); setCamera(null);
-            }} />}
+            </>} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}
     </>;
 }
 
 function Grading({ photo, count, onCancel }: { photo?: string; count: number; onCancel: () => void }) {
-    const [step, setStep] = useState(0);
-    useEffect(() => {
-        const timer = setInterval(() => setStep(index => Math.min(STEPS.length - 1, index + 1)), 2600);
-        return () => clearInterval(timer);
-    }, []);
     return <div className={styles.grading}>
         <div className={styles.scan}>{photo && <img src={photo} alt="" />}<span className={styles.beam} aria-hidden="true" /></div>
-        <p className={styles.step} aria-live="polite" key={step}>{STEPS[step]}</p>
-        {count > 1 && <p className={styles.fine}>Reading all {count} photos</p>}
-        <ol className={styles.progress} aria-hidden="true">{STEPS.map((_, index) => <li key={index} data-done={index <= step || undefined} />)}</ol>
+        <p className={styles.step} role="status">Grading your card from {count} photos…</p>
         <button type="button" className={styles.quiet} onClick={onCancel}>Cancel</button>
     </div>;
 }

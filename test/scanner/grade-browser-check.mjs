@@ -15,7 +15,7 @@ const OUT = new URL("../../output/scanner/", import.meta.url);
 
 async function setup(t) {
     const server = await fixtureServer(t);
-    const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+    const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
     t.after(() => browser.close());
     await fs.mkdir(OUT, { recursive: true });
     return { origin: server.resolvedUrls.local[0], browser };

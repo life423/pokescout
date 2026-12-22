@@ -125,6 +125,11 @@
 .badge { position: absolute; right: 4px; bottom: 4px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: var(--foil-mint); color: var(--bg); }
 .badge svg { width: 12px; height: 12px; stroke-width: 3; }
 .badge[data-tip] { background: var(--warning); }
+.reviewNotes { display: grid; gap: var(--space-2); font-size: var(--text-sm); font-weight: 600; }
+.reviewNotes textarea { width: 100%; padding: var(--space-3); border-radius: 12px; border: 1px solid var(--border-control); background: var(--surface); color: var(--text); font: inherit; font-size: max(16px, var(--text-md)); font-weight: 400; resize: vertical; }
+.reviewNotes textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.disclosure { margin: 0; color: var(--text-soft); font-size: var(--text-sm); line-height: 1.45; }
+.disclosure strong { display: block; color: var(--text); }
 .tipBox { margin: 0; padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in oklch, var(--warning) 50%, transparent); border-radius: 12px;
     background: color-mix(in oklch, var(--warning) 8%, transparent); color: var(--text-soft); font-size: var(--text-sm); }
 .tipBox strong { color: var(--text); }
@@ -143,3 +148,24 @@
     .rail li[data-status="done"], .rail li[data-status="current"] { background: Highlight; }
 }
 .shutterSpace { width: 76px; height: 76px; flex: none; }
+
+/* Keep the short side of a landscape camera available for the actual card. */
+@media (orientation: landscape) and (min-width: 600px) and (max-height: 520px) {
+    .screen:has(.viewfinder):not(:has(.certRow)) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 112px;
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .screen:has(.viewfinder):not(:has(.certRow)) :is(.top, .rail) { grid-column: 1 / -1; }
+    .screen:not(:has(.certRow)) .controls {
+        grid-area: 3 / 2 / 5;
+        flex-direction: column;
+        justify-content: space-evenly;
+        gap: var(--space-1);
+        padding: var(--space-1);
+    }
+    .screen:not(:has(.certRow)) .tip { padding: var(--space-2); }
+    .fallback { overflow-y: auto; padding: var(--space-2); gap: var(--space-1); }
+}

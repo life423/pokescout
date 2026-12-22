@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type Dispatch } from "react";
 import { imageFiles } from "../../photo-capture.ts";
-import { canFinishEarly, stepIndex, type CaptureAction, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
+import { canFinishEarly, repeatsOtherFace, stepIndex, type CaptureAction, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
-import { assessShot, frameChange, SCAN_ISSUE_TEXT, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
+import { assessShot, faceChange, frameChange, SCAN_ISSUE_TEXT, type LumaFrame, type QualityReport } from "../../../../shared/scanner/quality.ts";
 import type { CameraState } from "./GuidedCapture.tsx";
 import { CORNER_TRANSFORM, guideRect, INSET, lumaOf, stillFromFile, stillFromVideo, videoCropFor, type Still } from "./frames.ts";
 import { BackIcon, CheckIcon, TipIcon } from "./icons.tsx";
@@ -16,6 +16,7 @@ type Chip = { ok: boolean; text: string };
 /** What the chips under the guide say about the live picture. Advice only: the shutter always works. */
 function chipsFor(report: QualityReport | null, kind: string): Chip[] {
     if (!report) return [];
+    if (report.warnings.includes("corner-missing")) return [{ ok: false, text: "Check the corner" }];
     const has = (issue: string) => report.issues.includes(issue as never) || report.warnings.includes(issue as never);
     const chips: Chip[] = [];
     if (report.metrics.sidesFound !== null) chips.push(has("off-frame") || has("partly-off-frame") ? { ok: false, text: "Fit it in the guide" } : { ok: true, text: "In the frame" });
@@ -34,7 +35,15 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
     const video = useRef<HTMLVideoElement>(null), box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), shutter = useRef<HTMLButtonElement>(null);
     const [size, setSize] = useState({ width: 0, height: 0 }), [ready, setReady] = useState(false), [flash, setFlash] = useState(false), [playing, setPlaying] = useState(false);
     const [live, setLive] = useState<QualityReport | null>(null), [error, setError] = useState<string | null>(null), [dragging, setDragging] = useState(false);
-    const taken = useRef(false);
+    const taken = useRef(false), picking = useRef(false);
+    const other = step.kind === "back" ? state.shots.front : step.kind === "front" ? state.shots.back : undefined;
+    const auto = step.autoCapture && !state.shots[step.kind] && (!other || !!reference && other.source !== "file");
+    const [sameFace, setSameFace] = useState<boolean | null>(!!other && auto);
+    const matchesOther = (frame: LumaFrame) => {
+        if (!auto || !other || !reference) return false;
+        const difference = faceChange(reference, frame);
+        return difference === null ? null : difference < STILL_LIMIT;
+    };
     const live_ = camera.status === "live";
     const context = { kind: step.kind, holder: state.holder, inset: step.guide === "corner" ? undefined : INSET, reference: step.kind === "tilt" ? reference : null };
 
@@ -52,17 +61,29 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
         return () => observer.disconnect();
     }, []);
     useEffect(() => { if (ready) shutter.current?.focus({ preventScroll: true }); }, [ready]);
+    useEffect(() => {
+        const input = file.current;
+        const cancelled = () => { picking.current = false; };
+        input?.addEventListener("cancel", cancelled);
+        return () => input?.removeEventListener("cancel", cancelled);
+    }, []);
 
     function keep(still: Still, source: CapturedShot["source"]) {
         if (taken.current) return;
+        if (!still.luma) { setError("This photo couldn't be checked. Try another photo."); return; }
+        if (repeatsOtherFace(state.shots, step.kind, still.image.dataUrl)) {
+            setError(`That matches the other side. Turn the card over and capture the ${step.kind}.`);
+            return;
+        }
+        const quality = assessShot(still.luma, { ...context, checkFraming: source !== "file" });
+        if (source === "camera-auto" && (quality.verdict !== "good" || matchesOther(still.luma) !== false)) return;
         taken.current = true;
-        const quality = still.luma ? assessShot(still.luma, { ...context, checkFraming: source !== "file" })
-            : { verdict: "good" as const, issues: [], warnings: [], checkVersion: "unchecked", metrics: { brightness: 0, sharpness: 0, glareShare: 0, glareHotspot: 0, sidesFound: null, shineShare: null, shineChange: null } };
+        if (source === "camera-auto") navigator.vibrate?.(30);
         onTake({ kind: step.kind, image: still.image, source, capturedAt: new Date().toISOString(), retakes: 0, quality }, still.luma);
     }
     function capture(source: "camera" | "camera-auto") {
         const element = video.current;
-        if (!element?.videoWidth || !size.width || taken.current) return;
+        if (!element?.videoWidth || !size.width || taken.current || picking.current) return;
         setFlash(true);
         window.setTimeout(() => setFlash(false), 220);
         try { keep(stillFromVideo(element, videoCropFor(element.videoWidth, element.videoHeight, size.width, size.height, step.guide)), source); }
@@ -70,28 +91,39 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
     }
     async function pick(files: File[]) {
         const chosen = files[0];
-        if (!chosen || taken.current) return;
+        if (!chosen || taken.current) { picking.current = false; return; }
+        picking.current = true;
         setError(null);
         try { keep(await stillFromFile(chosen), "file"); }
         catch (reason) { setError(reason instanceof Error ? reason.message : "That photo couldn't be opened."); }
+        finally { picking.current = false; }
+    }
+    function chooseFile() {
+        picking.current = true;
+        file.current?.click();
     }
 
     // The live checks, and auto-capture for the steps that take themselves.
     useEffect(() => {
         if (!live_ || !ready || !size.width) return;
         const canvas = document.createElement("canvas");
-        let previous: LumaFrame | null = null, streak = 0;
+        let previous: LumaFrame | null = null, streak = 0, lastTime = -1;
         const timer = window.setInterval(() => {
             const element = video.current;
-            if (!element?.videoWidth || taken.current) return;
+            if (!element?.videoWidth || taken.current || picking.current || element.currentTime === lastTime) {
+                streak = 0; previous = null; return;
+            }
+            lastTime = element.currentTime;
             const luma = lumaOf(element, videoCropFor(element.videoWidth, element.videoHeight, size.width, size.height, step.guide), canvas);
-            if (!luma) return;
+            if (!luma) { streak = 0; previous = null; return; }
             const report = assessShot(luma, context);
             const change = previous ? frameChange(luma, previous) : null;
             previous = luma;
             setLive(report);
-            streak = step.autoCapture && report.verdict !== "retake" && change !== null && change < STILL_LIMIT ? streak + 1 : 0;
-            if (streak >= STEADY_TICKS) { navigator.vibrate?.(30); capture("camera-auto"); }
+            const unchanged = matchesOther(luma);
+            setSameFace(unchanged);
+            streak = auto && unchanged === false && report.verdict === "good" && change !== null && change < STILL_LIMIT ? streak + 1 : 0;
+            if (streak >= STEADY_TICKS) { streak = 0; capture("camera-auto"); }
         }, TICK_MS);
         return () => window.clearInterval(timer);
         // context is rebuilt each render from the same step; the loop restarts only when these change.
@@ -100,8 +132,10 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
     const rect = guideRect(size.width, size.height, step.guide);
     const chips = live_ ? chipsFor(live, step.kind) : [];
     const firstProblem = live?.issues[0] ?? live?.warnings[0];
-    const tip = error ?? (live_ && firstProblem && step.autoCapture ? SCAN_ISSUE_TEXT[firstProblem] : step.tip);
-    const locked = step.autoCapture && live?.verdict === "good";
+    const tip = error ?? (sameFace ? `Turn the card over to show the ${step.kind}.` :
+        live_ && firstProblem ? SCAN_ISSUE_TEXT[firstProblem] :
+            (!auto || sameFace === null) && step.autoCapture ? `Frame the ${step.shortLabel.toLowerCase()} and tap the shutter.` : step.tip);
+    const locked = auto && sameFace === false && live?.verdict === "good";
     const unavailable = camera.status === "unavailable";
     const fileOnly = unavailable && camera.reason === "file";
 
@@ -134,7 +168,7 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
                 {camera.status === "starting" ? <p>Starting the camera…</p> : <>
                     <p className={styles.fallbackTitle}>{fileOnly ? `Add a photo of the ${step.title.toLowerCase()}` : camera.reason === "denied" ? "Camera access is off" : "The camera couldn't start"}</p>
                     <p className={styles.muted}>{fileOnly ? "Choose one from this device, or drop it here." : camera.reason === "denied" ? "Allow the camera for this app in your phone's settings, or take the photo with your camera app." : "Take the photo with your camera app instead."}</p>
-                    <button type="button" className={styles.primary} onClick={() => file.current?.click()}>{fileOnly ? "Choose a photo" : "Take a photo"}</button>
+                    <button type="button" className={styles.primary} onClick={chooseFile}>{fileOnly ? "Choose a photo" : "Take a photo"}</button>
                 </>}
             </div>}
             {chips.length > 0 && <ul className={styles.chips} aria-hidden="true">
@@ -148,10 +182,10 @@ export function Viewfinder({ state, dispatch, camera, reference, onTake, onBack 
                 onChange={event => dispatch({ type: "cert", text: event.target.value })} />
         </div>}
         <div className={styles.controls}>
-            <button type="button" className={styles.quiet} onClick={() => file.current?.click()}>Upload</button>
+            <button type="button" className={styles.quiet} onClick={chooseFile}>Upload</button>
             {unavailable ? <span className={styles.shutterSpace} /> : <button type="button" ref={shutter} className={styles.shutter} onClick={() => capture("camera")} disabled={!live_ || !ready}
                 aria-label={step.autoCapture ? `Take the ${step.shortLabel.toLowerCase()} photo now` : `Take the ${step.shortLabel.toLowerCase()} photo`}><span /></button>}
-            {step.required ? <span className={styles.spacer} /> : <button type="button" className={styles.quiet} onClick={() => dispatch({ type: "skip" })}>Skip</button>}
+            {step.required ? <span className={styles.spacer} /> : <button type="button" className={styles.quiet} onClick={() => dispatch({ type: "skip" })}>{state.shots[step.kind] ? "Keep photo" : "Skip"}</button>}
         </div>
         {/* The fallback camera: the phone's own camera app or library, inside the app. It never opens a browser. */}
         <input ref={file} type="file" accept="image/*" capture={fileOnly ? undefined : "environment"} className={styles.srOnly} tabIndex={-1} aria-hidden="true"

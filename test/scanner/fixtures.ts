@@ -26,10 +26,12 @@ export function frame(options: { card?: Box | null; light?: number; blur?: boole
 
 export const TINY_JPEG = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
 
+// Two distinct JPEG payloads. Tests for duplicates explicitly reuse one side.
+const BACK_JPEG = TINY_JPEG.replace("AAQSkZJR", "AAQSkZJS");
 export function shot(kind: ShotKind, overrides: Partial<CapturedShot> = {}): CapturedShot {
     return {
         kind, source: "camera-auto", capturedAt: "2026-12-20T22:00:00.000Z", retakes: 0,
-        image: { type: "image/jpeg", width: 1146, height: 1600, dataUrl: TINY_JPEG },
+        image: { type: "image/jpeg", width: 1146, height: 1600, dataUrl: kind === "back" ? BACK_JPEG : TINY_JPEG },
         quality: { verdict: "good", issues: [], warnings: [], checkVersion: "scanner-quality-1",
             metrics: { brightness: 150, sharpness: 300, glareShare: 0, glareHotspot: 0, sidesFound: 4, shineShare: null, shineChange: null } },
         ...overrides,
