@@ -1,4 +1,5 @@
 import test from "node:test";
+import { priceVariants, variantFor } from "../../server/pricing/printing-variants.ts";
 import assert from "node:assert/strict";
 import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
 import { loadDealMarketComparisons } from "../../server/search/deal-evaluation.ts";
@@ -9,10 +10,10 @@ import { finalistForecast } from "../../server/value/market-evidence.ts";
 const now = "2026-12-21T12:00:00Z";
 const dual = ["1st Edition Holofoil", "Unlimited Holofoil"];
 
-async function run(labels: string[], edition = "unlimited", set = "Base Set", finish = "holo", rarity = "Rare", saveSales?) {
-    const card = { id: 1, name: "Mewtwo", number: "10", total_set_number: "102", set: { id: 1, name: set }, rarity,
+async function run(labels: string[], edition = "unlimited", set = "Base Set", finish = "holo", rarity = "Rare", saveSales?, number = "10", total = "102") {
+    const card = { id: 1, name: "Mewtwo", number, total_set_number: total, set: { id: 1, name: set }, rarity,
         prices: labels.map(variant => ({ variant })) };
-    const exact = parseCardSearch({ name: card.name, set, number: "10/102", edition, finish, condition: "any" });
+    const exact = parseCardSearch({ name: card.name, set, number: `${number}/${total}`, edition, finish, condition: "any" });
     const variants: string[] = [];
     const calls: string[] = [];
     const get = async (path: string) => {
@@ -59,6 +60,34 @@ test("catalog label selection honors both editions, exact finish and the narrow 
     assert.deepEqual((await run(["Holofoil","Unlimited Holofoil"])).variants, []);
     assert.deepEqual((await run(["Reverse Holofoil"])).variants, []);
     assert.deepEqual((await run([])).variants, []);
+});
+
+test("Find resolves edition-only Jungle and Fossil labels for their numbered non-holo printings", async () => {
+    const labels = ["Unlimited", "1st Edition", "Unlimited"];
+    for (const [set, number, total, rarity, edition, expected] of [
+        ["Jungle", "19", "64", "Rare", "unlimited", "Unlimited"],
+        ["Jungle", "026", "64", "Rare", "first-edition", "1st Edition"],
+        ["Jungle", "51", "64", "Common", "first-edition", "1st Edition"],
+        ["Fossil", "20", "62", "Rare", "unlimited", "Unlimited"],
+        ["Fossil", "31", "62", "Uncommon", "first-edition", "1st Edition"]
+    ]) {
+        const { variants } = await run(labels, edition, set, "non-holo", rarity, undefined, number, total);
+        assert.deepEqual(variants, [expected]);
+        assert.deepEqual((await run(labels, edition, set, "holo", rarity, undefined, number, total)).variants, []);
+    }
+});
+
+test("bare edition labels cannot invent a finish for a holo, wrong rarity, mismatched fraction or unsupported set", () => {
+    const detail = { set: { name: "Jungle" }, rarity: "Rare", number: "19", total_set_number: "64",
+        prices: [{variant:"Unlimited"}, {variant:"1st Edition"}] };
+    for (const patch of [{ number: "16" }, { number: "33" }, { number: "65" }, { rarity: "Common" },
+        { rarity: "Holo Rare" }, { number: "19a" }, { number:"19/62" }, { total_set_number: "18/64" },
+        { total_set_number: "62" }, { total_set_number: null }, { set:{name:"Jungle promo"} },
+        { set: {name:"Fossil"}, number:"15", total_set_number:"62" }]) {
+        assert.deepEqual(priceVariants({ ...detail, ...patch }), []);
+    }
+    assert.equal(variantFor({ ...detail, number: "019/064" }, "non-holo"), "Unlimited");
+    assert.equal(variantFor({ ...detail, total_set_number:"19/64" }, "non-holo", true), "1st Edition");
 });
 
 test("Find can score a prior forecast from its existing PKMNPrices page even without a new winning pair", async () => {
