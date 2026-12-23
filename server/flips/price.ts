@@ -9,6 +9,9 @@ import type { FlipKind } from "./match.ts";
 // What a card resells for: the app's own value, one estimate per condition (or the slab's).
 // The number of sales is only those in that same condition, because it sets how fast a copy sells.
 
+/** Fewer sales than this say too little about what a card resells for. */
+export const MIN_SALES = 3;
+
 export type ResaleKey = ConditionCode | "slab";
 export type ResalePrices = Partial<Record<ResaleKey, ResaleEstimate>>;
 /** The prices, and the card's photo once it's known to show this edition. */
@@ -19,19 +22,21 @@ export function resalePrices(value: CardValue, today: string): ResalePrices {
     const { target } = value;
     if (target.kind === "graded") {
         const { price, salesUsed, windowDays } = value.estimate;
-        return price === null ? {} : { slab: estimate(price, windowDays ?? 180, salesUsed) };
+        return price === null || salesUsed < MIN_SALES ? {} : { slab: estimate(price, windowDays ?? 180, salesUsed) };
     }
     const prices: ResalePrices = {};
     for (const { condition, price, windowDays } of value.conditions) {
         if (condition === "any" || price === null) continue;
         const days = windowDays ?? 180;
-        prices[condition] = estimate(price, days, value.sales.filter(sale => sale.graph && sale.condition === condition && daysBetween(sale.soldOn, today) <= days).length);
+        const sales = value.sales.filter(sale => sale.graph && sale.condition === condition && daysBetween(sale.soldOn, today) <= days).length;
+        if (sales >= MIN_SALES) prices[condition] = estimate(price, days, sales);
     }
     return prices;
 }
 
-/** Its own `get` leaves out the JustTCG second opinion, which the price doesn't use and the search would wait for. */
-export async function flipPrices(printing: CardPrinting, target: FlipKind, signal?: AbortSignal, value: typeof valueCard = (request, stop) => valueCard(request, stop, { get: pkmnPricesGet })): Promise<ResaleResult> {
+/** Its own `get` leaves out the JustTCG second opinion, and no AI is spent on
+ * which edition a catalog photo shows: the search's AI budget goes to the copies' own photos. */
+export async function flipPrices(printing: CardPrinting, target: FlipKind, signal?: AbortSignal, value: typeof valueCard = (request, stop) => valueCard(request, stop, { get: pkmnPricesGet, label: async () => null, log: async () => {} })): Promise<ResaleResult> {
     try {
         const result = await value({ catalogId: printing.catalogId, finish: printing.finish, firstEdition: printing.edition === "first-edition",
             target: target.kind === "raw" ? { kind: "raw", condition: "NM" } : target }, signal);

@@ -8,9 +8,8 @@ import { finishesOf } from "../pricing/printing-variants.ts";
 import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
 import { parseConditionPrices } from "../value/market-data.ts";
 import { findCardForValue, hasFirstEdition, printingFrom, printingOptions } from "../value/service.ts";
-import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { FLIP_CONDITIONS, type FlipKind, type FlipPrinting } from "./match.ts";
-import { byWorth, type FlipCandidate } from "./search.ts";
+import { byWorth, FLIP_CARDS, type FlipCandidate } from "./search.ts";
 
 // What a flip search covers: a set's most valuable cards, or the card that was typed.
 // PKMNPrices charges one credit per row, so a set costs its rows and one record per card.
@@ -44,14 +43,17 @@ export async function flipCatalog(query: string, signal?: AbortSignal, { get, fi
     const slab = typedSlab(query), text = query.replace(SLAB_TEXT, " ").replace(/\s+/g, " ").trim();
     let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
     const key = setKey(catalogSetName(text));
+    // "Celebrations: Classic Collection" keeps both halves here; elsewhere the part before a colon is a set code.
+    const names = (name: string) => [setKey(name), setKey(name.replace(/:/g, " "))];
+    const wantedSets = [key, ...SUBSETS.map(subset => `${key} ${subset}`)];
     const sets = key ? rows(await get("/sets?" + new URLSearchParams({ name: key, language: "English", per_page: "8", page: "1" }), 24 * 7))
-        .filter(set => typeof set.name === "string" && [key, ...SUBSETS.map(subset => `${key} ${subset}`)].includes(setKey(set.name))) : [];
+        .filter(set => typeof set.name === "string" && names(set.name).some(name => wantedSets.includes(name))) : [];
     signal?.throwIfAborted();
     let label = query, ids: number[], wanted: ((entry: FlipPrinting) => boolean) | null = null;
     if (sets.length) {
         label = String((sets.find(set => setKey(set.name) === key) ?? sets[0]!).name).replace(/^[a-z0-9]+:\s*/i, "");
         const lists = await Promise.all(sets.map(set => get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
-            condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(Math.ceil(EBAY_SEARCH_CALL_CAP / sets.length)), page: "1" }), 24)));
+            condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(Math.ceil(FLIP_CARDS / sets.length)), page: "1" }), 24)));
         ids = lists.flatMap(list => rows(list).map(row => row.id as number));
     } else {
         // "Umbreon VMAX 215/203" already says which card; anything looser goes to the finder, which may use AI.
@@ -73,5 +75,5 @@ export async function flipCatalog(query: string, signal?: AbortSignal, { get, fi
         // Printings that weren't asked for stay, so their listings aren't taken for the one that was.
         return { cardId, printings, ...(wanted && { only: printings.filter(wanted).map(entry => entry.printing.variant) }) };
     })));
-    return { label, target, cards: byWorth(cards.filter(card => card.printings.length && card.only?.length !== 0)).slice(0, EBAY_SEARCH_CALL_CAP) };
+    return { label, target, cards: byWorth(cards.filter(card => card.printings.length && card.only?.length !== 0)).slice(0, FLIP_CARDS) };
 }

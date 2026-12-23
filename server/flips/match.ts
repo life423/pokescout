@@ -21,12 +21,13 @@ export interface FlipItem {
     itemGroupType?: string;
     itemEndDate?: string;
     seller?: { feedbackPercentage?: string };
+    image?: { imageUrl?: string };
 }
 /** One printing of a card with the catalog's price per condition, in dollars. */
 export interface FlipPrinting { printing: CardPrinting; guide: Partial<Record<ConditionCode, number>> }
 /** What a search is for: raw copies in the condition each title states, or one exact slab. */
 export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }>;
-export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; listing: FlipListing }
+export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; image: string | null; listing: FlipListing }
 
 /** Damaged copies are never offered: titles say too little about how bad the damage is. */
 export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
@@ -34,6 +35,8 @@ const MIN_FEEDBACK = 95;
 // Later prints that carry the original card's name and number.
 const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|world championships?|championship deck)\b/i;
 
+/** The seller is pointing at a flaw the title won't name. */
+const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
 const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii)\b(?!\s*\/)/i;
 // Spellings the sale rules miss.
 const OTHER_LANGUAGE = /\b(?:portug\w*|brazil\w*|jap|jpn?|dutch|polish|russian)\b/i;
@@ -84,7 +87,7 @@ function asSale(item: FlipItem, id: number, day: string): SoldSale {
 }
 function forSale(item: FlipItem, now: number): boolean {
     const price = Number(item.price?.value), feedback = Number.parseFloat(item.seller?.feedbackPercentage ?? "");
-    return /^v1\|\d{9,15}\|0$/.test(item.itemId) && Boolean(item.title) && !item.itemGroupType && !excludedTitle(item.title!) &&
+    return /^v1\|\d{9,15}\|0$/.test(item.itemId) && Boolean(item.title) && !item.itemGroupType && !excludedTitle(item.title!) && !WARNING.test(item.title!) &&
         item.price?.currency === "USD" && Number.isFinite(price) && price > 0 &&
         Boolean(item.buyingOptions?.includes("FIXED_PRICE")) && !item.buyingOptions!.includes("AUCTION") &&
         !(item.itemEndDate && Date.parse(item.itemEndDate) <= now) && !(feedback < MIN_FEEDBACK);
@@ -104,7 +107,7 @@ export function matchListings<T extends FlipItem>(items: readonly T[], printings
             if (target.kind === "raw" && !(FLIP_CONDITIONS as readonly unknown[]).includes(condition)) continue;
             const item = fitting[sale.id]!, shipping = quoteShipping(item), usual = condition ? guide[condition as ConditionCode] : undefined;
             if (usual && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) continue;
-            found.set(item.itemId, { printing, condition: condition as ConditionCode | null, listing: {
+            found.set(item.itemId, { printing, condition: condition as ConditionCode | null, image: item.image?.imageUrl ?? null, listing: {
                 itemId: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, itemCents: Math.round(sale.price * 100),
                 shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: item.buyingOptions!.includes("BEST_OFFER"),
             } });

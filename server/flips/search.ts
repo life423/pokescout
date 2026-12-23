@@ -1,12 +1,17 @@
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { sellerSetName } from "../../shared/sets.ts";
 import type { CardPrinting } from "../../shared/market-value.ts";
+import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { TOO_CHEAP, type FlipKind, type FlipPrinting } from "./match.ts";
 
 // The eBay side of a flip search: one Browse call per card, most valuable card first.
 
 export const FLIP_PAGE_SIZE = 200;
+/** Most would-be flips one search photo-checks; each reads its full listing once. */
+export const PHOTO_CHECKS = 8;
+/** Cards one search covers, one eBay call each. The rest of the 30-call cap is kept for the photo checks. */
+export const FLIP_CARDS = EBAY_SEARCH_CALL_CAP - PHOTO_CHECKS;
 /** One card's printings, which one eBay search covers. */
 export interface FlipCandidate {
     cardId: number;
@@ -24,12 +29,12 @@ function numbers(number: string): string[] {
     const parsed = normalizeCardNumber(number), [local = "", total] = number.split("/");
     return [...new Set([number, ...parsed?.numberPrefix === "" && total && /^\d+$/.test(local) ? [`${local.padStart(3, "0")}/${total}`] : []])];
 }
-/** eBay needs every word outside the brackets and any one inside them. */
+/** eBay needs every word outside the brackets and any one inside them. A full number finds the card without its
+ * set's name, which on its own would fill the page with the set's other cards. */
 export function flipQuery({ name, number, set }: CardPrinting, target: FlipKind): string {
     const slab = target.kind === "graded" ? ` ${target.grader} ${target.grade}` : "";
-    const build = (printing: string[]) => `${canonicalCatalogName(name)} (${printing.join(",")})${slab}`;
-    const full = build([...numbers(number), sellerSetName(set)]);
-    return full.length <= 100 ? full : build(numbers(number));
+    const printing = number.includes("/") ? `(${numbers(number).join(",")})` : `${number} ${sellerSetName(set).replace(/[^\p{L}\p{N}&' ]+/gu, " ")}`;
+    return `${canonicalCatalogName(name)} ${printing}${slab}`.replace(/\s+/g, " ").slice(0, 100);
 }
 export function flipParameters(card: FlipCandidate, target: FlipKind): URLSearchParams {
     const prices = guides(card);
