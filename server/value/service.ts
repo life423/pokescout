@@ -17,7 +17,7 @@ import { resolveCatalog, type CatalogResolution } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
 import { planSearch, requestedYear, SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
-import { EX_SET, matchesDatedCard, matchesDatedOption, matchesRequest, priceQuery, valueCatalog } from "./dated-catalog.ts";
+import { matchesDatedCard, matchesDatedOption, matchesRequest, priceQuery, valueCatalog } from "./dated-catalog.ts";
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
@@ -397,7 +397,7 @@ async function findByWords(input: string, signal: AbortSignal | undefined, print
     // Move only a contiguous set phrase. Keep the year and finish in
     // the text sent to printingOptions even when they follow the set.
     const suffix = after.replace(NOISE, " ").trim();
-    const set = EX_SET.test(suffix) && after.includes(suffix) && /\b(?:19|20)\d{2}\b/.test(before + " " + after) ? suffix : null;
+    const set = suffix && before.replace(NOISE, " ").trim() && after.includes(suffix) && /\b(?:19|20)\d{2}\b/.test(before + " " + after) ? suffix : null;
     const name = [before, set ? after.replace(set, " ") : after].join(" ").replace(/\s+/g, " ").trim();
     const number = (collector?.[1] ?? collector?.[2])?.replace(/\s/g, "") ?? null;
     const options = name ? await printings({ name, number, set }, signal) : [];
@@ -413,12 +413,16 @@ const setNames = (catalogSet: string, typed: string) => { const have = new Set(s
 // printed suffix from the set without abandoning any remaining words.
 const speciesNames = new Set(POKEMON_NAMES.map(name => name.toLowerCase()));
 function datedWords(text: string) {
+    // Owner names and trainer titles can precede this full set label without a number separator.
+    const classic = /^(.+?)\s+(Celebrations\s*:?\s+Classic Collection)$/i.exec(text);
+    if (classic) return { name: classic[1]!, set: classic[2] };
     const words = text.split(" ");
     const start = /^(?:mega|m)$/i.test(words[0]!) ? 1 : 0;
     for (let length = Math.min(start + 4, words.length); length > start; length--) {
         if (!speciesNames.has(words.slice(start, length).join(" ").toLowerCase())) continue;
         if (start && /^[xy]$/i.test(words[length] ?? "") && /^ex$/i.test(words[length + 1] ?? "")) length++;
         if (/^(?:ex|gx|v|vmax|vstar|v-union|lv\.x)$/i.test(words[length] ?? "")) length++;
+        if (/^\(delta species\)$/i.test(words.slice(length, length + 2).join(" "))) length += 2;
         return { name: words.slice(0, length).join(" "), set: words.slice(length).join(" ") || undefined };
     }
     return { name: text, set: undefined };

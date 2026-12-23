@@ -148,11 +148,12 @@ const datedExamples = [
 ] as const;
 
 type DatedExample = readonly [number, string, string, string, string, string, string?];
-async function datedFixture(row: DatedExample, words: boolean, changes: { year?: number; number?: string; set?: string; priceName?: string; cardNumber?: string; typedWords?: string; localId?: string; omitSet?: boolean } = {}) {
+async function datedFixture(row: DatedExample, words: boolean, changes: { year?: number; number?: string; set?: string; priceName?: string; cardNumber?: string; typedName?: string; typedWords?: string; localId?: string; omitSet?: boolean } = {}) {
     const [year, name, number, set, priceSet, setId, typedSet = set] = row;
     const [local, total] = number.split("/");
     const localId = changes.localId ?? local;
     const printedNumber = changes.cardNumber ?? number;
+    const typedName = changes.typedName ?? name;
     const card = { id: setId + "-" + localId, localId, name, set: { id: setId, name: set }, variants: { holo: true } };
     const setDetail = { ...card.set, cardCount: { official: Number(total) || 0 }, releaseDate: String(changes.year ?? year) + "-01-01" };
     const dated = async (request: CatalogQuery) => resolveCatalog(request, {
@@ -182,11 +183,11 @@ async function datedFixture(row: DatedExample, words: boolean, changes: { year?:
     const plan = createSearchPlanner({
         interpret: async input => {
             if (words) throw new SearchInterpretationError("Unsupported grade");
-            return { input, criteria: { name, set: changes.omitSet ? "" : typedSet, number: printedNumber }, year, source: "ai", notes: [], ambiguous: [] };
+            return { input, criteria: { name: typedName, set: changes.omitSet ? "" : typedSet, number: printedNumber }, year, source: "ai", notes: [], ambiguous: [] };
         },
         catalog: (query, options) => valueCatalog(query, options, dated), photoEditions: async items => items,
     });
-    const input = changes.typedWords ?? [year, name, printedNumber, changes.omitSet ? "" : typedSet, words ? "SGC 9" : ""].join(" ").trim();
+    const input = changes.typedWords ?? [year, typedName, printedNumber, changes.omitSet ? "" : typedSet, words ? "SGC 9" : ""].join(" ").trim();
     const result = await findCardForValue(input, undefined, { plan, get, printings });
     return { options: result.options, paths };
 }
@@ -260,6 +261,27 @@ test("a parent-set gallery number cannot match a sibling set or different fracti
 test("the words path keeps Mega in a printed name when a year and set follow", async () => {
     const row: DatedExample = [2026, "Mega Lucario ex", "113/217", "Ascended Heroes", "ME: Ascended Heroes", "me02.5"];
     assert.deepEqual((await datedFixture(row, true)).options.map(o => o.name), ["Mega Lucario ex"]);
+});
+
+test("Classic Collection preserves named reprints and the price catalog's printed-number conventions", async () => {
+    const classic = "Celebrations Classic Collection", label = "Celebrations: Classic Collection";
+    for (const [name, priceName, number, localId] of [
+        ["Shining Magikarp", "Shining Magikarp", "66/64", "CC010"],
+        ["_____'s Pikachu", "______'s Pikachu", "24/53", "CC008"],
+        ["Gardevoir ex", "Gardevoir ex (Delta Species)", "93/101", "CC014"],
+    ] as const) for (const words of [false, true]) {
+        const row: DatedExample = [2021, name, number, classic, label, "cel25cc", label];
+        const { options } = await datedFixture(row, words, { priceName, localId });
+        assert.deepEqual(options.map(o => [o.name, o.number, o.set]), [[priceName, number, label]], name);
+        assert.equal((await datedFixture(row, words, { priceName, localId, cardNumber: "" })).options.length, 1);
+        if (localId === "CC008")
+            assert.equal((await datedFixture(row, words, { priceName, localId, cardNumber: "#24" })).options.length, 1);
+        if (localId === "CC014") {
+            assert.equal((await datedFixture(row, words, { typedName: priceName, priceName, localId, omitSet: true, cardNumber: "" })).options.length, 1);
+            assert.deepEqual((await datedFixture(row, words, { priceName: "Gardevoir ex (Primal Clash)", localId })).options, []);
+        }
+        assert.deepEqual((await datedFixture(row, words, { priceName, localId, set: "Celebrations" })).options, []);
+    }
 });
 
 test("provider spelling keeps the year and finish on either side of an EX set", async () => {

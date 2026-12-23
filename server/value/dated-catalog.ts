@@ -11,7 +11,7 @@ type Request = { name: string; set?: string | null; number?: string | null };
 // can never become the same set just because the words after the colon agree.
 const SERIES = /^(xy|sm|sv|swsh|ex|me)(\d+(?:\.\d+)?)?\s*[-–—:]\s*/i;
 const CATALOG_SERIES = /^(xy|sm|sv|swsh|ex|me)(\d+(?:\.\d+)?)/i;
-export const EX_SET = /^EX\s+(?=Unseen Forces$|Dragon$|Dragon Frontiers$|Sandstorm$|Hidden Legends$)/i;
+const EX_SET = /^EX\s+(?=Unseen Forces$|Dragon$|Dragon Frontiers$|Sandstorm$|Hidden Legends$)/i;
 export const priceSet = (name: string) => /^base$/i.test(name.trim()) ? "Base Set" : name;
 const CLASSIC = "Celebrations Classic Collection";
 
@@ -60,13 +60,24 @@ const classicNumbers: Record<string, readonly [name: string, number: string]> = 
     CC001: ["Blastoise", "2/102"], CC002: ["Charizard", "4/102"], CC003: ["Venusaur", "15/102"],
     CC004: ["Imposter Professor Oak", "73/102"], CC005: ["Dark Gyarados", "8/82"],
     CC006: ["Here Comes Team Rocket!", "15/82"], CC007: ["Rocket's Zapdos", "15/132"],
-    CC008: ["_____'s Pikachu", "24"], CC009: ["Cleffa", "20/111"], CC010: ["Shining Magikarp", "66/64"],
+    // Birthday Pikachu prints just #24. The price catalog uses the promo series total of 53.
+    CC008: ["_____'s Pikachu", "24/53"], CC009: ["Cleffa", "20/111"], CC010: ["Shining Magikarp", "66/64"],
     CC011: ["Team Magma's Groudon", "9/95"], CC012: ["Rocket's Admin.", "86/109"], CC013: ["Mew ex", "88/92"],
     CC014: ["Gardevoir ex", "93/101"], CC015: ["Umbreon ☆", "17/17"], CC016: ["Claydol", "15/106"],
     CC017: ["Luxray GL LV.X", "109/111"], CC018: ["Garchomp C LV.X", "145/147"], CC019: ["Donphan", "107/123"],
     CC020: ["Reshiram", "113/114"], CC021: ["Zekrom", "114/114"], CC022: ["Mewtwo EX", "54/99"],
     CC023: ["Xerneas EX", "97/146"], CC024: ["M Rayquaza EX", "76/108"], CC025: ["Tapu Lele GX", "60/145"],
 };
+
+const deltaGardevoir = "Gardevoir ex (Delta Species)";
+function priceCardName(choice: CatalogChoice) {
+    return choice.catalogId === "cel25cc-CC014" && choice.year === 2021 && choice.set === CLASSIC && sameCatalogName(choice.name, "Gardevoir ex")
+        ? deltaGardevoir : choice.name;
+}
+
+function matchesName(choice: CatalogChoice, name: string) {
+    return sameCatalogName(choice.name, name) || sameCatalogName(priceCardName(choice), name);
+}
 
 function printedChoice(choice: CatalogChoice): CatalogChoice {
     if (choice.year !== 2021 || choice.set !== CLASSIC || choice.catalogId !== "cel25cc-" + choice.number) return choice;
@@ -83,11 +94,13 @@ export async function valueCatalog(query: CatalogQuery, options?: Parameters<typ
     if (query.year == null) return lookup(query, options);
     const set = query.set && requestedSet(query.set, query.number);
     const number = query.number;
+    const mayBeClassic = query.year === 2021 && (!set || set.toLowerCase() === CLASSIC.toLowerCase());
+    const name = mayBeClassic && sameCatalogName(query.name, deltaGardevoir) ? "Gardevoir ex" : query.name;
     // When no set was typed both a normal printing and the reprint can fit.
     // Read the dated name page once and compare their actual printed numbers.
-    const classic = number && query.year === 2021 && (!set || set.toLowerCase() === CLASSIC.toLowerCase())
-        && Object.values(classicNumbers).some(([name, printed]) => sameCatalogName(name, query.name) && matchesNumber(number, printed));
-    const request = { ...query, ...(set && { set }) };
+    const classic = number && mayBeClassic
+        && Object.values(classicNumbers).some(([printedName, printed]) => sameCatalogName(printedName, name) && matchesNumber(number, printed));
+    const request = { ...query, name, ...(set && { set }) };
     if (classic) delete request.number;
     else if (number && gallery(number)) request.number = number.split("/")[0];
     const result = await lookup(request, { ...options, preferred: null });
@@ -103,14 +116,14 @@ function allowsYear(set: string, year: number) {
 
 export function matchesRequest(card: Request, choice: CatalogChoice, year: number) {
     return choice.year === year && allowsYear(choice.set, year) && !/\bpromos?\b/i.test(choice.set) &&
-        sameCatalogName(card.name, choice.name) && (!card.set || matchesSet(choice, card.set, card.number)) &&
+        matchesName(choice, card.name) && (!card.set || matchesSet(choice, card.set, card.number)) &&
         (!card.number || matchesNumber(card.number, choice.number) ||
             Boolean(gallery(card.number)) && compareCardNumbers(card.number, choice.number) === true);
 }
 
 export function matchesDatedCard(reference: CatalogChoice, card: Identity) {
     const a = normalizeCardNumber(reference.number), b = normalizeCardNumber(card.number);
-    return reference.year != null && allowsYear(card.set, reference.year) && sameCatalogName(reference.name, card.name) &&
+    return reference.year != null && allowsYear(card.set, reference.year) && matchesName(reference, card.name) &&
         matchesSet(reference, card.set) && compareCardNumbers(reference.number, card.number) === true &&
         (a?.total === b?.total && a?.totalPrefix === b?.totalPrefix || a?.total == null && gallery(card.number) != null);
 }
@@ -125,5 +138,5 @@ export function priceQuery(choice: CatalogChoice, set: string, requested?: strin
     // For series whose providers use different set labels, look up the name
     // and number once. matchesDatedCard checks the exact set before display.
     const alias = CATALOG_SERIES.test(choice.catalogId) || choice.catalogId.startsWith("cel25cc-") || /&|\band\b/i.test(choice.set);
-    return { name: choice.name, number, ...(!alias && { set: priceSet(set) }) };
+    return { name: priceCardName(choice), number, ...(!alias && { set: priceSet(set) }) };
 }
