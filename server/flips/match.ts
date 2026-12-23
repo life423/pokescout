@@ -20,6 +20,7 @@ export interface FlipItem {
     buyingOptions?: string[];
     itemGroupType?: string;
     itemEndDate?: string;
+    itemCreationDate?: string;
     seller?: { feedbackPercentage?: string };
     image?: { imageUrl?: string };
 }
@@ -114,6 +115,7 @@ export function matchListings<T extends FlipItem>(items: readonly T[], printings
             found.set(item.itemId, { printing, condition: condition as ConditionCode | null, image: item.image?.imageUrl ?? null, listing: {
                 itemId: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, itemCents: Math.round(sale.price * 100),
                 shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: item.buyingOptions!.includes("BEST_OFFER"),
+                ...(Number.isFinite(Date.parse(item.itemCreationDate ?? "")) && { listedAt: new Date(item.itemCreationDate!).toISOString() }),
             } });
         }
     }

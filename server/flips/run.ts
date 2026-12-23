@@ -53,6 +53,10 @@ function groupsOf(candidate: FlipCandidate, matched: readonly MatchedListing[]):
     });
 }
 const SLACK = 1.25;
+/** The most worth paying for a copy, shipping included, if the card resold at the catalog's price. */
+export function mostAtGuide(guide: number): number | null {
+    return mostToPay(saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw").keepCents, 0);
+}
 /** The cheapest copy's delivered price against the most worth paying if the card resold at the catalog's price: under 1 is
  * likely a flip. Null when no copy could be one. The catalog has no slab prices, so slabs rank by the card's own worth. */
 function reach({ entry, copies }: Group): number | null {
@@ -60,15 +64,14 @@ function reach({ entry, copies }: Group): number | null {
         if (key === "slab") return [1 / Math.max(1, entry.guide.NM ?? 1)];
         const guide = entry.guide[key];
         if (!guide) return [];
-        const { keepCents } = saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw");
-        const limit = mostToPay(keepCents, 0);
+        const limit = mostAtGuide(guide);
         return limit === null ? [] : [Math.min(...matches.map(({ listing }) => listing.itemCents + (listing.shippingCents ?? 0))) / limit];
     });
     return ratios.length ? Math.min(...ratios) : null;
 }
 
 /** Looser than anyone's goals, so whatever the page could call a flip has had its photos checked. */
-const ANY_FLIP: FlipSettings = { ...FLIP_DEFAULTS, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 500, minReturn: .05, sellWithinDays: 180 } };
+export const ANY_FLIP: FlipSettings = { ...FLIP_DEFAULTS, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 500, minReturn: .05, sellWithinDays: 180 } };
 /** Checks the photos of every copy that could be a flip: each card's best first, so one card's bad copies can't use up the checks. A copy in worse shape than its title says moves to
  * the condition it's really in; one that fails, or that there was no budget left to check, is left out. Returns what stopped it early. */
 async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: FlipKind, check: (group: Group, id: string) => ReturnType<typeof checkPhotos>, signal?: AbortSignal): Promise<unknown[]> {

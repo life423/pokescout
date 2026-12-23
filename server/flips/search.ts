@@ -29,20 +29,42 @@ function numbers(number: string): string[] {
     const parsed = normalizeCardNumber(number), [local = "", total] = number.split("/");
     return [...new Set([number, ...parsed?.numberPrefix === "" && total && /^\d+$/.test(local) ? [`${local.padStart(3, "0")}/${total}`] : []])];
 }
+const MAX_QUERY = 100;
+/** Cards grouped so one search covers each group's numbers. A bare number such as "131" matches far too much to watch. */
+export function numberGroups(cards: readonly FlipCandidate[]): { query: string; cards: FlipCandidate[] }[] {
+    const groups: { query: string; cards: FlipCandidate[] }[] = [];
+    for (const card of cards) {
+        const { number } = card.printings[0]!.printing;
+        if (!/[a-z/]/i.test(number)) continue;
+        const last = groups.at(-1), asked = last?.query.slice(1, -1).split(",") ?? [];
+        const query = `(${[...new Set([...asked, ...numbers(number)])].join(",")})`;
+        if (last && query.length <= MAX_QUERY) { last.query = query; last.cards.push(card); }
+        else groups.push({ query: `(${numbers(number).join(",")})`, cards: [card] });
+    }
+    return groups;
+}
 /** eBay needs every word outside the brackets and any one inside them. A full number finds the card without its
  * set's name, which on its own would fill the page with the set's other cards. */
 export function flipQuery({ name, number, set }: CardPrinting, target: FlipKind): string {
     const slab = target.kind === "graded" ? ` ${target.grader} ${target.grade}` : "";
     const printing = number.includes("/") ? `(${numbers(number).join(",")})` : `${number} ${sellerSetName(set).replace(/[^\p{L}\p{N}&' ]+/gu, " ")}`;
-    return `${canonicalCatalogName(name)} ${printing}${slab}`.replace(/\s+/g, " ").slice(0, 100);
+    return `${canonicalCatalogName(name)} ${printing}${slab}`.replace(/\s+/g, " ").slice(0, MAX_QUERY);
 }
 export function flipParameters(card: FlipCandidate, target: FlipKind): URLSearchParams {
     const prices = guides(card);
     // Far below the cheapest price are proxies, code cards and other cards; far above the best one nothing affects a flip.
     const low = Math.floor(Math.min(...prices) * (target.kind === "raw" ? TOO_CHEAP : .25)), high = target.kind === "raw" ? Math.ceil(worth(card) * 1.5) : "";
     const range = prices.length ? `,price:[${low}..${high}],priceCurrency:USD` : "";
+    return listingParameters(flipQuery(card.printings[0]!.printing, target), "price", target, range);
+}
+/** The newest listings of a group of cards. */
+export function newestParameters({ query, cards }: { query: string; cards: readonly FlipCandidate[] }): URLSearchParams {
+    const prices = cards.flatMap(guides);
+    return listingParameters(query, "newlyListed", { kind: "raw" }, `,price:[${Math.floor(Math.min(...prices) * TOO_CHEAP)}..${Math.ceil(Math.max(...prices))}],priceCurrency:USD`);
+}
+function listingParameters(q: string, sort: "price" | "newlyListed", target: FlipKind, range: string): URLSearchParams {
     return new URLSearchParams({
-        q: flipQuery(card.printings[0]!.printing, target), category_ids: "183454", sort: "price",
+        q, category_ids: "183454", sort,
         // Sellers in the US only, so no copy arrives with an import charge the listing didn't show.
         filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{${target.kind === "raw" ? "4000" : "2750"}}${range}`,
         limit: String(FLIP_PAGE_SIZE),

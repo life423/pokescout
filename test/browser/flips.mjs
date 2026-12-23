@@ -35,6 +35,17 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     };
     const heading = text => page.getByRole("heading", { level: 1, name: text }).waitFor();
 
+    // The start page lists what the watch found; a card opens and Back returns to the start.
+    await open();
+    const fresh = page.getByRole("region", { name: "New flips" });
+    await fresh.getByText("Watching 110 fast-selling cards for new listings. Last checked 12 minutes ago.").waitFor();
+    await fresh.getByText("Listed 25 minutes ago").waitFor();
+    await fresh.locator('button[data-card="me6-117"]').click();
+    await heading("Kecleon");
+    assert.match(page.url(), /q=New\+listings&card=me6-117/);
+    await page.getByRole("button", { name: "All flips" }).click();
+    await fresh.waitFor();
+
     // No card in mind: start from what sells fastest, then check the next batch.
     await open();
     await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).click();

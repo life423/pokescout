@@ -14,6 +14,8 @@ export interface FlipListing {
     shippingCents: Cents | null;
     importCents?: Cents;
     acceptsOffers: boolean;
+    /** When the seller listed it. */
+    listedAt?: string;
 }
 
 /** One exact card in one condition or grade, with its matching copies for sale. */
@@ -39,6 +41,8 @@ export interface FlipMarket {
     partial?: boolean;
     /** The search that checks the next batch of cards, when there is one. */
     next?: string;
+    /** The watch for new listings: when it last looked, and at how many cards. */
+    watch?: { checkedAt: string; cards: number };
 }
 
 export interface FlipSettings { costs: FlipCosts; targets: FlipTargets }

@@ -1,5 +1,5 @@
 import type { FlipCard, FlipMarket } from "../../../../shared/calculators/market.ts";
-import { popularBatch, popularQuery } from "../../../../shared/flips.ts";
+import { isNewQuery, popularBatch, popularQuery } from "../../../../shared/flips.ts";
 import popular from "../../popular-cards.json" with { type: "json" };
 
 // Made-up prices for real cards, so the screens can be used before eBay and the
@@ -43,6 +43,13 @@ const CARDS: FlipCard[] = [
 const plain = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9/]+/g, " ").trim();
 
 export async function sampleMarket(query: string): Promise<FlipMarket> {
+    if (isNewQuery(query)) {
+        const listed = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+        return { label: "new listings", sample: true, watch: { checkedAt: listed(12), cards: 110 }, cards: [["me6-138", 25], ["me6-117", 130], ["me6-114", 260]].map(([id, minutes]) => {
+            const card = CARDS.find(entry => entry.id === id)!, [first, ...rest] = card.listings;
+            return { ...card, listings: [{ ...first!, listedAt: listed(minutes as number) }, ...rest] };
+        }) };
+    }
     const batch = popularBatch(query);
     if (batch !== null) return { label: "popular cards", sample: true, cards: [...CARDS].sort((a, b) => b.resale!.sales - a.resale!.sales).slice((batch - 1) * 9, batch * 9), ...(batch * 9 < CARDS.length && { next: popularQuery(batch + 1) }) };
     const wanted = plain(query), words = wanted.split(" ").filter(Boolean);

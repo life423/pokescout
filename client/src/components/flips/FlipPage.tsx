@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
-import { POPULAR_QUERY } from "../../../../shared/flips.ts";
+import { isNewQuery, NEW_QUERY, POPULAR_QUERY } from "../../../../shared/flips.ts";
 import { Drawer } from "../Drawer";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipCosts } from "./FlipCosts.tsx";
-import { FlipResults } from "./FlipResults.tsx";
+import { FlipResults, NewFlips } from "./FlipResults.tsx";
 import { Goals, Icon } from "./parts.tsx";
 import { loadFlips } from "./load.ts";
 import { readSettings, saveSettings } from "./settings.ts";
@@ -58,6 +58,16 @@ export function FlipPage({ load = loadFlips }: {
         return () => controller.abort();
     }, [place.query, attempt, load]);
 
+    // The start page shows what the server's watch has found; without one it just isn't there.
+    const [fresh, setFresh] = useState<FlipMarket | null>(null), atStart = !place.query;
+    useEffect(() => {
+        if (!atStart) return;
+        const controller = new AbortController();
+        load(NEW_QUERY, controller.signal).then(market => { if (!controller.signal.aborted) setFresh(market); }, () => {});
+        return () => controller.abort();
+    }, [atStart, load]);
+    const freshEntries = useMemo(() => fresh?.cards.map(card => cardFlips(card, settings)) ?? [], [fresh, settings]);
+
     const show = useCallback((next: Place) => { setPlace(next); setText(next.query); }, []);
     useEffect(() => {
         const back = () => {
@@ -84,9 +94,9 @@ export function FlipPage({ load = loadFlips }: {
         opened.current = null;
         if (clean === place.query && !place.card) setAttempt(n => n + 1); else go({ query: clean, card: null });
     }
-    function openCard(card: string) {
+    function openCard(card: string, query = place.query) {
         opened.current = { card, scrollY: window.scrollY };
-        go({ query: place.query, card });
+        go({ query, card });
         requestAnimationFrame(() => page.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true }));
     }
     function closeCard() {
@@ -99,7 +109,7 @@ export function FlipPage({ load = loadFlips }: {
     const market = place.query && result.state === "ready" ? result.market : null;
     const entries = useMemo(() => market?.cards.map(card => cardFlips(card, settings)) ?? [], [market, settings]);
     // A search that matches one card goes straight to it.
-    const single = entries.length === 1 ? entries[0] : null;
+    const single = entries.length === 1 && !isNewQuery(place.query) ? entries[0] : null;
     const card = single ?? (place.card ? entries.find(entry => entry.card.id === place.card) : undefined);
     const openGoals = () => setGoalsOpen(true);
 
@@ -110,7 +120,7 @@ export function FlipPage({ load = loadFlips }: {
     </form>;
 
     return <div ref={page} className={styles.page}>
-        {market?.sample && <p className={styles.sample}><b>Sample prices.</b> Real eBay listings aren't connected yet.</p>}
+        {(atStart ? fresh : market)?.sample && <p className={styles.sample}><b>Sample prices.</b> Real eBay listings aren't connected yet.</p>}
         {market?.partial && <p className={styles.sample}><b>Some cards are missing.</b> This search stopped early. Search again in a few minutes.</p>}
         {!place.query ? <>
             <section className={styles.intro}>
@@ -120,6 +130,7 @@ export function FlipPage({ load = loadFlips }: {
                 {box}
                 <Goals settings={settings} onChange={openGoals} />
             </section>
+            {fresh?.watch && <NewFlips entries={freshEntries} watch={fresh.watch} onOpen={card => openCard(card, NEW_QUERY)} />}
             <h3>Or start with a set</h3>
             <ul className={styles.sets}>{SETS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
                 <span className={styles.fan} aria-hidden="true">{art.map(id => <img key={id} src={`/favorites/${id}.png`} alt="" decoding="async" />)}</span>
@@ -132,11 +143,13 @@ export function FlipPage({ load = loadFlips }: {
                 <h1>Flips didn't load</h1><p className={styles.lead}>Check your connection and try again.</p>
                 <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>
             </div>}
-            {market && !entries.length && <div className={styles.empty}>
+            {market && !entries.length && (isNewQuery(place.query) ? <div className={styles.empty}>
+                <h1>No new flips yet</h1><p className={styles.lead}>Fast-selling cards are checked for new listings through the day.</p>
+            </div> : <div className={styles.empty}>
                 <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
-            </div>}
+            </div>)}
             {market && entries.length > 0 && (card
-                ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : market.label === "popular cards" ? "All flips" : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
+                ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : market.label === "popular cards" || isNewQuery(place.query) ? "All flips" : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
                 : <FlipResults label={market.label} entries={entries} settings={settings} onGoals={openGoals} onOpen={openCard} />)}
             {market?.next && !place.card && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>Check more fast-selling cards</button>}
         </>}
