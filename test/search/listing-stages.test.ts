@@ -433,6 +433,22 @@ test("Find checks an apparent foil against the photographed plain printing befor
     twoSets.printingAssessment.observations.push({ feature: "expansion-symbol", value: "present", photoIndices: [2], evidence: "Jungle symbol on another card front." });
     const mixed = createListingReviewer({ ...base, ...analysisCache(() => twoSets), ...receiptStore(), details: async () => offer, finishPrinting: async () => exact as any });
     assert.equal((await mixed({ ...input, criteria: target })).identityTriage, "rejected");
+    // The same gallery stays out when the finish couldn't be read, or when one note covers both photos.
+    const review = async (symbols: { photoIndices: number[]; evidence: string }[], finish: boolean) => {
+        const value = structuredClone(photo);
+        if (!finish) value.observations = value.observations.filter(item => item.field !== "finish");
+        value.printingAssessment.observations = [...value.printingAssessment.observations.filter(item => item.feature !== "expansion-symbol"),
+            ...symbols.map(item => ({ feature: "expansion-symbol", value: "present", ...item }))];
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(value) : value);
+        const reviewer = createListingReviewer({ ...base, ...cache, ...receiptStore(), details: async () => offer, finishPrinting: async () => exact as any });
+        await reviewer({ ...input, criteria: target });
+        return (await reviewer({ ...input, criteria: target, mode: "deep" })).resolvedIdentity?.some(item => item.field === "finish" && item.source === "catalog") ?? false;
+    };
+    const fossil = { photoIndices: [1], evidence: "Fossil symbol next to the printed number." };
+    assert.equal(await review([fossil], false), true);
+    assert.equal(await review([fossil, { photoIndices: [2], evidence: "Jungle symbol on another card front." }], false), false);
+    assert.equal(await review([{ photoIndices: [1, 2], evidence: "Photo 1 shows the Fossil claw; photo 2 shows a Jungle flower." }], true), false);
+    assert.equal(await review([fossil, { photoIndices: [2], evidence: "A small symbol beside the number." }], false), true, "an unnamed symbol is not another set");
 });
 
 test("the full gallery can reject a card accepted by lightweight triage", async () => {

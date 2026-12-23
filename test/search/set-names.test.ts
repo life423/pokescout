@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { catalogSetName, sellerSetName } from "../../shared/sets.ts";
+import { catalogSetName, namesAnotherExpansion, sellerSetName } from "../../shared/sets.ts";
 import { conflicts, same } from "../../server/search/identity-values.ts";
 
 test("seller set codes, era names and base-set aliases identify whole expansions", () => {
@@ -27,4 +27,12 @@ test("graded searches use the set name sellers write and map it back to the cata
     for (const written of ["Expedition", "EXPEDITION", "Pokemon Expedition"]) assert.equal(catalogSetName(written), "Expedition Base Set");
     assert.equal(catalogSetName("2002 Expedition"), "2002 Expedition", "only a whole set name is mapped");
     assert.equal(catalogSetName("Aquapolis"), "Aquapolis");
+});
+
+test("a symbol note counts against a set only when it names a different one", () => {
+    for (const [note, set] of [["Jungle flower symbol", "Fossil"], ["Fossil claw; Jungle flower", "Fossil"], ["Base Set 2 symbol", "Base Set"], ["Dragon Frontiers symbol", "EX Dragon"], ["Celebrations mark", "Base Set"]] as const)
+        assert.equal(namesAnotherExpansion(note, set), true, note);
+    for (const [note, set] of [["Fossil claw", "Fossil"], ["A flower symbol", "Fossil"], ["Fossil symbol, not Jungle", "Fossil"], ["Expedition symbol", "Expedition Base Set"], ["Dragon symbol", "EX Dragon"],
+        ["Sun & Moon: Team Up symbol", "Team Up"], ["Celebrations symbol", "Celebrations: Classic Collection"], ["Silver Tempest symbol", "Silver Tempest Trainer Gallery"]] as const)
+        assert.equal(namesAnotherExpansion(note, set), false, note);
 });

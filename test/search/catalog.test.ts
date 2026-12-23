@@ -409,7 +409,9 @@ test("the finish lookup leaves a catalog that is down alone for five minutes", a
     let calls = 0, clock = 0, status: CatalogResolution["status"] = "unavailable";
     const card = { catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo" as const],
         exclusiveFinish: "holo" as const, sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" };
-    const lookup = createFinishLookup({ now: () => clock, resolve: async () => {
+    const lookup = createFinishLookup({ now: () => clock, resolve: async (_query, options) => {
+        // During the pause the catalog's own fetch is replaced, so nothing is asked of it.
+        if (options?.fetch) { await assert.rejects(options.fetch("", new AbortController().signal)); return { status: "unavailable", truncated: false, candidates: [] }; }
         calls++;
         return { status, truncated: false, candidates: status === "matched" ? [card] : [] };
     } });
@@ -434,4 +436,31 @@ test("a canceled finish lookup does not pause the next one", async () => {
     await assert.rejects(first, /stopped/);
     await lookup("Charizard", "4/102");
     assert.equal(calls, 2);
+});
+
+test("an outage for one card leaves another card's saved finishes usable, without new requests", async () => {
+    let down = false, requests = 0;
+    const saved = new Map<string, unknown>();
+    const good = fixtures();
+    const lookup = createFinishLookup({ now: () => 0, read: async key => saved.get(key) ?? null, write: async (key, value) => { saved.set(key, structuredClone(value)); },
+        resolve: (query, options) => resolveCatalog(query, { ready: async () => {}, fetch: async (url, signal) => {
+            requests++;
+            if (down) throw new Error("offline");
+            return good.deps.fetch(url, signal);
+        }, ...options }) });
+    assert.equal((await lookup("Charizard", "4/102"))?.catalogId, "base1-4");
+    down = true;
+    assert.equal(await lookup("Mewtwo", "10/102"), undefined);
+    const before = requests;
+    assert.equal((await lookup("Charizard", "4/102"))?.catalogId, "base1-4", "the saved record still counts");
+    assert.equal(await lookup("Blastoise", "2/102"), undefined);
+    assert.equal(requests, before, "nothing new is asked during the pause");
+});
+
+test("a slow saved-answer read can't hold a review past the finish lookup's wait", async () => {
+    const lookup = createFinishLookup({ wait: 20, read: () => new Promise(done => setTimeout(() => done(null), 400)), write: async () => {},
+        resolve: (query, options) => resolveCatalog(query, { ready: async () => {}, fetch: async () => [], ...options }) });
+    const started = performance.now();
+    assert.equal(await lookup("Charizard", "4/102"), undefined);
+    assert.ok(performance.now() - started < 300);
 });

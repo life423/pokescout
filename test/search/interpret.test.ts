@@ -94,6 +94,12 @@ test("Find keeps an attached EX or GX through spelling correction and a shortene
     }
     const partner = createSearchInterpreter({ interpret: async () => reading({ name: "Mimikyu-GX", number: "165/181" }) });
     await assert.rejects(partner("Gengar & Mimikyu-GX 165/181"), /omitted part/);
+    for (const [typed, name] of [["Gengar and Mimikyu-GX 165/181", "Mimikyu-GX"], ["Gengar & Mimikyu GX 165/181", "Mimikyu GX"], ["Mewtwo & Mew-GX 71/236", "Mew-GX"],
+        ["Arceus & Dialga & Palkia-GX 156/236", "Dialga & Palkia-GX"], ["Arceus and Dialga and Palkia-GX 156/236", "Dialga and Palkia-GX"]] as const)
+        await assert.rejects(createSearchInterpreter({ interpret: async () => reading({ name, number: typed.split(" ").at(-1)! }) })(typed), /omitted part/, typed);
+    for (const [typed, name, wanted] of [["Gengar and Mimikyu-GX 165/181", "Gengar & Mimikyu", "Gengar & Mimikyu-GX"], ["Arceus & Dialga & Palkia-GX 156/236", "Arceus & Dialga & Palkia-GX", "Arceus & Dialga & Palkia-GX"],
+        ["Raichu & Alolan Raichu-GX 54/236", "Raichu & Alolan Raichu-GX", "Raichu & Alolan Raichu-GX"]] as const)
+        assert.equal((await createSearchInterpreter({ interpret: async () => reading({ name, number: typed.split(" ").at(-1)! }) })(typed)).criteria.name, wanted, typed);
     const dragon = reading({ name: "Charizard", set: "EX Dragon", number: "100/97" });
     assert.equal((await createSearchInterpreter({ interpret: async () => dragon })("Charizard 100/97 EX Dragon")).criteria.name, "Charizard");
 });

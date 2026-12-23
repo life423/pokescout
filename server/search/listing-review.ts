@@ -32,6 +32,7 @@ import { cents, money } from "../../shared/money.ts";
 import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-catalog.ts";
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
+import { namesAnotherExpansion } from "../../shared/sets.ts";
 import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
@@ -551,6 +552,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const setName = normalizedValue("set", finishCard?.set ?? "").replace(/^ex /, "");
     const namesSet = (item: PrintingAssessment["observations"][number]) => (" " + norm(item.evidence) + " ").includes(" " + setName + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence);
     const symbols = marks?.observations.filter(item => item.feature === "expansion-symbol" && item.value === "present") ?? [];
+    // A symbol that names a different set means the gallery shows another card, so no finish can be attached.
+    const otherSet = finishCard && symbols.some(item => namesAnotherExpansion(item.evidence, finishCard.set));
     // A symbol read on any other photo has to name the same set. Otherwise the
     // listing may show two cards, and this front cannot speak for both.
     const photographedSet = finishCard && symbols.every(namesSet) && (front("set", finishCard.set) ||
@@ -558,7 +561,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
         same("set", criteria.set, finishCard.set) && stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) &&
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
-        !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
+        !otherSet && !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
         !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
         (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && photographedSet)) {
         const prior = resolvedIdentity.findIndex(item => item.field === "finish");
