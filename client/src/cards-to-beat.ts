@@ -17,7 +17,7 @@ const SPOTS: Record<RawConditionFilter, Spot[]> = {
     "exclude-damaged": [NEAR_MINT, ...PLAYED, HEAVILY_PLAYED],
     "lightly-played-or-better": [NEAR_MINT, PLAYED[0]!], "moderately-played-or-better": [NEAR_MINT, ...PLAYED],
     "mint-or-near-mint": [MINT, ONLY_NEAR_MINT],
-    mint: [MINT], "near-mint": [ONLY_NEAR_MINT], "lightly-played": [PLAYED[0]!], "moderately-played": [PLAYED[1]!],
+    mint: [MINT], "near-mint": [NEAR_MINT], "lightly-played": [PLAYED[0]!], "moderately-played": [PLAYED[1]!],
     "heavily-played": [HEAVILY_PLAYED], damaged: [{ name: "Damaged", conditions: ["damaged"] }],
 };
 /** The spots a search fills, best condition first. A graded search has one, named after its slab. */

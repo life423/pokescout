@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rawConditionFilters } from "../../shared/card-search.ts";
+import { matchesRawCondition, rawConditionFilters } from "../../shared/card-search.ts";
 import { isBeaten, keptCopies, leftToCheck, searchSpots, stackCopies, type Copy } from "../../client/src/cards-to-beat.ts";
 import type { CheckedPhoto } from "../../client/src/search-progress-view.ts";
 
@@ -10,12 +10,17 @@ const ids = (stacks: Copy[][]) => stacks.map(stack => stack.map(item => item.id)
 test("each condition filter opens only the spots it can fill", () => {
     const names = (filter: string) => searchSpots(filter).map(spot => spot.name);
     assert.deepEqual(names("any"), ["Near mint or better", "Lightly played", "Moderately played", "Heavy wear"]);
-    assert.deepEqual(names("near-mint"), ["Near mint"]);
+    assert.deepEqual(names("near-mint"), ["Near mint or better"]);
     assert.deepEqual(names("mint-or-near-mint"), ["Mint", "Near mint"]);
     assert.ok(!searchSpots("exclude-damaged").some(spot => spot.conditions!.includes("damaged")));
     assert.ok(searchSpots("any").some(spot => spot.conditions!.includes("damaged")));
     for (const filter of rawConditionFilters) assert.ok(names(filter).length > 0, filter);
     assert.deepEqual(searchSpots("any", "PSA 9"), [{ name: "PSA 9", conditions: null }]);
+});
+
+test("every condition a filter accepts has a spot, so no kept copy goes missing", () => {
+    for (const filter of rawConditionFilters) for (const [condition, grade] of [["mint", 9], ["near-mint", 7], ["lightly-played", 6], ["moderately-played", 4], ["heavily-played", 3], ["damaged", 1]] as const)
+        assert.equal(searchSpots(filter).some(spot => spot.conditions!.includes(condition)), matchesRawCondition(filter, { condition, grade }), `${filter} / ${condition}`);
 });
 
 test("only kept copies with a known condition take a spot, oldest check first", () => {
