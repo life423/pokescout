@@ -3,7 +3,7 @@ import { typedSlab } from "../../shared/card-search.ts";
 import type { FlipListing } from "../../shared/calculators/market.ts";
 import type { CardPrinting, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
-import { sellerSetName, setKey } from "../../shared/sets.ts";
+import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { excludedTitle, wrongForm } from "../search/card-search.ts";
 import { checkSales, namesNumber } from "../value/clean.ts";
@@ -51,8 +51,8 @@ export const TOO_CHEAP = 0.4;
 
 const words = (text: string) => ` ${canonicalCatalogName(text)} `;
 function namesSet(title: string, set: string): boolean {
-    const key = setKey(sellerSetName(set));
-    return Boolean(key) && setKey(title).includes(key);
+    const words = setKey(title);
+    return setSearchNames(set).some(name => words.includes(name));
 }
 /** The number as a fraction, the set with the number, or a number only this set could use (SWSH101). */
 function namesPrinting(title: string, { number, set }: CardPrinting): boolean {

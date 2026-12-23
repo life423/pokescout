@@ -3,7 +3,7 @@ import type { CatalogChoice, SearchPlan } from "../../shared/search-plan.ts";
 import { catalogPhotosForEdition, isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { waitForRoute } from "./wait-for-route.ts";
 import { parseCardSearch, SearchInputError } from "./card-search.ts";
-import { planSearch } from "./interpret.ts";
+import { mentionsFullArt, planSearch } from "./interpret.ts";
 import { resolveCatalog } from "./catalog.ts";
 import { withCatalogPhotoEditions } from "./catalog-photo-edition.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
@@ -65,6 +65,11 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
             number: criteria.number || undefined, finish: criteria.finish, edition: criteria.edition }, { signal }));
         signal?.throwIfAborted();
         const notes = [...parsed.notes], graded = criteria.grader !== "raw";
+        const chooseArtwork = mentionsFullArt(text) && !criteria.number;
+        if (chooseArtwork) {
+            if (!found.candidates.length) throw new SearchInputError("Add the full-art card’s printed collector number so Find can match its artwork.");
+            notes.push("Choose the full-art printing by its artwork and collector number.");
+        }
         const exactCard = found.status === "matched" && found.candidates.length === 1 && !found.truncated;
         const explicitAnyFinish = (manual.finish ?? defaults.finish) === "any";
         const explicitAnyEdition = (manual.edition ?? parsed.criteria.edition ?? defaults.edition) === "any";
@@ -84,7 +89,7 @@ export function createSearchPlanner({ interpret = planSearch, catalog = resolveC
         else if (found.status === "unavailable") notes.push("The catalog is temporarily unavailable; listing identification will continue from the available photos.");
         if (found.truncated) notes.push("Only a sample of catalog matches is shown. Add a set or card number to narrow it down.");
         if (criteria.grader === "raw" && /^base set$/i.test(criteria.set) && criteria.edition === "any") notes.push("Any edition compares the included Base Set editions together. Select an edition if you want only that printing.");
-        const readyToSearch = exactCard && (criteria.finish !== "any" || explicitAnyFinish);
+        const readyToSearch = exactCard && !chooseArtwork && (criteria.finish !== "any" || explicitAnyFinish);
         // Ask only when there is a concrete catalog/finish choice to make.
         // An unresolved raw description proceeds into photo identification.
         // A graded search always names one printing: pick it, or type its set

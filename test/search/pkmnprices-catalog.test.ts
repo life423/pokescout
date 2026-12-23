@@ -203,3 +203,17 @@ test("a holo search by name alone asks for holo rares first and falls back to th
         assert.equal(f.calls[0]!.searchParams.get("rarity"), null);
     }
 });
+
+test("a set filed under another name is still found when no number is typed", async () => {
+    for (const [typed, filed] of [["EX Dragon", "Dragon"], ["Dragon", "Dragon"], ["Sun & Moon", "SM Base Set"], ["SM Base Set", "SM Base Set"], ["WoTC Promo", "WoTC Promo"], ["Wizards Black Star Promos", "WoTC Promo"],
+        ["Evolutions", "XY - Evolutions"], ["SWSH08: Fusion Strike", "SWSH08: Fusion Strike"]] as const) {
+        const set = { id: 1, name: filed, language: "English", card_count: 97 }, listed = card({ set });
+        // The catalog matches a set's name literally.
+        const result = await resolvePkmnPricesCatalog({ name: listed.name, set: typed, finish: "any" }, undefined, { get: async path => {
+            const url = new URL(path, "https://api.pkmnprices.com");
+            if (url.pathname === "/sets") return page(filed.toLowerCase().includes(url.searchParams.get("name")!) ? [set] : []);
+            return url.pathname === "/cards" ? page([listed]) : { ...listed, prices: [{ variant: "Holofoil" }] };
+        } });
+        assert.equal(result?.candidates.length, 1, typed);
+    }
+});
