@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
-import { catalogQueries, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, variantFor } from "../../server/value/service.ts";
+import { catalogQueries, findCardForValue, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
+import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { valueCatalog } from "../../server/value/dated-catalog.ts";
+import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog.ts";
+import { createSearchInterpreter, SearchInterpretationError } from "../../server/search/interpret.ts";
+import { createSearchPlanner } from "../../server/search/plan.ts";
 import { parseSale, parseVolume } from "../../server/value/market-data.ts";
 import { createSalesStore, MAX_ROWS, storeKey } from "../../server/value/sales-store.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
@@ -103,11 +108,379 @@ test("printing search: a typed name and set finds the card, with Shadowless 1st 
 });
 
 test("printing search: a year with no set goes through the dated catalog first", async () => {
-    const year = async (query: { name: string; year: number }) => { assert.equal(query.year, 1999); assert.equal(query.name, "charizard"); return { candidates: [choice(1, "Charizard", "Base", "4/102")].map(item => ({ ...item, catalogId: "base1-4" })) }; };
+    const year = async (query: { name: string; year: number }) => { assert.equal(query.year, 1999); assert.equal(query.name, "charizard"); return { candidates: [choice(1, "Charizard", "Base", "4/102")].map(item => ({ ...item, catalogId: "base1-4", year: 1999, finishes: ["holo"] })) }; };
     // The price catalog pads numbers ("004/102"); TCGdex doesn't. They still match.
-    const resolve = async (query: { name: string; number?: string }) => ({ candidates: query.number === "4/102" ? [choice(12927, "Charizard", "Base Set", "004/102"), choice(99, "Charizard", "Base Set", "40/102")] : [] });
-    const options = await printingOptions({ name: "1999 charizard holo" }, undefined, resolve as never, year as never, async () => baseSet);
+    const paths: string[] = [];
+    const set = { id: 12, name: "Base Set", language: "English" };
+    const card = { ...baseSet, id: 12927, name: "Charizard", number: "004", total_set_number: "102", set };
+    const get = async (path: string) => {
+        paths.push(path);
+        if (path.startsWith("/cards?")) return { data: [card, { ...card, id: 99, number: "40" }], pagination: { total: 2, total_pages: 1 } };
+        if (path === "/sets/12") return set;
+        if (path === "/cards/12927?currency=usd") return card;
+        throw Error("unexpected path " + path);
+    };
+    const resolve: typeof resolvePkmnPricesCatalog = (query, signal) => resolvePkmnPricesCatalog(query, signal, { get });
+    const options = await printingOptions({ name: "1999 charizard holo" }, undefined, resolve, year as never, get);
     assert.deepEqual(options.map(option => option.catalogId), ["pkmnprices-12927"]);
+    assert.equal(paths.filter(path => path.startsWith("/cards?")).length, 1);
+    assert.equal(paths.filter(path => path.startsWith("/sets?")).length, 0);
+});
+
+const printed = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo"], catalogId: "base1-4" };
+const priced = { name: "Charizard", set: "Base Set", number: "004/102", finish: "holo" as const,
+    firstEdition: false, edition: null, image: null, catalogId: "pkmnprices-1" };
+const unexpectedLookup = async (): Promise<never> => { throw new Error("unexpected provider lookup"); };
+
+// Exercise both real catalog parsers against synthetic HTTP shapes. Names
+// reproduce different provider conventions. No fixture supplies live prices.
+const datedExamples = [
+    [2016, "Charizard", "11/108", "Evolutions", "XY - Evolutions", "xy12"],
+    [2019, "Pikachu", "33/181", "Team Up", "SM - Team Up", "sm9"],
+    [2023, "Miraidon ex", "81/198", "Scarlet & Violet", "SV01: Scarlet & Violet Base Set", "sv01"],
+    [2002, "Charizard", "6/165", "Expedition Base Set", "Expedition", "ecard1", "Expedition"],
+    [2005, "Lugia ex", "105/115", "Unseen Forces", "EX Unseen Forces", "ex10", "EX Unseen Forces"],
+    [2021, "Umbreon VMAX", "215/203", "Evolving Skies", "SWSH07: Evolving Skies", "swsh7"],
+    [2022, "Pikachu V", "TG16/TG30", "Lost Origin Trainer Gallery", "SWSH11: Lost Origin Trainer Gallery", "swsh11tg"],
+    [2023, "Mewtwo VSTAR", "GG44/GG70", "Crown Zenith Galarian Gallery", "SWSH: Crown Zenith: Galarian Gallery", "swsh12.5gg"],
+    [2017, "Lunala GX", "66/149", "Sun & Moon", "SM - Sun and Moon Base Set", "sm1"],
+    [2003, "Charizard", "100/97", "Dragon", "EX Dragon", "ex3", "EX Dragon"],
+] as const;
+
+type DatedExample = readonly [number, string, string, string, string, string, string?];
+async function datedFixture(row: DatedExample, words: boolean, changes: { year?: number; number?: string; set?: string; priceName?: string; cardNumber?: string; typedWords?: string; localId?: string; omitSet?: boolean } = {}) {
+    const [year, name, number, set, priceSet, setId, typedSet = set] = row;
+    const [local, total] = number.split("/");
+    const localId = changes.localId ?? local;
+    const printedNumber = changes.cardNumber ?? number;
+    const card = { id: setId + "-" + localId, localId, name, set: { id: setId, name: set }, variants: { holo: true } };
+    const setDetail = { ...card.set, cardCount: { official: Number(total) || 0 }, releaseDate: String(changes.year ?? year) + "-01-01" };
+    const dated = async (request: CatalogQuery) => resolveCatalog(request, {
+        preferred: null, ready: async () => {}, read: async () => null, write: async () => {},
+        fetch: async address => {
+            const url = new URL(address), path = url.pathname;
+            if (path.endsWith("/sets")) return set.toLowerCase().includes((url.searchParams.get("name") ?? "").toLowerCase()) ? [card.set] : [];
+            if (path.endsWith("/cards")) return [card];
+            if (path.endsWith("/sets/" + setId)) return setDetail;
+            if (path.endsWith("/cards/" + card.id)) return card;
+            throw Error("unexpected catalog call");
+        },
+    });
+    const price = { id: 12, name: changes.set ?? priceSet, language: "English" };
+    const [priceNumber, count] = (changes.number ?? number).split("/");
+    const detail = { ...baseSet, id: 321, name: changes.priceName ?? name, number: priceNumber, total_set_number: count ?? null, set: price };
+    const paths: string[] = [];
+    const get = async (path: string) => {
+        paths.push(path);
+        if (path.startsWith("/cards?")) return { data: [detail], pagination: { total: 1, total_pages: 1 } };
+        if (path === "/sets/12") return price;
+        if (path === "/cards/321?currency=usd") return detail;
+        throw Error("unexpected price call");
+    };
+    const resolve: typeof resolvePkmnPricesCatalog = (request, signal) => resolvePkmnPricesCatalog(request, signal, { get });
+    const printings: typeof printingOptions = (request, signal) => printingOptions(request, signal, resolve, dated, get);
+    const plan = createSearchPlanner({
+        interpret: async input => {
+            if (words) throw new SearchInterpretationError("Unsupported grade");
+            return { input, criteria: { name, set: changes.omitSet ? "" : typedSet, number: printedNumber }, year, source: "ai", notes: [], ambiguous: [] };
+        },
+        catalog: (query, options) => valueCatalog(query, options, dated), photoEditions: async items => items,
+    });
+    const input = changes.typedWords ?? [year, name, printedNumber, changes.omitSet ? "" : typedSet, words ? "SGC 9" : ""].join(" ").trim();
+    const result = await findCardForValue(input, undefined, { plan, get, printings });
+    return { options: result.options, paths };
+}
+
+for (const row of datedExamples) for (const words of [false, true])
+    test("dated provider spellings " + row[3] + (words ? " by words" : " by planner"), async () => {
+        const { options, paths } = await datedFixture(row, words);
+        assert.deepEqual(options.map(option => [option.name, option.number, option.set]), [[row[1], row[2], row[4]]]);
+        assert.equal(paths.filter(path => path.startsWith("/cards?")).length, 1);
+        assert.equal(paths.filter(path => path.startsWith("/sets?")).length, 0);
+        // A set and card detail may also be read. A second call to the same
+        // card detail can hit the real cache. This fixture has no cache.
+        assert.equal(new Set(paths).size, 3);
+        assert.ok(paths.length <= 4);
+    });
+
+const reviewedSets: DatedExample[] = [
+    [2023, "Charizard ex", "199/165", "151", "SV: Scarlet & Violet 151", "sv03.5", "151"],
+    [2025, "Bulbasaur", "1/132", "Mega Evolution", "ME01: Mega Evolution", "me01"],
+    [2025, "Oddish", "1/94", "Phantasmal Flames", "ME02: Phantasmal Flames", "me02"],
+    [2026, "Okidogi", "122/217", "Ascended Heroes", "ME: Ascended Heroes", "me02.5"],
+    [2026, "Spinarak", "1/88", "Perfect Order", "ME03: Perfect Order", "me03"],
+    [2026, "Weedle", "1/86", "Chaos Rising", "ME04: Chaos Rising", "me04"],
+    [2026, "Tropius", "1/84", "Pitch Black", "ME05: Pitch Black", "me05"],
+    [2026, "Heracross", "1/103", "Delta Reign", "ME06: Delta Reign", "me06"],
+    [2017, "Lunala GX", "66/149", "Sun & Moon", "SM Base Set", "sm1", "SM Base Set"],
+    [2014, "Venusaur ex", "1/146", "XY", "XY Base Set", "xy1", "XY Base Set"],
+    [2021, "Charizard", "4/102", "Celebrations Classic Collection", "Celebrations: Classic Collection", "cel25cc", "Celebrations: Classic Collection"],
+    [2022, "Pikachu V", "TG16/TG30", "Lost Origin Trainer Gallery", "SWSH11: Lost Origin Trainer Gallery", "swsh11tg", "Lost Origin"],
+    [2023, "Mewtwo VSTAR", "GG44/GG70", "Crown Zenith Galarian Gallery", "SWSH: Crown Zenith: Galarian Gallery", "swsh12.5gg", "Crown Zenith"],
+];
+for (const row of reviewedSets) for (const words of [false, true]) {
+    test(`typed year finds ${row[4]} via ${words ? "words" : "planner"}`, async () => {
+        const localId = row[5] === "cel25cc" ? "CC002" : undefined;
+        for (const omitSet of [false, true]) {
+            const { options, paths } = await datedFixture(row, words, { omitSet, localId });
+            assert.deepEqual(options.map(o => [o.name, o.set, o.number]), [[row[1], row[4], row[2]]], omitSet ? "without set" : "with set");
+            assert.equal(paths.filter(p => p.startsWith("/cards?")).length, 1);
+            assert.equal(paths.filter(p => p.startsWith("/sets?")).length, 0);
+            assert.deepEqual((await datedFixture(row, words, { omitSet, localId, year: row[0] - 1 })).options, []);
+            if (!/^(?:TG|GG)/.test(row[2])) {
+                assert.equal((await datedFixture(row, words, { cardNumber: "", omitSet, localId })).options.length, 1);
+            }
+        }
+        if (/^(?:TG|GG)/.test(row[2])) {
+            assert.equal((await datedFixture(row, words, { cardNumber: row[2].split("/")[0] })).options.length, 1);
+        }
+    });
+}
+
+test("a parent-set gallery number cannot match a sibling set or different fraction", async () => {
+    const tg = reviewedSets.find(row => row[2] === "TG16/TG30")!;
+    const gg = reviewedSets.find(row => row[2] === "GG44/GG70")!;
+    for (const words of [false, true]) {
+        for (const [row, otherParent, wrongNumber] of [[tg, "Silver Tempest", "TG16/TG29"], [gg, "Lost Origin", "GG44/GG69"]] as const) {
+            const [year, name, number, set, priceSet, id] = row;
+            assert.deepEqual((await datedFixture([year, name, number, set, priceSet, id, otherParent], words)).options, []);
+            assert.deepEqual((await datedFixture(row, words, { cardNumber: wrongNumber })).options, []);
+        }
+        const classic = reviewedSets.find(row => row[5] === "cel25cc")!;
+        for (const change of [{ number: "4/130" }, { set: "Celebrations" }, { set: "Base Set" }, { localId: "CC003" }]) {
+            assert.deepEqual((await datedFixture(classic, words, { localId: "CC002", ...change })).options, []);
+        }
+        const mega = reviewedSets.find(row => row[5] === "me02.5")!;
+        for (const set of ["ME02: Ascended Heroes", "SV: Ascended Heroes", "ME: SV01: Ascended Heroes"]) {
+            assert.deepEqual((await datedFixture(mega, words, { set })).options, []);
+        }
+    }
+});
+
+test("the words path keeps Mega in a printed name when a year and set follow", async () => {
+    const row: DatedExample = [2026, "Mega Lucario ex", "113/217", "Ascended Heroes", "ME: Ascended Heroes", "me02.5"];
+    assert.deepEqual((await datedFixture(row, true)).options.map(o => o.name), ["Mega Lucario ex"]);
+});
+
+test("provider spelling keeps the year and finish on either side of an EX set", async () => {
+    const dragon = datedExamples[9];
+    for (const typedWords of ["Charizard 100/97 EX Dragon 2003 SGC 9", "2003 Charizard 100/97 EX Dragon holo SGC 9",
+        "Charizard 100/97 holo EX Dragon 2003 SGC 9"]) {
+        const result = await datedFixture(dragon, true, { typedWords });
+        assert.deepEqual(result.options.map(o => [o.name, o.number, o.set, o.finish]), [["Charizard", "100/97", "EX Dragon", "holo"]], typedWords);
+    }
+    for (const typedWords of ["Charizard 100/97 EX Dragon 2004 SGC 9", "2003 Charizard 100/97 EX Dragon non-holo SGC 9",
+        "Charizard 100/97 EX Dragon Frontiers 2003 SGC 9", "Charizard ex 100/97 EX Dragon 2003 SGC 9"])
+        assert.deepEqual((await datedFixture(dragon, true, { typedWords })).options, [], typedWords);
+});
+
+test("provider spelling aliases never grant a different printing or invent a missing year", async () => {
+    for (const words of [false, true]) {
+        for (const change of [{ year: 2015 }, { set: "XY - Evolutions (2017)" }, { set: "XY - Ancient Origins" },
+            { priceName: "Charizard ex" }, { number: "11/130" }, { number: "11" }])
+            assert.deepEqual((await datedFixture(datedExamples[0], words, change)).options, []);
+        for (const change of [{ number: "TG16/TG31" }, { number: "GG16/GG70" }, { number: "TG16" },
+            { cardNumber: "TG16/TG29" }, { set: "Brilliant Stars Trainer Gallery" }])
+            assert.deepEqual((await datedFixture(datedExamples[6], words, change)).options, []);
+        assert.deepEqual((await datedFixture([2003, "Charizard", "100/97", "Dragon", "EX Dragon Frontiers", "ex3"], words)).options, []);
+        assert.deepEqual((await datedFixture(datedExamples[9], words, { priceName: "Charizard ex" })).options, []);
+        assert.deepEqual((await datedFixture(datedExamples[4], words, { priceName: "Lugia" })).options, []);
+        for (const year of [2019, 2022]) {
+            // Neither a matching nor a different promo-set launch year establishes this card's year.
+            const promo = await datedFixture([year, "Charizard V", "SWSH260", "SWSH Black Star Promos", "SWSH Black Star Promos", "swshp"], words, { year: 2019 });
+            assert.deepEqual(promo.options, []);
+            assert.deepEqual(promo.paths, []);
+        }
+    }
+});
+
+for (const row of [
+    [2016, "Charizard", "11/108", "Evolutions", "SM - Evolutions", "xy12"],
+    [2016, "Charizard", "11/108", "Evolutions", "XY - SV01: Evolutions", "xy12"],
+    [2023, "Miraidon ex", "81/198", "Scarlet & Violet", "SV02: Scarlet & Violet Base Set", "sv01"],
+    [2016, "Charizard", "11/108", "Evolutions", "XY - Evolutions", "xy12", "SM - Evolutions"],
+] as const) test("provider spelling cannot override a conflicting series in " + (row[6] ? "request " + row[6] : "price " + row[4]), async () => {
+    for (const words of [false, true]) assert.deepEqual((await datedFixture(row, words)).options, []);
+});
+
+test("Value does not widen an empty, unavailable or undated catalog to a yearless price lookup", async () => {
+    for (const modelYear of [1999, null, 2000]) for (const evidence of ["not-found", "unavailable", "undated", "wrong-year"]) {
+        const years: (number | undefined)[] = [];
+        const plan = createSearchPlanner({
+            interpret: createSearchInterpreter({ interpret: async () => ({ name: "Charizard", set: null, number: null,
+                finish: "holo", year: modelYear, grader: null, grade: null, condition: null, edition: null, unsupported: [] }) }),
+            catalog: async query => {
+                years.push(query.year);
+                if (evidence === "not-found" || evidence === "unavailable") return { status: evidence, candidates: [], truncated: false };
+                return { status: "matched", truncated: false, candidates: [{ ...printed, finishes: ["holo"],
+                    year: evidence === "undated" ? null : 2000, sourceUrl: "" }] };
+            },
+            photoEditions: async choices => choices,
+        });
+        let lookups = 0;
+        const result = findCardForValue("1999 Charizard holo", undefined, {
+            plan, printings: async () => { lookups++; return [{ ...priced, set: "Base Set 2", number: "4/130" }]; }, get: unexpectedLookup,
+        });
+        if (evidence === "unavailable") await assert.rejects(result, /catalog.*unavailable/i);
+        else assert.deepEqual((await result).options, [], evidence);
+        assert.deepEqual(years, [1999]);
+        assert.equal(lookups, 0);
+    }
+});
+
+test("Value binds dated cross-catalog results to the printed name, set, fraction and finish", async () => {
+    const plan = async () => ({ input: "1999 Charizard holo", criteria: { name: "Charizard", finish: "holo" },
+        catalogStatus: "matched", year: 1999, source: "ai", choices: [printed], notes: [] });
+    for (const changes of [{ name: "Charizard ex" }, { set: "Base Set 2" }, { set: "Base Set (2000)" }, { number: "004/130" }, { number: "004" },
+        { finish: "reverse-holo" }, { number: "5/102" }]) {
+        const wrong = { ...priced, ...changes, catalogId: "pkmnprices-2" };
+        for (const both of [true, false]) {
+            const result = await findCardForValue("1999 Charizard holo", undefined, { plan: plan as never, get: unexpectedLookup,
+                printings: async () => both ? [wrong, priced] : [wrong] });
+            assert.deepEqual(result.options, both ? [priced] : [], JSON.stringify(changes));
+        }
+    }
+});
+
+test("a dated word fallback keeps the year with a fraction and never retries without it", async () => {
+    for (const fraction of ["", " 4/102"]) {
+        const reads: unknown[] = [];
+        const printings: typeof printingOptions = (query, signal) => printingOptions(query, signal, unexpectedLookup,
+            async request => { reads.push(request); return { status: "not-found", candidates: [], truncated: false }; }, unexpectedLookup);
+        const result = await findCardForValue("1999 Charizard holo" + fraction + " SGC 9", undefined,
+            { plan: async () => { throw new SearchInterpretationError("Unsupported grade"); }, printings, get: unexpectedLookup });
+        assert.deepEqual(result.options, []);
+        assert.equal(result.target?.kind, "graded");
+        assert.deepEqual(reads, [{ name: "Charizard", year: 1999, finish: "holo", ...(fraction && { number: "4/102" }) }]);
+    }
+});
+
+test("dated printing lookup drops conflicting records before detail reads and preserves provider failures", async () => {
+    const query = { name: "1999 Charizard holo" };
+    const record = { ...choice(1, "Charizard", "Base Set", "004/102"), year: null, finishes: ["holo"] };
+    const matches = async () => ({ candidates: [printed], status: "matched", truncated: false });
+    for (const change of [{ set: "Base Set 2" }, { set: "Base Set (2000)" }, { name: "Charizard ex" }, { number: "4/130" }, { year: 2000 }]) {
+        let details = 0;
+        const options = await printingOptions(query, undefined, (async () => ({ candidates: [{ ...record, ...change }] })) as never,
+            matches as never, async () => { details++; return { ...baseSet, name: "Charizard", number: "4" }; });
+        assert.deepEqual(options, []);
+        assert.equal(details, 0);
+    }
+    const unavailable = new Error("catalog unavailable");
+    await assert.rejects(printingOptions(query, undefined, unexpectedLookup,
+        async () => ({ status: "unavailable", candidates: [], truncated: false }), unexpectedLookup), /catalog.*unavailable/i);
+    await assert.rejects(printingOptions(query, undefined, unexpectedLookup, async () => { throw unavailable; }, unexpectedLookup),
+        error => error === unavailable);
+});
+
+test("a dated fallback keeps an explicit Base Set and number through the SGC word path", async () => {
+    const asked: unknown[] = [];
+    const printings: typeof printingOptions = (query, signal) => printingOptions(query, signal,
+        async () => ({ status: "matched", truncated: false, candidates: [
+            { ...printed, finishes: ["holo"], sourceUrl: "", catalogId: priced.catalogId, year: null },
+        ] }), async request => {
+            asked.push(request);
+            return { status: "matched", truncated: false, candidates: [{ ...printed, finishes: ["holo"], sourceUrl: "" }] };
+        }, async () => ({ ...baseSet, name: "Charizard", number: "004" }));
+    for (const suffix of ["", " #4/102"]) {
+        const result = await findCardForValue("1999 Charizard Base Set" + suffix + " SGC 9", undefined,
+            { plan: async () => { throw new SearchInterpretationError("Unsupported grade"); }, printings, get: unexpectedLookup });
+        assert.deepEqual(result.options.map(row => row.catalogId), [priced.catalogId]);
+        assert.deepEqual(asked.pop(), { name: "Charizard", set: "Base Set", year: 1999, ...(suffix && { number: "4/102" }) });
+        assert.equal(asked.length, 0);
+    }
+});
+
+test("ambiguous printing years are correctable input errors before provider work", async () => {
+    await assert.rejects(printingOptions({ name: "1999 or 2000 Charizard" }, undefined, unexpectedLookup, unexpectedLookup, unexpectedLookup),
+        error => error instanceof ValueInputError && /one release year/i.test(error.message));
+});
+
+test("a merged price row cannot contradict the requested year or set, even with a matching year field", async () => {
+    for (const set of ["Base Set (2000)", "Deck Exclusives"]) {
+        const result = await findCardForValue("1999 Base Set Charizard", undefined, {
+            plan: async () => ({ input: "1999 Base Set Charizard", criteria: { name: "Charizard", set: "Base Set" },
+                catalogStatus: "matched", year: 1999, source: "ai", choices: [{ ...printed, catalogId: priced.catalogId, set }], notes: [] }),
+            printings: unexpectedLookup, get: unexpectedLookup,
+        });
+        assert.deepEqual(result.options, []);
+    }
+});
+
+test("edition recovery stays bound to the dated card before price detail reads", async () => {
+    const shadow = { ...shadowless, name: "Charizard", number: "4" };
+    for (const year of [null, 1999, 2000]) {
+        const paths: string[] = [];
+        const printings: typeof printingOptions = (query, signal) => printingOptions(query, signal, async request => {
+            assert.deepEqual(request, { name: "Charizard", number: "4/102", set: "Base Set (Shadowless)" });
+            return { status: "matched", truncated: false, candidates: [{ ...printed, sourceUrl: "", finishes: ["holo"],
+                set: "Base Set (Shadowless)", catalogId: "pkmnprices-19079", year }] };
+        }, unexpectedLookup, async path => { paths.push(path); return shadow; });
+        const result = await findCardForValue("1999 1st edition Charizard", undefined, {
+            plan: async () => ({ input: "1999 1st edition Charizard", criteria: { name: "Charizard", set: "Base Set" },
+                catalogStatus: "matched", year: 1999, source: "ai", choices: [{ ...printed, catalogId: priced.catalogId }], notes: [] }),
+            printings, get: async () => ({ ...baseSet, name: "Charizard", number: "4" }),
+        });
+        assert.deepEqual(result.options.map(o => [o.catalogId, o.firstEdition]), year === 2000 ? [] : [["pkmnprices-19079", true]]);
+        assert.equal(paths.length, year === 2000 ? 0 : 1);
+    }
+});
+
+test("word fallback keeps marked numbers alongside a different release year and preserves No. 1 Trainer", async () => {
+    for (const prefix of ["", "1999 "]) for (const [text, name, number] of [
+        ["Charizard #2016", "Charizard", "2016"], ["Charizard No. 2016", "Charizard", "2016"],
+        ["Charizard number 2016", "Charizard", "2016"], ["Charizard No. 4", "Charizard", "4"],
+        ["Pikachu No. 1 Trainer", "Pikachu No. 1 Trainer", null],
+        ["Pikachu 9/10 condition #2016", "Pikachu", "2016"],
+        ["Charizard 4/102 10/10 centering", "Charizard", "4/102"],
+        ["Charizard 9/10 condition 4/102", "Charizard", "4/102"],
+        ["Charizard #9/10", "Charizard", "9/10"], ["Charizard 9/10", "Charizard", "9/10"],
+    ] as const) {
+        const queries: unknown[] = [];
+        await findCardForValue(prefix + text + " SGC 9", undefined, {
+            plan: async () => { throw new SearchInterpretationError("Unsupported grade"); },
+            printings: async query => { queries.push(query); return []; }, get: unexpectedLookup,
+        });
+        assert.deepEqual(queries, [{ name: prefix + name, number, set: null }]);
+    }
+});
+
+test("a marked collector number alone cannot activate the dated EX-set split", async () => {
+    const queries: unknown[] = [];
+    await findCardForValue("Charizard #2016 EX Dragon SGC 9", undefined, {
+        plan: async () => { throw new SearchInterpretationError("Unsupported grade"); },
+        printings: async query => { queries.push(query); return []; }, get: unexpectedLookup,
+    });
+    assert.deepEqual(queries, [{ name: "Charizard EX Dragon", number: "2016", set: null }]);
+});
+
+test("yearless Machamp and ex/V recovery retain their targeted fallbacks", async () => {
+    for (const [name, set, found] of [["Machamp", "Base Set", "Machamp"], ["Charizard", "151", "Charizard ex"], ["Lugia", "Silver Tempest", "Lugia V"]]) {
+        const result = await findCardForValue(name + " " + set, undefined, {
+            plan: async () => ({ input: name, criteria: { name, set }, catalogStatus: "not-found", year: null,
+                source: "ai", choices: [], notes: [] }),
+            printings: async query => query.name === found && (found !== "Machamp" || query.number === "8/102")
+                ? [{ ...priced, name: found, set }] : [], get: unexpectedLookup,
+        });
+        assert.deepEqual(result.options.map(o => o.name), [found]);
+    }
+});
+
+test("a TCGdex plan never widens or reads price details for a mismatching price record", async () => {
+    const queries: unknown[] = [];
+    let details = 0;
+    const printings: typeof printingOptions = (query, signal) => printingOptions(query, signal, async request => {
+        queries.push(request);
+        return { candidates: [{ ...printed, catalogId: "pkmnprices-2", set: "Base Set 2", number: "4/130", year: null }] };
+    }, unexpectedLookup, async () => { details++; return baseSet; });
+    const result = await findCardForValue("1999 Charizard holo", undefined, {
+        plan: async () => ({ input: "1999 Charizard holo", criteria: { name: "Charizard", finish: "holo" },
+            catalogStatus: "matched", year: 1999, source: "ai", choices: [printed], notes: [] }),
+        printings, get: unexpectedLookup,
+    });
+    assert.deepEqual(result.options, []);
+    assert.deepEqual(queries, [{ name: "Charizard", number: "4/102", set: "Base Set" }]);
+    assert.equal(details, 0);
 });
 
 test("Shadowless: Unlimited and 1st Edition are priced apart; a card with a 1st Edition reads every printing so unlabeled sales come too", async () => {
