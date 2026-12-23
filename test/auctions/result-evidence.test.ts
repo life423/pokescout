@@ -168,7 +168,7 @@ test("display preserves a reported zero, an omitted count and a positive count f
         const id = `v1|${100000000020 + index}|0`;
         await rememberSearchSummaries([{ itemId: id, title: "Sample", buyingOptions: ["AUCTION"],
             image: { imageUrl: "https://i.ebayimg.com/images/g/fixture/s-l1600.jpg" }, itemWebUrl: "https://example.invalid",
-            itemEndDate: base.endTime, price: { currency: "USD", value: "100" }, currentBidPrice: { currency: "USD", value: "50" },
+            itemEndDate: new Date(Date.now() + 3_600_000).toISOString(), price: { currency: "USD", value: "100" }, currentBidPrice: { currency: "USD", value: "50" },
             ...(count !== undefined && { bidCount: count }), minimumPriceToBid: { currency: "USD", value: "51" } }]);
         const details = (await searchSummaryDetails(id))!;
         const result = auctionCard(details, raw("near-mint"), criteria, null)!;
