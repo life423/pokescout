@@ -68,6 +68,8 @@ test("history migration removes no row, keeps one current snapshot, sets ties as
     db.exec(sql);
     assert.deepEqual(saved(), before, "every saved row is still there, unchanged");
     assert.doesNotMatch(script.batches.join("\n"), /\bDELETE\b|\bTRUNCATE\b|\bDROP\b/);
+    assert.doesNotMatch(script.batches.join("\n"), /INSERT (INTO )?dbo\.cost_jobs/, "saved costs are not recalculated");
+    assert.doesNotMatch(script.batches.join("\n"), /SET payload/);
     db.exec("CREATE UNIQUE INDEX dbo.ux_search_run_id ON search_runs(search_id) WHERE superseded=0");
     assert.throws(() => db.exec("INSERT INTO dbo.search_runs(row_key,search_id) VALUES('h','one')"), /UNIQUE/);
     assert.deepEqual(db.prepare("SELECT row_key FROM dbo.search_runs WHERE superseded=0 ORDER BY row_key").all().map(r => r.row_key), ["b","e"]);

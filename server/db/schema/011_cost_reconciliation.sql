@@ -40,13 +40,12 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.grade_re
     CREATE INDEX ix_grade_results_search ON dbo.grade_results(search_id);
 IF OBJECT_ID('dbo.search_revision','SO') IS NULL
     EXEC('CREATE SEQUENCE dbo.search_revision AS bigint START WITH 1 INCREMENT BY 1 NO CYCLE');
+-- Only searches and grades saved from now on get a job. Earlier ones keep their cost
+-- exactly as saved, and have no bookedUsd to tell them apart.
 IF OBJECT_ID('dbo.cost_jobs','U') IS NULL
 BEGIN
     CREATE TABLE dbo.cost_jobs (search_id varchar(128) NOT NULL PRIMARY KEY, generation rowversion);
     CREATE INDEX ix_cost_jobs_generation ON dbo.cost_jobs(generation);
-    INSERT dbo.cost_jobs(search_id)
-        SELECT search_id FROM dbo.search_runs WHERE search_id IS NOT NULL AND COALESCE(JSON_VALUE(payload,'$.kind'),'')<>'live-run'
-        UNION SELECT search_id FROM dbo.grade_results WHERE search_id IS NOT NULL;
 END;
 GO
 -- A continuation can omit earlier candidates. Only display decisions from
