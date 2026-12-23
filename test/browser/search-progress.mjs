@@ -76,7 +76,7 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         const update = states => page.evaluate(states => window.progress(states), states);
         await page.mouse.move(width - 1, 959);
         await update([]);
-        const row = page.locator("[data-photo-id]").first();
+        const row = page.locator('[data-photo-id="v1|0|0"]');
         await row.waitFor();
         await row.locator("img").evaluate(img => img.decode());
         await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
@@ -84,7 +84,7 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         const flights = () => page.evaluate(() => document.getAnimations().filter(a => a.id === "price-rail-transfer").length);
         const axis = page.getByRole("region", { name: "Price rail" }).getByRole("img").locator(":scope > span").first();
         const baseline = await axis.boundingBox();
-        // Capture the pickup before the source thumbnail starts settling back into its row.
+        // Measure before the verdict: the source thumbnail itself moves as it turns green.
         const from = await row.locator("img").boundingBox();
         // The first pass and the start of its condition check can arrive together.
         await update([width === 820 ? "recheck" : "pass", "unchecked", "fail"]);

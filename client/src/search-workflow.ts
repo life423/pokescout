@@ -20,6 +20,44 @@ export function interpretationText(intent: { input: string; name: string } | nul
     return intent && normalize(currentName) === normalize(intent.name) ? intent.input : currentName.trim();
 }
 
+/** One line with plain spaces, so a copied title pastes cleanly. */
+const plainLine = (text: string) => text.replace(/[\u200b-\u200d\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim();
+/** The search box's words for an identified card: name, set, number, then year, edition and finish.
+ * Display only. The search itself still runs on the separate fields. */
+export function cardTitle(card: { name: string; set?: string; number?: string }, year: number | null | undefined, ...details: (string | false)[]): string {
+    // A set named for its year already says it, and a request may state only one year.
+    const shownYear = year && !/\b(?:19|20)\d{2}\b/.test(`${card.name} ${card.set ?? ""}`) && String(year);
+    return plainLine([card.name, card.set, card.number, shownYear, ...details].filter(Boolean).join(" "));
+}
+/** What may follow a set's name without being more of it: "Base Set 4/102", but not "Base Set 2". */
+const AFTER_SET = /^(?:$|#|\S*\d\S*\/|(?:(?:19|20)\d{2}|1st|first|shadowless|unlimited|holo|reverse|non-holo|psa|cgc|bgs)(?:\s|$))/i;
+/** Find the set and number still standing whole in an edited title. A changed or deleted one comes back empty.
+ * `rest` is the words left to interpret. Kept parts travel as fields: as free text, a set like "Paldean Fates"
+ * or "Mega Evolution" is misread as part of the card's own name. A set named for its year leaves that year behind,
+ * so the request still states it and a different year typed beside it is still questioned. */
+export function splitTitle(text: string, parts: { set: string; number: string }): { set: string; number: string; rest: string } {
+    parts = { set: plainLine(parts.set), number: plainLine(parts.number) };
+    let rest = ` ${plainLine(text)} `, set = "", number = "";
+    const cut = (at: number, value: string, keep = "") => { rest = `${rest.slice(0, at)} ${keep && `${keep} `}${rest.slice(at + value.length + 2)}`; };
+    // The card's name comes first, so a set or number never starts the title.
+    const find = (value: string) => value && rest.trimStart().indexOf(`${value} `) ? rest.lastIndexOf(` ${value} `) : -1;
+    const setAt = find(parts.set);
+    if (setAt > 0) {
+        const after = rest.slice(setAt + parts.set.length + 2);
+        const numberNext = Boolean(parts.number) && after.startsWith(`${parts.number} `);
+        if (numberNext || AFTER_SET.test(after.trim())) {
+            set = parts.set;
+            // A short number is only trusted here. Elsewhere it could be a grade.
+            if (numberNext) { number = parts.number; cut(setAt + parts.set.length + 1, number); }
+            const years = new Set(set.match(/\b(?:19|20)\d{2}\b/g));
+            cut(setAt, set, years.size === 1 ? [...years][0] : "");
+        }
+    }
+    const numberAt = !number && parts.number.includes("/") ? find(parts.number) : -1;
+    if (numberAt > 0) { number = parts.number; cut(numberAt, number); }
+    return { set, number, rest: plainLine(rest) };
+}
+
 /** Artwork belongs to the resolved identity, never to subsequently edited fields. */
 export function selectedReference(plan: SearchPlan | null, id: string | null, fields: { name: string; number: string; set: string }) {
     const normalize = (value: string | undefined) => (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();

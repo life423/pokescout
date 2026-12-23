@@ -1,6 +1,5 @@
 import type { Request, Response } from "express";
 import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
-import { randomUUID } from "node:crypto";
 import { aiSpending, STAGE_CEILINGS } from "../ai/spending.ts";
 import { createBalanceStore, InvalidPlanError, NoSearchesLeftError, PlanningBusyError, type BalanceStore, type SearchOrigin } from "./balance.ts";
 import { createVpnCheck } from "./vpn-check.ts";
@@ -12,12 +11,12 @@ interface Refusal {
     status: number;
     body: Record<string, unknown>;
     /** Server-only. The same owner already paid for exactly these normalized criteria. */
-    sameSearch?: true;
+    sameSearchId?: string;
 }
 export interface SearchAccess {
     prepare(req: Request, res: Response, input: string): Promise<string | Refusal>;
     /** The ID the search runs under, or why it may not start. */
-    begin(req: Request, res: Response, searchId: string, body: unknown, prepared: boolean): Promise<Refusal | string>;
+    begin(req: Request, res: Response, searchId: string, body: unknown, prepared: boolean, streamingFind?: boolean): Promise<Refusal | string>;
     allowed(res: Response, searchId: unknown): Promise<boolean>;
 }
 
@@ -75,25 +74,22 @@ export function createSearchAccess({ required = () => true, balance = createBala
         prepare(req, res, input) {
             return admit(req, res, STAGE_CEILINGS.prepare, (id, options) => balance.prepare(id, input, options, options.unlimited));
         },
-        async begin(req, res, searchId, body, prepared) {
+        async begin(req, res, searchId, body, prepared, streamingFind = false) {
             let criteria: string;
             try { criteria = JSON.stringify(parseCardSearch(body)); }
             catch (error) { return { status: 400, body: { error: error instanceof SearchInputError ? error.message : "Check your search details." } }; }
+            const watch = (sameSearchId: string) => ({ ...refusal(new InvalidPlanError()), sameSearchId });
+            const account = accountOf(res);
+            if (prepared && streamingFind && (account || !required())) {
+                // Watching an already admitted search needs no new budget headroom.
+                try {
+                    const existing = await balance.matchingFind(account?.id ?? "local", searchId, criteria);
+                    if (existing) return watch(existing);
+                } catch (error) { return refusal(error); }
+            }
             return admit(req, res, Math.max(...Object.values(STAGE_CEILINGS)), async (id, options) => {
-                try { await balance.charge(id, searchId, criteria, { ...options, prepared }); return searchId; }
-                catch (error) {
-                    // Tabs share one preparation. Once another tab has started its search,
-                    // a different card starts on its own; the same card again is a duplicate.
-                    if (!prepared || !(error instanceof InvalidPlanError)) throw error;
-                    const started = (await balance.snapshot()).searches[searchId];
-                    if (started?.accountId !== id) throw error;
-                    // Still a refusal to start work. Only a stream capable of
-                    // watching that exact run may use this distinction.
-                    if (started.criteria === criteria) return { ...refusal(error), sameSearch: true as const };
-                    const own = randomUUID();
-                    await balance.charge(id, own, criteria, options);
-                    return own;
-                }
+                const start = await balance.startSearch(id, searchId, criteria, { ...options, prepared }, streamingFind ? "find" : "single");
+                return start.existing ? watch(start.searchId) : start.searchId;
             });
         },
         async allowed(res, searchId) {
