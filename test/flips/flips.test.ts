@@ -8,7 +8,7 @@ import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
 import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
-import { checkPhotos, sellerCondition } from "../../server/flips/photos.ts";
+import { checkPhotos, sellerCondition, withDeliveryPrice } from "../../server/flips/photos.ts";
 import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
@@ -182,6 +182,18 @@ test("the worse of the seller's condition and the photos counts", async () => {
     const check = async (cardCondition: string | null) => (await checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
         review: async () => ({ conditionAssessment: { condition: "lightly-played" } }) as never, details: async () => ({ cardCondition, price: 50, shipping: 5 }) as never, passes: () => true }))?.condition;
     assert.deepEqual([await check("Moderately played (Very good)"), await check("Near mint or better"), await check(null)], ["MP", "LP", "LP"]);
+});
+
+test("a delivery price only the full listing has doesn't rule out a copy; anything else still does", () => {
+    const missing = "Delivery cost is not confirmed for your destination.";
+    const review = { verdict: "likely-match", reviewStage: "condition", reviewStatus: "complete", eligibleForComparison: false, remainingQuestions: [missing], warnings: [missing] };
+    const listing = { shipping: 6.03, availability: "ACTIVE" };
+    const eligible = (changes: object = {}, terms: object = {}) => withDeliveryPrice({ ...review, ...changes } as never, { ...listing, ...terms } as never).eligibleForComparison;
+    assert.equal(eligible(), true);
+    assert.equal(eligible({}, { shipping: 0 }), true);
+    for (const changes of [{ remainingQuestions: [missing, "The photos may show more than one card; they do not establish which copy is for sale."] }, { remainingQuestions: [] },
+        { verdict: "conflicting-evidence" }, { reviewStage: "identity" }, { reviewStatus: "insufficient-evidence" }]) assert.equal(eligible(changes), false, JSON.stringify(changes));
+    for (const terms of [{ shipping: null }, { availability: "UNAVAILABLE" }]) assert.equal(eligible({}, terms), false, JSON.stringify(terms));
 });
 
 test("when nothing is cheap, only the nearest few cards are priced", async () => {

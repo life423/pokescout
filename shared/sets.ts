@@ -75,7 +75,7 @@ function writtenKey(name: string): string {
 // Cards that came in a set's packs with numbers of their own (RC32/RC32, GG70/GG70).
 const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer gallery|shiny vault)$/i;
 /** Whether two names can both be right for one card. The card shows only its main set's symbol, so "Generations" and "Radiant
- * Collection" both fit "Generations: Radiant Collection", and a plain "Black Star Promo" fits any promo with the era in its
+ * Collection" both fit "Generations: Radiant Collection", and a plain "Black Star Promo" or "Promo" fits any promo with the era in its
  * number. The card's number is compared separately, and tells those apart. */
 export function setsAgree(a: string, b: string): boolean {
     // A code paired with another set's title ("SWSH02: Fusion Strike") stays a different name.
@@ -83,7 +83,7 @@ export function setsAgree(a: string, b: string): boolean {
     const halves = [a, b].map(name => SUBSET.exec(name.trim())?.slice(1).map(whole) ?? null);
     if (halves[0] && halves[1]) return halves[0].every((half, index) => half === halves[1]![index]);
     if (halves[0] ? halves[0].includes(whole(b)) : halves[1]?.includes(whole(a))) return true;
-    const generic = (name: string) => /^(?:pokemon )?black star promos?$/.test(plainText(name)), coded = (name: string) => CODED_PROMOS.has(knownExpansionName(name) ?? "");
+    const generic = (name: string) => /^(?:pokemon )?(?:black star )?promos?(?: cards?)?$/.test(plainText(name)), coded = (name: string) => CODED_PROMOS.has(knownExpansionName(name) ?? "");
     return generic(a) && coded(b) || generic(b) && coded(a);
 }
 
