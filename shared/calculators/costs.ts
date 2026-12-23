@@ -81,3 +81,17 @@ export function assertTargets(targets: FlipTargets): void {
     if (!Number.isFinite(targets.minReturn) || targets.minReturn < 0) throw new RangeError(`minReturn must be 0 or more, got ${targets.minReturn}`);
     if (!Number.isFinite(targets.sellWithinDays) || targets.sellWithinDays <= 0) throw new RangeError(`sellWithinDays must be above 0, got ${targets.sellWithinDays}`);
 }
+
+/**
+ * How far below the estimate a resale is planned for, as a share of it. More
+ * matching sales make a firmer estimate, so they need less room.
+ */
+export interface ResaleRoom { firmSales: Record<CardKind, number>; firm: Record<CardKind, number>; thin: Record<CardKind, number> }
+
+export const RESALE_ROOM: ResaleRoom = { firmSales: { raw: 10, graded: 5 }, firm: { raw: 0.12, graded: 0.08 }, thin: { raw: 0.17, graded: 0.19 } };
+
+export function roomFor(kind: CardKind, sales: number, room: ResaleRoom = RESALE_ROOM): number {
+    const share = (sales >= room.firmSales[kind] ? room.firm : room.thin)[kind];
+    assertRate("resale room", share);
+    return share;
+}

@@ -1,5 +1,5 @@
 import { taxedCents } from "../money.ts";
-import { assertCents, assertCosts, assertTargets, FLIP_COSTS, FLIP_TARGETS, type CardKind, type Cents, type FlipCosts, type FlipTargets } from "./costs.ts";
+import { assertCents, assertCosts, assertTargets, FLIP_COSTS, FLIP_TARGETS, RESALE_ROOM, roomFor, type CardKind, type Cents, type FlipCosts, type FlipTargets, type ResaleRoom } from "./costs.ts";
 
 // Buy a copy now, resell it on eBay: what it costs, what you keep, and the most
 // worth paying. Pure and provider-free. All arithmetic is exact until each
@@ -126,7 +126,10 @@ export interface Flip {
     verdict: FlipVerdict;
     purchase: PurchaseCost;
     shippingAssumed: boolean;
+    /** At the estimated resale price. */
     sale: SaleProceeds;
+    /** At a lower price that leaves room for the estimate to be wrong. Targets and the most to pay use this one. */
+    cautiousSale: SaleProceeds;
     /** Cheaper matching copies that buyers would take first. */
     cheaperCopies: number;
     profitCents: number;
@@ -139,7 +142,7 @@ export interface Flip {
     daysToSell: number | null;
 }
 
-export function flip({ copy, resale, otherAsksCents = [] }: FlipInput, costs: FlipCosts = FLIP_COSTS, targets: FlipTargets = FLIP_TARGETS): Flip {
+export function flip({ copy, resale, otherAsksCents = [] }: FlipInput, costs: FlipCosts = FLIP_COSTS, targets: FlipTargets = FLIP_TARGETS, room: ResaleRoom = RESALE_ROOM): Flip {
     assertCosts(costs);
     assertTargets(targets);
     assertCents("resale price", resale.cents);
@@ -150,17 +153,18 @@ export function flip({ copy, resale, otherAsksCents = [] }: FlipInput, costs: Fl
     const shipping = copy.shippingCents ?? costs.unquotedShippingCents;
     const imports = copy.importCents ?? 0;
     const sale = saleProceeds(resale.cents, copy.kind, costs);
+    const cautiousSale = saleProceeds(Math.floor(resale.cents * (1 - roomFor(copy.kind, resale.sales, room))), copy.kind, costs);
     const purchase = purchaseCost(copy.itemCents, shipping, imports, costs);
-    const mostToPayCents = mostToPay(sale.keepCents, shipping, imports, costs, targets);
+    const mostToPayCents = mostToPay(cautiousSale.keepCents, shipping, imports, costs, targets);
     const offer = copy.acceptsOffers ? offerPlan(copy.itemCents, mostToPayCents) : null;
     const days = daysToSell(resale, cheaperCopies);
-    const clears = meetsTargets(sale.keepCents, purchase.totalCents, targets);
+    const clears = meetsTargets(cautiousSale.keepCents, purchase.totalCents, targets);
     const verdict: FlipVerdict = !clears && !offer ? "price-too-high"
         : days === null || days > targets.sellWithinDays ? "too-slow"
         : clears ? "buy" : "offer";
     const profitCents = sale.keepCents - purchase.totalCents;
     return {
-        copy, verdict, purchase, shippingAssumed, sale, cheaperCopies, profitCents,
+        copy, verdict, purchase, shippingAssumed, sale, cautiousSale, cheaperCopies, profitCents,
         returnRate: purchase.totalCents > 0 ? profitCents / purchase.totalCents : 0,
         mostToPayCents, offer,
         profitAtOfferCents: offer ? sale.keepCents - purchaseCost(offer.openCents, shipping, imports, costs).totalCents : null,

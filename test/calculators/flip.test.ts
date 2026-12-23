@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FLIP_COSTS, FLIP_TARGETS, type FlipCosts, type FlipTargets } from "../../shared/calculators/costs.ts";
-import { daysToSell, flip, meetsTargets, mostToPay, offerPlan, purchaseCost, rankFlips, saleProceeds, sellingFee, type FlipInput } from "../../shared/calculators/flip.ts";
+import { FLIP_COSTS, FLIP_TARGETS, roomFor, type FlipCosts, type FlipTargets, type ResaleRoom } from "../../shared/calculators/costs.ts";
+import { daysToSell, flip as flipWithRoom, meetsTargets, mostToPay, offerPlan, purchaseCost, rankFlips, saleProceeds, sellingFee, type FlipInput } from "../../shared/calculators/flip.ts";
 
 // Fixed round settings, so editing the defaults never moves these answers.
 const COSTS: FlipCosts = { purchaseTaxRate: 0.0825, unquotedShippingCents: 1_000, feeRate: 0.1325, feeTierLimitCents: 750_000, feeRateAboveLimit: 0.0235,
     orderFeeCents: 40, smallOrderFeeCents: 30, smallOrderLimitCents: 1_000, buyerTaxRate: 0.08, promotedRate: 0, shipOutCents: { raw: 500, graded: 1_000 } };
 const TARGETS: FlipTargets = { minProfitCents: 2_000, minReturn: 0.2, sellWithinDays: 90 };
+const NO_ROOM: ResaleRoom = { firmSales: { raw: 10, graded: 5 }, firm: { raw: 0, graded: 0 }, thin: { raw: 0, graded: 0 } };
+const flip = (input: FlipInput, costs: FlipCosts, targets: FlipTargets, room = NO_ROOM) => flipWithRoom(input, costs, targets, room);
 const input = (changes: { copy?: Partial<FlipInput["copy"]>; resale?: Partial<FlipInput["resale"]>; otherAsksCents?: number[] } = {}): FlipInput => ({
     copy: { itemId: "1", itemCents: 10_000, shippingCents: 500, kind: "raw", acceptsOffers: false, ...changes.copy },
     resale: { cents: 20_000, source: "sample", sales: 30, windowDays: 30, ...changes.resale },
@@ -133,4 +135,17 @@ test("bad settings and amounts are refused instead of priced", () => {
     assert.throws(() => flip(input({ resale: { cents: NaN } }), COSTS, TARGETS), RangeError);
     assert.throws(() => flip(input(), COSTS, { ...TARGETS, sellWithinDays: 0 }), RangeError);
     assert.doesNotThrow(() => flip(input(), FLIP_COSTS, FLIP_TARGETS));
+});
+
+test("targets are met at the cautious price, while profit is shown at the estimate", () => {
+    const room: ResaleRoom = { firmSales: { raw: 10, graded: 5 }, firm: { raw: 0.12, graded: 0.08 }, thin: { raw: 0.17, graded: 0.17 } };
+    const plain = flip(input(), COSTS, TARGETS), firm = flip(input(), COSTS, TARGETS, room), thin = flip(input({ resale: { sales: 9 } }), COSTS, TARGETS, room);
+    assert.equal(firm.profitCents, plain.profitCents);
+    assert.equal(firm.cautiousSale.saleCents, 17_600);
+    assert.equal(thin.cautiousSale.saleCents, 16_600);
+    assert.ok(thin.mostToPayCents! < firm.mostToPayCents! && firm.mostToPayCents! < plain.mostToPayCents!);
+    assert.equal(roomFor("graded", 5, room), 0.08);
+    // Priced at the limit, a sale at the cautious price still meets both targets.
+    assert.ok(meetsTargets(thin.cautiousSale.keepCents, purchaseCost(thin.mostToPayCents!, 500, 0, COSTS).totalCents, TARGETS));
+    assert.throws(() => roomFor("raw", 1, { ...room, thin: { raw: 1, graded: 0 } }), RangeError);
 });
