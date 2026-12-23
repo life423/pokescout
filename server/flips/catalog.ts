@@ -4,7 +4,7 @@ import { popularBatch, popularQuery } from "../../shared/flips.ts";
 import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { ProviderError } from "../lib/http.ts";
-import { popularCards } from "../movers/popular.ts";
+import { popularCards, type PopularCard } from "../movers/popular.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { finishesOf } from "../pricing/printing-variants.ts";
 import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
@@ -41,11 +41,11 @@ export function pricedPrintings(detail: unknown): FlipPrinting[] {
     })).filter(({ guide }) => Object.values(guide).some(price => price >= MIN_CARD_PRICE));
 }
 
-/** The cards that sell most often, whatever their set: the 22 busiest, or a later batch of them. */
-async function popularCatalog(batch: number, get: CatalogDependencies["get"], popular: typeof popularCards, signal?: AbortSignal): Promise<FlipCatalog> {
-    const all = await popular(), from = (batch - 1) * FLIP_CARDS, limit = createLimiter(8);
+/** Fast-selling cards with every printing's catalog price, busiest first. */
+export async function popularCandidates(cards: readonly PopularCard[], get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<FlipCandidate[]> {
+    const limit = createLimiter(8);
     const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    const cards = await Promise.all(all.slice(from, from + FLIP_CARDS).map(({ tcgplayerId, printing }) => limit(async (): Promise<FlipCandidate[]> => {
+    return (await Promise.all(cards.map(({ tcgplayerId, printing }) => limit(async (): Promise<FlipCandidate[]> => {
         signal?.throwIfAborted();
         // The same request the Movers pictures make, so its week-long cache usually answers.
         const [row] = rows(await get("/cards?" + new URLSearchParams({ tcg_player_id: tcgplayerId, per_page: "1", page: "1" }), 24 * 7));
@@ -53,8 +53,12 @@ async function popularCatalog(batch: number, get: CatalogDependencies["get"], po
         const printings = pricedPrintings(await get(`/cards/${row.id}?currency=usd`, 24));
         const only = printings.filter(entry => plain(entry.printing.variant) === plain(printing)).map(entry => entry.printing.variant);
         return printings.length ? [{ cardId: row.id, printings, ...(only.length && { only }) }] : [];
-    })));
-    return { label: "popular cards", target: { kind: "raw" }, cards: byWorth(cards.flat()), ...(from + FLIP_CARDS < all.length && { next: popularQuery(batch + 1) }) };
+    })))).flat();
+}
+/** The cards that sell most often, whatever their set: the 22 busiest, or a later batch of them. */
+async function popularCatalog(batch: number, get: CatalogDependencies["get"], popular: typeof popularCards, signal?: AbortSignal): Promise<FlipCatalog> {
+    const all = await popular(), from = (batch - 1) * FLIP_CARDS;
+    return { label: "popular cards", target: { kind: "raw" }, cards: byWorth(await popularCandidates(all.slice(from, from + FLIP_CARDS), get, signal)), ...(from + FLIP_CARDS < all.length && { next: popularQuery(batch + 1) }) };
 }
 
 export async function flipCatalog(query: string, signal?: AbortSignal, { get, find, printings: exact, popular }: CatalogDependencies = { popular: popularCards, get: pkmnPricesGet, find: findCardForValue, printings: printingOptions }): Promise<FlipCatalog> {

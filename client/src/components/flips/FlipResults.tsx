@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { planned, type FlipOrder } from "../../../../shared/calculators/flip.ts";
 import { bestCards, nearMisses, type CardFlips, type FlipSettings } from "../../../../shared/calculators/market.ts";
-import { days, dollars, signed, wait, wholePercent } from "./format.ts";
+import { ago, days, dollars, signed, wait, wholePercent } from "./format.ts";
 import { Art, Condition, EbayLink, Estimated, Goals, Icon, Split } from "./parts.tsx";
 import styles from "./Flips.module.css";
 
@@ -10,8 +10,9 @@ const ORDERS: { value: FlipOrder; label: string }[] = [{ value: "profit", label:
 /** What to pay for the card's best copy, with shipping, and what that makes. */
 function plan(entry: CardFlips) {
     const best = entry.best!, { payCents, profitCents, returnRate } = planned(best);
-    return { best, offer: best.verdict === "offer", payCents, profitCents, returnRate, shippingCents: best.purchase.shippingCents, deliveredCents: payCents + best.purchase.shippingCents,
-        url: entry.card.listings.find(listing => listing.itemId === best.copy.itemId)!.url };
+    const listing = entry.card.listings.find(copy => copy.itemId === best.copy.itemId)!;
+    return { best, listedAt: listing.listedAt, offer: best.verdict === "offer", payCents, profitCents, returnRate, shippingCents: best.purchase.shippingCents, deliveredCents: payCents + best.purchase.shippingCents,
+        url: listing.url };
 }
 const shippingText = (cents: number) => cents ? "with shipping" : "free shipping";
 
@@ -38,8 +39,8 @@ function Hero({ entry, onOpen }: { entry: CardFlips; onOpen: (id: string) => voi
     </section>;
 }
 
-function Row({ entry, rank, onOpen }: { entry: CardFlips; rank: number; onOpen: (id: string) => void }) {
-    const { card } = entry, { best, offer, payCents, shippingCents, deliveredCents, profitCents, returnRate } = plan(entry);
+function Row({ entry, rank, fresh = false, onOpen }: { entry: CardFlips; rank: number; /** Says when the copy was listed. */ fresh?: boolean; onOpen: (id: string) => void }) {
+    const { card } = entry, { best, listedAt, offer, payCents, shippingCents, deliveredCents, profitCents, returnRate } = plan(entry);
     const pay = dollars(offer ? payCents : deliveredCents);
     return <li><button type="button" className={styles.row} data-card={card.id} onClick={() => onOpen(card.id)}>
         <span className={styles.rank}>{rank}</span>
@@ -48,6 +49,7 @@ function Row({ entry, rank, onOpen }: { entry: CardFlips; rank: number; onOpen: 
             <b>{card.name}</b>
             <span>{card.number} <Condition card={card} /></span>
             <span className={styles.tradeLine}>{offer ? "Offer" : "Buy"} <b>{pay}</b>, sell <b>{dollars(best.sale.saleCents)}</b> <Estimated entry={entry} /></span>
+            {fresh && listedAt && <span className={styles.listed}>Listed {ago(listedAt)}</span>}
         </span>
         <span className={styles.cell} data-wide><b>{pay}</b><small>{offer ? shippingCents ? `offer, plus ${dollars(shippingCents)} shipping` : "offer, free shipping" : shippingText(shippingCents)}</small></span>
         <span className={styles.cell} data-wide><b>{entry.limitCents === null ? "" : dollars(entry.limitCents)}</b></span>
@@ -74,12 +76,24 @@ export function FlipResults({ label, entries, settings, onGoals, onOpen }: { lab
                 <div className={styles.listHead}><h3>More flips</h3>
                     <div className={styles.segment} role="group" aria-label="Sort by">{ORDERS.map(({ value, label }) => <button key={value} type="button" aria-pressed={order === value} onClick={() => setOrder(value)}>{label}</button>)}</div>
                 </div>
-                <div className={styles.columns} aria-hidden="true"><span /><span /><span>Card</span><span>Buy for</span><span>Pay up to</span><span>Resell for</span><span>Sells in</span><span>You make</span><span /></div>
+                <Columns />
                 {split > 0 && list(0, split)}
                 {split < rest.length && <><div className={styles.group}><h4>Worth an offer</h4><p>Priced a little high, but the seller takes offers</p></div>{list(split, rest.length)}</>}
             </section>}
         </div>
     </>;
+}
+
+const Columns = () => <div className={styles.columns} aria-hidden="true"><span /><span /><span>Card</span><span>Buy for</span><span>Pay up to</span><span>Resell for</span><span>Sells in</span><span>You make</span><span /></div>;
+
+/** What the watch for new listings has found, on the start page. */
+export function NewFlips({ entries, watch, onOpen }: { entries: CardFlips[]; watch: { checkedAt: string; cards: number }; onOpen: (id: string) => void }) {
+    const flips = bestCards(entries);
+    return <section className={styles.fresh} aria-label="New flips">
+        <h3>{flips.length ? "New flips" : "No new flips yet"}</h3>
+        <p className={styles.note}>Watching {watch.cards} fast-selling cards for new listings. Last checked {ago(watch.checkedAt)}.</p>
+        {flips.length > 0 && <><Columns /><ol className={styles.rows}>{flips.map((entry, index) => <Row key={entry.card.id} entry={entry} rank={index + 1} fresh onOpen={onOpen} />)}</ol></>}
+    </section>;
 }
 
 function NoFlips({ label, entries, settings, onGoals, onOpen }: { label: string; entries: CardFlips[]; settings: FlipSettings; onGoals: () => void; onOpen: (id: string) => void }) {

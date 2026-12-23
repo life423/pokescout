@@ -47,6 +47,10 @@
 /* The start page has one main action; searching by name comes second. */
 .intro .search .primary { background: var(--layer-3); color: var(--text); }
 .intro .search .primary:hover { background: var(--surface-hover); }
+.fresh { margin-bottom: clamp(32px, 3vw, 48px); }
+.page .fresh h3 { font-size: 1.375rem; }
+.fresh .note { margin: 4px 0 14px; }
+.who > .listed { color: var(--section-flip); }
 .sets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 24px); }
 .page .sets { margin-top: var(--space-4); }
 .sets button { width: 100%; height: 100%; padding: clamp(16px, 2vw, 28px) clamp(12px, 1.6vw, 24px) clamp(14px, 1.6vw, 22px); border: 0; border-radius: 20px; background: var(--layer-1); box-shadow: var(--elev-1); text-align: left; cursor: pointer; }

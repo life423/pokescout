@@ -21,6 +21,13 @@ export function days(count: number): string {
 /** A goal's wait, which is picked in months. */
 export const wait = (count: number): string => count === 30 ? "1 month" : days(count);
 
+/** "25 minutes ago", "3 hours ago", "2 days ago" */
+export function ago(time: string, now = Date.now()): string {
+    const minutes = Math.max(1, Math.round((now - Date.parse(time)) / 60_000));
+    const [count, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 48 * 60 ? [Math.round(minutes / 60), "hour"] : [Math.round(minutes / 1440), "day"];
+    return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+}
+
 /** "$1,250.50" or "1250.5" as cents; null when it isn't an amount. */
 export function parseDollars(text: string): Cents | null {
     const clean = text.replace(/[$,\s]/g, "");

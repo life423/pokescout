@@ -3,7 +3,7 @@ import type { IdentityField } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { plainText as norm } from "../../shared/text.ts";
-import { knownExpansionName } from "../../shared/sets.ts";
+import { knownExpansionName, setsAgree } from "../../shared/sets.ts";
 
 // How an identity value from a photo, title or item specific is normalized and
 // compared with the request. Shared by listing review and the slab evidence rules.
@@ -45,7 +45,7 @@ export function normalizedValue(field: IdentityField, value: string): string {
         if (explicitBaseSetEdition(value)) return "base set";
         const expansion = knownExpansionName(value);
         if (expansion) return norm(expansion);
-        const aliases: Record<string, string> = { base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151" };
+        const aliases: Record<string, string> = { base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151", "sv scarlet violet 151": "151" };
         return aliases[text] ?? text;
     }
     if (field === "grader" && ["ungraded", "no"].includes(text)) return "raw";
@@ -64,6 +64,7 @@ export function normalizeObservedFinish(value: string | undefined): Exclude<NonN
     return normalized === "holo" || normalized === "reverse-holo" || normalized === "non-holo" ? normalized : undefined;
 }
 export function same(field: IdentityField, observed: string, wanted: string): boolean {
+    if (field === "set" && setsAgree(observed, wanted)) return true;
     if (field !== "number") return normalizedValue(field, observed) === normalizedValue(field, wanted);
     const a = normalizeCardNumber(observed), b = normalizeCardNumber(wanted);
     return compareCardNumbers(observed, wanted) === true && (b?.total == null || a?.total === b.total && a?.totalPrefix === b.totalPrefix);

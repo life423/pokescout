@@ -8,6 +8,7 @@ import { parseCardSearch } from "../search/card-search.ts";
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
+import { printedName } from "../identity/catalog-name.ts";
 import type { FlipKind } from "./match.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos
@@ -21,13 +22,34 @@ export interface PhotoDependencies {
 }
 const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks };
 
+/** The seller's own grade for a raw card, from eBay's condition choices ("Lightly played (Excellent)"). */
+export function sellerCondition(text: string | null): ConditionCode | null {
+    const [, choice] = /^\s*(near mint|lightly played|moderately played|heavily played|damaged)/i.exec(text ?? "") ?? [];
+    return choice ? ({ "near mint": "NM", "lightly played": "LP", "moderately played": "MP", "heavily played": "HP", damaged: "DMG" } as const)[choice.toLowerCase() as "damaged"] : null;
+}
+const WORST_FIRST: readonly ConditionCode[] = ["DMG", "HP", "MP", "LP", "NM"];
+
+/** What the seller says the card's condition is, or null when the listing doesn't. Costs one eBay call and no AI. */
+export async function askSeller(listingId: string, signal?: AbortSignal): Promise<ConditionCode | null> {
+    return sellerCondition((await getListingDetails(listingId, { maxAgeHours: 1, signal })).cardCondition);
+}
+
 export function flipCriteria(printing: CardPrinting, target: FlipKind): Required<CardSearchRequest> {
-    return parseCardSearch({ name: printing.name, number: printing.number, set: printing.set, finish: printing.finish,
+    return parseCardSearch({ name: printedName(printing.name), number: printing.number, set: printing.set, finish: printing.finish,
         edition: printing.edition ?? (isTwoEditionSet(printing.set) ? "unlimited" : "any"),
         ...(target.kind === "graded" && { grader: target.grader, grade: target.grade }) });
 }
 
-/** The copy's condition and current price from its photos and full listing, or null when it shouldn't be bought as this card. */
+const NO_DELIVERY_PRICE = "Delivery cost is not confirmed for your destination.";
+/** The photo check runs on eBay's search result, which often leaves out the delivery price. Once the full listing has it, that alone doesn't rule out a copy. */
+export function withDeliveryPrice(review: ListingReview, listing: ListingDetails): ListingReview {
+    const open = review.remainingQuestions ?? [];
+    return !review.eligibleForComparison && review.verdict === "likely-match" && review.reviewStage === "condition" && review.reviewStatus === "complete" &&
+        open.length > 0 && open.every(question => question === NO_DELIVERY_PRICE) && listing.shipping !== null && listing.availability === "ACTIVE"
+        ? { ...review, eligibleForComparison: true, remainingQuestions: [], warnings: review.warnings.filter(warning => warning !== NO_DELIVERY_PRICE) } : review;
+}
+
+/** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
 export async function checkPhotos(printing: CardPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
     const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting";
@@ -38,9 +60,10 @@ export async function checkPhotos(printing: CardPrinting, target: FlipKind, list
     // The full listing holds the seller's notes, and shows whether the photos changed since they were checked.
     const listing = await details(listingId, { maxAgeHours: 1, signal });
     if (result.sourceFingerprint && listingSourceFingerprint(listing) !== result.sourceFingerprint) return null;
-    if (listing.price === null || !passes(listing, result, criteria, Date.now())) return null;
+    if (listing.price === null || !passes(listing, withDeliveryPrice(result, listing), criteria, Date.now())) return null;
     const assessment = target.kind === "raw" ? result.conditionAssessment : null;
-    const condition = assessment ? conditionCode(assessment.condition) : null;
-    if (target.kind === "raw" && !condition) return null;
+    const seen = assessment ? conditionCode(assessment.condition) : null, said = sellerCondition(listing.cardCondition);
+    if (target.kind === "raw" && !seen) return null;
+    const condition = seen && WORST_FIRST.find(code => code === seen || code === said)!;
     return { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
 }

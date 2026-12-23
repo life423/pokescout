@@ -44,6 +44,7 @@ import { createMoversRouter } from "./movers/router.ts";
 import { startMoversSchedule, type MoversSchedule } from "./movers/schedule.ts";
 import { auctionsRouter } from "./auctions/router.ts";
 import { flipsRouter } from "./flips/router.ts";
+import { startFlipWatch } from "./flips/watch.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -288,4 +289,5 @@ server.listen(PORT, LISTEN_HOST, () => {
     keepAwakeWhileArmed({ origin: publicOrigin(), list: () => auctionSniper.list(), signal: shutdown.signal });
     // A no-op unless MOVERS_ENABLED=true, and never in tests or replay.
     if (!process.env.NODE_TEST_CONTEXT && !replaying) moversSchedule = startMoversSchedule();
+    if (!process.env.NODE_TEST_CONTEXT && !replaying) startFlipWatch(shutdown.signal);
 });
