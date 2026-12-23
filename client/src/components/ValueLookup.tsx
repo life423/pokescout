@@ -4,6 +4,7 @@ import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from
 import { targetLabel } from "../../../shared/market-value.ts";
 import { suggestCards, type CardSuggestion } from "../../../shared/card-text.ts";
 import popular from "../popular-cards.json" with { type: "json" };
+import { closeKeyboard } from "../keyboard.ts";
 import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
 import type { ValueSuggestion } from "./CardValue";
@@ -89,7 +90,7 @@ export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><rect x="8.5" y="7" width="7" height="10" rx="1.2" /></svg>
                 <span><strong>{scan ? "Scan another card" : "Scan a card"}</strong><small>Hold it in the frame; the photo takes itself</small></span>
             </button>}
-            <CardSearchField value={text} onChange={setText} onSearch={query => { setText(query); void find(query); }} busy={typed?.phase === "finding"}
+            <CardSearchField value={text} onChange={setText} onSearch={query => { closeKeyboard(); setText(query); void find(query); }} busy={typed?.phase === "finding"}
                 placeholder={scanner ? "Or type it: moonbreon, charizard base set…" : "Charizard base set holo, moonbreon, 1st edition Blastoise PSA 9…"} />
         </div>
 

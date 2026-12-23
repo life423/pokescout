@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { isNewQuery, NEW_QUERY, POPULAR_QUERY } from "../../../../shared/flips.ts";
+import { closeKeyboard } from "../../keyboard.ts";
 import { Drawer } from "../Drawer";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipCosts } from "./FlipCosts.tsx";
@@ -91,6 +92,7 @@ export function FlipPage({ load = loadFlips }: {
     function search(query: string) {
         const clean = query.trim();
         if (!clean) return;
+        closeKeyboard();
         opened.current = null;
         if (clean === place.query && !place.card) setAttempt(n => n + 1); else go({ query: clean, card: null });
     }

@@ -6,6 +6,7 @@ import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import { ZipPrompt } from "./ZipPrompt";
 import styles from "./CardSearch.module.css";
+import { closeKeyboard } from "../keyboard.ts";
 import { FavoriteCards } from "./FavoriteCards";
 import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
@@ -348,6 +349,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
         const current = ++seq.current;
+        closeKeyboard();
         setBusy(true); setError(""); setLimitNote(""); setSearchStopped(false); setResult(null); setDestinationChanged(false); setCandidatesOpen(false); setShownCandidates(6);
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         let preparationId = selection?.plan.preparationId;
