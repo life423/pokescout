@@ -1,3 +1,4 @@
+import { FINISH_WORDS } from "../../shared/search-words.ts";
 import { printedName } from "../identity/catalog-name.ts";
 import type { IdentityField } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
@@ -14,13 +15,9 @@ export function explicitBaseSetEdition(value: string): string | null {
     return /^(?:1st|first)/.test(match[1]) ? "first-edition" : match[1];
 }
 
-// Consume the complete qualifier before matching bare "holo". The title
-// reader keeps the original span so the evidence and normalized value agree.
-const reverseSuffix = /(?:\s*\(\s*(?:reverse|rev)\.?\s*\)|\s*\[\s*(?:reverse|rev)\.?\s*\]|[\s\u2010-\u2015-]+(?:reverse|rev)\b)/i;
-const foil = /(?:holo(?:graphic|foil)?|foil)\b/i;
-const explicitFinish = String.raw`\b(?:(?:reverse|rev\.?|non)[\s\u2010-\u2015-]*${foil.source}|(?:(?:regular|normal)[ -]+)?${foil.source}${reverseSuffix.source}?)`;
-export const TITLE_FINISH = new RegExp(explicitFinish, "gi");
-export const REQUEST_FINISH = new RegExp(explicitFinish + "|\\breverse\\b", "gi");
+// The title reader keeps the original span so the evidence and normalized value agree.
+export const TITLE_FINISH = new RegExp(FINISH_WORDS, "gi");
+export const REQUEST_FINISH = new RegExp(FINISH_WORDS + "|\\breverse\\b", "gi");
 
 export function normalizedValue(field: IdentityField, value: string): string {
     // Preserve printed forms before ASCII normalization drops the symbols.

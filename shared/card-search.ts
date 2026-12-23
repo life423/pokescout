@@ -1,7 +1,8 @@
 import type { Seller } from "./types.ts";
 
 export const rawConditionFilters = ["any", "mint-or-near-mint", "exclude-damaged",
-    "mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
+    "mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged",
+    "lightly-played-or-better", "moderately-played-or-better"] as const;
 export type RawConditionFilter = typeof rawConditionFilters[number];
 
 /** Apply to the final, wear-capped assessment, including on restored searches. */
@@ -13,6 +14,9 @@ export function matchesRawCondition(filter: RawConditionFilter = "any", assessme
     const { grade, condition } = assessment;
     if (filter === "exclude-damaged") return condition !== "damaged";
     if (filter === "lightly-played" || filter === "moderately-played" || filter === "heavily-played" || filter === "damaged") return condition === filter;
+    // Better copies count too. Heavy play and damage never do.
+    if (filter === "lightly-played-or-better") return ["mint", "near-mint", "lightly-played"].includes(condition);
+    if (filter === "moderately-played-or-better") return ["mint", "near-mint", "lightly-played", "moderately-played"].includes(condition);
     const mint = grade >= 9 && condition === "mint";
     const near = grade >= 7 && grade < 9 && condition === "near-mint";
     return filter === "mint-or-near-mint" ? mint || near : filter === "mint" ? mint : filter === "near-mint" && near;

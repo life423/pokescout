@@ -63,7 +63,7 @@ export function conditionCode(condition: ConditionAssessment["condition"]): Cond
 /** Sold data groups raw Mint and Near Mint together. Broader filters have no single price band. */
 export function valueConditionForFilter(filter?: RawConditionFilter): ConditionCode | null {
     if (!filter || filter === "any" || filter === "exclude-damaged") return null;
-    return filter === "mint-or-near-mint" ? "NM" : conditionCode(filter);
+    return filter === "mint-or-near-mint" ? "NM" : conditionCode(filter.replace(/-or-better$/, "") as ConditionAssessment["condition"]);
 }
 
 const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "minor", "moderate", "major"];
