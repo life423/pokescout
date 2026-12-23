@@ -43,6 +43,14 @@ test("the ask summary keeps auctions, unknown shipping, other printings and unch
     assert.equal(summarizeAsks({...input(),condition:"any",asks:[good]}),null);
 });
 
+test("Mint copies count as Near Mint and also on their own", () => {
+    const asks = [offer(1, 100), { ...offer(2, 130), mint: true }, { ...offer(3, 60), band: "LP" as const }];
+    const run = (condition: "NM" | "Mint") => summarizeAsks({ ...input(), condition, asks });
+    assert.deepEqual([run("NM")?.lowest, run("NM")?.sellers], [100, 2]);
+    assert.deepEqual([run("Mint")?.condition, run("Mint")?.lowest, run("Mint")?.sellers], ["Mint", 130, 1]);
+    assert.equal(summarizeAsks({ ...input(), condition: "Mint", asks: asks.slice(0, 1) }), null);
+});
+
 test("lowest is the copy cheapest delivered, and middle is the median seller's item price", () => {
     // Shipping makes the 90 copy dearer than the 95 one. Shipping itself is never reported.
     const asks = [{...offer(1,90),shipping:12,total:102}, offer(2,95), offer(3,140)];

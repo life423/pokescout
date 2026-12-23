@@ -901,14 +901,16 @@ function askingPrices(rows: Candidate[], criteria: Required<CardSearchRequest>, 
         const agrees = (!sellerBand || conditionCode(sellerBand) === band) &&
             (!sellerDamageWarning(details.title, details.cardCondition) || band === "HP" || band === "DMG");
         asks.push({ id: details.id, seller: details.seller.username, printing: p, band, photos: review.photos.map(f => f.url),
+            mint: review.conditionAssessment.condition === "mint",
             price: terms.price, total: terms.total, shipping: terms.shipping, eligible: true, available: terms.availability === "ACTIVE",
             language: languages.length && languages.every(l => /^(?:en|english)$/i.test(l)) ? "en" : "unknown",
             photoVerified: agrees, format: "fixed", source: details.fromSearchSummary ? "summary" : "final-read", currency: "USD", destination,
             quotedAt: terms.checkedAt, observedAt: result.checkedAt });
     }
     const groups = new Map(asks.map(a => [JSON.stringify([a.printing, a.band]), a]));
-    return [...groups.values()].flatMap(a => summarizeAsks({ mode: "market", printing: a.printing,
-        condition: a.band, destination, asOf: result.checkedAt, asks }) ?? []);
+    // Near Mint includes the Mint copies, as sales do. Mint also gets a row of its own.
+    return [...groups.values()].flatMap(a => (a.band === "NM" ? ["NM", "Mint"] as const : [a.band]).flatMap(condition =>
+        summarizeAsks({ mode: "market", printing: a.printing, condition, destination, asOf: result.checkedAt, asks }) ?? []));
 }
 const variantFor = { holo: "Holofoil", "reverse-holo": "Reverse Holofoil", "non-holo": "Normal" };
 /** Official contract: https://www.pkmnprices.com/docs/ebay-listings. A recorded

@@ -10,6 +10,8 @@ export interface Copy { id: string; seller: string; photos: readonly string[] }
 export interface ObservedAsk extends MarketAsk, Copy {
     printing: CardPrinting;
     language: string;
+    /** Our photo check called it Mint. Its band is still NM, because sales never separate the two. */
+    mint?: boolean;
     destination: string;
     currency: string;
     source: "final-read" | "summary";
@@ -78,7 +80,7 @@ export function currentOffers(p: CardPrinting, rows: readonly ObservedAsk[], cut
     const exclude = new Set(known.map(a => item(a.id)));
     if (subject) exclude.add(item(subject.id));
     const unique = consistent(known, a => [item(a.id)], a =>
-        [a.seller.trim().toLowerCase(), a.price, a.total, a.shipping, a.quotedAt, a.band, a.eligible, a.language,
+        [a.seller.trim().toLowerCase(), a.price, a.total, a.shipping, a.quotedAt, a.band, a.mint, a.eligible, a.language,
             a.available, a.photoVerified, a.format, a.currency, a.source, printingKey(a.printing), hashes(a)]);
     // Do not choose a winner among copies sharing any photo, even across sellers.
     const owners = new Map<string, Set<string>>();

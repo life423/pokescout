@@ -83,7 +83,8 @@ test("the day's asking prices include copies priced from the search page, and dr
         return { ...row, fromSearchSummary: true };
     });
     const captured: AskSummary[] = [];
-    const run = (saveAsk: (row: AskSummary) => void) => fixture(rows, rows.map(() => 8), {
+    const run = (saveAsk: (row: AskSummary) => void, mint?: string) => {
+        const f = fixture(rows, rows.map(() => 8), {
         summary: async (listingId: string) => rows.find(row => row.id === listingId)!,
         // The first copy's price has changed by the time it is checked again.
         finalist: async (listingId: string) => {
@@ -96,10 +97,16 @@ test("the day's asking prices include copies priced from the search page, and dr
             rememberAskPrinting(results, { catalogId: "pkmnprices-3", name: "Mewtwo", set: "Base Set", number: "10/102",
                 finish: "holo", edition: "unlimited", variant: "Holofoil" });
             return results;
-        }, saveAsk }).evaluate(request(rows.map(r => r.id)));
+        }, saveAsk });
+        if (mint) f.reviews.get(mint)!.conditionAssessment!.condition = "mint";
+        return f.evaluate(request(rows.map(r => r.id)));
+    };
     const result = await run(row => { captured.push(row); });
     assert.ok(!result.recommendations.some(p => p.listingId === id(1)));
     assert.deepEqual(captured.map(s => [s.lowest, s.middle, s.sellers]), [[110, 120, 3]]);
+    captured.length = 0;
+    await run(row => { captured.push(row); }, id(4));
+    assert.deepEqual(captured.map(s => [s.condition, s.lowest, s.sellers]), [["NM", 110, 3], ["Mint", 130, 1]]);
     // A save that fails leaves the search result as it was.
     const unsaved = await run(() => { throw new Error("database is asleep"); });
     assert.deepEqual(unsaved, result);

@@ -9,19 +9,19 @@ import { digest, type Observation } from "../db/observations.ts";
 import { SUMMARY_MAX_AGE_MS } from "../ebay/listings.ts";
 
 type ExactPrinting = Omit<CardPrinting, "image" | "cardId">;
-interface Run { mode: "market" | "copy"; printing: CardPrinting; condition: ConditionCode | "any";
+interface Run { mode: "market" | "copy"; printing: CardPrinting; condition: ConditionCode | "Mint" | "any";
     asOf: string | null; destination: string; asks: readonly ObservedAsk[] }
 export function summarizeAsks(run: Run) {
     const { printing:p, asOf, condition } = run;
     const cutoff = utc(asOf);
     if (run.mode !== "market" || !asOf || !Number.isFinite(cutoff) || !resolved(p) ||
-        condition === "any" || !CONDITION_CODES.includes(condition)) return null;
+        condition === "any" || condition !== "Mint" && !CONDITION_CODES.includes(condition)) return null;
     const { offers } = currentOffers(p,run.asks,cutoff,run.destination,undefined,{ maxAge:SUMMARY_MAX_AGE_MS, searchPage:true });
     // A day's summary may use the price from the search page, up to an hour old. Only the finalists get a second read, and
     // they were chosen for good value, so finalists alone would make the market look cheaper than it is.
     // Use all verified offers, before picks and before the three-seller limit of the comparison model.
     const cents = (n: number) => Math.round(100*n);
-    const ordered = offers.filter(a => a.band === condition && a.shipping !== null &&
+    const ordered = offers.filter(a => (condition === "Mint" ? a.band === "NM" && a.mint : a.band === condition) && a.shipping !== null &&
         cents(a.price) + cents(a.shipping) === cents(a.total)).sort((a,b) =>
         cents(a.total)-cents(b.total) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1));
     if (!ordered.length) return null;
