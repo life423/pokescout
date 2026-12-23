@@ -46,7 +46,7 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     user_photo_grade_v3: {
         1: ["34bd9235c8acf9cceb6b4457f278742f3f0ef969048030c325175c647ddedb67"],
         // Marks are traced across photos first; reflections and marks on plastic are not wear.
-        2: ["574c23cb749629275c4a18dbf08f95348d72bdba0548713c2a078c4eda00e78d"],
+        2: ["0b690f22fd75baf5925f199f4677819567f51bce72c993609746e5d6b6389f2a"],
     },
     // Front, back and up to ten close-ups, with a numbered photo to retake.
     user_photo_grade_v2: {
