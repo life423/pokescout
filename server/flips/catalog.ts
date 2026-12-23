@@ -1,7 +1,7 @@
 import { SLAB_TEXT, typedSlab } from "../../shared/card-search.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { popularBatch, popularQuery } from "../../shared/flips.ts";
-import { catalogSetName, setKey } from "../../shared/sets.ts";
+import { catalogSetName, sellerSetName, setKey } from "../../shared/sets.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { ProviderError } from "../lib/http.ts";
 import { popularCards } from "../movers/popular.ts";
@@ -62,12 +62,17 @@ export async function flipCatalog(query: string, signal?: AbortSignal, { get, fi
     if (batch !== null) return popularCatalog(batch, get, popular, signal);
     const slab = typedSlab(query), text = query.replace(SLAB_TEXT, " ").replace(/\s+/g, " ").trim();
     let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
-    const key = setKey(catalogSetName(text));
     // "Celebrations: Classic Collection" keeps both halves here; elsewhere the part before a colon is a set code.
     const names = (name: string) => [setKey(name), setKey(name.replace(/:/g, " "))];
-    const wantedSets = [key, ...SUBSETS.map(subset => `${key} ${subset}`)];
-    const sets = key ? rows(await get("/sets?" + new URLSearchParams({ name: key, language: "English", per_page: "8", page: "1" }), 24 * 7))
-        .filter(set => typeof set.name === "string" && names(set.name).some(name => wantedSets.includes(name))) : [];
+    // The catalog may keep the short name ("Expedition") or leave out the series ("Dragon" for "EX Dragon").
+    const typedKey = setKey(text);
+    let key = "", sets: Row[] = [];
+    for (key of new Set([setKey(catalogSetName(text)), typedKey, setKey(sellerSetName(text)), typedKey.replace(/^ex /, "")].filter(Boolean))) {
+        const wantedSets = [key, ...SUBSETS.map(subset => `${key} ${subset}`)];
+        sets = rows(await get("/sets?" + new URLSearchParams({ name: key, language: "English", per_page: "8", page: "1" }), 24 * 7))
+            .filter(set => typeof set.name === "string" && names(set.name).some(name => wantedSets.includes(name)));
+        if (sets.length) break;
+    }
     signal?.throwIfAborted();
     let label = query, ids: number[], wanted: ((entry: FlipPrinting) => boolean) | null = null;
     if (sets.length) {

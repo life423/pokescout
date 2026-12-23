@@ -218,6 +218,22 @@ test("a set's gallery cards come with it", async () => {
     assert.ok(lists.every(path => path.includes("per_page=11")));
 });
 
+test("a set is found by the catalog's shorter name too", async () => {
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const catalog = [{ id: 1, name: "Expedition" }, { id: 2, name: "Dragon" }, { id: 3, name: "Dragon Frontiers" }];
+    for (const [typed, id] of [["Expedition Base Set", 1], ["Expedition", 1], ["EX Dragon", 2], ["EX Dragon Frontiers", 3]] as const) {
+        const lists: string[] = [];
+        const { label } = await flipCatalog(typed, undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], popular: async () => [], get: async (path: string) => {
+            if (path.startsWith("/sets?")) return { data: catalog.filter(set => set.name.toLowerCase().includes(new URLSearchParams(path.slice(6)).get("name")!)) };
+            if (!path.startsWith("/cards?")) return detail;
+            lists.push(path);
+            return { data: [{ id: 4 }] };
+        } });
+        assert.deepEqual(lists.map(path => Number(/set_id=(\d+)/.exec(path)![1])), [id], typed);
+        assert.equal(label, catalog.find(set => set.id === id)!.name);
+    }
+});
+
 test("popular cards start from what sells most often, a batch at a time", async () => {
     const row = (id: number, sales30d: number, price = 100, printing = "Holofoil") => ({ tcgplayerId: String(id), printing, price, sales30d });
     assert.deepEqual(mostPopular([row(1, 5), row(2, 50), row(2, 9, 300, "1st Edition Holofoil"), row(3, 90, 40), row(4, 0)]).map(card => [card.tcgplayerId, card.printing]), [["2", "Holofoil"], ["1", "Holofoil"]]);
