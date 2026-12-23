@@ -1,3 +1,4 @@
+import { printedName } from "../identity/catalog-name.ts";
 import { rawConditionFilters } from "../../shared/card-search.ts";
 import { plainText } from "../../shared/text.ts";
 import { foreignLanguageTitle, numberInTitle } from "./listing-title.ts";
@@ -78,7 +79,10 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
         // Phones and many keyboards type curly quotes; the catalogs and eBay titles use straight ones.
         return body[name].trim().replace(/\s+/g, " ").replace(/[\u2018\u2019\u201a\u201b\u02bc\u0060\u00b4]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"');
     };
-    const name = field("name", 60), number = field("number", 25), set = field("set", 80), grade = field("grade", 4);
+    const number = field("number", 25), set = field("set", 80), grade = field("grade", 4);
+    // A card picked from the catalog can carry its label, "(Full Art)". The number already says which
+    // printing it is, and neither the card nor most eBay titles show the label.
+    const typedName = field("name", 60), name = number ? printedName(typedName) : typedName;
     const priceBound = (key: "minPrice" | "maxPrice") => {
         const value = body[key];
         if (value == null || typeof value === "string" && !value.trim()) return null;

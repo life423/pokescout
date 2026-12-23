@@ -32,3 +32,10 @@ export function sameCatalogName(left: unknown, right: unknown): boolean {
     const name = canonicalCatalogName(left);
     return Boolean(name) && name === canonicalCatalogName(right);
 }
+
+/** The name printed on the card: the catalog's "Sylveon EX (Full Art)" reads "Sylveon EX".
+ * Only a label that describes the artwork or finish comes off. */
+export function printedName(name: string): string {
+    const shorter = name.replace(/\s*\([^()]*\)\s*$/, "");
+    return shorter && shorter !== name && sameCatalogName(shorter, name) ? printedName(shorter) : name;
+}

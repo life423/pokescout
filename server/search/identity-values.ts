@@ -1,3 +1,4 @@
+import { printedName } from "../identity/catalog-name.ts";
 import type { IdentityField } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
@@ -23,7 +24,7 @@ export const REQUEST_FINISH = new RegExp(explicitFinish + "|\\breverse\\b", "gi"
 
 export function normalizedValue(field: IdentityField, value: string): string {
     // Preserve printed forms before ASCII normalization drops the symbols.
-    if (field === "name") return norm(value.replace(/♀/g, " female ").replace(/♂/g, " male ")
+    if (field === "name") return norm(printedName(value).replace(/♀/g, " female ").replace(/♂/g, " male ")
         .replace(/[★☆]/g, " star ").replace(/δ/gi, " delta "));
     const text = norm(value);
     if (field === "finish") {
