@@ -20,6 +20,9 @@ export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MO
  * (for example gpt-6.1-terra). The user went back to the cheaper model on December 18: a terra
  * re-grade of the leading copies cost about $1.30 a search against the 25-cent goal. */
 export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL || TEXT_MODEL;
+/** The Grade page's own model and thinking level. Searches never use them. */
+export const GRADE_MODEL = process.env.POKESCOUT_GRADE_MODEL || TEXT_MODEL;
+export const GRADE_EFFORT = process.env.POKESCOUT_GRADE_EFFORT || "low";
 export const STRONGER_VERIFY = VERIFY_MODEL !== TEXT_MODEL;
 const creditGate = createAiCreditGate();
 const shared = createSharedWork();
@@ -237,9 +240,9 @@ export function userPhotoGradeBody(request: VisualRequest): Record<string, unkno
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
     })) throw new Error("A photo grade needs two to twelve bounded inline photos.");
-    return { model: TEXT_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 9000,
+    return { model: GRADE_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 9000,
         // Like the listing condition check, it thinks before answering so its grades follow its findings.
-        reasoning: { effort: "low" }, metadata: { app_step: "Grade card photo" }, instructions: request.instructions,
+        reasoning: { effort: GRADE_EFFORT }, metadata: { app_step: "Grade card photo" }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };

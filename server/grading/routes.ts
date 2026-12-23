@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { aiSpending, aiSpendingFailure, STAGE_CEILINGS } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { TEXT_MODEL } from "../ai/text.ts";
+import { GRADE_MODEL } from "../ai/text.ts";
 import { createBalanceStore, NoSearchesLeftError, photoGradesPerSearch, type BalanceStore } from "../accounts/balance.ts";
 import { isAdmin, isUnlimited } from "../accounts/unlimited.ts";
 import { createVpnCheck } from "../accounts/vpn-check.ts";
@@ -108,7 +108,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             const validAnswer = validPhotoGradeOutput(run.output, photos.images.length);
             if (!run.reused && validAnswer) {
                 try {
-                    await deps.training.save({ id, accountId: user.id, model: TEXT_MODEL, images: photos.images, roles: photos.roles, output: run.output,
+                    await deps.training.save({ id, accountId: user.id, model: GRADE_MODEL, images: photos.images, roles: photos.roles, output: run.output,
                         summary: { status: shown.status, psa: shown.psa, cgc: shown.cgc, condition: shown.condition, card: shown.card } });
                     savedForTraining = true;
                 } catch { console.error("A photo grade could not be saved for training."); }

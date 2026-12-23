@@ -2,7 +2,7 @@ import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
 import { CONDITION_LIMITS, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
-import { runUserPhotoGrade, TEXT_MODEL } from "../ai/text.ts";
+import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
 import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
@@ -97,7 +97,7 @@ export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null, capt
     photos: roles.map((role, index) => ({ photo: index + 1, is: role, capture: capture?.[index] })),
 });
 
-export function photoGradeRequest(images: string[], prompt: string, model = TEXT_MODEL): GradeRequest {
+export function photoGradeRequest(images: string[], prompt: string, model = GRADE_MODEL): GradeRequest {
     const photoHashes = images.map(image => sha256(photoBytes(image)));
     return {
         listingId: `photo|${sha256(photoHashes.join(":"))}`,
