@@ -76,8 +76,7 @@ final class GateSession {
                 connection.setConnectTimeout(30_000);
                 connection.setReadTimeout(60_000);
                 for (Map.Entry<String, String> header : request.getRequestHeaders().entrySet()) {
-                    // HttpURLConnection unzips only what it asked to be zipped.
-                    if (!"Accept-Encoding".equalsIgnoreCase(header.getKey())) connection.setRequestProperty(header.getKey(), header.getValue());
+                    if (HttpHeaders.passedOn(header.getKey())) connection.setRequestProperty(header.getKey(), header.getValue());
                 }
                 String cookies = CookieManager.getInstance().getCookie(url);
                 if (cookies != null) connection.setRequestProperty("Cookie", cookies);
