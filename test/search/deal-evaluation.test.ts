@@ -1,4 +1,5 @@
 import { clearStampArea } from "./printing-fixture.ts";
+import { askDayObservation, rememberAskPrinting, type AskSummary } from "../../server/value/ask-day.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
@@ -41,6 +42,67 @@ function review(details: ListingDetails, grade = 8): ListingReview {
 }
 const pick = (listingId: string, reasonCode = "quality-for-price", comparisonListingId: string | null = null, findingIndex: number | null = 0) => ({ listingId, reasonCode, comparisonListingId, findingIndex });
 const request = (listingIds = [id(1), id(2)]) => ({ searchId, criteria, listingIds });
+
+test("Find saves a private daily asking-price sample from all the verified offers without a separate search", async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => {
+        const row = listing(i + 1, 100 + i);
+        row.images = row.images.map(url => url.replace("/g/", "/g/" + i));
+        row.seller = { ...row.seller!, username: "fixture-" + i };
+        row.retrievedAt = at;
+        return row;
+    });
+    const captured: AskSummary[] = [];
+    const f = fixture(rows, rows.map(() => 8), { market: async () => {
+        const results = [];
+        rememberAskPrinting(results, { catalogId: "pkmnprices-3", name: "Mewtwo", set: "Base Set", number: "10/102",
+            finish: "holo", edition: "unlimited", variant: "Holofoil" });
+        return results;
+    }, saveAsk: row => { captured.push(row); } });
+    const result = await f.evaluate(request(rows.map(r => r.id)));
+    assert.ok(result.recommendations.length <= 5);
+    assert.equal(captured.length, 1);
+    const [s] = captured;
+    assert.deepEqual([s.lowest, s.middle, s.sellers], [100, 103, 7]);
+    assert.doesNotMatch(JSON.stringify(s), /fixture-|76133|https:|listingId|photos/);
+    // A later search the same day takes the day's row; the next day and another condition get their own.
+    const key = (change: Partial<AskSummary>) => askDayObservation({ ...s, ...change }).key;
+    assert.equal(key({ lowest: 107, asOf: s.day + "T23:00:00.000Z" }), key({}));
+    assert.notEqual(key({ day: "2030-01-01" }), key({}));
+    assert.notEqual(key({ condition: "LP" }), key({}));
+    const saved = askDayObservation(s);
+    assert.deepEqual([saved.table, saved.seller, saved.item, saved.search], ["value_snapshots", undefined, undefined, undefined]);
+});
+
+test("the day's asking prices include copies priced from the search page, and drop one that failed its last price check", async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => {
+        const row = listing(i + 1, 100 + i * 10);
+        row.images = row.images.map(url => url.replace("/g/", "/g/" + i));
+        row.seller = { ...row.seller!, username: "fixture-" + i };
+        row.retrievedAt = at;
+        return { ...row, fromSearchSummary: true };
+    });
+    const captured: AskSummary[] = [];
+    const run = (saveAsk: (row: AskSummary) => void) => fixture(rows, rows.map(() => 8), {
+        summary: async (listingId: string) => rows.find(row => row.id === listingId)!,
+        // The first copy's price has changed by the time it is checked again.
+        finalist: async (listingId: string) => {
+            const row = rows.find(item => item.id === listingId)!;
+            return { ...row, fromSearchSummary: undefined, price: row.id === id(1) ? 75 : row.price };
+        },
+        select: async () => ({ picks: [pick(id(1)), pick(id(2))] }),
+        market: async () => {
+            const results: any[] = [];
+            rememberAskPrinting(results, { catalogId: "pkmnprices-3", name: "Mewtwo", set: "Base Set", number: "10/102",
+                finish: "holo", edition: "unlimited", variant: "Holofoil" });
+            return results;
+        }, saveAsk }).evaluate(request(rows.map(r => r.id)));
+    const result = await run(row => { captured.push(row); });
+    assert.ok(!result.recommendations.some(p => p.listingId === id(1)));
+    assert.deepEqual(captured.map(s => [s.lowest, s.middle, s.sellers]), [[110, 120, 3]]);
+    // A save that fails leaves the search result as it was.
+    const unsaved = await run(() => { throw new Error("database is asleep"); });
+    assert.deepEqual(unsaved, result);
+});
 
 test("five supported choices can be ranked without requiring each alternative to beat the winner", async () => {
     const rows = Array.from({ length: 5 }, (_, index) => listing(index + 1, 100 + index));

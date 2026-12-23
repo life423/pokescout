@@ -3,6 +3,9 @@ import { trackMarket } from "../value/market-calibration.ts";
 import { sellerConditionClass, sellerDamageWarning } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
+import { askDayObservation, askPrinting, rememberAskPrinting, summarizeAsks, type AskSummary } from "../value/ask-day.ts";
+import type { ObservedAsk } from "../value/ask-evidence.ts";
+import { conditionCode } from "../../shared/photo-grade.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -20,7 +23,7 @@ import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_
 import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
 import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
-import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
+import { replayIgnoresCacheAge, replayMode, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -48,6 +51,7 @@ export class DealEvaluationError extends Error {}
 type Candidate = { details: ListingDetails; review: ListingReview };
 interface SelectionRequest { prompt: string; instructions: string; schemaName: string; schema: Record<string, unknown> }
 interface Dependencies {
+    saveAsk: (row: AskSummary) => void;
     /** Only the paired benchmark supplies a frozen sales snapshot. */
     rawBands?: readonly SaleBand[];
     rawReferences?: Parameters<typeof rankRaw>[3];
@@ -468,6 +472,7 @@ const replaySelect: Dependencies["select"] = async (request, signal) => {
 };
 export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     const deps: Dependencies = { ready: assertSqlStorageReady, context: readReviewContext,
+        saveAsk: row => observe(() => askDayObservation(row)),
         details: getCurrentOfferDetails, finalist: overrides.details ?? getFinalistDetails, verifyEnabled: STRONGER_VERIFY, summary: searchSummaryDetails, select: replaySelect,
         market: loadDealMarketComparisons, marketDeadline: AbortSignal.timeout, destination: configuredShippingZip, now: () => new Date(),
         verify: (input, signal) => (gradeVerifier ??= createListingReviewer())(input, signal), ...overrides };
@@ -864,12 +869,47 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             if (lostFinalist && result.recommendations.length) result.notice += " Some selected offers were left out after the final check.";
             if (marketUnavailable) result.notice += " Some matched recorded-sale context is unavailable for this search.";
             signal?.throwIfAborted();
+            if (criteria.grader === "raw" && destination && replayMode() === "off") {
+                // Every copy whose photos were fully checked, not only the picks. A copy that failed
+                // its last price check is left out, because its older price no longer holds.
+                try {
+                    const rows = [...checkedOffers.values(), ...pool.filter(r => !attemptedFinalists.has(r.details.id) &&
+                        current(r, criteria, destination, finalAt.getTime(), true))];
+                    for (const summary of askingPrices(rows, criteria, result, destination)) deps.saveAsk(summary);
+                } catch { console.error("The day's asking prices weren't saved"); }
+            }
             return result;
         })));
     };
 }
 
 type SaleGroup = { grader: "raw" | "PSA" | "CGC" | "BGS"; grade: string | null };
+
+function askingPrices(rows: Candidate[], criteria: Required<CardSearchRequest>, result: DealEvaluation, destination: string) {
+    const asks: ObservedAsk[] = [];
+    for (const { details, review } of rows) {
+        const exact = marketPrinting(criteria, review);
+        const terms = review.refreshedTerms, band = conditionCode(review.conditionAssessment?.condition ?? null);
+        if (!exact || !terms || !band || exact.finish === "any" || exact.edition === "any" ||
+            details.buyingOption !== "FIXED_PRICE" || !details.seller?.username ||
+            terms.price === null || terms.total === null || !review.conditionAssessment?.coverage.front || !review.conditionAssessment.coverage.back) continue;
+        const p = askPrinting(result.marketComparisons, { name: exact.name, set: exact.set, number: exact.number,
+            finish: exact.finish, edition: exact.edition });
+        if (!p) continue;
+        const languages = [details.aspects?.Language, ...review.resolvedIdentity?.filter(f => f.field === "language").map(f => f.value) ?? []].filter(Boolean);
+        const sellerBand = sellerConditionClass(details.cardCondition);
+        const agrees = (!sellerBand || conditionCode(sellerBand) === band) &&
+            (!sellerDamageWarning(details.title, details.cardCondition) || band === "HP" || band === "DMG");
+        asks.push({ id: details.id, seller: details.seller.username, printing: p, band, photos: review.photos.map(f => f.url),
+            price: terms.price, total: terms.total, shipping: terms.shipping, eligible: true, available: terms.availability === "ACTIVE",
+            language: languages.length && languages.every(l => /^(?:en|english)$/i.test(l)) ? "en" : "unknown",
+            photoVerified: agrees, format: "fixed", source: details.fromSearchSummary ? "summary" : "final-read", currency: "USD", destination,
+            quotedAt: terms.checkedAt, observedAt: result.checkedAt });
+    }
+    const groups = new Map(asks.map(a => [JSON.stringify([a.printing, a.band]), a]));
+    return [...groups.values()].flatMap(a => summarizeAsks({ mode: "market", printing: a.printing,
+        condition: a.band, destination, asOf: result.checkedAt, asks }) ?? []);
+}
 const variantFor = { holo: "Holofoil", "reverse-holo": "Reverse Holofoil", "non-holo": "Normal" };
 /** Official contract: https://www.pkmnprices.com/docs/ebay-listings. A recorded
  * sale is not a shipped asking total; uncertain attribution/price/tier is excluded. */
@@ -978,6 +1018,8 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
             // An ambiguous or conflicting provider label must never fall back to generic foil.
             if (bound === null) continue;
             const variant = bound ?? variantFor[exact.finish];
+            if (bound && criteria.grader === "raw") rememberAskPrinting(results, { catalogId: card.catalogId, name: card.name,
+                set: card.set, number: card.number, edition: exact.edition, finish: exact.finish, variant: bound });
             for (const group of plan.groups.values()) {
                 if (signal?.aborted) break;
                 const query = new URLSearchParams({ graded: String(group.grader !== "raw"), period: "90d", sort: "date_desc", limit: "8",

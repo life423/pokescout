@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pkmnCatalogImage, resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { askDayObservation, askPrinting, summarizeAsks, type AskSummary } from "../../server/value/ask-day.ts";
+import { loadDealMarketComparisons } from "../../server/search/deal-evaluation.ts";
+import { parseCardSearch } from "../../server/search/card-search.ts";
 import { getProviderContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { getPriceResearchSignal } from "../../server/pricing/research-budget.ts";
 
@@ -216,4 +219,36 @@ test("a set filed under another name is still found when no number is typed", as
         } });
         assert.equal(result?.candidates.length, 1, typed);
     }
+});
+
+test("catalog-bound edition-only commons save distinct daily asks even when there are no sales", async () => {
+    const asOf = "2026-12-23T12:05:00Z", saved: AskSummary[] = [];
+    const cases = [
+        ["Abra", "Base Set (Shadowless)", 43, 102, "shadowless", "Unlimited"],
+        ["Oddish", "Jungle", 58, 64, "unlimited", "Unlimited"],
+        ["Ekans", "Fossil", 46, 62, "first-edition", "1st Edition"],
+    ] as const;
+    for (const [name, setName, local, total, edition, variant] of cases) {
+        const set = { id: 1, name: setName, language: "English", card_count: total };
+        const brief = card({ name, number: String(local), total_set_number: String(total), rarity: "Common", set });
+        const prices = [{ variant: "Unlimited" }, { variant: "1st Edition" }];
+        const provider = fixture({ briefs: [brief], detail: { ...brief, prices }, set });
+        const criteria = parseCardSearch({ name, set: setName, number: local + "/" + total, edition, finish: "non-holo" });
+        const comparisons = await loadDealMarketComparisons(criteria, [{ conditionAssessment: { grade: 7 } }], undefined, {
+            catalog: (query, signal) => resolvePkmnPricesCatalog(query, signal, provider),
+            get: async () => ({ data: [] }), now: () => new Date(asOf),
+        });
+        assert.deepEqual(comparisons, []);
+        const printing = askPrinting(comparisons, criteria);
+        assert.equal(printing?.variant, variant, setName);
+        const ask = { id: "300000000001", seller: "a", photos: ["front", "back"], band: "NM", printing, price: 2,
+            shipping: 1, total: 3, quotedAt: asOf, observedAt: asOf, destination: "local", currency: "USD",
+            source: "final-read", format: "fixed", available: true, eligible: true, photoVerified: true, language: "en" };
+        const summary = summarizeAsks({ mode: "market", printing, condition: "NM", asOf, destination: "local", asks: [ask] });
+        assert.ok(summary, setName);
+        saved.push(summary!);
+    }
+    assert.equal(new Set(saved.map(s => askDayObservation(s).key)).size, cases.length);
+    assert.deepEqual(saved.map(s => [s.printing.set, s.printing.edition, s.lowest, s.middle, s.sellers]).sort(),
+        cases.map(([,set,,,edition]) => [set, edition, 2, 2, 1]).sort());
 });
