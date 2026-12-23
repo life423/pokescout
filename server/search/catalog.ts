@@ -200,20 +200,30 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     return { ...result, status, candidates };
 }
 
-const shareFinishLookup = createSharedWork();
-/** Resolve the whole variant list without a requested finish, price feed or AI call. */
-export function lookupFinishPrinting(name: string, number: string, signal?: AbortSignal): Promise<CatalogCard | undefined> {
-    const query = { name, number };
-    return shareFinishLookup(cacheKey(query), async active => {
-        // Older search records store true finish flags only. They cannot
-        // distinguish an absent flag from an explicit false. Read a complete
-        // variant record once without expiring the search or pricing caches.
-        const result = await resolveCatalog(query, { preferred: null, signal: active,
-            read: (key, hours) => readCache(key + ":variants:v1", hours),
-            write: (key, value) => writeCache(key + ":variants:v1", value) });
-        return result.status === "matched" && !result.truncated && result.candidates.length === 1 ? result.candidates[0] : undefined;
-    }, signal);
+const FINISH_LOOKUP_WAIT = 8_000, FINISH_LOOKUP_PAUSE = 5 * 60_000;
+/** Resolve the whole variant list without a requested finish, price feed or AI call.
+ * This only adds evidence to a photo review, so a catalog that is down is left
+ * alone for a while rather than making every copy in a search wait for it. */
+export function createFinishLookup({ resolve = resolveCatalog, now = Date.now }: { resolve?: typeof resolveCatalog; now?: () => number } = {}) {
+    const share = createSharedWork();
+    let pausedUntil = 0;
+    return async (name: string, number: string, signal?: AbortSignal): Promise<CatalogCard | undefined> => {
+        signal?.throwIfAborted();
+        if (now() < pausedUntil) return undefined;
+        const query = { name, number };
+        return share(cacheKey(query), async active => {
+            // Older search records store true finish flags only. They cannot
+            // distinguish an absent flag from an explicit false. Read a complete
+            // variant record once without expiring the search or pricing caches.
+            const result = await resolve(query, { preferred: null, signal: AbortSignal.any([active, AbortSignal.timeout(FINISH_LOOKUP_WAIT)]),
+                read: (key, hours) => readCache(key + ":variants:v1", hours),
+                write: (key, value) => writeCache(key + ":variants:v1", value) });
+            if (result.status === "unavailable" && !active.aborted) pausedUntil = now() + FINISH_LOOKUP_PAUSE;
+            return result.status === "matched" && !result.truncated && result.candidates.length === 1 ? result.candidates[0] : undefined;
+        }, signal);
+    };
 }
+export const lookupFinishPrinting = createFinishLookup();
 
 /** PKMNPrices supplies catalog identity and artwork. Consult TCGdex only
  * for a missing match, incomplete evidence or a requested release year. */

@@ -207,7 +207,7 @@ export function validateInterpretation(value: unknown, input: string): SearchInt
     if (r.finish !== finish || r.edition !== edition || r.grader !== grader || r.grade !== (slab?.[2] ?? null) || r.condition !== condition)
         return fail("The interpretation changed a requested finish, edition, condition or grade.");
     const form = input.match(/\b(?:dark|light|radiant|shining|alolan|galarian|hisuian|paldean|mega)\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*['’]s\s+[a-z][a-z'-]*|\b[a-z][a-z'-]*\s+(?:ex|gx|v|vmax|vstar|break|legend|lv\.?\s*x)\b/gi) ?? [];
-    const dashedForms = input.match(new RegExp(String.raw`[\p{L}\p{N}'’-]+` + DASHED_CARD_FORM.source, "giu")) ?? [];
+    const dashedForms = input.match(new RegExp(String.raw`(?:[\p{L}\p{N}'’-]+\s*&\s*)?[\p{L}\p{N}'’-]+` + DASHED_CARD_FORM.source, "giu")) ?? [];
     const collection = /^mcdonalds collection(?: \d{4})?$/.test(norm(r.set ?? ""));
     const trainer = input.match(/\bno\.\s*\d+\s+trainer\b/i);
     if (trainer && !contains(r.name, trainer[0])) return fail("The interpretation omitted part of the card's printed name.");

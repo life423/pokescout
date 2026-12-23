@@ -92,6 +92,8 @@ test("Find keeps an attached EX or GX through spelling correction and a shortene
         assert.equal((await interpret(input)).criteria.name, full);
         assert.throws(() => validateInterpretation(partial, full + " 12/106 holo"), /omitted part/);
     }
+    const partner = createSearchInterpreter({ interpret: async () => reading({ name: "Mimikyu-GX", number: "165/181" }) });
+    await assert.rejects(partner("Gengar & Mimikyu-GX 165/181"), /omitted part/);
     const dragon = reading({ name: "Charizard", set: "EX Dragon", number: "100/97" });
     assert.equal((await createSearchInterpreter({ interpret: async () => dragon })("Charizard 100/97 EX Dragon")).criteria.name, "Charizard");
 });

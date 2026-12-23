@@ -9,19 +9,22 @@ function register(name: string, ...aliases: string[]) {
 for (const name of ["Dragon", "Sandstorm", "Hidden Legends", "Unseen Forces", "Crystal Guardians"])
     register("EX " + name, name);
 register("Supreme Victors", "Platinum Supreme Victors");
-register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & Moon Base", "SM01", "SM1");
+register("Sun & Moon", "SM Base Set", "SM Base", "Sun & Moon Base Set", "Sun & Moon Base");
 register("Wizards Black Star Promos", "Wizards Black Star Promo", "WoTC Promo", "WoTC Promos", "WoTC Black Star Promo",
     "WoTC Black Star Promos", "Wizards of the Coast Black Star Promo", "Wizards of the Coast Black Star Promos");
-const swordShield = ["Sword & Shield", "Rebel Clash", "Darkness Ablaze", "Vivid Voltage", "Battle Styles", "Chilling Reign",
-    "Evolving Skies", "Fusion Strike", "Brilliant Stars", "Astral Radiance", "Lost Origin", "Silver Tempest"];
-for (const [index, name] of swordShield.entries()) {
-    const codes = ["SWSH" + (index + 1), "SWSH" + String(index + 1).padStart(2, "0")];
-    register(name, ...codes, ...codes.map(code => code + " " + name), "SWSH " + name, "Sword & Shield " + name);
+// Main English expansions in release order, so the position is the printed code.
+for (const { code, era, names } of [
+    { code: "SM", era: "Sun & Moon", names: ["Sun & Moon", "Guardians Rising", "Burning Shadows", "Crimson Invasion", "Ultra Prism", "Forbidden Light",
+        "Celestial Storm", "Lost Thunder", "Team Up", "Unbroken Bonds", "Unified Minds", "Cosmic Eclipse"] },
+    { code: "SWSH", era: "Sword & Shield", names: ["Sword & Shield", "Rebel Clash", "Darkness Ablaze", "Vivid Voltage", "Battle Styles", "Chilling Reign",
+        "Evolving Skies", "Fusion Strike", "Brilliant Stars", "Astral Radiance", "Lost Origin", "Silver Tempest"] },
+]) for (const [index, name] of names.entries()) {
+    const codes = [code + (index + 1), code + String(index + 1).padStart(2, "0")];
+    register(name, ...codes, ...codes.map(numbered => numbered + " " + name), code + " " + name, era + " " + name);
 }
 register("Evolutions", "XY Evolutions", "XY12 Evolutions", "XY12");
 register("Flashfire", "XY Flashfire", "XY02 Flashfire", "XY2 Flashfire");
 register("Roaring Skies", "XY Roaring Skies", "XY06 Roaring Skies", "XY6 Roaring Skies");
-register("Team Up", "Sun & Moon Team Up", "SM Team Up", "SM9 Team Up", "SM09 Team Up", "SM9", "SM09");
 
 export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveCatalog, type CatalogDependencies, type CatalogResolution } from "../../server/search/catalog.ts";
+import { createFinishLookup, resolveCatalog, type CatalogDependencies, type CatalogResolution } from "../../server/search/catalog.ts";
 import { StorageUnavailableError } from "../../server/storage/index.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 
@@ -403,4 +403,35 @@ test("edition-only searches offer a choice across matching sets and stay specifi
     assert.deepEqual(result.candidates.map(c => c.number), ["58/102", "60/64"]);
     const shadowless = await resolveCatalog({ name: "Pikachu", edition: "shadowless" }, f.deps);
     assert.deepEqual(shadowless.candidates.map(c => c.number), ["58/102"]);
+});
+
+test("the finish lookup leaves a catalog that is down alone for five minutes", async () => {
+    let calls = 0, clock = 0, status: CatalogResolution["status"] = "unavailable";
+    const card = { catalogId: "base1-4", name: "Charizard", number: "4/102", set: "Base Set", year: 1999, finishes: ["holo" as const],
+        exclusiveFinish: "holo" as const, sourceUrl: "https://api.tcgdex.net/v2/en/cards/base1-4" };
+    const lookup = createFinishLookup({ now: () => clock, resolve: async () => {
+        calls++;
+        return { status, truncated: false, candidates: status === "matched" ? [card] : [] };
+    } });
+    assert.equal(await lookup("Charizard", "4/102"), undefined);
+    status = "matched";
+    assert.equal(await lookup("Charizard", "4/102"), undefined);
+    assert.equal(calls, 1);
+    clock = 5 * 60_000;
+    assert.equal((await lookup("Charizard", "4/102"))?.exclusiveFinish, "holo");
+    assert.equal(calls, 2);
+});
+
+test("a canceled finish lookup does not pause the next one", async () => {
+    let calls = 0;
+    const stop = new AbortController();
+    const lookup = createFinishLookup({ now: () => 0, resolve: async (_query, options) => {
+        if (++calls === 1) await new Promise<void>(done => options!.signal!.addEventListener("abort", () => done()));
+        return { status: calls === 1 ? "unavailable" : "not-found", truncated: false, candidates: [] };
+    } });
+    const first = lookup("Charizard", "4/102", stop.signal);
+    setTimeout(() => stop.abort(new Error("stopped")), 5);
+    await assert.rejects(first, /stopped/);
+    await lookup("Charizard", "4/102");
+    assert.equal(calls, 2);
 });

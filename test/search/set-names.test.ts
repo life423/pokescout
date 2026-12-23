@@ -8,11 +8,12 @@ test("seller set codes, era names and base-set aliases identify whole expansions
         ["Swsh08: Fusion Strike", "Fusion Strike"], ["Sword & Shield—Fusion Strike", "Fusion Strike"],
         ["SWSH03: Darkness Ablaze", "Darkness Ablaze"], ["SM Base Set", "Sun & Moon"], ["SM Base", "Sun & Moon Base Set"],
         ["XY - Evolutions", "Evolutions"], ["Platinum Supreme Victors", "Supreme Victors"],
+        ["SM03", "Burning Shadows"], ["SM10: Unbroken Bonds", "Unbroken Bonds"], ["SM9", "Team Up"],
         ["Unseen Forces", "EX Unseen Forces"], ["WoTC Promo", "Wizards Black Star Promos"],
     ]) assert.ok(same("set", written, set), written);
     for (const [wrong, wanted] of [
         ["SWSH02: Rebel Clash", "Fusion Strike"], ["SWSH02: Fusion Strike", "Fusion Strike"],
-        ["Platinum", "Supreme Victors"], ["Base Set", "SM Base Set"], ["Sun & Moon", "Team Up"],
+        ["Platinum", "Supreme Victors"], ["SM9", "Burning Shadows"], ["SM03: Team Up", "Team Up"], ["SM Base Set", "Base Set"], ["Base Set", "SM Base Set"], ["Sun & Moon", "Team Up"],
         ["Black Star Promo", "Wizards Black Star Promos"], ["XY Black Star Promos", "Wizards Black Star Promos"],
         ["Dragon (World Championships)", "EX Dragon"], ["Fusion Strike (Prerelease)", "Fusion Strike"],
     ]) assert.ok(conflicts("set", wrong, wanted), wrong);

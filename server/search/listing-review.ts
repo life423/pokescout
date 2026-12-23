@@ -549,9 +549,12 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const photographedFinish = resolvedIdentity.find(item => item.field === "finish");
     const marks = reading.printingAssessment;
     const setName = normalizedValue("set", finishCard?.set ?? "").replace(/^ex /, "");
-    const photographedSet = finishCard && (front("set", finishCard.set) || catalogBaseFront && marks?.release === "original-base-set" ||
-        marks?.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && item.photoIndices.some(index => frontViews.includes(index)) &&
-            (" " + norm(item.evidence) + " ").includes(" " + setName + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence)));
+    const namesSet = (item: PrintingAssessment["observations"][number]) => (" " + norm(item.evidence) + " ").includes(" " + setName + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence);
+    const symbols = marks?.observations.filter(item => item.feature === "expansion-symbol" && item.value === "present") ?? [];
+    // A symbol read on any other photo has to name the same set. Otherwise the
+    // listing may show two cards, and this front cannot speak for both.
+    const photographedSet = finishCard && symbols.every(namesSet) && (front("set", finishCard.set) ||
+        catalogBaseFront && marks?.release === "original-base-set" || symbols.some(item => item.photoIndices.some(index => frontViews.includes(index))));
     if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
         same("set", criteria.set, finishCard.set) && stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) &&
         !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&

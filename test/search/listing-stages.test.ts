@@ -429,6 +429,10 @@ test("Find checks an apparent foil against the photographed plain printing befor
             assert.equal(broad.resolvedCriteria?.finish, "non-holo", broad.warnings.join(" | "));
         }
     }
+    const twoSets = structuredClone(photo);
+    twoSets.printingAssessment.observations.push({ feature: "expansion-symbol", value: "present", photoIndices: [2], evidence: "Jungle symbol on another card front." });
+    const mixed = createListingReviewer({ ...base, ...analysisCache(() => twoSets), ...receiptStore(), details: async () => offer, finishPrinting: async () => exact as any });
+    assert.equal((await mixed({ ...input, criteria: target })).identityTriage, "rejected");
 });
 
 test("the full gallery can reject a card accepted by lightweight triage", async () => {
