@@ -177,6 +177,11 @@ test("looser goals never turn a copy nobody looked at into a flip", async () => 
     assert.deepEqual([entry.best, entry.card.listings.map(listing => listing.itemCents)], [null, [11_000]]);
 });
 
+test("a set's name in a title counts only as whole words", () => {
+    const found = (title: string) => matchListings([item(title, 40)], [card("Pikachu", "42", "XY Base Set")], { kind: "raw" }, NOW, () => 0).length;
+    assert.deepEqual(["Pikachu 42 XY Base Set NM", "Pikachu 42 XY NM", "Pikachu 42 Galaxy Holo NM"].map(found), [1, 1, 0]);
+});
+
 test("the worse of the seller's condition and the photos counts", async () => {
     assert.deepEqual(["Near mint or better: Comparable to a fresh pack", "Lightly played (Excellent)", "Moderately played (Very good)", "Heavily played (Poor)", "Ungraded", null].map(sellerCondition), ["NM", "LP", "MP", "HP", null, null]);
     const check = async (cardCondition: string | null) => (await checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {

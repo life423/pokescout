@@ -51,8 +51,8 @@ export const TOO_CHEAP = 0.4;
 
 const words = (text: string) => ` ${canonicalCatalogName(text)} `;
 function namesSet(title: string, set: string): boolean {
-    const words = setKey(title);
-    return setSearchNames(set).some(name => words.includes(name));
+    const written = ` ${setKey(title)} `;
+    return setSearchNames(set).some(name => written.includes(` ${name} `));
 }
 /** The number as a fraction, the set with the number, or a number only this set could use (SWSH101). */
 function namesPrinting(title: string, { number, set }: CardPrinting): boolean {
