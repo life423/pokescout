@@ -366,6 +366,91 @@ test("full stage 2 replaces weaker identity assumptions with independently read 
     assert.equal(saved?.review.conditionAssessment?.cgcGrade, 8.5);
 });
 
+test("the full look keeps a finish cited on the original thumbnail only while the same photo is verifiable", async () => {
+    for (const thumbnail of ["unchanged", "replaced", "unavailable"]) {
+        const first = identity();
+        first.observations.push({ field: "finish", value: "holo", source: "photo", photoIndex: 1, evidence: "Foil stars in the illustration." });
+        const full = identity();
+        full.observations = full.observations.filter(item => item.field !== "finish");
+        full.unreadableFields.push("finish");
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(full) : first);
+        let initial = true;
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache,
+            images: async (urls, _signal, options) => {
+                if (options?.rendition === 500) {
+                    if (!initial && thumbnail === "unavailable") return [];
+                    return urls.map(url => ({ url: url.replace("s-l1600", "s-l500"), dataUrl: initial || thumbnail === "unchanged" ? "first photo" : "changed photo" }));
+                }
+                return [...urls].reverse().map(url => ({ url, dataUrl: "large " + url }));
+            } });
+        await reviewer(input);
+        initial = false;
+        const reviewed = await reviewer({ ...input, mode: "deep" });
+        const finish = reviewed.observations.find(item => item.source === "photo" && item.field === "finish");
+        assert.equal(finish?.photoIndex, thumbnail === "unchanged" ? details.images.length : undefined);
+        assert.equal(cache.calls.length, 2);
+    }
+});
+
+test("Find checks an apparent foil against the photographed plain printing before rejecting it", async () => {
+    const set = "Fossil", name = "Raichu", number = "29/62";
+    const target = parseCardSearch({ name, set, number, finish: "non-holo" });
+    const offer = { ...details, title: "Raichu 29/62 Fossil", aspects: { Set: set } };
+    const printing = { ...originalPrinting(), release: "other", observations: [
+        { feature: "anniversary-mark", value: "absent", photoIndices: [1], evidence: "No Pikachu anniversary logo on the front." },
+        { feature: "expansion-symbol", value: "present", photoIndices: [1], evidence: "Fossil symbol next to the printed number." },
+        { feature: "edition-stamp", value: "absent", photoIndices: [1], evidence: "The visible area for the 1st Edition stamp is blank." },
+        { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "The artwork and border have no extra stamp." },
+    ] };
+    const photo = { ...identity(), printingAssessment: printing, unreadableFields: ["year", "grade", "edition"],
+        observations: [["name", name], ["number", number], ["language", "English"], ["finish", "holo"], ["grader", "raw"]]
+            .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: field === "finish" ? "Reflective illustration" : value })) };
+    const exact = { name, number, set, year: 1999, catalogId: "base3-29", finishes: ["non-holo"],
+        exclusiveFinish: "non-holo", sourceUrl: "https://api.tcgdex.net/v2/en/cards/base3-29" };
+    for (const [record, shouldPass] of [[exact, true], [{ ...exact, number: "14/62" }, false],
+        [{ ...exact, finishes: ["holo", "non-holo"] }, false], [{ ...exact, set: "Jungle" }, false],
+        [{ ...exact, exclusiveFinish: undefined }, false], [{ ...exact, sourceUrl: "https://api.pkmnprices.com/v1/cards/1" }, false]] as const) {
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(photo) : photo);
+        const reviewer = createListingReviewer({ ...base, ...cache, ...receiptStore(), details: async () => offer,
+            finishPrinting: async (observedName, observedNumber) => {
+                assert.deepEqual([observedName, observedNumber], [name, number]);
+                return record;
+            } });
+        const first = await reviewer({ ...input, criteria: target });
+        assert.equal(first.identityTriage, shouldPass ? "plausible" : "rejected");
+        if (shouldPass) {
+            const full = await reviewer({ ...input, criteria: target, mode: "deep" });
+            assert.equal(full.eligibleForComparison, true, full.warnings.join(" | "));
+            assert.equal(full.resolvedIdentity?.find(f => f.field === "finish")?.source, "catalog");
+            assert.ok(full.observations.some(o => o.field === "finish" && o.value === "holo" && o.supersededByCatalog));
+            assert.equal(full.conditionAssessment?.grade, 8);
+            const broad = await reviewer({ ...input, searchId: "ba3e726a-0323-442a-bd36-e57d5bed6015", criteria: parseCardSearch({ name }) });
+            assert.equal(broad.identifiedCard?.number, number);
+            assert.equal(broad.resolvedCriteria?.finish, "non-holo", broad.warnings.join(" | "));
+        }
+    }
+    const twoSets = structuredClone(photo);
+    twoSets.printingAssessment.observations.push({ feature: "expansion-symbol", value: "present", photoIndices: [2], evidence: "Jungle symbol on another card front." });
+    const mixed = createListingReviewer({ ...base, ...analysisCache(() => twoSets), ...receiptStore(), details: async () => offer, finishPrinting: async () => exact as any });
+    assert.equal((await mixed({ ...input, criteria: target })).identityTriage, "rejected");
+    // The same gallery stays out when the finish couldn't be read, or when one note covers both photos.
+    const review = async (symbols: { photoIndices: number[]; evidence: string }[], finish: boolean) => {
+        const value = structuredClone(photo);
+        if (!finish) value.observations = value.observations.filter(item => item.field !== "finish");
+        value.printingAssessment.observations = [...value.printingAssessment.observations.filter(item => item.feature !== "expansion-symbol"),
+            ...symbols.map(item => ({ feature: "expansion-symbol", value: "present", ...item }))];
+        const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(value) : value);
+        const reviewer = createListingReviewer({ ...base, ...cache, ...receiptStore(), details: async () => offer, finishPrinting: async () => exact as any });
+        await reviewer({ ...input, criteria: target });
+        return (await reviewer({ ...input, criteria: target, mode: "deep" })).resolvedIdentity?.some(item => item.field === "finish" && item.source === "catalog") ?? false;
+    };
+    const fossil = { photoIndices: [1], evidence: "Fossil symbol next to the printed number." };
+    assert.equal(await review([fossil], false), true);
+    assert.equal(await review([fossil, { photoIndices: [2], evidence: "Jungle symbol on another card front." }], false), false);
+    assert.equal(await review([{ photoIndices: [1, 2], evidence: "Photo 1 shows the Fossil claw; photo 2 shows a Jungle flower." }], true), false);
+    assert.equal(await review([fossil, { photoIndices: [2], evidence: "A small symbol beside the number." }], false), true, "an unnamed symbol is not another set");
+});
+
 test("the full gallery can reject a card accepted by lightweight triage", async () => {
     const wrong = { ...identity(), observations: identity().observations.map(item => item.field === "name" ? { ...item, value: "Charizard", evidence: "Printed name Charizard." } :
         item.field === "number" ? { ...item, value: "4/102", evidence: "Printed number 4/102." } : item) };

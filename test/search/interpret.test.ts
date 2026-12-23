@@ -51,6 +51,21 @@ test("single-token printed names always use AI interpretation", async () => {
         assert.deepEqual(result.ambiguous, ["set", "number", "edition", "finish"]);
     }
 });
+test("numbered full-art requests keep their exact identity and other constraints", async () => {
+    const card = { name: "Reshiram", number: "113/114", set: "Black & White", finish: "holo" };
+    const interpret = createSearchInterpreter({ interpret: async () => reading({ ...card, unsupported: ["full art"] }) });
+    const text = "Reshiram 113/114 Black & White, holo full art";
+    assert.deepEqual((await interpret(text)).criteria, card);
+    for (const extra of ["Japanese", "signed"]) await assert.rejects(interpret(text + " " + extra), /supports one English card/);
+    const choose = createSearchPlanner({ interpret: createSearchInterpreter({ interpret: async () => reading({ name: "Reshiram", unsupported: ["full art"] }) }),
+        catalog: async () => ({ status: "matched", truncated: false, candidates: [{ catalogId: "bw1-113", name: "Reshiram",
+            set: "Black & White", number: "113/114", finishes: ["holo"], year: 2011, sourceUrl: "https://api.tcgdex.net/v2/en/cards/bw1-113" }] }),
+        photoEditions: async cards => cards });
+    const plan = await choose({ input: "Reshiram full art" });
+    assert.equal(plan.requiresReview, true);
+    assert.equal(plan.choices[0].number, "113/114");
+    assert.throws(() => validateInterpretation(reading({ ...card, number: "112/114", unsupported: ["full art"] }), text), /collector number/);
+});
 test("compound printed names retain their complete form through interpretation", async () => {
     for (const input of ["Charizard ex", "Dark Charizard", "Blaine's Charizard", "Mr. Mime", "Shining Magikarp", "Alolan Vulpix"]) {
         let calls = 0;
@@ -62,6 +77,33 @@ test("compound printed names retain their complete form through interpretation",
         assert.equal(result.criteria.name, input); assert.equal(result.criteria.set, undefined);
     }
 });
+test("Find keeps an attached EX or GX through spelling correction and a shortened interpretation", async () => {
+    for (const [typed, full, short] of [
+        ["Charizard-EX", "Charizard-EX", "Charizard"], ["Charzard-EX", "Charizard-EX", "Charizard"],
+        ["M Rayquaza-EX", "M Rayquaza-EX", "M Rayquaza"], ["Umbreon‑GX", "Umbreon‑GX", "Umbreon"],
+        ["Gengar & Mimikyu-GX", "Gengar & Mimikyu-GX", "Gengar & Mimikyu"], ["Ho-Oh-GX", "Ho-Oh-GX", "Ho-Oh"],
+    ]) {
+        const input = typed + " 12/106 holo";
+        const partial = reading({ name: short, number: "12/106", finish: "holo" });
+        const interpret = createSearchInterpreter({ interpret: async text => {
+            assert.equal(text, full + " 12/106 holo");
+            return partial;
+        } });
+        assert.equal((await interpret(input)).criteria.name, full);
+        assert.throws(() => validateInterpretation(partial, full + " 12/106 holo"), /omitted part/);
+    }
+    const partner = createSearchInterpreter({ interpret: async () => reading({ name: "Mimikyu-GX", number: "165/181" }) });
+    await assert.rejects(partner("Gengar & Mimikyu-GX 165/181"), /omitted part/);
+    for (const [typed, name] of [["Gengar and Mimikyu-GX 165/181", "Mimikyu-GX"], ["Gengar & Mimikyu GX 165/181", "Mimikyu GX"], ["Mewtwo & Mew-GX 71/236", "Mew-GX"],
+        ["Arceus & Dialga & Palkia-GX 156/236", "Dialga & Palkia-GX"], ["Arceus and Dialga and Palkia-GX 156/236", "Dialga and Palkia-GX"]] as const)
+        await assert.rejects(createSearchInterpreter({ interpret: async () => reading({ name, number: typed.split(" ").at(-1)! }) })(typed), /omitted part/, typed);
+    for (const [typed, name, wanted] of [["Gengar and Mimikyu-GX 165/181", "Gengar & Mimikyu", "Gengar & Mimikyu-GX"], ["Arceus & Dialga & Palkia-GX 156/236", "Arceus & Dialga & Palkia-GX", "Arceus & Dialga & Palkia-GX"],
+        ["Raichu & Alolan Raichu-GX 54/236", "Raichu & Alolan Raichu-GX", "Raichu & Alolan Raichu-GX"]] as const)
+        assert.equal((await createSearchInterpreter({ interpret: async () => reading({ name, number: typed.split(" ").at(-1)! }) })(typed)).criteria.name, wanted, typed);
+    const dragon = reading({ name: "Charizard", set: "EX Dragon", number: "100/97" });
+    assert.equal((await createSearchInterpreter({ interpret: async () => dragon })("Charizard 100/97 EX Dragon")).criteria.name, "Charizard");
+});
+
 test("Ampharos Aquapolis uses interpretation to separate the card from its set", async () => {
     let calls = 0;
     const plan = createSearchInterpreter({ interpret: async text => {

@@ -637,6 +637,28 @@ test("Base Set printing suffixes match the set while preserving explicit edition
     assert.ok(otherSet.resolvedIdentity?.find(item => item.field === "set")?.sellerCorrections.length);
 });
 
+test("raw Base Set uses legible copyright over a missed shadow and holds an unreadable edition for another look", () => {
+    const offer = { ...details, title: "Mewtwo 10/102 Base Set Holo", aspects: { Set: "Base Set" } };
+    const read = (copyright: string, wanted: "unlimited" | "shadowless") => {
+        const first = reading();
+        const assessment = first.printingAssessment;
+        assessment.edition = "shadowless";
+        assessment.confidence = "medium";
+        Object.assign(assessment.observations.find(f => f.feature === "artwork-shadow")!, { value: "absent", evidence: "Frame shadow not visible." });
+        assessment.observations.find(f => f.feature === "copyright-line")!.evidence = copyright;
+        first.observations = [...first.observations.filter(o => o.field !== "edition"),
+            { ...photo("edition", "shadowless"), evidence: "No stamp; frame shadow not visible." }];
+        return reconcileListingReading(first, offer, { ...criteria, edition: wanted }, photos, at);
+    };
+    assert.equal(read("©1995, 96, 98 Nintendo. ©1999 Wizards.", "unlimited").verdict, "likely-match");
+    assert.equal(read("©1995, 96, 98, 99 Nintendo. ©1999 Wizards.", "unlimited").verdict, "conflicting-evidence");
+    for (const wanted of ["unlimited", "shadowless"] as const) {
+        const unclear = read("©1995, 96, 99 Nintendo. ©1999 Wizards.", wanted);
+        assert.equal(unclear.verdict, "unclear");
+        assert.equal(unclear.resolvedIdentity?.some(o => o.field === "edition"), false);
+    }
+});
+
 test("stock-photo caveat permits seller-offer comparison only with all other checks satisfied", () => {
     const stock = reconcileListingReading({ ...reading(), issues: ["stock-photo"] }, details, criteria, photos, at);
     assert.equal(stock.eligibleForComparison, true); assert.equal(stock.verdict, "likely-match");

@@ -34,6 +34,8 @@ export interface IdentityObservation {
     relation: "supports" | "conflicts" | "inconclusive" | "unrequested";
     /** A clear, agreeing seller photo resolved this incorrect seller-text claim. */
     supersededByPhoto?: boolean;
+    /** The pictured printing has only one cataloged finish, and this visual guess disagreed. */
+    supersededByCatalog?: boolean;
 }
 export interface ResolvedListingIdentity {
     field: IdentityField;

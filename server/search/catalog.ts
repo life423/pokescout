@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { setKey } from "../../shared/sets.ts";
+import { knownExpansionName, setKey } from "../../shared/sets.ts";
 import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import { canonicalCatalogName, sameCatalogName } from "../identity/catalog-name.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
@@ -11,6 +11,7 @@ import { requireLiveProvider } from "../lib/saved-provider-evidence.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { resolvePkmnPricesCatalog, pkmnCatalogImage, catalogEdition } from "./pkmnprices-catalog.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
+import { createSharedWork } from "../lib/shared-work.ts";
 
 export interface CatalogQuery {
     name: string;
@@ -83,6 +84,15 @@ function finishesOf(variants: unknown): CatalogCard["finishes"] {
     if (variants.normal === true) finishes.push("non-holo");
     return finishes;
 }
+
+function exclusiveFinishOf(card: RecordValue, finishes: CatalogCard["finishes"]) {
+    if (finishes.length !== 1 || !["normal", "holo", "reverse"].every(key => typeof card.variants?.[key] === "boolean") ||
+        card.variants.wPromo !== false) return undefined;
+    const type = { "non-holo": "normal", "holo": "holo", "reverse-holo": "reverse" }[finishes[0]!];
+    if (card.variants_detailed !== undefined && (!Array.isArray(card.variants_detailed) ||
+        card.variants_detailed.some((variant: unknown) => !object(variant) || variant.type !== type))) return undefined;
+    return finishes[0];
+}
 function cardNumber(card: RecordValue, set: RecordValue): string {
     // official is the printed set size, unlike total (which includes secret rares).
     // Promo and reprint subsets do not reliably print that denominator. Keep their
@@ -112,6 +122,7 @@ function cachedResult(value: unknown): value is CatalogResolution {
     return value.candidates.every((card: unknown) => object(card) && text(card.catalogId, 80) && idPattern.test(card.catalogId) &&
         text(card.name) && text(card.number, 40) && text(card.set) && Number.isInteger(card.year) && card.year >= 1996 && card.year <= 2100 &&
         Array.isArray(card.finishes) && card.finishes.every((finish: unknown) => ["holo", "reverse-holo", "non-holo"].includes(String(finish))) &&
+        (card.exclusiveFinish === undefined || card.finishes.length === 1 && card.exclusiveFinish === card.finishes[0]) &&
         card.sourceUrl === `${BASE}cards/${encodeURIComponent(card.catalogId)}` &&
         (card.image === undefined || catalogImage(card.image, true) === card.image) && validEdition(card));
 }
@@ -188,6 +199,39 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
         : candidates.length || result.truncated ? "ambiguous" : "not-found" : result.status;
     return { ...result, status, candidates };
 }
+
+const FINISH_LOOKUP_WAIT = 8_000, FINISH_LOOKUP_PAUSE = 5 * 60_000;
+/** Resolve the whole variant list without a requested finish, price feed or AI call.
+ * This only adds evidence to a photo review, so no copy waits longer than `wait`,
+ * and a catalog that is down gets no new requests for a while. Saved answers
+ * still count during that pause, or one card's outage would reject another's copies. */
+export function createFinishLookup({ resolve = resolveCatalog, now = Date.now, wait = FINISH_LOOKUP_WAIT, read = readCache, write = writeCache }: {
+    resolve?: typeof resolveCatalog; now?: () => number; wait?: number; read?: CatalogDependencies["read"]; write?: CatalogDependencies["write"];
+} = {}) {
+    const share = createSharedWork();
+    let pausedUntil = 0;
+    return async (name: string, number: string, signal?: AbortSignal): Promise<CatalogCard | undefined> => {
+        signal?.throwIfAborted();
+        const query = { name, number };
+        return share(cacheKey(query), async active => {
+            const paused = now() < pausedUntil, late = AbortSignal.timeout(wait);
+            // Older search records store true finish flags only. They cannot
+            // distinguish an absent flag from an explicit false. Read a complete
+            // variant record once without expiring the search or pricing caches.
+            const answer = resolve(query, { preferred: null, signal: AbortSignal.any([active, late]),
+                read: (key, hours) => read(key + ":variants:v1", hours),
+                write: (key, value) => write(key + ":variants:v1", value),
+                ...(paused && { fetch: async () => { throw new ProviderError("The card catalog is paused after an outage."); } }),
+            }).then(result => {
+                if (result.status === "unavailable" && !paused && !active.aborted) pausedUntil = now() + FINISH_LOOKUP_PAUSE;
+                return result.status === "matched" && !result.truncated && result.candidates.length === 1 ? result.candidates[0] : undefined;
+            });
+            // A slow saved-answer read ignores the signal, so the wait is bounded here too.
+            return Promise.race([answer, new Promise<undefined>(done => late.addEventListener("abort", () => done(undefined), { once: true }))]);
+        }, signal);
+    };
+}
+export const lookupFinishPrinting = createFinishLookup();
 
 /** PKMNPrices supplies catalog identity and artwork. Consult TCGdex only
  * for a missing match, incomplete evidence or a requested release year. */
@@ -297,7 +341,7 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
         if (query.year || query.set) {
             const filters: Record<string, string> = {};
             if (query.year) filters.releaseDate = String(query.year);
-            if (query.set) filters.name = setKey(query.set);
+            if (query.set) filters.name = knownExpansionName(query.set)?.replace(/^EX /, "").toLowerCase() ?? setKey(query.set);
             const sets = list(await dependencies.fetch(page("sets", filters, SET_PAGE), signal));
             truncated = sets.length >= SET_PAGE;
             setIds = sets.slice(0, SET_PAGE).filter(set => !query.set || setKey(query.set) === setKey(set.name)).map(set => set.id);
@@ -344,8 +388,9 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
                     const number = cardNumber(card, set);
                     const finishes = finishesOf(card.variants);
                     if (!matchesRequestedNumber(query.number, number) || query.finish && query.finish !== "any" && !finishes.includes(query.finish)) return null;
-                    const image = catalogImage(card.image, false);
+                    const image = catalogImage(card.image, false), exclusiveFinish = exclusiveFinishOf(card, finishes);
                     return { catalogId: card.id, name: card.name, number, set: set.name, year, finishes,
+                        ...(exclusiveFinish && { exclusiveFinish }),
                         ...(image && { image }), sourceUrl: `${BASE}cards/${encodeURIComponent(card.id)}` } satisfies CatalogCard;
                 }));
                 for (const candidate of group) if (candidate && !candidates.some(card => card.catalogId === candidate.catalogId)) candidates.push(candidate);
