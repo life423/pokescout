@@ -189,6 +189,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const resultsHeading = useRef<HTMLHeadingElement>(null);
     const knownZip = useRef<string | null | undefined>(undefined);
     const seq = useRef(0);
+    const [completedRunToFocus, setCompletedRunToFocus] = useState<number | null>(null);
+    useLayoutEffect(() => {
+        if (completedRunToFocus === seq.current) resultsHeading.current?.focus({ preventScroll: true });
+    }, [completedRunToFocus]);
     const manualFields = useRef(new Set<keyof SearchInput>());
     // A previously selected filter is a default when the buyer types a new description.
     const changedAfterText = useRef(new Set<keyof SearchInput>());
@@ -411,7 +415,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 () => { setResultCriteria({ ...body }); setCandidatesOpen(false); }, () => gate?.onSearchSent());
             // Out of searches for today is a calm note, not an error.
             if (started.kind === "refused") { if (current === seq.current) setLimitNote(started.message); return; }
-            requestAnimationFrame(() => resultsHeading.current?.focus({ preventScroll: true }));
+            // Move focus when the completed results render. A later frame can
+            // otherwise take focus back after the user starts editing again.
+            if (current === seq.current) setCompletedRunToFocus(current);
         } catch (cause) {
             if (current === seq.current && !request.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not reach the app. Try again.");
         } finally { if (current === seq.current) setBusy(false); }
@@ -573,7 +579,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     }
     function newSearch() {
         auctionWindow.current = 10;
-        controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
+        controller.current?.abort(); controller.current = null;
+        const current = ++seq.current;
+        clearReviews();
         // Keep a collector's explicit choice across cards. A condition parsed from one query belongs to that card.
         const keepCondition = form.grader === "raw" && manualFields.current.has("condition") && form.condition !== "any";
         setBoxWords(null); titleParts.current = { set: "", number: "" };
@@ -583,7 +591,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setChoicesOpen(true); setOpenOption(null); setResult(null); setSubmitted(""); setBusy(false); setCompletion(null);
         setAutoReviewNote(""); setError(""); setSearchStopped(false); setDestinationChanged(false);
         setCandidatesOpen(false); setShownCandidates(6);
-        requestAnimationFrame(() => { searchField.current?.focus(); searchField.current?.scrollIntoView({ block: "center", behavior: "auto" }); });
+        requestAnimationFrame(() => {
+            if (current !== seq.current) return;
+            searchField.current?.focus();
+            searchField.current?.scrollIntoView({ block: "center", behavior: "auto" });
+        });
     }
     function reviewControls(listing: Listing): ReviewControls {
         return { state: reviewStates[listing.id], loading: reviewBusyIds.includes(listing.id), queued: busy && !excludedReview(reviewStates[listing.id]?.result),
