@@ -16,6 +16,8 @@ function flush() {
             .catch(() => { for (const entry of batch) recent.delete(entry); });
     }
 }
+/** Tell the server a version has no true picture here, at most once in five minutes. */
+export const reportPhotoGap = (gap: PhotoGap) => report(JSON.stringify(gap));
 function report(body: string) {
     const now = Date.now();
     if ((recent.get(body) ?? 0) > now) return;

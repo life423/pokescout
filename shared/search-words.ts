@@ -183,3 +183,10 @@ export function withWords(text: string, kind: WordKind, words: string): string {
     if (!old.length && words) next = `${next.trimEnd()} ${words}`;
     return old.length && !words || old.length > 1 ? next.replace(/ {2,}/g, " ").trim() : next.trimStart();
 }
+/** The card's name: what is left once the understood words, a year and filler are taken out. */
+export function cardName(text: string): string {
+    let rest = text;
+    for (const word of readSearchWords(text).reverse()) rest = `${rest.slice(0, word.start)} ${rest.slice(word.end)}`;
+    return rest.replace(/\b(?:19|20)\d{2}(?:\s*[-–]\s*\d{2,4})?\b|\b(?:pok[eé]mon|cards?|tcg|ungraded|raw|graded|slab|cheap(?:est)?|best|deals?)\b/gi, " ")
+        .replace(/[,;]/g, " ").replace(/\s+/g, " ").trim();
+}

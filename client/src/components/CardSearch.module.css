@@ -1,7 +1,7 @@
 .root { max-width: 70rem; margin: 0 auto; }
 @media (min-width: 73.75rem) { .root { max-width: none; } }
 
-/* Search: hero, one search box, option chips and a single sliding panel. */
+/* Search: hero, one search box and a single sliding panel of choices. */
 /* The heading folds up once a search starts (300 ms), so the search dock and progress take the top. */
 .introFold { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 300ms var(--ease-out), opacity 200ms var(--ease-out); }
 .introFold[data-folded] { grid-template-rows: 0fr; opacity: 0; }
@@ -20,35 +20,14 @@
 /* The headline is plain off-white; only the word "deal" carries the foil. */
 .heroFoil { composes: text from "./Foil.module.css"; }
 .description { margin-top: var(--space-4); max-width: 56ch; color: var(--quiet-action); font-size: var(--text-lg); line-height: 1.5; }
-.visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* The search dock: one raised panel holding the search box, the button and the filter chips. */
-.searchForm { position: relative; display: block; padding: 14px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
-.searchRow { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; gap: 10px; border-radius: 14px; }
-.searchInput { flex: 1 1 26rem; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: 60px; padding: 0 var(--space-4); border-radius: 12px; background: var(--bg); border: 1px solid var(--border-control); color: var(--text-muted); }
-.searchInput:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
-.searchInput svg { flex-shrink: 0; }
-/* One line for a short search; a full card title wraps instead of being cut off. */
-.searchInput textarea { flex: 1; min-width: 0; min-height: 58px; padding: 16px 0; border: 0; outline: 0; resize: none; overflow: hidden; field-sizing: content; background: transparent; color: var(--text); font: inherit; font-size: 1.25rem; line-height: 26px; }
-.chipRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-top: 12px; }
-.chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.chip { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); background: var(--bg); color: var(--text); font-size: .9375rem; cursor: pointer; }
-.chip:hover { border-color: var(--border-control); }
-.chip:not([data-set]) { background: transparent; color: var(--text-soft); }
-.chip[data-set] { border-color: var(--border-control); background: var(--surface-raised); font-weight: 650; box-shadow: inset 0 1px 0 var(--sheen); }
-.chip[data-set] .chipLabel { font-weight: 500; }
-.chip:has(.chipThumb) { padding-left: 6px; }
-.chipThumb { width: 22px; height: 30px; border-radius: 3px; object-fit: cover; }
-.chipSwatch { width: 18px; height: 18px; border-radius: 50%; background: var(--surface-image); box-shadow: inset 0 0 0 1px var(--border-control); }
-.chipSwatch[data-finish="holo"], .chipSwatch[data-finish="reverse-holo"] { background: var(--foil); }
-.chipSwatch[data-finish="reverse-holo"] { background: radial-gradient(circle, var(--surface-image) 38%, transparent 40%), var(--foil); }
-.chipMeter { display: inline-flex; gap: 2px; }
-.chipMeter i { width: 4px; height: 14px; border-radius: 2px; background: var(--border-control); }
-.chipMeter i[data-on] { background: var(--text-soft); }
-.chip[aria-expanded="true"] { border-color: var(--focus); background: var(--surface-selected); }
-.chipLabel { color: var(--quiet-action); }
-.chevron { color: var(--quiet-action); transition: transform 260ms var(--ease-out); }
-.chip[aria-expanded="true"] .chevron { color: var(--link); transform: rotate(180deg); }
-.chipsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-4); white-space: nowrap; }
+.searchForm { position: relative; }
+/* Under the box: what kind of listing, where it ships, and the way to more details. */
+.terms { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-4); padding: 0 var(--space-3) 0 var(--space-5); }
+.term { min-width: var(--tap); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--text-soft); font: inherit; font-size: var(--text-md); text-align: left; cursor: pointer; }
+.term > span { padding-bottom: 2px; border-bottom: 1px dashed var(--border-control); }
+.term:hover, .term[aria-expanded="true"] { color: var(--text); }
+.term[aria-expanded="true"] > span { border-bottom: 1px solid var(--section-find); }
+.termsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-5); }
 /* Color jobs on Find: cyan is something you can do here, gold is money and value, lavender is condition, mint is only the Best pick. */
 .quietButton { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--section-find); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .quietButton:hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
@@ -59,70 +38,14 @@
 .slide[data-open] { grid-template-rows: 1fr; }
 @media (prefers-reduced-motion: reduce) { .slide { transition: none; } }
 .slideInner { overflow: hidden; min-height: 0; }
-.optionPanel { position: relative; margin-top: 10px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr); gap: 28px; align-items: start; padding: 20px 60px 20px 22px; border-radius: 16px; background: var(--surface-panel); border: 1px solid var(--border-selected); }
-.closePanel { position: absolute; top: 10px; right: 10px; width: var(--tap); height: var(--tap); display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--link); cursor: pointer; }
-.closePanel:hover { background: var(--surface-raised); }
-.panelTitle { padding: 0; font-size: .9375rem; font-weight: 650; }
-.panelNote { align-self: center; color: var(--quiet-action); font-size: var(--text-sm); line-height: 1.55; }
-.choiceGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 6px; margin-top: 12px; }
-.optionPanel[data-option="condition"] { grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr); }
-.optionPanel[data-option="condition"] .choiceGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.optionPanel[data-option="condition"] .choice { overflow-wrap: anywhere; }
-@media (max-width: 60rem) {
-    .optionPanel[data-option="condition"] { grid-template-columns: 1fr; gap: var(--space-3); }
-}
-@media (max-width: 36rem) {
-    .optionPanel[data-option="condition"] { padding-right: 16px; }
-    .optionPanel[data-option="condition"] .choiceGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 18px; }
-    .optionPanel[data-option="condition"] .choice:first-child { grid-column: 1 / -1; }
-}
-.gradeGrid { grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr)); }
-.choice { min-height: var(--tap); padding: 0 var(--space-2); border-radius: var(--radius-control); border: 1px solid var(--border-soft); background: transparent; color: var(--text-soft); font-size: var(--text-sm); cursor: pointer; }
-.choice:hover { border-color: var(--border-control); color: var(--text); }
-.choice[aria-pressed="true"] { border-color: var(--focus); background: var(--surface-selected-strong); color: var(--text); font-weight: 650; }
-.number { font-stretch: 72%; font-variant-numeric: tabular-nums; }
-.choice.number { font-size: var(--text-md); }
-.priceRange { min-width: 0; margin: 0; padding: 0; border: 0; }
-.priceFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-top: 12px; }
-.priceFields label { display: block; min-width: 0; font-size: var(--text-sm); color: var(--quiet-action); }
-.priceFields input { display: block; margin-top: var(--space-2); width: 100%; min-height: var(--tap); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--text); }
-.priceFields input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.priceFields input[aria-invalid="true"] { border-color: var(--error); }
-.fieldError { display: flex; gap: var(--space-2); color: var(--error-text); font-size: var(--text-sm); margin-top: var(--space-2); }
-@media (max-width: 60rem) { .optionPanel { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }.panelNote { grid-column: 1/-1; } }
 @media (max-width: 40rem) {
     .intro { padding: var(--space-5) 0; }
     .description { font-size: var(--text-md); }
-    /* The same buttons and tab order as desktop. Three across when there
-       is room, with the value below the label and room for long set names. */
-    .chipRow { gap: var(--space-2); align-items: stretch; }
-    .chips, .chipsEnd { display: contents; }
-    .chip[aria-controls] {
-        flex: 1 0 max(29%, min(100%, 5.8rem)); min-width: 0; display: grid;
-        grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: 2px 4px;
-        padding: var(--space-2); border-radius: var(--radius-control); text-align: left;
-        font-size: var(--text-sm); line-height: 1.25; font-weight: 600;
-    }
-    .chipLabel { font-size: var(--text-xs); font-weight: 500; }
-    .chipValue { grid-column: 1 / -1; overflow-wrap: anywhere; }
-    .chevron { grid-area: 1 / 2; }
-    .chipThumb, .chipSwatch, .chipMeter { display: none; }
-    .chip[aria-controls][data-set] { border-color: var(--border-selected); background: var(--surface-selected); }
-    .chip[aria-controls][aria-expanded="true"] { border-color: var(--focus); background: var(--surface-selected-strong); }
-    .chip[data-set] .chipLabel, .chip[aria-expanded="true"] .chipLabel { color: var(--link); }
-    .chip:not([aria-controls]) { padding-inline: var(--space-2); gap: 4px; font-size: var(--text-sm); justify-content: center; }
-    .chipsEnd > [role="group"] { flex: 1 auto; flex-wrap: wrap; border-radius: 25px; }
-    .chipsEnd > [role="group"] button { flex: 1 auto; min-height: var(--tap); padding-inline: var(--space-2); font-size: var(--text-sm); white-space: normal; overflow-wrap: anywhere; }
-    .chipsEnd .quietButton { margin-inline-start: auto; }
-    .chipsEnd .balanceHint { white-space: normal; }
+    .terms { gap: 0 14px; padding: 0 4px 0 14px; }
+    .term { font-size: .9375rem; }
+    .termsEnd { gap: 0 14px; }
     /* Use the final panel height immediately so the reveal accounts for the fixed tab bar. */
     .slide { transition: none; }
-    .optionPanel {
-        grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: 18px 56px 18px 16px;
-        scroll-margin-block: var(--space-3) calc(5rem + env(safe-area-inset-bottom, 0px));
-    }
-    .choiceGrid:where(:not(.gradeGrid)) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); }
-    .choice, .panelNote, .priceFields label { overflow-wrap: anywhere; }
 }
 
 @media (max-width: 40rem) and (max-height: 42rem),
@@ -131,10 +54,6 @@
     .intro h2 { max-width: none; font-size: 2rem; }
     .description { margin-top: var(--space-2); font-size: 1rem; }
 }
-@media (orientation: landscape) and (min-width: 34rem) and (max-width: 59rem) and (max-height: 27rem) {
-    .searchInput { flex-basis: 12rem; }
-}
-
 /* Your card: the matched catalog printing, compact, above the results. */
 .yourCard { position: relative; isolation: isolate; overflow: hidden; margin-top: 28px; display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 36px; align-items: center; padding: 26px 32px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
 .referenceArtwork { margin: 0; display: grid; gap: var(--space-2); justify-items: center; }
@@ -243,16 +162,8 @@
 .searchCoverage p + p { margin-top: var(--space-2); }
 .autoReviewNote { color: var(--text-muted); font-size: var(--text-sm); margin-bottom: var(--space-3); }
 
-/* Chips, the search bar and "Not this card?" share the orbit engine (Orbit.module.css, orbit.ts). */
-.chip { composes: orbit halo from "./Orbit.module.css"; }
+/* The search box and "Not this card?" share the orbit engine (Orbit.module.css, orbit.ts). */
 .altCard { composes: orbit halo from "./Orbit.module.css"; }
-.searchRow { composes: orbit from "./Orbit.module.css"; }
-.chip[data-orbit="on"] .chipLabel { color: var(--text-soft); }
-.chip[data-orbit="on"] .chevron { transform: translateY(2px); color: var(--link); }
-.chip[aria-expanded="true"][data-orbit="on"] .chevron { transform: rotate(180deg) translateY(2px); }
-/* The search bar: one quiet line of foil at rest; the orbit takes over while it is lit. */
-.searchRow::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: 1px; background: var(--foil); opacity: .4; pointer-events: none; transition: opacity 600ms var(--ease-out); }
-.searchRow[data-orbit]::after { opacity: 0; }
 
 .progressShell { position: sticky; top: var(--space-2); z-index: 5; margin: var(--space-4) 0; }
 

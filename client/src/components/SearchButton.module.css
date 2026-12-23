@@ -1,7 +1,7 @@
 /* The search button and its stop segment. */
 .action { position: relative; display: flex; }
-.button { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; min-height: 60px; min-width: 15rem; padding: 0 30px;
-    border: 0; border-radius: 12px; font-size: 1.0625rem; font-weight: 700; cursor: pointer;
+.button { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; min-height: 54px; min-width: 12rem; padding: 0 30px;
+    border: 0; border-radius: 14px; font-size: 1.0625rem; font-weight: 700; cursor: pointer;
     transition: background-color 400ms var(--ease-out), color 300ms ease, box-shadow 300ms ease, padding 220ms var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 
 .action[data-state="idle"] .button { color: var(--on-primary); background: var(--primary); }
@@ -45,13 +45,12 @@
 @keyframes shine { from { transform: translateX(-110%); } to { transform: translateX(110%); } }
 
 @media (max-width: 40rem) {
-    .action { flex: 1 1 100%; min-width: 0; }
-    .button { width: 100%; min-width: 0; }
+    /* At rest it sits beside the request and says "Find"; at work it takes a row of its own for its longer words. */
+    .action { align-self: flex-end; }
+    .button { min-width: 0; min-height: 46px; padding: 0 18px; font-size: 1rem; }
+    .action[data-state="idle"] .more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .action:not([data-state="idle"]) { flex: 1 1 100%; min-width: 0; }
+    .action:not([data-state="idle"]) .button { width: 100%; }
     .label { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { .fill, .label, .check path, .doneText, .label::after { animation: none !important; } }
-
-@media (orientation: landscape) and (min-width: 34rem) and (max-width: 40rem) and (max-height: 27rem) {
-    .action { flex: 0 1 auto; }
-    .button { min-width: 9rem; }
-}

@@ -61,13 +61,7 @@ test("the search box keeps an identified card's full title without changing the 
             return route.continue();
         });
         await page.emulateMedia({ reducedMotion: "reduce" });
-        // One width stands in for a browser that cannot size the box in CSS.
-        if (width === 360) await page.addInitScript(() => {
-            const supports = CSS.supports.bind(CSS);
-            CSS.supports = (...args) => args[0] !== "field-sizing" && supports(...args);
-        });
         await page.goto(origin);
-        if (width === 360) await page.addStyleTag({ content: "textarea { field-sizing: fixed !important; }" });
         await page.evaluate(async () => {
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
             const { App } = await import("/client/src/App.tsx");
@@ -220,7 +214,8 @@ test("auctions belong to the search that found them, and a picked card survives 
     });
     const box = page.locator("#card-name"), auctions = page.locator('section[aria-labelledby="auctions-heading"]');
     const run = async use => { const reply = page.waitForResponse("**/api/auctions/run"); await use(); await reply; await auctions.getByRole("heading", { name: "No matching auctions to show" }).waitFor(); };
-    await page.getByText("Auctions", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Buy now", exact: true }).click();
+    await page.locator('[data-option="type"]').getByRole("button", { name: "Auctions" }).click();
     await box.fill("1999 Charizard holo");
     await run(() => box.press("Enter"));
     assert.equal(await box.inputValue(), title);
@@ -256,7 +251,7 @@ test("auctions belong to the search that found them, and a picked card survives 
     // A retry keeps it too. A new name does not.
     await run(() => box.press("Enter"));
     assert.equal(runs.at(-1).catalogId, "pkmnprices-4");
-    await page.getByRole("button", { name: /^Edition/ }).click();
+    await page.getByRole("button", { name: /^Edition/ }).press("Enter");
     await page.locator('[data-option="edition"]').getByRole("button", { name: "Unlimited", exact: true }).click();
     await box.press("Enter");
     await page.getByRole("heading", { name: "Which card is yours?" }).waitFor();
