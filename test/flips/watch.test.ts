@@ -18,7 +18,7 @@ function watch(overrides: Partial<WatchDependencies> = {}, listings: FlipItem[] 
     const dependencies: Partial<WatchDependencies> = {
         store: { load: async () => state, save: async next => { state = next; } }, now: () => NOW,
         ebay: async () => ({ limit: 5000, remaining: 4000 }), credits: async () => 15_000, candidates: async () => [1, 2, 3].map(id => candidate(id)),
-        browse: async parameters => { browsed.push(parameters); return { itemSummaries: listings }; }, quoteShipping: () => 0, used: async () => 4,
+        browse: async parameters => { browsed.push(parameters); return { itemSummaries: listings }; }, quoteShipping: () => 0, used: async () => 4, seller: async () => "NM",
         find: async (_query, _id, _signal, deps): Promise<FlipMarket> => {
             const { cards } = await deps!.catalog!("");
             searched.push(cards.map(card => card.cardId));
@@ -79,6 +79,18 @@ test("a copy its photos ruled out is left out of later searches of the same card
     run.listings.push(listing(3, "2/200", 44));
     await checkNewListings(undefined, run.dependencies);
     assert.deepEqual([offered, run.state().failed.length], [[2, 2], 2]);
+});
+
+test("a title with no condition is settled by the seller's listing before any price is paid for", async () => {
+    const silent = (id: number, number: string, price: number) => ({ ...listing(id, number, price), title: `Pikachu ${number} Test Set` });
+    const asked: string[] = [], said: Record<string, "NM" | "HP" | null> = { "v1|300000000001|0": "HP", "v1|300000000002|0": null, "v1|300000000003|0": "NM" };
+    const run = watch({ seller: async id => { asked.push(id); if (id.endsWith("4|0")) throw new Error("ended"); return said[id]!; }, find: async (_query, _id, _signal, deps) => { run.searched.push((await deps!.catalog!("")).cards.map(card => card.cardId)); return { label: "New listings", cards: [] }; } },
+        [silent(1, "1/200", 45), silent(2, "2/200", 45), silent(3, "3/200", 45), silent(4, "1/200", 46)]);
+    await checkNewListings(undefined, run.dependencies);
+    assert.deepEqual([asked.length, run.searched], [4, [[3]]]);
+    // Nothing is asked or searched twice.
+    await checkNewListings(undefined, run.dependencies);
+    assert.deepEqual([asked.length, run.searched.length], [4, 1]);
 });
 
 test("the watch leaves calls and credits for searches, and counts what a failed check spent", async () => {
