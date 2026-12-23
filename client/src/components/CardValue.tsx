@@ -4,7 +4,7 @@ import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type Sa
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
-import { dollars, paceSentence, salesByType, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
+import { dollars, paceSentence, salesByType, saleSample, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
 import { StockPhoto } from "./StockPhoto.tsx";
 
@@ -179,20 +179,6 @@ function SourceIcon({ source }: { source: "ebay" | "tcgplayer" }) {
             ? <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 7h6m-6 5 2 2 4-4" />
             : <path d="M3 3v17h18M7 14l4-5 4 3 6-7m-5 0h5v5" />}
     </svg>;
-}
-
-// A lookup's maximum window can be months longer than the actual sale history in the saved sample.
-function saleSample(value: CardValue) {
-    const { salesUsed, windowDays } = value.estimate;
-    const count = salesUsed.toLocaleString("en-US") + (salesUsed === 1 ? " sale" : " sales");
-    if (value.salesCoverage?.complete !== false) return windowDays ? count + " · last " + windowDays + " days" : count;
-    const dates = value.sales.filter(sale => sale.counted).map(sale => sale.soldOn).sort();
-    const first = dates[0], last = dates.at(-1);
-    if (!first || !last) return count + " · limited sample";
-    const period = new Intl.DateTimeFormat("en-US", {
-        month: "short", day: "numeric", year: first.slice(0, 4) === value.checkedAt.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
-    }).formatRange(new Date(first), new Date(last));
-    return count + " · " + period + " · limited sample";
 }
 
 function SalesLoading() {

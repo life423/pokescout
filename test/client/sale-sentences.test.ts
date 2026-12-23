@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paceSentence, typeSentence } from "../../client/src/components/sale-sentences.ts";
+import { paceSentence, saleSample, typeSentence } from "../../client/src/components/sale-sentences.ts";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
 
 const TODAY = "2026-12-23";
@@ -24,4 +24,14 @@ test("how often a card sells reads as plain words at every pace", () => {
     assert.equal(pace(on(["2026-12-10", 6])), "Sells about twice a month. Last sold 2026-12-10.");
     assert.equal(pace(on(["2026-12-10", 1])), "Sold once in 90 days. Last sold 2026-12-10.");
     assert.equal(pace(on(["2026-08-01", 9], ["2026-12-24", 9])), "", "sales outside the stretch say nothing");
+});
+
+test("an eBay price whose newest sale is over a month old gives that sale's date", () => {
+    const sample = (complete: boolean, ...days: string[]) => saleSample({ checkedAt: `${TODAY}T15:00:00Z`, salesCoverage: { complete },
+        estimate: { salesUsed: days.length, windowDays: 180 }, sales: days.map(soldOn => ({ soldOn, counted: true })) } as Parameters<typeof saleSample>[0]);
+    assert.equal(sample(true, "2026-09-04", "2026-08-01", "2026-07-10"), "3 sales · newest Sep 4");
+    assert.equal(sample(true, "2025-12-30"), "1 sale · newest Dec 30, 2025");
+    assert.equal(sample(true, "2026-11-22", "2026-08-01"), "2 sales · newest Nov 22");
+    assert.equal(sample(true, "2026-11-23", "2026-08-01"), "2 sales · last 180 days", "a month old still counts as recent");
+    assert.match(sample(false, "2026-09-04", "2026-08-01"), /^2 sales · Aug 1\s*–\s*Sep 4 · limited sample$/);
 });
