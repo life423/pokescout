@@ -515,7 +515,8 @@ test("a marked collector number alone cannot activate the dated EX-set split", a
         plan: async () => { throw new SearchInterpretationError("Unsupported grade"); },
         printings: async query => { queries.push(query); return []; }, get: unexpectedLookup,
     });
-    assert.deepEqual(queries, [{ name: "Charizard EX Dragon", number: "2016", set: null }]);
+    // The second look leaves out the set's EX, and is just as undated.
+    assert.deepEqual(queries, ["Charizard EX Dragon", "Charizard Dragon"].map(name => ({ name, number: "2016", set: null })));
 });
 
 test("yearless Machamp and ex/V recovery retain their targeted fallbacks", async () => {
@@ -761,4 +762,23 @@ test("the find route opens the listed card, and reads the text only when the cat
     assert.equal(await post({ tcgplayerId: "1&per_page=100", printing: "Holofoil" }), "text");
     assert.equal(await post(), "text");
     assert.deepEqual(calls, ["id 86550", "id 404", "text", "text", "text"]);
+});
+
+test("a set's own EX is not taken for the card's, and a real ex is never looked up again", async () => {
+    const jirachi = { ...priced, name: "Jirachi", set: "Hidden Legends", number: "8/101" };
+    const search = async (input: string, known: string) => {
+        const asked: string[] = [];
+        const plan = async ({ input }: { input: string }) => {
+            asked.push(input);
+            if (input !== known) throw new SearchInterpretationError("The interpretation omitted part of the card's printed name.");
+            return { input, criteria: { name: "Jirachi" }, catalogStatus: "not-found", year: null, source: "ai", choices: [], notes: [] };
+        };
+        const { options, input: shown } = await findCardForValue(input, undefined, { plan: plan as never, get: unexpectedLookup,
+            printings: async query => query.name === "Jirachi" ? [jirachi] : [] });
+        return { asked, found: options.length, shown };
+    };
+    const typed = "Jirachi EX Hidden Legends 8/101", plain = "Jirachi Hidden Legends 8/101";
+    assert.deepEqual(await search(typed, plain), { asked: [typed, plain], found: 1, shown: typed });
+    assert.deepEqual(await search(typed, typed), { asked: [typed], found: 1, shown: typed });
+    assert.deepEqual(await search("Jirachi EX Unknown Set", ""), { asked: ["Jirachi EX Unknown Set"], found: 0, shown: "Jirachi EX Unknown Set" });
 });

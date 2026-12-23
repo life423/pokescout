@@ -301,6 +301,13 @@ const planValueSearch = createSearchPlanner({
 export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
 /** "charizard base set holo", "moonbreon psa 10", "1st edition blastoise": the printings it could be, and a grade or condition when one was typed. */
 export async function findCardForValue(input: string, signal?: AbortSignal, deps = { plan: planValueSearch, printings: printingOptions, get: pkmnPricesGet }): Promise<CardFind> {
+    const found = await findTypedCard(input, signal, deps);
+    // "Jirachi EX Hidden Legends": the EX is the set's, though it reads as Jirachi ex. A real ex is found the first time.
+    const plain = found.options.length ? input : input.replace(EX_ERA_SET, "");
+    return plain === input ? found : { ...await findTypedCard(plain, signal, deps), input: found.input };
+}
+const EX_ERA_SET = /\bEX\s+(?=(?:Ruby (?:&|and) Sapphire|Sandstorm|Dragon|Team Magma vs\.? Team Aqua|Hidden Legends|Fire ?Red (?:&|and) Leaf ?Green|Team Rocket Returns|Deoxys|Emerald|Unseen Forces|Delta Species|Legend Maker|Holon Phantoms|Crystal Guardians|Power Keepers)\b)/i;
+async function findTypedCard(input: string, signal: AbortSignal | undefined, deps: { plan: typeof planValueSearch; printings: typeof printingOptions; get: typeof pkmnPricesGet }): Promise<CardFind> {
     return scoped(signal, CREDIT_CAPS.find, async () => {
         const explicit = titleEdition(input);
         let plan: Awaited<ReturnType<typeof planValueSearch>>;

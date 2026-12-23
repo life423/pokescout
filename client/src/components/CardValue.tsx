@@ -4,6 +4,7 @@ import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type Sa
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
+import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { dollars, paceSentence, salesByType, saleSample, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
 import { StockPhoto } from "./StockPhoto.tsx";
@@ -406,7 +407,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
     const tcgOn = on(tcgLine), ebayOn = on(ebayLine), estimateOn = on(pokescoutLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
     const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
     const soldText = noVolume || (hover && hover < sourceStart) ? "Sales volume unavailable" : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
-    const behind = (point: LinePoint) => `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
+    const behind = (point: LinePoint) => point.latest ? `last ${point.count.toLocaleString("en-US")} sales` : `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
     const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
         ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`]
         : [estimates && (estimateOn ? `Pokescout estimate ${money(estimateOn.price)}, ${evidenceText(estimateOn, dayLabel)}` : "No Pokescout estimate yet"),
@@ -490,39 +491,12 @@ function fittingRange(value: CardValue): typeof RANGES[number] {
     return RANGES.find(days => days >= need) ?? 365;
 }
 
-// The eBay line: each day's median of the prices in the window up to it (a day's median counting by its sales).
-// Each day's window is the shortest of 14, 30, 60 or 90 days that holds 10 sales, so a quiet stretch doesn't swing on one sale. Sales from before the range are read
-// too, so the first day already has a full window. Where the card's history is younger than the window, the median is
-// of every sale so far. A quiet stretch keeps the last median once the first sale is available.
-const WINDOWS_DAYS = [14, 30, 60, 90] as const, WINDOW_SALES = 10;
-/** `window` is absent when the price is worked out the way the value is, from every counted sale up to that day. */
-interface LinePoint extends DailyPrice { count: number; window?: number }
 const daysFrom = (start: string, today: string) => Array.from({ length: Math.max(0, Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS) + 1) }, (_, day) => isoDay(Date.parse(start) + day * DAY_MS));
 /** The value's own math on each day, so the line ends on the price shown above it. */
 const saleLine = (sales: CheckedSale[], start: string, today: string): LinePoint[] => daysFrom(start, today).flatMap(date => {
     const price = priceOn(sales, date);
     return price ? [{ date, ...price }] : [];
 });
-export function rollingMedian(items: { date: string; price: number; count: number }[], start: string, today: string) {
-    const recent = items.filter(item => item.date <= today && item.date >= isoDay(Date.parse(start) - 90 * DAY_MS));
-    const line: LinePoint[] = [];
-    for (let time = Date.parse(start); time <= Date.parse(today); time += DAY_MS) {
-        const day = isoDay(time);
-        const within = (days: number) => recent.filter(item => item.date >= isoDay(time - (days - 1) * DAY_MS) && item.date <= day);
-        const total = (items: typeof recent) => items.reduce((sum, item) => sum + item.count, 0);
-        const window = WINDOWS_DAYS.find(days => total(within(days)) >= WINDOW_SALES) ?? WINDOWS_DAYS.at(-1)!;
-        const inside = within(window), count = total(inside);
-        if (count) line.push({ date: day, price: weightedMedianOf(inside), count, window });
-        else if (line.length) line.push({ ...line.at(-1)!, date: day, count: line.at(-1)!.count });
-    }
-    return { line };
-}
-function weightedMedianOf(items: { price: number; count: number }[]) {
-    const sorted = [...items].sort((a, b) => a.price - b.price), total = sorted.reduce((sum, item) => sum + item.count, 0);
-    let running = 0;
-    for (const item of sorted) { running += item.count; if (running >= total / 2) return item.price; }
-    return sorted.at(-1)!.price;
-}
 /** TCGplayer's daily price from the source start to today, conditions weighted by their shares; a missing day carries
  * the last price forward. This line never starts before a condition's first recorded price. */
 export function combineHistories(histories: Partial<Record<ConditionCode, DailyPrice[]>>, shares: Partial<Record<ConditionCode, number>>, start: string, today: string): DailyPrice[] {
