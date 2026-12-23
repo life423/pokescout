@@ -22,6 +22,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
             if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
                 body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1880px;margin:auto;padding:16px clamp(12px,2.5vw,40px)"></main>' });
             if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
+            if (url.pathname === "/card-back.webp") return route.fulfill({ path: "client/public/card-back.webp" });
             return route.continue();
         });
         await page.goto(origin);
@@ -84,6 +85,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
             return { frames, clipped };
         }, { filter, slab });
         await shot("running");
+        if (!slab) assert.ok(await page.locator('img[src="/card-back.webp"]').evaluateAll(backs => backs.length > 0 && backs.every(back => back.naturalWidth > 0)), "the card back loads");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
         clipped.push(...await page.evaluate(() => window.finishSearch()));
         await shot("finished");

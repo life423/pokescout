@@ -66,8 +66,7 @@
     --foil-gold: oklch(92.4% 0.115 96);
     --foil-mint: oklch(87% 0.13 155);
     --foil: linear-gradient(100deg, var(--foil-cyan), var(--foil-mint) 22%, var(--foil-gold) 42%, var(--foil-pink) 62%, var(--foil-lavender) 80%, var(--foil-cyan));
-    /* Pokescout's own card back, and the light that sweeps across a winning card. */
-    --card-back-glow: oklch(44% 0.13 285);
+    /* The edge between stacked card backs, and the light that sweeps across a winning card. */
     --card-back-ink: oklch(25% 0.08 275);
     --glint: oklch(100% 0 0 / 0.65);
 

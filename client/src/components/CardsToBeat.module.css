@@ -5,7 +5,7 @@
 .head { display: flex; justify-content: space-between; align-items: center; gap: 4px 16px; min-height: 1.75rem; }
 .head h4 { margin: 0; white-space: nowrap; font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
 .head p { display: flex; min-height: 26px; align-items: center; gap: 8px; margin: 0; color: var(--quiet-action); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: right; }
-.miniBack { flex: none; width: 18px; border-radius: 3px; }
+.head .miniBack { flex: none; width: 18px; }
 .table { display: flex; gap: 14px; min-width: 0; }
 .spots { flex: 1; display: grid; grid-template-columns: repeat(var(--spots), minmax(0, 1fr)); gap: 14px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 
@@ -52,7 +52,7 @@
 .narrow { display: none; }
 
 /* The deck needs a wide table; elsewhere the count beside the title carries a small card back. */
-@container beat (min-width: 66rem) { .miniBack { display: none; } }
+@container beat (min-width: 66rem) { .head .miniBack { display: none; } }
 @container beat (max-width: 65.99rem) { .deck { display: none; } .spots { gap: 10px; } }
 
 /* Laptops: a slightly smaller card and a tighter stack leave the words their own lines. */
