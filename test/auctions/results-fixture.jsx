@@ -23,6 +23,11 @@ window.draw = mode => {
     const missing = forecast => ({ auctions: [{ ...card, predicted: null, evidence: {...evidence, forecast, sellerCondition: null} }] });
     const variants = {
         custom: { request: {...state.request, windowHours: 36} },
+        more: { left: 24 },
+        last: { left: 1 },
+        adding: { left: 24, status: "checking", total: 16, completedSlots: 5, earlier: { found: 15, checked: 12 } },
+        "adding-failed": { left: 24, status: "error", error: {message: "The auction check took too long. Try again."}, earlier: { found: 15, checked: 12 } },
+        "none-more": { auctions: [], left: 24 },
         working: { status: "checking", auctions: [] },
         interrupted: { stopped: "interrupted" },
         exhausted: { status: "error", error: {code: "NO_SEARCHES_LEFT", message: "No searches remain."}, auctions: [] },
@@ -33,6 +38,6 @@ window.draw = mode => {
         none: { auctions: [] },
     };
     root.render(<AuctionResults state={{...state, ...variants[mode]}} cardLabel="Unsubmitted edit"
-        onWindowChange={action} onRetry={() => action("retry")} onBuyNow={() => action("buy")} />);
+        onWindowChange={action} onRetry={() => action("retry")} onCheckMore={() => action("more")} onBuyNow={() => action("buy")} />);
 };
 window.draw("done");

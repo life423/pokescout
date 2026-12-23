@@ -271,7 +271,8 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             items.push(...summaries);
             if (summaries.length < AUCTION_PAGE_SIZE) break;
         }
-        const running = auctionsInWindow(items, started, request.windowHours);
+        const skip = new Set(request.skip);
+        const running = auctionsInWindow(items, started, request.windowHours).filter(item => !skip.has(item.itemId));
         const eligible: ListingDetails[] = [];
         for (const item of running) {
             const details = await deps.summary(item.itemId);
@@ -294,13 +295,16 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         // A slot is spent only when a photo check starts: an auction that ended while it waited gives its slot to the next.
         // `done` is finished slots; `checked` is the copies whose photos really were read.
         let slots = 0, done = 0, checked = 0, shown = 0;
+        const taken: string[] = [];
         const ended = (row: ListingDetails) => !(Date.parse(row.endTime ?? "") > deps.now().getTime());
         const take = () => {
             while (candidates.length && ended(candidates[0]!)) candidates.shift();
             signal.throwIfAborted();
             if (stopped || slots >= AUCTION_REVIEW_LIMIT || !candidates.length) return null;
             slots++;
-            return candidates.shift()!;
+            const next = candidates.shift()!;
+            taken.push(next.id);
+            return next;
         };
         const progress = () => {
             const total = Math.min(AUCTION_REVIEW_LIMIT, slots + candidates.filter(row => !ended(row)).length);
@@ -381,7 +385,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
 
         // Nothing to show: say when the next auction for this card ends (one more call, only in this case).
         let nextEndTime: string | null = null;
-        if (!eligible.length && !stopped && request.windowHours < NEXT_LOOKAHEAD_HOURS) {
+        if (!eligible.length && !skip.size && !stopped && request.windowHours < NEXT_LOOKAHEAD_HOURS) {
             try {
                 const later = await deps.browse(auctionParameters(criteria, started, NEXT_LOOKAHEAD_HOURS, 0), signal);
                 const upcoming = auctionsInWindow(later.itemSummaries ?? [], started, NEXT_LOOKAHEAD_HOURS)
@@ -389,6 +393,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
                 nextEndTime = upcoming[0]?.itemEndDate ?? null;
             } catch (error) { signal.throwIfAborted(); stopped = auctionStop(error) ?? "interrupted"; }
         }
+        emit({ type: "coverage", checked: taken, left: candidates.filter(row => !ended(row)).length });
         emit({ type: "done", shown, checked, nextEndTime, stopped });
     })));
 }

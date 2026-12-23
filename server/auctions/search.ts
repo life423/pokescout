@@ -6,8 +6,7 @@ import { sellerSetName } from "../../shared/sets.ts";
 
 export const AUCTION_PAGE_SIZE = 200;
 export const AUCTION_PAGES = 2;
-/** The most auctions one search photo-checks: likely titles first, soonest first within them. */
-export const AUCTION_REVIEW_LIMIT = 16;
+export { AUCTION_REVIEW_LIMIT } from "../../shared/auctions/types.ts";
 
 /** Browse requires every word, so the query names the card and its number or set (any of them), as Find does. */
 export function auctionQuery(request: Required<CardSearchRequest>): string {

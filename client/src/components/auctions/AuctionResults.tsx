@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { AuctionCard, AuctionWindow } from "../../../../shared/auctions/types.ts";
+import { AUCTION_REVIEW_LIMIT, type AuctionCard, type AuctionWindow } from "../../../../shared/auctions/types.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { armSnipe, previewSnipe } from "../../api.ts";
 import type { AuctionRunState } from "./useAuctionRun.ts";
@@ -14,6 +14,8 @@ export interface AuctionResultsProps {
     cardLabel: string;
     onWindowChange(windowHours: AuctionWindow): void;
     onRetry(): void;
+    /** Checks the next auctions in the same hours and adds them to the list. */
+    onCheckMore(): void;
     onBuyNow(): void;
     /** The buttons under each auction. Defaults to Open on eBay and Remind me; the sniper adds Snipe it here. */
     renderActions?: (auction: AuctionCard) => ReactNode;
@@ -35,7 +37,7 @@ function useAuctionClock(auctions: AuctionCard[]) {
     return Date.now();
 }
 
-export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBuyNow, renderActions = auction => <DefaultActions auction={auction} /> }: AuctionResultsProps) {
+export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onCheckMore, onBuyNow, renderActions = auction => <DefaultActions auction={auction} /> }: AuctionResultsProps) {
     const now = useAuctionClock(state.auctions);
     const hours = state.request?.windowHours ?? 10;
     const view = auctionView(state, now);
@@ -44,17 +46,14 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
     const ended = state.auctions.length > 0 && !live.length;
     const found = state.found ?? state.total;
     const reference = state.market;
-    return <section className={styles.auctions} aria-labelledby="auctions-heading">
-        <header className={styles.head}>
-            <div>
-                <h2 id="auctions-heading" tabIndex={-1}>Auctions ending soon</h2>
-                <p>{state.request ? submittedCard(state.request) : cardLabel}</p>
-            </div>
-            <WindowPicker hours={hours} working={working} onChange={onWindowChange} />
-        </header>
+    // A search that adds to the list reports under it, beside the button that started it.
+    const adding = !!state.earlier;
+    const batch = Math.min(state.left ?? 0, AUCTION_REVIEW_LIMIT);
+    const notices = <>
         {working && <div className={styles.progress} role="status">
-            <strong>{found ? "Reviewing auction listings" : "Finding auctions on eBay"}</strong>
-            {found > 0 && <span>{found} shortlisted · {live.length} shown so far</span>}
+            <strong>{adding ? "Checking more auctions" : found ? "Reviewing auction listings" : "Finding auctions on eBay"}</strong>
+            {adding ? state.total > 0 && <span>{state.completedSlots ?? 0} of {state.total} checked</span>
+                : found > 0 && <span>{found} shortlisted · {live.length} shown so far</span>}
             <progress aria-label="Checking listings" max={Math.max(1, state.total)} value={state.total ? state.completedSlots ?? 0 : undefined} />
         </div>}
         {(view === "error" || view === "stopped") && <div className={styles.warning} role="alert">
@@ -64,8 +63,25 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
             <p>{state.error?.message ?? (state.stopped === "spending-limit" ? "This search reached its checking limit."
                 : "Some listings could not be checked. Try again later.")}</p>
             {state.error?.code !== "NO_SEARCHES_LEFT" && state.error?.code !== "INPUT" &&
-                <button type="button" className={styles.secondary} onClick={onRetry}>Try again</button>}
+                <button type="button" className={styles.secondary} onClick={adding ? onCheckMore : onRetry}>Try again</button>}
         </div>}
+    </>;
+    const more = <>
+        {adding && notices}
+        {view !== "stopped" && view !== "error" && !working && batch > 0 && <div className={styles.more}>
+            <button type="button" className={styles.secondary} onClick={onCheckMore}>Check {batch} more</button>
+            <p>{state.left} more {state.left === 1 ? "auction ends" : "auctions end"} in the next {hours} {hours === 1 ? "hour" : "hours"}</p>
+        </div>}
+    </>;
+    return <section className={styles.auctions} aria-labelledby="auctions-heading">
+        <header className={styles.head}>
+            <div>
+                <h2 id="auctions-heading" tabIndex={-1}>Auctions ending soon</h2>
+                <p>{state.request ? submittedCard(state.request) : cardLabel}</p>
+            </div>
+            <WindowPicker hours={hours} working={working} onChange={onWindowChange} />
+        </header>
+        {!adding && notices}
         {view === "none" && <div className={styles.empty}>
             <h3>{ended ? "The auctions shown here have ended" : "No matching auctions to show"}</h3>
             {state.nextEndTime && Date.parse(state.nextEndTime) > now && <p>The next auction we found ends {endsAt(state.nextEndTime, now)}.</p>}
@@ -74,13 +90,15 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
                 <button type="button" className={styles.secondary} onClick={onBuyNow}>See Buy now copies</button>
             </div>
         </div>}
-        {!working && (live.length > 0 || state.status === "done" && found > 0) &&
+        {!live.length && more}
+        {(!working || adding) && (live.length > 0 || state.status === "done" && found > 0) &&
             <p className={styles.total} aria-live="polite">{found >= live.length && `${found} shortlisted · `}
-                {state.status === "done" && `${state.checked} photo-checked · `}{live.length} shown{live.length > 1 && " · Soonest first"}</p>}
+                {(state.status === "done" || adding) && `${state.checked} photo-checked · `}{live.length} shown{live.length > 1 && " · Soonest first"}</p>}
         {live.length > 0 && <>
             <ul className={styles.list}>
                 {live.map(auction => <li key={auction.id}><AuctionTile auction={auction} now={now} actions={renderActions(auction)} /></li>)}
             </ul>
+            {more}
             <details className={styles.method}>
                 <summary>About these estimates</summary>
                 <p>We compare sales for the same printing and condition or slab grade. Mint uses the Near Mint sales group. A photo estimate can miss wear.</p>

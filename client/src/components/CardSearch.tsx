@@ -841,7 +841,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
         {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
             cardLabel={[resultCriteria?.name ?? form.name, resultCriteria?.number ?? form.number].filter(Boolean).join(" ") + (resultCriteria && resultCriteria.grader !== "raw" ? `, ${resultCriteria.grader} ${resultCriteria.grade}` : `, ${conditionLabel.toLowerCase()}`)}
-            onWindowChange={showAuctionWindow}
+            onWindowChange={showAuctionWindow} onCheckMore={auctions.checkMore}
             onRetry={() => void auctions.start({ ...auctions.state.request!, preparationId: undefined })}
             onBuyNow={() => { chooseListingType("buy-now"); void search(); }} /> :
         <div className={styles.lay} data-rail={showSummary || undefined}>

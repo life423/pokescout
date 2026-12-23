@@ -205,3 +205,30 @@ test("a learned model that fails to load leaves the plain prediction", async () 
     const [shown] = auctions(await run(deps));
     assert.equal(shown!.predicted, 289);
 });
+
+test("checking more goes past the auctions already checked, and says how many are still left", async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => details(i + 1, 0.2 * (i + 1)));
+    const coverage = (events: AuctionEvent[]) => events.find(event => event.type === "coverage") as Extract<AuctionEvent, { type: "coverage" }>;
+    const seen: string[] = [];
+    for (const [size, left] of [[16, 24], [16, 8], [8, 0]] as const) {
+        const { deps, calls } = fakes(rows);
+        const events = await run(deps, { ...request, skip: [...seen] });
+        assert.deepEqual([coverage(events).checked.length, coverage(events).left], [size, left]);
+        assert.deepEqual(coverage(events).checked, rows.slice(seen.length, seen.length + size).map(row => row.id), "the next ones, soonest first");
+        assert.ok(!calls.reviews.some(call => seen.some(id => call.endsWith(id))), "nothing is checked twice");
+        assert.equal(calls.browse.length, 1);
+        seen.push(...coverage(events).checked);
+    }
+    // Everything was checked: no extra call to look for the next auction.
+    const { deps, calls } = fakes(rows);
+    const events = await run(deps, { ...request, skip: seen });
+    assert.deepEqual([coverage(events), calls.browse.length, calls.reviews.length], [{ type: "coverage", checked: [], left: 0 }, 1, 0]);
+});
+
+test("a search cut short counts what it never got to as left", async () => {
+    const { deps } = fakes(Array.from({ length: 20 }, (_, i) => details(i + 1, 0.2 * (i + 1))), { async review() { throw new EbaySearchCapError(); } });
+    const events = await run(deps);
+    const coverage = events.find(event => event.type === "coverage") as Extract<AuctionEvent, { type: "coverage" }>;
+    assert.equal(coverage.checked.length + coverage.left, 20);
+    assert.equal((last(events) as Extract<AuctionEvent, { type: "done" }>).stopped, "ebay-limit");
+});

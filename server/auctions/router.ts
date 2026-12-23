@@ -10,6 +10,8 @@ import { findAuctions } from "./run.ts";
 // It is admitted and charged like a Find search, so the same allowance and admin rules apply.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LISTING_ID = /^v1\|\d{1,20}\|\d{1,20}$/;
+const MAX_SKIP = 1000;
 const CATALOG_ID = /^[a-z0-9-]{1,80}$/i;
 
 export function parseAuctionRequest(body: unknown): AuctionRequest {
@@ -17,7 +19,8 @@ export function parseAuctionRequest(body: unknown): AuctionRequest {
     const windowHours = auctionWindow(input.windowHours) ?? 10;
     const catalogId = typeof input.catalogId === "string" && CATALOG_ID.test(input.catalogId) ? input.catalogId : null;
     const preparationId = typeof input.preparationId === "string" && UUID.test(input.preparationId) ? input.preparationId : undefined;
-    return { criteria: parseCardSearch(input.criteria), catalogId, windowHours, ...(preparationId && { preparationId }) };
+    const skip = Array.isArray(input.skip) ? input.skip.slice(0, MAX_SKIP).filter((id): id is string => typeof id === "string" && LISTING_ID.test(id)) : [];
+    return { criteria: parseCardSearch(input.criteria), catalogId, windowHours, ...(preparationId && { preparationId }), ...(skip.length && { skip }) };
 }
 
 export function auctionsRouter({ access, shutdownSignal, find = findAuctions, audit = auditSearch }: { audit?: typeof auditSearch; access?: SearchAccess; shutdownSignal?: AbortSignal; find?: typeof findAuctions } = {}) {

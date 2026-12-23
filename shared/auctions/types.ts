@@ -8,6 +8,8 @@ import type { AiCardCondition } from "../listing-review.ts";
 export const AUCTION_WINDOWS = [10, 12] as const;
 /** eBay's longest auction runs 10 days. */
 export const MAX_AUCTION_HOURS = 240;
+/** The most auctions one search photo-checks: likely titles first, soonest first within them. */
+export const AUCTION_REVIEW_LIMIT = 16;
 export type AuctionWindow = number;
 /** Whole hours from 1 to MAX_AUCTION_HOURS, or null. */
 export const auctionWindow = (value: unknown): AuctionWindow | null =>
@@ -20,6 +22,8 @@ export interface AuctionRequest {
     windowHours: AuctionWindow;
     /** The permit from Find's interpretation step, so the search is charged once. */
     preparationId?: string;
+    /** Listing IDs this page already checked. "Check more" is a new search, with its own limits, that leaves them out. */
+    skip?: string[];
 }
 
 /** Presentation only. Never included in the prediction record or the model inputs. */
@@ -80,5 +84,7 @@ export type AuctionEvent =
     | { type: "market"; market: AuctionMarket | null }
     | { type: "checking"; total: number; done: number }
     | { type: "auction"; auction: AuctionCard }
+    /** What this search spent its checks on, and how many it found but had no checks left for. */
+    | { type: "coverage"; checked: string[]; left: number }
     | { type: "done"; shown: number; checked: number; nextEndTime: string | null; stopped: AuctionStop | null }
     | { type: "error"; message: string; code?: "NO_SEARCHES_LEFT" | "EBAY_LIMIT" | "INPUT" };

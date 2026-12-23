@@ -143,3 +143,11 @@ test("auction snapshots separate open holds from zero settled cost and flag earl
     assert.deepEqual(rows.map(({ data }) => [data.costUsd, data.pendingUsd, data.usageProvisional]),
         [[0, 0.02, true], [0, 0, true], [0, 0, false]]);
 });
+
+test("the listings to leave out are eBay listing IDs only, and a bounded number of them", () => {
+    const criteria = { name: "Charizard" };
+    assert.equal(parseAuctionRequest({ criteria }).skip, undefined);
+    assert.equal(parseAuctionRequest({ criteria, skip: "v1|1|0" }).skip, undefined);
+    assert.deepEqual(parseAuctionRequest({ criteria, skip: ["v1|123|0", 5, null, "../x", "v1|1|0 OR 1"] }).skip, ["v1|123|0"]);
+    assert.equal(parseAuctionRequest({ criteria, skip: Array.from({ length: 1500 }, (_, i) => `v1|${i}|0`) }).skip!.length, 1000);
+});

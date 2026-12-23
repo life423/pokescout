@@ -108,6 +108,36 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     await draw("done");
     await page.locator("summary").tap();
     await page.getByText(/individual copy/).first().waitFor();
+    // More auctions than one search checks: the button goes on from there, and its progress stays beside it.
+    await page.evaluate(() => { window.actions.length = 1; });
+    const more = page.getByRole("button",{name:/^Check \d+ more$/});
+    assert.equal(await more.count(), 0);
+    await draw("more");
+    await visible("24 more auctions end in the next 10 hours");
+    for (const width of [360, 390, 820, 2560]) {
+        await page.setViewportSize({width, height:844});
+        const [button, lastCard] = [await more.boundingBox(), await second.boundingBox()];
+        assert.ok(button.height >= 44 && button.y > lastCard.y + lastCard.height, String(width));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+    }
+    await page.setViewportSize({width:390, height:844});
+    assert.equal(await more.innerText(), "Check 16 more");
+    await more.tap();
+    await draw("adding");
+    await visible("5 of 16 checked");
+    assert.equal(await cards.count(), 2);
+    assert.equal(await more.count(), 0);
+    assert.ok((await page.getByRole("status").boundingBox()).y > (await second.boundingBox()).y);
+    await draw("adding-failed");
+    assert.equal(await cards.count(), 2);
+    await page.getByRole("button",{name:"Try again"}).tap();
+    assert.deepEqual(await page.evaluate(()=>window.actions), [12,"more","more"]);
+    await draw("last");
+    await visible("1 more auction ends in the next 10 hours");
+    assert.equal(await more.innerText(), "Check 1 more");
+    await draw("none-more");
+    await more.waitFor();
+    await page.evaluate(() => { window.actions.length = 1; });
     await draw("working");
     await page.getByRole("status").waitFor();
     await draw("interrupted");
