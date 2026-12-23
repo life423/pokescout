@@ -192,7 +192,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
-    useBack(openOption !== null, closeOption, optionPanel);
+    // Back closes the open choices first, then the details "+ Add" brought in.
+    useBack(openOption !== null || everyPrompt, () => openOption ? closeOption() : setEveryPrompt(false), optionPanel);
     useEffect(() => {
         if (!openOption || !window.matchMedia("(max-width: 40rem)").matches) return;
         // Reveal only as much as needed. A touch should not focus a price
@@ -787,7 +788,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
-                    <button type="button" className={styles.quietButton} aria-pressed={everyPrompt} onClick={() => setEveryPrompt(!everyPrompt)} aria-label="Add a detail">+ Add</button>
+                    <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)} aria-label={everyPrompt ? "Hide details" : "Add a detail"}>{everyPrompt ? "Hide" : "+ Add"}</button>
                 </span>
             </div>
         {zipPrompt && <ZipPrompt current={zip} onClose={() => setZipPrompt(false)}
