@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
 import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
+import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
+import { dollars, paceSentence, salesByType, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
 
 // One card's value, laid out by Andrew's rules for this page (test/client/check-value-rules.test.ts checks them):
@@ -14,12 +16,14 @@ import styles from "./CardValue.module.css";
 //   when a card's history starts later than the range, the chart starts there and says so.
 // - When the panel is given Pokescout estimates, the chart adds them as a third line: one solid, unbroken violet line in a
 //   single style (Andrew, Dec 22). What backs a day is said in the tooltip only. The two source lines keep their own look. Without estimates the chart is unchanged.
+// - A switch above the chart shows the market price (the default) or auctions against Buy It Now, two eBay lines (Andrew, Dec 23).
+//   Every line is named at its right end with its latest price. How often the card sells is a sentence, not bars.
 // - Sources come in two tabs, eBay sales and TCGplayer. No lists of left-out sales, no shares, no process notes,
 //   no confidence label. Counts agree everywhere; "Estimated" shows when few sales were in the chosen condition.
 // - TCGplayer's prices show at once; the eBay side fills in when its sales are read.
 
 const money = (value: number) => value >= 1000 ? `$${Math.round(value).toLocaleString("en-US")}` : `$${value.toFixed(2)}`;
-const SALE_TYPES = { auction: "Auction", fixed_price: "Buy It Now", best_offer_accepted: "Best Offer" } as const;
+const SALE_TYPES = { auction: "Auction", fixed_price: "Buy It Now", best_offer_accepted: "Buy It Now" } as const;
 const GRADERS = ["PSA", "CGC", "BGS", "SGC"] as const;
 const gradesFor = (grader: string) => grader === "PSA" ? ["10", "9", "8", "7", "6", "5", "4", "3", "2", "1"]
     : ["10", "9.5", "9", "8.5", "8", "7.5", "7", "6.5", "6", "5", "4", "3", "2", "1"];
@@ -28,6 +32,7 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
+type ChartView = "all" | "types";
 export interface ValueSuggestion { label: string; target: ValueTarget }
 
 /** One key per selection, whatever order its fields arrive in. */
@@ -45,10 +50,12 @@ const mixText = (mix: CardValue["mix"]) => Object.entries(mix).sort((a, b) => b[
 /** What the panel shows of the card before its value arrives. */
 export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; edition?: CardValue["printing"]["edition"]; image: string | null }
 
-export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, estimatesFor }: {
+export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, estimatesFor, showEstimates = false }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
-    /** Optional local preview. The app otherwise uses daily estimates from the selected answer. */
+    /** Pokescout's line stays off the chart until Andrew approves its price. The server still records its days. */
+    showEstimates?: boolean;
+    /** Optional local preview, used in place of the answer's own daily estimates. */
     estimatesFor?: (target: ValueTarget) => EstimateDay[] | undefined;
 }) {
     // Opens on "Any condition" unless a scan or a search named one.
@@ -59,6 +66,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const [error, setError] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [prices, setPrices] = useState<CardPrices | null>(null);
+    const [view, setView] = useState<ChartView>("all");
     useEffect(() => { if (initialTarget) setTarget(initialTarget); }, [initialTarget && targetKey(initialTarget)]);
     useEffect(() => { answers.current.clear(); setVersion(n => n + 1); setPrices(null); }, [catalogId, finish, firstEdition]);
     // TCGplayer's side first: one cached catalog read, so it shows while the eBay sales are still being read.
@@ -104,7 +112,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         sameTarget(current.target, target) && current.printing.catalogId === catalogId &&
         (!finish || current.printing.finish === finish) &&
         (!requestedEdition || (current.printing.edition ?? "unlimited") === requestedEdition)
-        ? estimatesFor?.(current.target) ?? current.pokescoutDays : undefined;
+        ? estimatesFor?.(current.target) ?? (showEstimates ? current.pokescoutDays : undefined) : undefined;
     const tcgplayer = prices?.tcgplayer ?? current?.tcgplayer ?? null;
     const known = current?.printing ?? prices?.printing;
     const identity: ValueCard | undefined = card ?? (known && { name: known.name, set: known.set, number: known.number, finish: known.finish, firstEdition: known.edition === "first-edition", image: known.image });
@@ -139,7 +147,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
             {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={sameTarget(item.target, target)} onClick={() => setTarget(item.target)}>{item.label}</button>)}
         </div>}
         <Choices target={target} onPick={setTarget} />
-        {current && <TrendGraph key={targetKey(current.target)} value={current} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} estimates={estimates} />}
+        {current && <TrendGraph key={targetKey(current.target)} value={current} view={view} onView={setView} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} estimates={estimates} />}
         {current && <Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} />}
     </section>;
 }
@@ -261,11 +269,12 @@ const RANGES = [30, 90, 180, 365] as const;
 /** Days of eBay sale counts read for a range: the range and enough before it that its first day already has a full median
  * window. TCGplayer's history needs only the range itself. */
 const READ_DAYS: Record<typeof RANGES[number], 90 | 180 | 365> = { 30: 90, 90: 180, 180: 365, 365: 365 };
-/** The selection over time: one solid line for what it sold for on eBay and one for TCGplayer's daily price, over the
- * same days, with each day's sales as bars. A specific condition or grade uses its own matching sales;
- * Any condition uses PKMNPrices' daily medians of raw sales in every condition.
- * Neither line breaks: a day without a price keeps the last one. The same goes for Pokescout's estimate, when given. */
-function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue; mix: CardValue["mix"] | null; firstEdition: boolean; estimates?: EstimateDay[] }) {
+/** The selection over time, in one of two views over the same days.
+ * Market price: what it sold for on eBay, TCGplayer's daily price and, when given, Pokescout's estimate. A specific condition
+ * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
+ * Auction vs Buy It Now: two eBay lines from the same checked sales, each priced the way the value is.
+ * No line breaks: a day without a price keeps the last one. */
+function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { value: CardValue; view: ChartView; onView: (view: ChartView) => void; mix: CardValue["mix"] | null; firstEdition: boolean; estimates?: EstimateDay[] }) {
     // Opens on the shortest range that holds this selection's sales, so a slab that sold four months ago isn't an empty chart.
     const [range, setRange] = useState<typeof RANGES[number]>(() => fittingRange(value));
     const [volume, setVolume] = useState<DailyVolume[] | "failed" | null>(null);
@@ -299,14 +308,14 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
 
     const today = value.checkedAt.slice(0, 10);
     const rangeStart = isoDay(Date.parse(today) - range * DAY_MS);
-    const slabSales = specific ? value.sales.filter(sale => sale.counted) : [];
-    // Every day with sales, before the range too (for the median window); bars show the range only.
+    const counted = useMemo(() => value.sales.filter(sale => sale.counted), [value]);
+    // Every day with sales, before the range too (for the median window).
     const allDays = useMemo(() => {
         if (!specific) return Array.isArray(volume) ? volume.filter(day => day.sales > 0) : [];
         const counts = new Map<string, number>();
-        for (const sale of slabSales) counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
+        for (const sale of counted) counts.set(sale.soldOn, (counts.get(sale.soldOn) ?? 0) + 1);
         return [...counts.entries()].map(([date, sales]) => ({ date, sales, median: null })).sort((a, b) => a.date.localeCompare(b.date));
-    }, [volume, specific, value]);
+    }, [volume, specific, counted]);
     // The eBay and TCGplayer lines share a start date within the selected range, or later when the
     // history starts later. The eBay side starts on the first day with ten sales behind it (before PKMNPrices had gathered
     // that many, a day's median would rest on one or two; a slab with fewer in all starts on its first sale), and the
@@ -315,8 +324,8 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
     const firstSales = allDays.find(day => (running += day.sales) >= WINDOW_SALES)?.date ?? allDays[0]?.date;
     const tcgFirst = histories && histories !== "failed" ? (Object.keys(shares) as ConditionCode[]).map(code => histories[code]?.map(day => day.date).sort()[0]).filter((day): day is string => !!day).sort().at(-1) : undefined;
     const earliest = [rangeStart, firstSales, tcgFirst].filter((day): day is string => !!day && day <= today).sort().at(-1)!;
-    const { line: fullEbay } = rollingMedian(specific ? slabSales.map(sale => ({ date: sale.soldOn, price: sale.price, count: 1 }))
-        : allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today);
+    const fullEbay = useMemo(() => specific ? saleLine(counted, earliest, today)
+        : rollingMedian(allDays.flatMap(day => day.median ? [{ date: day.date, price: day.median, count: day.sales }] : []), earliest, today).line, [specific, counted, allDays, earliest, today]);
     // While PKMNPrices was still starting to collect a card's sales, it caught only a few a day and their medians swing: the
     // source lines start on the first day whose last two weeks hold at least half the card's usual two weeks of sales (the
     // median over its last 30 days). A card that is always quiet keeps its whole history.
@@ -325,44 +334,63 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
     const usual = recentDays[15] ?? 0;
     const sourceStart = usual >= WINDOW_SALES ? fullEbay.find(point => salesIn14(point.date) * 2 >= usual)?.date ?? earliest : earliest;
     const ebayLine = fullEbay.filter(point => point.date >= sourceStart);
-    const dataDays = allDays.filter(day => day.date >= sourceStart && day.date <= today);
     const tcgLine = useMemo(() => histories && histories !== "failed" ? combineHistories(histories, shares, sourceStart, today) : [], [histories, shares, sourceStart, today]);
     // A saved estimate can predate the source curves. Extend only the axis to show it.
     const pokescoutLine = useMemo(() => estimates?.length ? estimateLine(estimates, rangeStart, today) : [], [estimates, rangeStart, today]);
-    const firstEstimate = pokescoutLine[0]?.date;
-    const start = firstEstimate && firstEstimate < sourceStart ? firstEstimate : sourceStart;
+    // Auctions and Buy It Now: the same counted sales, split by how they sold.
+    const typeLines = useMemo(() => {
+        const kinds = salesByType(counted);
+        const line = (sales: CheckedSale[]) => sales.length < TYPE_LINE_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= TYPE_LINE_SALES);
+        return { auction: line(kinds.auction), fixed: line(kinds.fixed) };
+    }, [counted, rangeStart, today]);
+    const comparing = view === "types";
+    const series: { id: "ebay" | "tcgplayer" | "pokescout" | "auction"; name: string; line: DailyPrice[]; look: string | undefined }[] = (comparing
+        ? [{ id: "ebay" as const, name: "Buy It Now", line: typeLines.fixed, look: styles.ebayLine }, { id: "auction" as const, name: "Auction", line: typeLines.auction, look: styles.auctionLine }]
+        : [{ id: "tcgplayer" as const, name: "TCGplayer", line: tcgLine, look: styles.line }, { id: "ebay" as const, name: "eBay sold", line: ebayLine, look: styles.ebayLine },
+            { id: "pokescout" as const, name: "Pokescout", line: pokescoutLine, look: styles.pokescoutLine }]).filter(item => item.line.length);
+    const start = comparing ? series.map(item => item.line[0]!.date).sort()[0] ?? rangeStart
+        : pokescoutLine[0] && pokescoutLine[0].date < sourceStart ? pokescoutLine[0].date : sourceStart;
     const spanDays = Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS);
-    const single = pokescoutLine.length === 1 ? pokescoutLine[0] : undefined;
-    const prices = [...tcgLine, ...ebayLine, ...pokescoutLine].map(point => point.price);
+    const single = !comparing && pokescoutLine.length === 1 ? pokescoutLine[0] : undefined;
+    const prices = series.flatMap(item => item.line.map(point => point.price));
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
     const hover = selectedDay && selectedDay >= start && selectedDay <= today ? selectedDay : null;
     const what = targetLabel(value.target);
     const tcgName = condition === "any" ? `TCGplayer, ${Object.keys(shares).join(" + ") || "condition"} mix` : `TCGplayer ${what}`;
-    const head = <div className={styles.graphHead}>
-        <figcaption>Price over time · {what}</figcaption>
-        <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>
-    </div>;
-    const waiting = (volume === null && !specific) || histories === null;
+    const noVolume = !specific && volume === "failed";
+    const sentence = comparing ? specific ? typeSentence(counted, today) : ""
+        : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, value.estimate.windowDays ? isoDay(Date.parse(today) - value.estimate.windowDays * DAY_MS) : rangeStart, today, dayLabel)
+        : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
+    const head = <>
+        <div className={styles.views} role="group" aria-label="What the chart shows">{([["all", "Market price"], ["types", "Auction vs Buy It Now"]] as const).map(([key, name]) =>
+            <button key={key} type="button" aria-pressed={view === key} onClick={() => { onView(key); setHover(null); }}>{name}</button>)}</div>
+        <div className={styles.graphHead}>
+            <figcaption>{comparing ? "What it sold for on eBay" : "Price over time"} · {what}</figcaption>
+            <div className={styles.ranges} role="group" aria-label="Range">{RANGES.map(days => <button key={days} type="button" aria-pressed={range === days} onClick={() => { setRange(days); setHover(null); }}>{days === 365 ? "1Y" : `${days}D`}</button>)}</div>
+        </div>
+        <p className={styles.sentence}>{sentence}</p>
+    </>;
+    const waiting = !comparing && ((volume === null && !specific) || histories === null);
+    if (comparing && !specific) return <figure className={styles.graph}>{head}
+        <p className={styles.pickCondition}>Choose a condition or grade above to compare. With every condition mixed, a worn copy sold at auction would look like a bargain.</p></figure>;
     if (waiting || !prices.length) return <figure className={styles.graph}>{head}
         {waiting ? <div className={styles.graphWait} aria-hidden="true" /> : null}
-        <p className={styles.graphNote}>{waiting ? "Loading the price history…"
+        {!comparing && <p className={styles.graphNote}>{waiting ? "Loading the price history…"
             : histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
             : value.sales.some(sale => sale.counted && sale.soldOn >= rangeStart) ? "Not enough price history to draw a chart."
-            : `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.`}</p></figure>;
+            : `No ${graded ? what : "raw"} sales to chart in the last ${range === 365 ? "year" : `${range} days`}.`}</p>}</figure>;
 
-    // Wide screens get a tall chart: about a third as tall as it is wide, between 260 and 420 pixels.
-    const W = Math.max(280, width || 600), H = Math.round(Math.min(420, Math.max(260, W * 0.34))), pad = { left: 56, right: estimates ? 78 : 12, top: 16, bottom: 92 }, barsH = Math.round(Math.min(56, H * 0.12));
-    const barsTop = H - pad.bottom + 30, plotH = H - pad.top - pad.bottom, plotW = W - pad.left - pad.right;
+    // Wide screens get a tall chart: about a third as tall as it is wide.
+    const W = Math.max(280, width), H = Math.round(Math.min(400, Math.max(240, W * 0.32))), pad = { left: 56, right: 84, top: 16, bottom: 30 };
+    const plotH = H - pad.top - pad.bottom, plotW = W - pad.left - pad.right;
     const x = (date: string) => pad.left + (spanDays ? (Date.parse(date) - Date.parse(start)) / (spanDays * DAY_MS) : 0.5) * plotW;
     const sorted = [...prices].sort((a, b) => a - b);
     const low = sorted[Math.floor(sorted.length * 0.02)]!, high = sorted[Math.ceil(sorted.length * 0.98) - 1]!;
     // A short history can be less than 2% of the combined series. Always include the estimate in the scale.
-    const daily = pokescoutLine.map(point => point.price);
+    const daily = comparing ? [] : pokescoutLine.map(point => point.price);
     const [yMin, yMax, ticks] = niceScale(Math.max(0, Math.min(low, ...daily) * 0.9), Math.max(high, ...daily) * 1.1 || 1);
     const y = (price: number) => pad.top + plotH - (Math.min(Math.max(price, yMin), yMax) - yMin) / (yMax - yMin) * plotH;
-    const maxCount = Math.max(1, ...dataDays.map(day => day.sales));
-    const barW = Math.min(24, Math.max(1.5, plotW / Math.max(1, spanDays) - 1));
     const path = (piece: DailyPrice[]) => piece.map(point => `${x(point.date)},${y(point.price)}`).join(" ");
     const dates = dateTicks(start, today, plotW);
 
@@ -381,65 +409,55 @@ function TrendGraph({ value, mix, firstEdition, estimates }: { value: CardValue;
         const next = Math.min(Date.parse(today), Math.max(Date.parse(start), Date.parse(from) + move * DAY_MS));
         setHover(isoDay(next));
     };
-    const tcgOn = hover ? tcgLine.find(point => point.date === hover) : undefined;
-    const ebayOn = hover ? ebayLine.find(point => point.date === hover) : undefined;
-    const soldOn = hover ? dataDays.find(day => day.date === hover)?.sales ?? 0 : 0;
-    const windowSales = ebayOn?.count ?? 0;
-    const estimateOn = hover ? pokescoutLine.find(point => point.date === hover) : undefined;
-    // With three lines, each is named at its right end, so no line is told apart by color alone.
-    const ends = estimates ? spreadLabels([{ name: "eBay", line: ebayLine }, { name: "TCGplayer", line: tcgLine }, { name: "Pokescout", line: pokescoutLine }]
-        .flatMap(({ name, line }) => line.length ? [{ name, y: y(line.at(-1)!.price) }] : []), 16, pad.top + 4, pad.top + plotH) : [];
-    const soldText = volume === "failed" || (hover && hover < sourceStart) ? "Sales volume unavailable" : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
-    const reading = hover && [`${dayLabel(hover)}, ${what}`, estimateOn ? `Pokescout estimate ${money(estimateOn.price)}, ${evidenceText(estimateOn, dayLabel)}` : "No Pokescout estimate yet",
-        ebayOn && `eBay ${money(ebayOn.price)}, ${windowSales} sales over ${ebayOn.window} days`,
-        tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText].filter(Boolean).join(". ");
+    const on = <T extends DailyPrice>(line: T[]) => hover ? line.find(point => point.date === hover) : undefined;
+    const tcgOn = on(tcgLine), ebayOn = on(ebayLine), estimateOn = on(pokescoutLine), fixedOn = on(typeLines.fixed), auctionOn = on(typeLines.auction);
+    const soldOn = allDays.find(day => day.date === hover)?.sales ?? 0;
+    const soldText = noVolume || (hover && hover < sourceStart) ? "Sales volume unavailable" : `${soldOn} sold ${specific ? `as ${what}` : "raw, every condition"}`;
+    const behind = (point: LinePoint) => `${point.count.toLocaleString("en-US")} ${point.count === 1 ? "sale" : "sales"}${point.window ? ` over ${point.window} days` : " so far"}`;
+    const reading = hover && [`${dayLabel(hover)}, ${what}`, ...comparing
+        ? [fixedOn && `Buy It Now ${money(fixedOn.price)}, ${behind(fixedOn)}`, auctionOn && `Auction ${money(auctionOn.price)}, ${behind(auctionOn)}`]
+        : [estimates && (estimateOn ? `Pokescout estimate ${money(estimateOn.price)}, ${evidenceText(estimateOn, dayLabel)}` : "No Pokescout estimate yet"),
+            ebayOn && `eBay ${money(ebayOn.price)}, ${behind(ebayOn)}`, tcgOn && `${tcgName} ${money(tcgOn.price)}`, soldText]].filter(Boolean).join(". ");
     // A screen reader moves through the days like a slider and hears each day's reading.
-    const slider = estimates && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
+    const slider = (estimates || comparing) && { role: "slider", "aria-label": `${what} prices by day, since ${dayLabel(start)}`, "aria-valuemin": 0, "aria-valuemax": spanDays,
         "aria-valuenow": Math.round((Date.parse(hover ?? today) - Date.parse(start)) / DAY_MS), "aria-valuetext": reading || "Use the arrow keys to read each day",
         onFocus: () => setHover(day => day ?? today) };
-    const tipLeft = hover ? Math.min(Math.max(x(hover) / W * 100, 14), 86) : 0;
+    // Every line is named at its right end with its latest price, so no line needs a key or is told apart by color alone.
+    const ends = spreadLabels(series.map(({ id, name, line }) => ({ id, name, price: line.at(-1)!.price, y: y(line.at(-1)!.price) })), 34, pad.top + 8, pad.top + plotH - 8);
 
     return <figure className={styles.graph}>
         {head}
-        <div ref={graphRef} className={styles.graphBox}>
-            <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
+        <div ref={graphRef} className={styles.graphBox} data-short={!estimates || undefined} style={{ minHeight: 240 }}>
+            {/* Drawn only once its width is known, so it never paints at a guessed size first. */}
+            {width > 0 && <svg key={view} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
                 onPointerMove={follow} onPointerDown={follow} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={step} onBlur={() => setHover(null)}>
                 {ticks.map(tick => <g key={tick}><line className={styles.grid} x1={pad.left} x2={W - pad.right} y1={y(tick)} y2={y(tick)} />
                     <text className={styles.axis} x={pad.left - 8} y={y(tick) + 4} textAnchor="end">{axisMoney(tick)}</text></g>)}
-                <line className={styles.baseline} x1={pad.left} x2={W - pad.right} y1={barsTop + barsH} y2={barsTop + barsH} />
-                {dataDays.map(day => { const h = Math.max(1.5, day.sales / maxCount * barsH); const left = Math.max(pad.left, x(day.date) - barW / 2); return <rect key={day.date} className={styles.bar} data-on={day.date === hover || undefined} x={left} y={barsTop + barsH - h} width={Math.min(barW, pad.left + plotW - left)} height={h} />; })}
-                {tcgLine.length > 1 && <polyline className={styles.line} points={path(tcgLine)} />}
-                {ebayLine.length > 1 && <polyline className={styles.ebayLine} points={path(ebayLine)} />}
-                {pokescoutLine.length > 1 && <polyline className={styles.pokescoutLine} points={path(pokescoutLine)} />}
+                {series.map(item => item.line.length > 1 && <polyline key={item.id} className={item.look} points={path(item.line)} />)}
                 {single && <circle className={styles.pokescoutPoint} cx={x(single.date)} cy={y(single.price)} r={4} />}
-                {ends.map(end => <text key={end.name} className={styles.lineName} x={W - pad.right + 8} y={end.y + 4}>{end.name}</text>)}
-                {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={barsTop + barsH} />}
-                <text className={styles.axis} x={pad.left} y={barsTop - 8}>{volume === "failed" ? "Sales volume unavailable" : `Sold per day · most ${maxCount}`}</text>
-                {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 4} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
-            </svg>
-            {hover && <div className={styles.tip} style={{ left: `${estimates ? x(hover) / W * 100 : tipLeft}%` }} role={estimates ? undefined : "status"} aria-hidden={estimates && true}
-                data-side={estimates && (x(hover) > pad.left + plotW / 2 ? "left" : "right")}>
-                <strong>{dayLabel(hover)}{estimates && ` · ${what}`}</strong>
-                {estimates && (estimateOn ? <span><i className={styles.keyPokescout} /><b>Pokescout estimate {money(estimateOn.price)}</b><small>{evidenceText(estimateOn, dayLabel)}</small></span>
-                    : <span><i />No Pokescout estimate yet</span>)}
-                {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{specific
-                    ? `median of ${windowSales} ${what} ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`
-                    : `middle of the daily prices of ${windowSales} raw ${windowSales === 1 ? "sale" : "sales"}, ${ebayOn.window} days`}</small></span>}
-                {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
-                <span><i className={styles.keyBar} />{soldText}</span>
+                {ends.map(end => <text key={end.id} className={styles.lineName} data-line={end.id} y={end.y - 3}><tspan x={W - pad.right + 8}>{end.name}</tspan><tspan x={W - pad.right + 8} dy={15}>{dollars(end.price)}</tspan></text>)}
+                {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
+                {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
+            </svg>}
+            {hover && <div className={styles.tip} style={{ left: `${x(hover) / W * 100}%` }} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
+                data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
+                <strong>{dayLabel(hover)} · {what}</strong>
+                {comparing ? <>
+                    {fixedOn && <span><i className={styles.keyEbay} /><b>Buy It Now {money(fixedOn.price)}</b><small>{behind(fixedOn)}</small></span>}
+                    {auctionOn && <span><i className={styles.keyAuction} /><b>Auction {money(auctionOn.price)}</b><small>{behind(auctionOn)}</small></span>}
+                </> : <>
+                    {estimates && (estimateOn ? <span><i className={styles.keyPokescout} /><b>Pokescout estimate {money(estimateOn.price)}</b><small>{evidenceText(estimateOn, dayLabel)}</small></span>
+                        : <span><i />No Pokescout estimate yet</span>)}
+                    {ebayOn && <span><i className={styles.keyEbay} />eBay {money(ebayOn.price)} <small>{behind(ebayOn)}</small></span>}
+                    {tcgOn && <span><i className={styles.keyLine} />{tcgName} {money(tcgOn.price)}</span>}
+                    <span><i />{soldText}</span>
+                </>}
             </div>}
-            {estimates && !hover && <p className={styles.tipHint}>Touch the chart to read a day.</p>}
+            {!hover && <p className={styles.tipHint}>Touch the chart to read a day.</p>}
         </div>
-        <p className={styles.legend}>
-            {estimates && <span>{single ? <><span className={styles.keyPokescout} />Pokescout estimate · {dayLabel(single.date)} · {money(single.price)}</>
-                : pokescoutLine.length > 1 ? <><span className={styles.keyPokescout} />Pokescout estimate</> : "No Pokescout estimate in this range"}</span>}
-            {ebayLine.length > 1 && <span><span className={styles.keyEbay} />eBay sold, {specific ? what : "every condition"}, running median</span>}
-            {tcgLine.length > 1 && <span><span className={styles.keyLine} />{tcgName}, daily</span>}
-            {volume !== "failed" && <span><span className={styles.keyBar} />{specific ? `${what} sales per day` : "eBay raw sales per day, every condition"}</span>}
-        </p>
-        {specific && <p className={styles.graphNote}>The eBay chart uses matching sales available in this lookup.</p>}
-        {start > rangeStart && <p className={styles.graphNote}>Price history for this {graded ? "grade" : "card"} starts {dayLabel(start)}, so the chart starts there.</p>}
-        {histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
+        {!comparing && estimates && (single || !pokescoutLine.length) && <p className={styles.legend}><span>{single ? <><span className={styles.keyPokescout} />Pokescout estimate · {dayLabel(single.date)} · {money(single.price)}</>
+            : "No Pokescout estimate in this range"}</span></p>}
+        {!comparing && histories === "failed" && <p className={styles.graphNote}>TCGplayer's price history couldn't load.</p>}
     </figure>;
 }
 
@@ -484,7 +502,14 @@ function fittingRange(value: CardValue): typeof RANGES[number] {
 // too, so the first day already has a full window. Where the card's history is younger than the window, the median is
 // of every sale so far. A quiet stretch keeps the last median once the first sale is available.
 const WINDOWS_DAYS = [14, 30, 60, 90] as const, WINDOW_SALES = 10;
-interface LinePoint extends DailyPrice { count: number; window: number }
+/** `window` is absent when the price is worked out the way the value is, from every counted sale up to that day. */
+interface LinePoint extends DailyPrice { count: number; window?: number }
+const daysFrom = (start: string, today: string) => Array.from({ length: Math.max(0, Math.round((Date.parse(today) - Date.parse(start)) / DAY_MS) + 1) }, (_, day) => isoDay(Date.parse(start) + day * DAY_MS));
+/** The value's own math on each day, so the line ends on the price shown above it. */
+const saleLine = (sales: CheckedSale[], start: string, today: string): LinePoint[] => daysFrom(start, today).flatMap(date => {
+    const price = priceOn(sales, date);
+    return price ? [{ date, ...price }] : [];
+});
 export function rollingMedian(items: { date: string; price: number; count: number }[], start: string, today: string) {
     const recent = items.filter(item => item.date <= today && item.date >= isoDay(Date.parse(start) - 90 * DAY_MS));
     const line: LinePoint[] = [];
@@ -616,13 +641,20 @@ function conditionText(sale: CheckedSale) {
     if (sale.condition === "unknown") return "Condition unknown";
     return sale.conditionFrom === "read" ? `${CONDITION_NAMES[sale.condition]} (read from the title)` : CONDITION_NAMES[sale.condition];
 }
+const TYPE_ICONS = {
+    auction: "m14 4 6 6M12.5 5.5l6 6M9 9l6 6M12 12l-8 8M3 21h9",
+    fixed_price: "M12 3H4v8l9.5 9.5 7.5-7.5zM8 8h.01",
+} as const;
+function TypeTag({ type }: { type: keyof typeof SALE_TYPES }) {
+    return <span className={styles.typeTag} data-auction={type === "auction" || undefined}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={TYPE_ICONS[type === "auction" ? type : "fixed_price"]} /></svg>{SALE_TYPES[type]}</span>;
+}
 function Sale({ sale }: { sale: CheckedSale }) {
-    const detail = [sale.grader && sale.grade ? `${sale.grader} ${sale.grade}` : conditionText(sale), sale.saleType && SALE_TYPES[sale.saleType],
+    const detail = [sale.grader && sale.grade ? `${sale.grader} ${sale.grade}` : conditionText(sale),
         sale.sellerCountry && sale.sellerCountry !== "US" && `Seller in ${sale.sellerCountry}`].filter(Boolean).join(" · ");
     return <li className={styles.sale}>
         <span className={styles.saleDate}>{dayLabel(sale.soldOn)}</span>
         <span className={styles.salePrice}>{money(sale.price)}</span>
-        <span className={styles.saleTitle}>{sale.title}<small>{detail}</small></span>
+        <span className={styles.saleTitle}>{sale.title}<small className={styles.saleDetail}>{sale.saleType && <TypeTag type={sale.saleType} />}{detail}</small></span>
         {sale.url && <a className={styles.saleLink} href={sale.url} target="_blank" rel="noreferrer noopener" aria-label={`View listing: ${sale.title}`}>View listing</a>}
     </li>;
 }

@@ -9,7 +9,7 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0], errors = [], calls = [];
-    const open = async (kind, options) => {
+    const open = async (kind, options, role = "slider") => {
         const page = await browser.newPage({ reducedMotion: "reduce", ...options });
         page.setDefaultTimeout(7000);
         page.on("pageerror", error => errors.push(error.message));
@@ -20,7 +20,7 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
             return route.abort();
         });
         await page.goto(new URL("/test/browser/value-estimate.html?case=" + kind, origin).href);
-        const chart = page.getByRole("slider", { name: /Lightly Played prices by day/ });
+        const chart = page.getByRole(role, { name: /Lightly Played prices/ });
         await chart.waitFor();
         return { page, chart, reading: () => chart.getAttribute("aria-valuetext"), tip: page.locator("figure [data-side]") };
     };
@@ -37,8 +37,46 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
             assert.equal(await drawn.evaluate(element => element.points.numberOfItems), span, line);
         }
         assert.equal(await page.locator("polyline").count(), 3);
-        assert.equal(await page.locator("figure > p").getByText("Pokescout").count(), 1);
-        for (const name of ["eBay", "TCGplayer", "Pokescout"]) assert.equal(await page.locator("svg text").getByText(name, { exact: true }).count(), 1);
+        // Each line is named once, at its end, with its latest price. Nothing else needs a key.
+        assert.equal(await page.locator("figure > p").getByText("Pokescout").count(), 0);
+        for (const name of ["eBay sold", "TCGplayer", "Pokescout"]) assert.match(await page.locator("svg text").filter({ hasText: name }).textContent(), /\$[\d,.]+$/);
+        assert.equal(await page.locator("svg rect").count(), 0, "how often it sells is a sentence, not bars");
+        assert.match(await page.locator("figure > p").first().innerText(), /^Sells about .+\. Last sold today\.$/);
+    });
+
+    await t.test("auctions and Buy It Now are two named lines from the same sales, and the chart keeps its place", async () => {
+        for (const width of [360, 390, 820, 1440, 2560]) {
+            const { page, chart, reading } = await open("types", { viewport: { width, height: 900 } });
+            const place = () => page.locator("figure").evaluate(element => { const box = element.getBoundingClientRect(); return [Math.round(box.top + scrollY), Math.round(box.height)]; });
+            const before = await place();
+            await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
+            assert.equal(await page.locator("polyline").count(), 2);
+            for (const [name, id] of [["Buy It Now", "ebay"], ["Auction", "auction"]]) assert.match(await page.locator(`svg text[data-line="${id}"]`).textContent(), new RegExp("^" + name + "\\$\\d+$"));
+            assert.match(await page.locator("figure > p").first().innerText(), /^Auctions sell for about \$\d+ less than Buy It Now\.$/);
+            await chart.press("End");
+            assert.match(await reading(), /^Dec 20, Lightly Played\. Buy It Now \$[\d.]+, 27 sales so far\. Auction \$[\d.]+, 9 sales so far$/);
+            assert.deepEqual(await place(), before, "nothing below the chart moves");
+            await page.getByRole("button", { name: "Market price" }).click();
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);
+            // An accepted offer says Buy It Now; a sale of unknown kind says nothing.
+            await page.getByRole("button", { name: /^Show all/ }).click();
+            const list = page.getByRole("tabpanel", { name: "eBay sales" });
+            assert.equal(await list.getByText("Auction", { exact: true }).count(), 9);
+            assert.equal(await list.getByText("Buy It Now", { exact: true }).count(), 27);
+            assert.equal(await list.getByText(/offer/i).count(), 0);
+            await page.close();
+        }
+    });
+
+    await t.test("too few auctions draw no line, and mixed conditions ask for one", async () => {
+        const { page } = await open("few-auctions");
+        await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
+        await page.getByText("Only 3 auction sales so far. A line needs 5.").waitFor();
+        assert.equal(await page.locator("polyline").count(), 1);
+        await page.getByRole("button", { name: "Any condition", exact: true }).click();
+        await page.getByText(/^Choose a condition or grade above to compare/).waitFor();
+        assert.equal(await page.locator("polyline").count(), 0);
+        await page.close();
     });
 
     await t.test("the arrow keys, Home, End and Escape move the tooltip", async () => {
@@ -125,6 +163,14 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
         await page.close();
     });
 
+    await t.test("the page leaves Pokescout's line off until it is switched on", async () => {
+        const { page } = await open("response-off", undefined, "img");
+        assert.equal(await page.locator('[class*="pokescoutLine"], [class*="pokescoutPoint"]').count(), 0);
+        assert.equal(await page.locator("polyline").count(), 2);
+        assert.doesNotMatch(await page.locator("figure").innerText(), /Pokescout/);
+        await page.close();
+    });
+
     await t.test("an earlier estimate extends the axis without inventing older eBay or TCGplayer prices", async () => {
         const { page, chart, reading } = await open("response-late-sources");
         const purple = chart.locator('polyline[class*="pokescoutLine"]');
@@ -172,7 +218,7 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
         await figure.getByText("Sales volume unavailable", { exact: true }).waitFor();
         await figure.locator("svg").press("End");
         assert.match(await figure.getByRole("status").innerText(), /Sales volume unavailable/);
-        assert.doesNotMatch(await figure.innerText(), /Pokescout|0 sold|Sold per day · most/);
+        assert.doesNotMatch(await figure.innerText(), /Pokescout|0 sold|Sells about/);
         await page.close();
     });
 

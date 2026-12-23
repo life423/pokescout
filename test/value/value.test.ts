@@ -5,7 +5,8 @@ import { parseConditionPrices, parseSale, parseVolume } from "../../server/value
 import { checkSales, identityProblem } from "../../server/value/clean.ts";
 import { titleCondition, createTitleReader, type TitleRead } from "../../server/value/condition.ts";
 import { decidePrintings } from "../../server/value/printing.ts";
-import { capWeights, estimateValue, weightedMedian } from "../../server/value/estimate.ts";
+import { estimateValue } from "../../server/value/estimate.ts";
+import { capWeights, priceOn, weightedMedian } from "../../shared/sale-price.ts";
 import { mixedPrice, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
 
 // Recorded PKMNPrices responses for Base Set Charizard (December 2026). No live calls.
@@ -200,6 +201,23 @@ test("weights: no sale over a tenth (1.5 equal shares when few), and a weighted 
     assert.ok(few[0]! / few.reduce((sum, weight) => sum + weight, 0) <= 1.5 / 4 + 1e-9);
     assert.equal(weightedMedian([{ price: 10, weight: 1 }, { price: 20, weight: 1 }]), 15);
     assert.equal(weightedMedian([{ price: 10, weight: 1 }, { price: 20, weight: 3 }]), 20);
+});
+
+test("one kind of sale and the chart's last day are priced the way the value is", () => {
+    const reads = new Map<number, TitleRead>();
+    const rows = Array.from({ length: 24 }, (_, i) => sale(300 + i * 7 % 60, `2026-12-${String(1 + i % 17).padStart(2, "0")}`, { title: `Charizard 4/102 ${i % 5 ? "LP" : "nice"} ${i}`,
+        saleType: i % 6 === 0 ? null : i % 3 ? "fixed_price" : "auction", sellerCountry: i % 7 ? "US" : "CA" }));
+    for (const row of rows) if (/nice/.test(row.title)) reads.set(row.id, { condition: "LP", confidence: 0.8, lot: false, graded: false, altered: false, edition: null });
+    for (const target of [raw("LP"), raw("any")]) {
+        const checked = checkSales(rows, printing, target, reads), estimate = estimateValue(checked, target, TODAY, reads);
+        assert.deepEqual(priceOn(checked.filter(row => row.counted), TODAY), { price: estimate.price, count: estimate.salesUsed });
+    }
+    const checked = checkSales(rows, printing, raw("LP"), reads);
+    estimateValue(checked, raw("LP"), TODAY, reads);
+    const auctions = checked.filter(row => row.counted && row.saleType === "auction");
+    const alone = auctions.map(row => ({ ...row }));
+    assert.equal(priceOn(auctions, TODAY)!.price, estimateValue(alone, raw("LP"), TODAY, reads).price);
+    assert.equal(priceOn(auctions, "2026-11-01"), null);
 });
 
 test("a specific condition uses only matching sales; any condition mixes raw prices", () => {
