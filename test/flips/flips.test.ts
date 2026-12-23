@@ -8,6 +8,7 @@ import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
 import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
+import { checkPhotos, sellerCondition } from "../../server/flips/photos.ts";
 import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
@@ -35,9 +36,11 @@ test("a title must name the exact card, printing and condition", () => {
     const charizard = card("Charizard", "4/102", "Base Set");
     const right = ["Charizard 4/102 Base Set Holo NM", "Pokemon Charizard Base Set #4 Lightly Played", "1999 Charizard 004/102 Near Mint", "Pokemon Base Set 4/102 Charizard MP"];
     assert.deepEqual(match(right, [charizard]).map(row => row?.condition), ["NM", "LP", "NM", "MP"]);
-    const wrong = ["Charizard 4/102 Base Set Holo", "Dark Charizard 4/82 Team Rocket NM", "Charizard Base Set 2 4/130 NM", "Charizard 4/102 Celebrations Classic Collection NM",
+    const wrong = ["Dark Charizard 4/82 Team Rocket NM", "Charizard Base Set 2 4/130 NM", "Charizard 4/102 Celebrations Classic Collection NM",
         "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard Holofoil [CCC - 4/102] LP", "Charizard [4/102] NM Holofoil", "Charizard Base Set 2 4/102 NM", "Charizard Base Set Two 4/102 NM", "Charizard Gold Foil Pokemon Card 4/102 1999 NM", "Charizard 4/102 Base Set Portugese NM", "Charizard 4/102 Base Set NM リザードン", "Charizard 4/102 Base Set SV2a NM", "Charizard s12a 4/102 Base Set NM", "Charizard 4/102 creased", "Charizard 4/102 Base Set NM please read", "Blastoise 2/102 Base Set NM"];
     match(wrong, [charizard]).forEach((row, index) => assert.equal(row, undefined, wrong[index]));
+    // No condition in the title: taken as Near Mint, to be checked before it's shown.
+    assert.deepEqual(match(["Charizard 4/102 Base Set Holo"], [charizard]).map(row => [row?.condition, row?.stated]), [["NM", false]]);
     assert.equal(match(["Charizard G Lv.X 143/147 Supreme Victors LP"], [card("Charizard G LV.X", "143/147", "Supreme Victors")])[0]?.condition, "LP");
 });
 
@@ -148,6 +151,27 @@ test("every would-be flip has its photos checked first: worse copies move down, 
         prices: async printing => ({ prices: { NM: { cents: printing.number === "2/200" ? 20_000 : 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) }).dependencies);
     assert.equal(asked.filter(number => number === "1/200").length, PHOTO_CHECKS / 2);
     assert.equal(shared.cards.find(entry => entry.number === "1/200")?.listings.length, PHOTO_CHECKS / 2);
+});
+
+test("a copy with no stated condition is shown only once its listing and photos settle it", async () => {
+    const titles = (cheap: number) => async (parameters: URLSearchParams) => { const number = /\((\d+\/200)/.exec(parameters.get("q")!)![1]; return { itemSummaries: [item(`Pikachu ${number} Test Set`, cheap), item(`Pikachu ${number} Test Set NM`, 110)] }; };
+    const seen: boolean[] = [];
+    const good = await findFlips("test set", SEARCH, undefined, market(1, { browse: titles(50), photos: async (_printing, _target, _id, _search, _signal, stated) => { seen.push(stated!); return { condition: "NM", itemCents: 5000, shippingCents: 500 }; } }).dependencies);
+    assert.deepEqual([seen, good.cards[0]!.listings.map(listing => listing.itemCents)], [[false], [11_000, 5000]]);
+    // One that isn't cheap enough to check says nothing, so it isn't listed or counted.
+    const dear = market(1, { browse: titles(100) });
+    assert.deepEqual((await findFlips("test set", SEARCH, undefined, dear.dependencies)).cards[0]!.listings.map(listing => listing.itemCents), [11_000]);
+    assert.equal(dear.calls.photos.length, 0);
+});
+
+test("the seller's own condition counts, and photos are only read when there is one", async () => {
+    assert.deepEqual(["Near mint or better: Comparable to a fresh pack", "Lightly played (Excellent)", "Moderately played (Very good)", "Heavily played (Poor)", "Ungraded", null].map(sellerCondition), ["NM", "LP", "MP", "HP", null, null]);
+    let reviews = 0;
+    const check = (cardCondition: string | null, stated: boolean) => checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, stated, {
+        review: async () => { reviews++; return { conditionAssessment: { condition: "near-mint" } } as never; }, details: async () => ({ cardCondition, price: 50, shipping: 5 }) as never, passes: () => true });
+    assert.equal(await check(null, false), null);
+    assert.equal(reviews, 0);
+    assert.deepEqual([(await check("Lightly played (Excellent)", false))?.condition, (await check("Near mint or better", false))?.condition, (await check(null, true))?.condition], ["LP", "NM", "NM"]);
 });
 
 test("when nothing is cheap, only the nearest few cards are priced", async () => {

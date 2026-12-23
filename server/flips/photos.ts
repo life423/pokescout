@@ -21,16 +21,25 @@ export interface PhotoDependencies {
 }
 const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks };
 
+/** The seller's own grade for a raw card, from eBay's condition choices ("Lightly played (Excellent)"). */
+export function sellerCondition(text: string | null): ConditionCode | null {
+    const [, choice] = /^\s*(near mint|lightly played|moderately played|heavily played|damaged)/i.exec(text ?? "") ?? [];
+    return choice ? ({ "near mint": "NM", "lightly played": "LP", "moderately played": "MP", "heavily played": "HP", damaged: "DMG" } as const)[choice.toLowerCase() as "damaged"] : null;
+}
+const WORST_FIRST: readonly ConditionCode[] = ["DMG", "HP", "MP", "LP", "NM"];
+
 export function flipCriteria(printing: CardPrinting, target: FlipKind): Required<CardSearchRequest> {
     return parseCardSearch({ name: printing.name, number: printing.number, set: printing.set, finish: printing.finish,
         edition: printing.edition ?? (isTwoEditionSet(printing.set) ? "unlimited" : "any"),
         ...(target.kind === "graded" && { grader: target.grader, grade: target.grade }) });
 }
 
-/** The copy's condition and current price from its photos and full listing, or null when it shouldn't be bought as this card. */
-export async function checkPhotos(printing: CardPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+/** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
+export async function checkPhotos(printing: CardPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, stated = true, { review, details, passes }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
     const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting";
+    // Photos alone tend to flatter a card, so a copy whose seller never says its condition is left out, before any AI is spent.
+    if (!stated && target.kind === "raw" && !sellerCondition((await details(listingId, { maxAgeHours: 1, signal })).cardCondition)) return null;
     let result = await review({ ...input, mode: "initial" }, signal);
     if (ruledOut(result)) return null;
     if (target.kind === "raw") result = await review({ ...input, mode: "deep" }, signal);
@@ -40,7 +49,8 @@ export async function checkPhotos(printing: CardPrinting, target: FlipKind, list
     if (result.sourceFingerprint && listingSourceFingerprint(listing) !== result.sourceFingerprint) return null;
     if (listing.price === null || !passes(listing, result, criteria, Date.now())) return null;
     const assessment = target.kind === "raw" ? result.conditionAssessment : null;
-    const condition = assessment ? conditionCode(assessment.condition) : null;
-    if (target.kind === "raw" && !condition) return null;
+    const seen = assessment ? conditionCode(assessment.condition) : null, said = sellerCondition(listing.cardCondition);
+    if (target.kind === "raw" && !seen) return null;
+    const condition = seen && WORST_FIRST.find(code => code === seen || code === said)!;
     return { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
 }

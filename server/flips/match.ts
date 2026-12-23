@@ -28,7 +28,8 @@ export interface FlipItem {
 export interface FlipPrinting { printing: CardPrinting; guide: Partial<Record<ConditionCode, number>> }
 /** What a search is for: raw copies in the condition each title states, or one exact slab. */
 export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }>;
-export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; image: string | null; listing: FlipListing }
+/** `stated` is false when the title gives no condition: the copy is taken as Near Mint only until its listing and photos are checked. */
+export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; stated: boolean; image: string | null; listing: FlipListing }
 
 /** Damaged copies are never offered: titles say too little about how bad the damage is. */
 export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
@@ -108,11 +109,12 @@ export function matchListings<T extends FlipItem>(items: readonly T[], printings
         const checked = checkSales(fitting.map((item, index) => asSale(item, index, day)), printing, target.kind === "raw" ? { kind: "raw", condition: "any" } : target);
         for (const sale of checked) {
             if (!sale.counted) continue;
-            const condition = target.kind === "raw" ? sale.condition : null;
+            const stated = target.kind !== "raw" || sale.condition !== "unknown";
+            const condition = target.kind !== "raw" ? null : stated ? sale.condition : "NM";
             if (target.kind === "raw" && !(FLIP_CONDITIONS as readonly unknown[]).includes(condition)) continue;
             const item = fitting[sale.id]!, shipping = quoteShipping(item), usual = condition ? guide[condition as ConditionCode] : undefined;
             if (usual && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) continue;
-            found.set(item.itemId, { printing, condition: condition as ConditionCode | null, image: item.image?.imageUrl ?? null, listing: {
+            found.set(item.itemId, { printing, condition: condition as ConditionCode | null, stated, image: item.image?.imageUrl ?? null, listing: {
                 itemId: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, itemCents: Math.round(sale.price * 100),
                 shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: item.buyingOptions!.includes("BEST_OFFER"),
                 ...(Number.isFinite(Date.parse(item.itemCreationDate ?? "")) && { listedAt: new Date(item.itemCreationDate!).toISOString() }),

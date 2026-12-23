@@ -53,14 +53,23 @@ function groupsOf(candidate: FlipCandidate, matched: readonly MatchedListing[]):
     });
 }
 const SLACK = 1.25;
+/** The groups to price: likely flips first, then the nearest few, then those only a copy with no stated condition makes likely. */
+function toPrice(groups: readonly Group[]): Group[] {
+    const rows = groups.map(group => ({ group, stated: reach(group, true), unstated: reach(group, false) }));
+    const by = (key: "stated" | "unstated", most: number) => rows.filter(row => row[key] !== null && row[key]! <= most).sort((a, b) => a[key]! - b[key]!).map(({ group }) => group);
+    const likely = by("stated", SLACK), nearest = by("stated", Infinity).slice(0, Math.max(NEAREST_PRICED, likely.length));
+    return [...new Set([...nearest, ...by("unstated", 1)])].slice(0, PRICED_CARDS);
+}
 /** The most worth paying for a copy, shipping included, if the card resold at the catalog's price. */
 export function mostAtGuide(guide: number): number | null {
     return mostToPay(saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw").keepCents, 0);
 }
 /** The cheapest copy's delivered price against the most worth paying if the card resold at the catalog's price: under 1 is
  * likely a flip. Null when no copy could be one. The catalog has no slab prices, so slabs rank by the card's own worth. */
-function reach({ entry, copies }: Group): number | null {
-    const ratios = [...copies].flatMap(([key, matches]) => {
+function reach({ entry, copies }: Group, stated: boolean): number | null {
+    const ratios = [...copies].flatMap(([key, all]) => {
+        const matches = all.filter(match => match.stated === stated);
+        if (!matches.length) return [];
         if (key === "slab") return [1 / Math.max(1, entry.guide.NM ?? 1)];
         const guide = entry.guide[key];
         if (!guide) return [];
@@ -74,13 +83,13 @@ function reach({ entry, copies }: Group): number | null {
 export const ANY_FLIP: FlipSettings = { ...FLIP_DEFAULTS, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 500, minReturn: .05, sellWithinDays: 180 } };
 /** Checks the photos of every copy that could be a flip: each card's best first, so one card's bad copies can't use up the checks. A copy in worse shape than its title says moves to
  * the condition it's really in; one that fails, or that there was no budget left to check, is left out. Returns what stopped it early. */
-async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: FlipKind, check: (group: Group, id: string) => ReturnType<typeof checkPhotos>, signal?: AbortSignal): Promise<unknown[]> {
+async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: FlipKind, check: (group: Group, id: string, stated: boolean) => ReturnType<typeof checkPhotos>, signal?: AbortSignal): Promise<unknown[]> {
     const order: readonly ResaleKey[] = FLIP_CONDITIONS, checked = new Set<string>(), tried = new Map<Group, number>();
     const kind = (key: ResaleKey) => target.kind === "graded" ? { kind: "graded" as const, grader: target.grader, grade: target.grade } : { kind: "raw" as const, label: key };
     const waiting = () => [...priced].flatMap(([group, { prices }]) => [...group.copies].flatMap(([key, matches]) => {
         const resale = prices[key];
         return !resale ? [] : cardFlips({ id: "", name: "", set: "", number: "", imageUrl: null, condition: kind(key), resale, listings: matches.map(({ listing }) => listing) }, ANY_FLIP).flips
-            .filter(flip => isFlip(flip) && !checked.has(flip.copy.itemId)).map(flip => ({ group, key, id: flip.copy.itemId, profit: flip.profitAtOfferCents ?? flip.profitCents }));
+            .filter(flip => isFlip(flip) && !checked.has(flip.copy.itemId)).map(flip => ({ group, key, id: flip.copy.itemId, stated: matches.find(({ listing }) => listing.itemId === flip.copy.itemId)!.stated, profit: flip.profitAtOfferCents ?? flip.profitCents }));
     })).sort((a, b) => b.profit - a.profit);
     const next = (count: number) => {
         const turns = new Map(tried);
@@ -88,7 +97,7 @@ async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: Flip
             const turn = turns.get(copy.group) ?? 0;
             turns.set(copy.group, turn + 1);
             return { ...copy, turn };
-        }).sort((a, b) => a.turn - b.turn).slice(0, count);
+        }).sort((a, b) => Number(b.stated) - Number(a.stated) || a.turn - b.turn).slice(0, count);
     };
     const drop = ({ group, key, id }: { group: Group; key: ResaleKey; id: string }) => {
         const matches = group.copies.get(key)!, at = matches.findIndex(({ listing }) => listing.itemId === id);
@@ -97,12 +106,12 @@ async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: Flip
     const stops: unknown[] = [];
     while (checked.size < PHOTO_CHECKS && !stops.length) {
         const batch = next(Math.min(4, PHOTO_CHECKS - checked.size));
-        if (!batch.length) return stops;
+        if (!batch.length) break;
         await Promise.all(batch.map(async copy => {
             checked.add(copy.id);
             tried.set(copy.group, (tried.get(copy.group) ?? 0) + 1);
             let found: Awaited<ReturnType<typeof check>> = null;
-            try { found = await check(copy.group, copy.id); }
+            try { found = await check(copy.group, copy.id, copy.stated); }
             catch (error) {
                 signal?.throwIfAborted();
                 if (auctionStop(error)) stops.push(error);
@@ -113,9 +122,11 @@ async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: Flip
             if (found.condition === "DMG") return;
             const key = found.condition && order.indexOf(found.condition) > order.indexOf(copy.key) ? found.condition : copy.key;
             const listing = { ...match.listing, itemCents: found.itemCents, shippingCents: found.shippingCents ?? match.listing.shippingCents };
-            copy.group.copies.set(key, [...copy.group.copies.get(key) ?? [], { ...match, condition: key === "slab" ? null : key, listing }]);
+            copy.group.copies.set(key, [...copy.group.copies.get(key) ?? [], { ...match, stated: true, condition: key === "slab" ? null : key, listing }]);
         }));
     }
+    // A copy whose condition nobody has stated or checked says nothing about what this card costs.
+    for (const { copies } of priced.keys()) for (const [key, matches] of copies) copies.set(key, matches.filter(({ stated }) => stated));
     // Each one left out shortens the queue ahead of the others, which can make another a flip.
     for (let left = waiting(); left.length; left = waiting()) left.forEach(drop);
     return stops;
@@ -151,11 +162,10 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
         const claimed = new Set<string>();
         const groups = read.reverse().flatMap(({ candidate, matched }) => groupsOf(candidate, matched.filter(({ listing }) => !claimed.has(listing.itemId) && claimed.add(listing.itemId)))).reverse();
 
-        const promising = groups.map(group => ({ group, ratio: reach(group) })).filter((row): row is { group: Group; ratio: number } => row.ratio !== null)
-            .sort((a, b) => a.ratio - b.ratio).filter(({ ratio }, index) => index < NEAREST_PRICED || ratio <= SLACK).slice(0, PRICED_CARDS);
+        const promising = toPrice(groups);
         const priced = new Map<Group, ResaleResult>(), pricing = createLimiter(4);
         let outOfCredits = false;
-        await Promise.all(promising.map(({ group }) => pricing(async () => {
+        await Promise.all(promising.map(group => pricing(async () => {
             if (outOfCredits) return;
             signal?.throwIfAborted();
             try { priced.set(group, await prices(group.entry.printing, target, signal)); }
@@ -167,12 +177,12 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
         })));
         if (promising.length && !priced.size) throw failures.at(-1);
 
-        const checks = await checkFlips(priced, target, (group, id) => photos(group.entry.printing, target, id, searchId, signal), signal);
+        const checks = await checkFlips(priced, target, (group, id, stated) => photos(group.entry.printing, target, id, searchId, signal, stated), signal);
         failures.push(...checks);
 
         const order: ResaleKey[] = [...FLIP_CONDITIONS, "slab"];
         const found = groups.flatMap(group => order.flatMap((key): FlipCard[] => {
-            const copies = group.copies.get(key), { printing } = group.entry;
+            const copies = group.copies.get(key)?.filter(({ stated }) => stated), { printing } = group.entry;
             if (!copies?.length) return [];
             const price = priced.get(group);
             // One record's photo serves every edition of the card, so without a checked one the copy's own photo is shown.

@@ -13,7 +13,7 @@ const candidate = (cardId: number, number = `${cardId}/200`): FlipCandidate => (
 const listing = (id: number, number: string, price: number): FlipItem => ({ itemId: `v1|${300000000000 + id}|0`, title: `Pikachu ${number} Test Set NM`, price: { value: String(price), currency: "USD" }, buyingOptions: ["FIXED_PRICE"], itemCreationDate: "2026-12-22T17:40:00.000Z" });
 
 function watch(overrides: Partial<WatchDependencies> = {}, listings: FlipItem[] = [listing(1, "2/200", 45), listing(2, "3/200", 98)]) {
-    let state: WatchState = { version: 1, checkedAt: null, cards: 0, finds: [], handled: [], calls: { resetsAt: 0, used: 0 } };
+    let state: WatchState = { version: 1, checkedAt: null, cards: 0, finds: [], handled: [], failed: [], calls: { resetsAt: 0, used: 0 } };
     const searched: number[][] = [], browsed: URLSearchParams[] = [];
     const dependencies: Partial<WatchDependencies> = {
         store: { load: async () => state, save: async next => { state = next; } }, now: () => NOW,
@@ -65,6 +65,20 @@ test("a copy that failed its checks isn't looked into again until its price chan
     run.listings[0] = listing(1, "2/200", 42);
     await checkNewListings(undefined, run.dependencies);
     assert.equal(searches, 2);
+});
+
+test("a copy its photos ruled out is left out of later searches of the same card", async () => {
+    const offered: number[] = [];
+    const run = watch({ photos: async () => null, find: async (_query, _id, signal, deps) => {
+        const { cards } = await deps!.catalog!(""), { itemSummaries = [] } = await deps!.browse!(new URLSearchParams(), signal);
+        offered.push(itemSummaries.length);
+        for (const item of itemSummaries) if (item.title!.includes(" 2/")) await deps!.photos!(cards[0]!.printings[0]!.printing, { kind: "raw" }, item.itemId, "x");
+        return { label: "New listings", cards: [] };
+    } });
+    await checkNewListings(undefined, run.dependencies);
+    run.listings.push(listing(3, "2/200", 44));
+    await checkNewListings(undefined, run.dependencies);
+    assert.deepEqual([offered, run.state().failed.length], [[2, 2], 2]);
 });
 
 test("the watch leaves calls and credits for searches, and counts what a failed check spent", async () => {
