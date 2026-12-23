@@ -186,9 +186,9 @@ test("partial late settlement reduces holds without pretending the total is fina
 test("SQL batch order and the persisted revision guard reject stale and equal terminal writes", () => {
     const db = new DatabaseSync(":memory:");
     db.function("JSON_VALUE", (value, path) => JSON.parse(value)[path.slice(2)] ?? null);
-    db.exec(`CREATE TABLE incoming(search_id TEXT, seq INT, payload TEXT);
+    db.exec(`CREATE TABLE incoming(search_id TEXT, seq INT, payload TEXT, row_key TEXT);
         CREATE TABLE current_runs(search_id TEXT PRIMARY KEY, payload TEXT);
-        INSERT INTO incoming VALUES ('s',1,'{"revision":8,"status":"complete"}'),('s',2,'{"revision":6,"status":"stopped"}');`);
+        INSERT INTO incoming(search_id,seq,payload) VALUES ('s',1,'{"revision":8,"status":"complete"}'),('s',2,'{"revision":6,"status":"stopped"}');`);
     const sql = observations.mergeStatement("search_runs").replaceAll("TRY_CONVERT(bigint,", "CAST_AS_BIGINT(");
     db.function("CAST_AS_BIGINT", value => value);
     const order = sql.match(/ROW_NUMBER\(\) OVER\((.*?)\) AS rn/)![1];
@@ -198,7 +198,7 @@ test("SQL batch order and the persisted revision guard reject stale and equal te
         ON CONFLICT(search_id) DO UPDATE SET payload=excluded.payload WHERE ${guard};`);
     flush();
     for (const revision of [7,8,0]) {
-        db.exec(`DELETE FROM incoming; INSERT INTO incoming VALUES ('s',1,'{"revision":${revision},"status":"error"}')`);
+        db.exec(`DELETE FROM incoming; INSERT INTO incoming(search_id,seq,payload) VALUES ('s',1,'{"revision":${revision},"status":"error"}')`);
         flush();
     }
     assert.equal(JSON.parse(db.prepare("SELECT payload FROM current_runs").get().payload).status, "complete");
@@ -235,4 +235,49 @@ test("failed work leaves the durable job for a restarted worker", async () => {
         await recovered.promise;
         assert.equal(jobs.size, 0);
     } finally { clearTimeout(timeout); }
+});
+
+test("live-run rows sharing an app search ID survive the migration, the index and later saves", async () => {
+    const script = (await loadSchemaFiles()).find(f => f.name === "cost_reconciliation")!;
+    const db = new DatabaseSync(":memory:");
+    db.exec("ATTACH ':memory:' AS dbo");
+    db.function("JSON_VALUE", (value, path) => value && (JSON.parse(value)[path.slice(2)] ?? null));
+    db.function("TRY_BIGINT", value => value === null ? null : Number(value));
+    db.function("CONCAT", (a, b) => `${a ?? ""}${b ?? ""}`);
+    const index = script.batches.join("\n");
+    const slot = index.match(/ADD run_slot AS CAST\((CASE [\s\S]*?END) AS varchar/)![1];
+    db.exec(`CREATE TABLE dbo.search_runs(row_key TEXT PRIMARY KEY, search_id TEXT, recorded_at INT, payload TEXT, seller_key TEXT, item_id TEXT);
+        CREATE TABLE dbo.search_run_archive(row_key TEXT PRIMARY KEY, search_id TEXT, recorded_at INT, payload TEXT, disposition TEXT);
+        INSERT INTO dbo.search_runs(row_key,search_id,recorded_at,payload) VALUES
+        ('app','one',1,'{"costUsd":0.03,"status":"complete"}'),
+        ('live','one',2,'{"kind":"live-run","status":"complete"}'),
+        ('live-rerun','one',3,'{"kind":"live-run","status":"complete"}'),
+        ('live-failed',NULL,4,'{"kind":"live-run","status":"error"}'),
+        ('live-failed-2',NULL,5,'{"kind":"live-run","status":"error"}');`);
+    const keys = () => db.prepare("SELECT row_key FROM dbo.search_runs ORDER BY row_key").all().map(r => r.row_key);
+    const before = keys();
+    db.exec(script.batches.find(batch => batch.includes("-- portable history"))!);
+    assert.deepEqual(keys(), before);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM dbo.search_run_archive").get().n, 0);
+    const slots = db.prepare(`SELECT ${slot} AS slot FROM dbo.search_runs`).all().map(r => r.slot);
+    assert.equal(new Set(slots).size, before.length, "every existing row fits the unique index");
+    assert.match(index, /CREATE UNIQUE INDEX \w+ ON dbo\.search_runs\(run_slot\)/);
+    assert.equal(db.prepare(`SELECT ${slot} AS slot FROM (SELECT 'second' row_key, 'one' search_id, '{"status":"complete"}' payload)`).get().slot,
+        "search:one", "a second app row for one search still collides");
+
+    // The writer must find a live run by its own key, never through the app's row.
+    const sql = observations.mergeStatement("search_runs").replaceAll("TRY_CONVERT(bigint,", "TRY_BIGINT(");
+    const match = sql.match(/ON (target\.run_slot=[\s\S]*?END)\s/)![1].replace("target.run_slot", slot.replace(/\b(search_id|payload|row_key)\b/g, "target.$1"));
+    const newer = sql.match(/WHEN MATCHED AND ([\s\S]*?) THEN UPDATE/)![1];
+    const target = (key: string, search: string | null, payload: object) => db.prepare(`SELECT target.row_key, (${newer}) AS updates FROM dbo.search_runs target
+        JOIN (SELECT ? row_key, ? search_id, ? payload) s ON ${match}`).all(key, search, JSON.stringify(payload)).map(r => [r.row_key, r.updates]);
+    assert.deepEqual(target("live", "one", { kind: "live-run" }), [["live", 1]]);
+    assert.deepEqual(target("new-live", "one", { kind: "live-run" }), [], "a new live run is inserted");
+    assert.deepEqual(target("new-app", "one", { revision: 5 }), [["app", 1]]);
+    db.close();
+
+    const { applySql, stageCost } = await import("../../server/db/cost-reconciliation.ts");
+    assert.match(applySql, /UPDATE target[^;]*dbo\.search_runs target[^;]*<>'live-run'/);
+    const note = { table: "search_runs", data: { kind: "live-run", costUsd: null, cost: { usd: 0.1 } } };
+    assert.equal(stageCost(note), note);
 });

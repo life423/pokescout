@@ -13,6 +13,7 @@ IF EXISTS (SELECT 1 FROM dbo.search_runs WHERE seller_key IS NOT NULL OR item_id
     THROW 51002, 'Unexpected listing fields on a search summary', 1;
 GO
 -- portable history
+-- Live-run rows describe a test run and share the app's search ID on purpose. Leave them alone.
 -- A tied latest time or decreasing cumulative counter is unsafe to resolve automatically.
 ;WITH ranked AS (
     SELECT row_key, search_id, recorded_at, payload,
@@ -20,7 +21,7 @@ GO
         MAX(recorded_at) OVER (PARTITION BY search_id) AS newest,
         CAST(JSON_VALUE(payload,'$.ebayCalls') AS decimal(19,9)) AS calls,
         CAST(JSON_VALUE(payload,'$.costUsd') AS decimal(19,9)) AS spend
-    FROM dbo.search_runs WHERE search_id IS NOT NULL
+    FROM dbo.search_runs WHERE search_id IS NOT NULL AND COALESCE(JSON_VALUE(payload,'$.kind'),'')<>'live-run'
 ), winners AS (
     SELECT search_id FROM ranked WHERE copies>1
     GROUP BY search_id HAVING SUM(CASE WHEN recorded_at=newest THEN 1 ELSE 0 END)=1
@@ -40,8 +41,14 @@ DELETE FROM dbo.search_runs WHERE EXISTS (
         AND a.payload=search_runs.payload
 );
 GO
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.search_runs') AND name='ux_search_run_id')
-    CREATE UNIQUE INDEX ux_search_run_id ON dbo.search_runs(search_id) WHERE search_id IS NOT NULL;
+-- One app row per search. A filtered index cannot read the payload, so rows outside
+-- that rule (live runs, or no search ID) get a slot from their own unique key.
+IF COL_LENGTH('dbo.search_runs','run_slot') IS NULL
+    ALTER TABLE dbo.search_runs ADD run_slot AS CAST(CASE WHEN search_id IS NULL OR JSON_VALUE(payload,'$.kind')='live-run'
+        THEN CONCAT('row:',row_key) ELSE CONCAT('search:',search_id) END AS varchar(140)) PERSISTED;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.search_runs') AND name='ux_search_run_slot')
+    CREATE UNIQUE INDEX ux_search_run_slot ON dbo.search_runs(run_slot);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.grade_results') AND name='ix_grade_results_search')
     CREATE INDEX ix_grade_results_search ON dbo.grade_results(search_id);
 IF OBJECT_ID('dbo.search_revision','SO') IS NULL
@@ -51,7 +58,7 @@ BEGIN
     CREATE TABLE dbo.cost_jobs (search_id varchar(128) NOT NULL PRIMARY KEY, generation rowversion);
     CREATE INDEX ix_cost_jobs_generation ON dbo.cost_jobs(generation);
     INSERT dbo.cost_jobs(search_id)
-        SELECT search_id FROM dbo.search_runs WHERE search_id IS NOT NULL
+        SELECT search_id FROM dbo.search_runs WHERE search_id IS NOT NULL AND COALESCE(JSON_VALUE(payload,'$.kind'),'')<>'live-run'
         UNION SELECT search_id FROM dbo.grade_results WHERE search_id IS NOT NULL;
 END;
 GO

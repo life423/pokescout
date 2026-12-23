@@ -1,7 +1,7 @@
 -- Read-only preflight for 011. No names, listing data, photos or raw payloads.
 WITH duplicated AS (
     SELECT search_id, COUNT(*) AS copies, MAX(recorded_at) AS newest
-    FROM dbo.search_runs WHERE search_id IS NOT NULL
+    FROM dbo.search_runs WHERE search_id IS NOT NULL AND COALESCE(JSON_VALUE(payload,'$.kind'),'')<>'live-run'
     GROUP BY search_id HAVING COUNT(*) > 1
 )
 SELECT d.search_id,d.copies,d.newest,
@@ -10,6 +10,7 @@ SELECT d.search_id,d.copies,d.newest,
     MAX(CAST(JSON_VALUE(r.payload,'$.costUsd') AS decimal(19,9))) AS highest_booked,
     (SELECT COUNT(*) FROM dbo.ai_costs c WHERE c.search_id=d.search_id) AS attempts_mirrored
 FROM duplicated d JOIN dbo.search_runs r ON d.search_id=r.search_id
+    AND COALESCE(JSON_VALUE(r.payload,'$.kind'),'')<>'live-run'
 GROUP BY d.search_id,d.copies,d.newest
 ORDER BY d.copies DESC,d.search_id;
 

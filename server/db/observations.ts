@@ -95,21 +95,26 @@ export function mergeStatement(t: Table) {
     const ordered = t === "search_runs" || t === "search_decisions";
     const revision = (prefix: string) => `COALESCE(TRY_CONVERT(bigint,JSON_VALUE(${prefix}payload,'$.revision')),0)`;
     const order = ordered ? `${revision("")} DESC, seq DESC` : t === "shared_assessments" ? "seq ASC" : "seq DESC";
+    // Live-run rows share the app's search ID, so each keeps its own slot (schema 011).
+    const kind = (prefix: string) => `COALESCE(JSON_VALUE(${prefix}payload,'$.kind'),'')`;
+    const slot = (prefix: string) => `CASE WHEN ${prefix}search_id IS NULL OR ${kind(prefix)}='live-run' THEN CONCAT('row:',${prefix}row_key) ELSE CONCAT('search:',${prefix}search_id) END`;
+    // They have no revision either: saving one again updates it.
     // Anonymous picks carry no search ID or revision, so their last write wins.
-    const newer = t === "search_decisions" ? ` AND (s.search_id IS NULL OR ${revision("s.")} > ${revision("target.")})` :
-        ordered ? ` AND ${revision("s.")} > ${revision("target.")}` : "";
+    const newer = t === "search_decisions" ? ` AND (s.search_id IS NULL OR ${kind("s.")}='live-finding' OR ${revision("s.")} > ${revision("target.")})` :
+        ordered ? ` AND (${kind("s.")}='live-run' OR ${revision("s.")} > ${revision("target.")})` : "";
     const unlink = t === "search_decisions" || t === "listing_verdicts" ? ",item_id=NULL,search_id=s.search_id" : "";
     // Match legacy random keys by search ID. Move the key only when a newer run
     // replaces the legacy snapshot, so previous decision joins stay intact.
     const keyUpdate = t === "search_runs" ? "row_key=s.row_key, " : "";
-    const match = t === "search_runs" ? "target.search_id=s.search_id" : "target.row_key=s.row_key";
-    const partition = t === "search_runs" ? "search_id" : "row_key";
+    const match = t === "search_runs" ? `target.run_slot=${slot("s.")}` : "target.row_key=s.row_key";
+    const partition = t === "search_runs" ? slot("") : "row_key";
     return `
     ;WITH src AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY ${partition} ORDER BY ${order}) AS rn FROM #incoming WHERE kind='${t}')
     MERGE dbo.${t} AS target USING
     (SELECT * FROM src WHERE rn=1 AND NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=src.seller_key)
        ${t === "grade_results" ? "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure WHERE grade_key=src.row_key)" : ""}
-       ${t === "search_decisions" ? `AND (src.search_id IS NULL OR EXISTS(SELECT 1 FROM dbo.search_runs r WHERE r.search_id=src.search_id AND ${revision("r.")}=${revision("src.")}))` : ""}) AS s
+       ${t === "search_decisions" ? `AND (src.search_id IS NULL OR EXISTS(SELECT 1 FROM dbo.search_runs r WHERE r.search_id=src.search_id AND ${revision("r.")}=${revision("src.")}
+           AND (${kind("r.")}<>'live-run' OR ${kind("src.")}='live-finding')))` : ""}) AS s
     ON ${match}
     ${t === "shared_assessments" || t === "ai_costs" ? "" : `WHEN MATCHED${newer} THEN UPDATE SET ${keyUpdate}payload=s.payload, recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key${unlink}`}
     WHEN NOT MATCHED THEN INSERT (row_key,search_id,item_id,seller_key,payload) VALUES(s.row_key,s.search_id,s.item_id,s.seller_key,s.payload);`;

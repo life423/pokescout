@@ -8,6 +8,7 @@ import type { Observation } from "./observations.ts";
 export function stageCost(row: Observation): Observation {
     if (row.table !== "grade_results" && row.table !== "search_runs") return row;
     const d = row.data;
+    if (d.kind === "live-run") return row; // A test run's own note, with its own cost record.
     if (d.reused || (row.table === "search_runs" && d.attempts === 0 && d.costUsd === 0)) return row;
     return { ...row, data: { ...d, bookedUsd: d.bookedUsd ?? d.costUsd ?? null, costUsd: null, usageProvisional: true } };
 }
@@ -69,7 +70,7 @@ SELECT t.*, CONVERT(varchar(18),j.generation,1) AS token,
         JSON_VALUE(COALESCE(g.payload,r.payload),'$.costUsd'))) AS booked
 FROM jobs j JOIN totals t ON t.search_id=j.search_id
 LEFT JOIN dbo.grade_results g ON g.search_id=j.search_id
-LEFT JOIN dbo.search_runs r ON r.search_id=j.search_id;
+LEFT JOIN dbo.search_runs r ON r.search_id=j.search_id AND COALESCE(JSON_VALUE(r.payload,'$.kind'),'')<>'live-run';
 DROP TABLE #cost_page;`;
 
 // Strict mode keeps explicit JSON nulls. A job's rowversion changes whenever
@@ -82,7 +83,8 @@ function patchSql(table: "grade_results" | "search_runs") {
     return `UPDATE target SET payload=${expr}
         FROM dbo.${table} target JOIN #patch p ON target.search_id=p.search_id
         WHERE target.seller_key IS NULL ${table === "grade_results" ?
-            "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure e WHERE e.grade_key=target.row_key)" : ""};`;
+            "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure e WHERE e.grade_key=target.row_key)" :
+            "AND COALESCE(JSON_VALUE(target.payload,'$.kind'),'')<>'live-run'"};`;
 }
 
 export const applySql = `
