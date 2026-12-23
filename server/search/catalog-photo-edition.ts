@@ -94,11 +94,12 @@ export function photoEdition(reading: PhotoReading | null, set: string): Edition
     // Only Base Set had a Shadowless print run; elsewhere no stamp means Unlimited.
     if (!/^base(?: set)?$/.test(isTwoEditionSet.key(set))) return "unlimited";
     // Base Set: catalog photos are clean studio scans, so the artwork drop shadow is the reliable
-    // tell (shadow = Unlimited, none = Shadowless). The tiny copyright year line is easy to misread
-    // at catalog size, so the "99" only decides when the shadow cannot be seen.
+    // tell (shadow = Unlimited, none = Shadowless). The tiny copyright year line only
+    // helps when the shadow can't be seen, and only to rule Shadowless out: on 23 of 28 checked Unlimited pictures the
+    // AI reported a "99" that isn't there.
     if (reading.artworkShadow === "present") return "unlimited";
     if (reading.artworkShadow === "absent") return "shadowless";
-    return reading.copyrightNintendo99 === "present" ? "shadowless" : reading.copyrightNintendo99 === "absent" ? "unlimited" : null;
+    return reading.copyrightNintendo99 === "absent" ? "unlimited" : null;
 }
 
 /** Reads which edition a catalog photo shows: null when its printed marks don't settle it.
