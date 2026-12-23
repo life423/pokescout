@@ -39,6 +39,9 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     async function layout(width, state) {
         await page.setViewportSize({ width, height: state === "landscape" ? 390 : 852 });
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        // A button is drawn slightly smaller while it is pressed. Measure once the last tap is over.
+        await page.waitForFunction(() => [...document.querySelectorAll("form button")].every(button =>
+            !button.matches(":active") && ["none", "1"].includes(getComputedStyle(button).scale) && getComputedStyle(button).transform === "none"));
         if (process.env.POKESCOUT_UI_AUDIT === "1")
             await form.screenshot({ path: "output/find-" + state + "-" + width + ".png", animations: "disabled" });
         // A detail written in the box has its lit word to tap; its own button only shows itself to the keyboard.
