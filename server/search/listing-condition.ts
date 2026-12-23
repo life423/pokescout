@@ -4,6 +4,8 @@ import type { ConditionAssessment } from "../../shared/listing-review.ts";
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
 const AREAS = ["front", "back", "corners", "edges", "surface", "centering"] as const;
 const SEVERITIES = ["none-visible", "minor", "moderate", "major", "unassessable"] as const;
+/** The longest answer accepted: characters of summary and of each finding, and how many findings. */
+export const CONDITION_LIMITS = { summary: 320, detail: 220, findings: 18 } as const;
 export const CONDITION_SCHEMA = {
     type: "object", additionalProperties: false, required: ["condition", "grade", "summary", "confidence", "coverage", "findings"],
     properties: {
@@ -46,12 +48,12 @@ export function validConditionShape(input: unknown, photoCount: number): input i
     if (!record(input) || ![6, 7].includes(Object.keys(input).length) || Object.keys(input).some(key => !["condition", "grade", "cgcGrade", "summary", "confidence", "coverage", "findings"].includes(key)) ||
         input.condition !== null && !CONDITION_LABELS.includes(input.condition as any) || input.grade !== null && (!Number.isInteger(input.grade) || Number(input.grade) < 1 || Number(input.grade) > 10) ||
         Object.hasOwn(input, "cgcGrade") && input.cgcGrade !== null && (typeof input.cgcGrade !== "number" || !Number.isInteger(input.cgcGrade * 2) || input.cgcGrade < 1 || input.cgcGrade > 10) ||
-        !text(input.summary, 320) || !["high", "medium", "low"].includes(input.confidence as string) || !record(input.coverage) ||
+        !text(input.summary, CONDITION_LIMITS.summary) || !["high", "medium", "low"].includes(input.confidence as string) || !record(input.coverage) ||
         Object.keys(input.coverage).length !== 3 || !["front", "back", "surface"].every(key => typeof (input.coverage as Record<string, unknown>)[key] === "boolean") ||
-        !Array.isArray(input.findings) || input.findings.length > 18) return false;
+        !Array.isArray(input.findings) || input.findings.length > CONDITION_LIMITS.findings) return false;
     for (const item of input.findings) {
         if (!record(item) || Object.keys(item).length !== 4 || !AREAS.includes(item.area as any) || !SEVERITIES.includes(item.severity as any) ||
-            !text(item.detail, 220) || !Array.isArray(item.photoIndices) || item.photoIndices.length < 1 && item.severity !== "unassessable" || item.photoIndices.length > photoCount ||
+            !text(item.detail, CONDITION_LIMITS.detail) || !Array.isArray(item.photoIndices) || item.photoIndices.length < 1 && item.severity !== "unassessable" || item.photoIndices.length > photoCount ||
             new Set(item.photoIndices).size !== item.photoIndices.length || item.photoIndices.some(index => !Number.isInteger(index) || index < 1 || index > photoCount)) return false;
     }
     return true;

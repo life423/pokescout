@@ -9,11 +9,14 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import { createBalanceStore, NoSearchesLeftError } from "../../server/accounts/balance.ts";
+import { AiSpendingError } from "../../server/ai/spending.ts";
 import { createGradeStore, rubricFor, sha256 } from "../../server/ai/grade-store.ts";
-import { createPhotoGrader, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
+import { createPhotoGrader, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
 import { createTrainingData } from "../../server/grading/training-data.ts";
 import { photoGradeRoutes } from "../../server/grading/routes.ts";
-import { DUAL_GRADE_CONDITION_INSTRUCTIONS } from "../../server/search/listing-condition.ts";
+import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
+import { readCache, writeCache } from "../../server/lib/cache.ts";
+import { CONDITION_LIMITS, DUAL_GRADE_CONDITION_INSTRUCTIONS } from "../../server/search/listing-condition.ts";
 import { areaNotes, conditionCode, parseCorrection } from "../../shared/photo-grade.ts";
 
 const jpeg = (seed: string) => `data:image/jpeg;base64,${Buffer.from(`photo-${seed}`.padEnd(30, "."), "utf8").toString("base64")}`;
@@ -46,7 +49,7 @@ test("Grade preserves denied wear lists and withholds a separate possible crease
 
 test("the in-person grader reuses the listing condition rubric, and its instructions are registered", () => {
     assert.ok(PHOTO_GRADE_INSTRUCTIONS.includes(DUAL_GRADE_CONDITION_INSTRUCTIONS));
-    assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@4`,
+    assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@5`,
         "add the new hash to grade-rubrics.ts: the current rubric if grades should not change, a new one if they should");
 });
 
@@ -246,6 +249,62 @@ test("a claimed grade without back coverage requests a retake and withholds both
     assert.equal(result.status, "retake");
     assert.equal(result.retake?.photo, 2);
     assert.deepEqual([result.psa, result.cgc], [null, null]);
+});
+
+test("a finished grade stands when a face is shown only by corner or edge notes, never by a claim alone", () => {
+    const without = (area: string) => assessment().findings.filter(f => f.area !== area);
+    const front = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings: without("front") }) }), ["front", "back"]);
+    assert.equal(front.status, "graded", "corners and edges cite the front photo");
+    const unseen = photoGradeResult("id", answer({ conditionAssessment: assessment({ findings: without("back") }) }), ["front", "back"]);
+    assert.deepEqual([unseen.status, unseen.retake?.photo], ["retake", 2], "nothing cites the back photo");
+    const backEdge = [...without("back"), { area: "edges", detail: "Slight whitening on the back edge.", photoIndices: [2], severity: "minor" }];
+    assert.equal(photoGradeResult("id", answer({ conditionAssessment: assessment({ findings: backEdge }) }), ["front", "back"]).status, "graded");
+    const hidden = backEdge.map(f => f.photoIndices[0] === 2 ? { ...f, severity: "unassessable" } : f);
+    assert.notEqual(photoGradeResult("id", answer({ conditionAssessment: assessment({ findings: hidden }) }), ["front", "back"]).status, "graded");
+});
+
+test("long wording, line breaks and repeated photo numbers never cost a grade, and nothing else is changed", async () => {
+    const long = "Light whitening along the edge. ".repeat(20);
+    const findings = assessment().findings.map((f, i) => i ? f : { ...f, detail: long, photoIndices: [1, 1] });
+    const wordy = answer({ conditionAssessment: assessment({ findings, summary: "Light wear.\n" + long }) });
+    const grade = createPhotoGrader({ store: createGradeStore({ directory: path.join(isolatedDataDir, "wordy") }), run: async () => wordy });
+    const { output } = await grade(parsePhotos({ front: jpeg("w1"), back: jpeg("w2") }));
+    const result = photoGradeResult("id", output, ["front", "back"]), plain = photoGradeResult("id", answer(), ["front", "back"]);
+    assert.equal(result.status, "graded");
+    assert.deepEqual([result.psa, result.cgc, result.condition], [plain.psa, plain.cgc, plain.condition]);
+    assert.ok(result.summary.length <= CONDITION_LIMITS.summary && result.summary.endsWith("…"));
+    for (const broken of [null, { nonsense: true }, answer({ conditionAssessment: assessment({ grade: 11 }) }), answer({ conditionAssessment: assessment({ findings: "none" }) })])
+        assert.equal(photoGradeResult("id", tidyPhotoGradeOutput(broken), ["front", "back"]).status, "ungradable");
+    assert.equal(PHOTO_GRADE_SCHEMA.properties.conditionAssessment.properties.findings.maxItems, CONDITION_LIMITS.findings);
+});
+
+test("a saved unreadable answer is not replayed when someone retries the same photos", async () => {
+    const request = { prompt: "p", instructions: "i", schema: {}, schemaName: "s", images: [jpeg("r1"), jpeg("r2")] };
+    const key = "user-photo-grade:v1:" + sha256(JSON.stringify(userPhotoGradeBody(request)));
+    await writeCache(key, { version: 1, output: { unreadable: true } });
+    assert.deepEqual(await runUserPhotoGrade(request), { unreadable: true }, "other callers keep the paid answer");
+    // Paid AI has no budget set up in tests, so asking again is refused before anything is sent.
+    await assert.rejects(runUserPhotoGrade(request, undefined, undefined, () => false));
+    assert.deepEqual(await runUserPhotoGrade(request, undefined, undefined, () => true), { unreadable: true });
+    assert.ok(await readCache(key, Infinity));
+});
+
+test("a paused spending check answers plainly and My grades says when storage is down", async () => {
+    const app = express(), down = async () => { throw new AiSpendingError("AI_PAUSED", "Shared AI spending could not be verified."); };
+    app.use(express.json(), (_req, res, next) => { res.locals.account = { id: "u", email: "u@example.com" }; next(); });
+    app.use("/grade", photoGradeRoutes({ daily: down, required: () => false }));
+    app.use("/mine", gradeHistoryRoutes({ ...savedGrades(), list: async () => { throw new Error("offline"); } }));
+    const listener = app.listen(0, "127.0.0.1");
+    await once(listener, "listening");
+    try {
+        const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+        const grade = await fetch(base + "/grade", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ photos: { front: jpeg("a"), back: jpeg("b") } }) });
+        assert.equal(grade.status, 503);
+        assert.match((await grade.json() as any).error, /unavailable right now.*weren't charged/);
+        const mine = await fetch(base + "/mine");
+        assert.equal(mine.status, 503);
+        assert.match((await mine.json() as any).error, /can't be reached/);
+    } finally { listener.close(); }
 });
 
 test("an unusable photo asks for a retake and shows no grade", () => {

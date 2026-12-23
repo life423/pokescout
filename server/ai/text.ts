@@ -1,5 +1,5 @@
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DATA_DIR } from "../lib/paths.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { createSharedWork } from "../lib/shared-work.ts";
@@ -244,8 +244,10 @@ export function userPhotoGradeBody(request: VisualRequest): Record<string, unkno
             ...request.images.map(image => ({ type: "input_image", image_url: image, detail: "high" }))] }],
         text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } };
 }
-export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, onSettled?: (receipt: GradeReceipt) => void): Promise<unknown> {
-    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled);
+export function runUserPhotoGrade(request: VisualRequest, signal?: AbortSignal, onSettled?: (receipt: GradeReceipt) => void,
+    /** Whether a saved answer is worth reusing. An unreadable one would otherwise answer every retry of the same photos. */
+    usable?: (output: unknown) => boolean): Promise<unknown> {
+    return runStructured(userPhotoGradeBody(request), "user-photo-grade:v1", "Grade card photo", "Photo grade", "grade", signal, sqlAiDispatch, onSettled, usable);
 }
 
 /** One private photo of the user's own card, read by the cheap model without reasoning. */
@@ -311,7 +313,7 @@ async function logUsage(entry: Record<string, unknown>) {
     catch { console.error("AI usage diagnostics could not be recorded; the spending ledger was retained."); }
 }
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch,
-    onSettled?: (receipt: GradeReceipt) => void): Promise<unknown> {
+    onSettled?: (receipt: GradeReceipt) => void, usable: (output: unknown) => boolean = () => true): Promise<unknown> {
     const serialized = JSON.stringify(body);
     // The exact immutable snapshot counted below is also the one sent to the
     // provider, even if a caller mutates its original request while awaiting.
@@ -323,7 +325,9 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
     const answer = await shared(key, async active => {
         // POKESCOUT_AI_FRESH=1 (model comparisons) asks again instead of reusing a saved answer.
         const saved = process.env.POKESCOUT_AI_FRESH === "1" ? null : await readAnswer(prefix, body, key);
-        if (saved !== null) {
+        // An unusable saved answer is asked for again only where the caller says a person chose to retry.
+        const rejected = saved !== null && !usable(saved.output);
+        if (saved !== null && !rejected) {
             // A saved answer costs nothing; log it so a warm repeat search does not look like missing work.
             await logUsage({ step, images, inputHash: hash, reused: true });
             return saved.output;
@@ -340,7 +344,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
         let flexFallback: string | undefined, flexElapsedMs: number | undefined, sentAt = 0;
         let countedTokens: number | null = null, countElapsedMs: number | undefined;
         let reservation: Awaited<ReturnType<typeof aiSpending.reserve>> | null = null;
-        const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(body, async beforeSend => {
+        const response = await withStructuredAiSlot(() => withAiDispatchSignal(active, () => dispatch(rejected ? { ...body, retry: randomUUID() } : body, async beforeSend => {
             slotMs = Math.round(performance.now() - queuedAt);
             const context = getBudgetContext();
             const tier = requestTier(context, stage);

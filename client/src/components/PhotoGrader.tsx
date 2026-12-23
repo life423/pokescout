@@ -49,7 +49,10 @@ export function PhotoGrader() {
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
     const [camera, setCamera] = useState<ShotKind | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    // A new object each time, so repeating the same message brings it back into view.
+    const [error, showError] = useState<{ text: string } | null>(null);
+    const setError = (text: string | null) => showError(text === null ? null : { text });
+    const alert = useRef<HTMLParagraphElement>(null);
     const [allowance, setAllowance] = useState<PhotoGradeAllowance | null>(null);
     const [reading, setReading] = useState(false);
     const target = useRef<ShotKind | undefined>(undefined);
@@ -67,6 +70,12 @@ export function PhotoGrader() {
         fetchPhotoGradeAllowance(controller.signal).then(setAllowance, () => {});
         return () => { controller.abort(); abort.current?.abort(); };
     }, []);
+    // The message sits by the Grade button, far below the top of the page on a phone. Take the person to it.
+    useEffect(() => {
+        if (!error) return;
+        alert.current?.focus({ preventScroll: true });
+        alert.current?.scrollIntoView({ block: "center" });
+    }, [error]);
     async function place(files: File[], kind?: ShotKind) {
         if (loading.current) return;
         const first = kind ?? pending?.kind;
@@ -192,7 +201,7 @@ export function PhotoGrader() {
             onUpload={() => upload()} onFiles={files => void place(files)} onGrade={() => void grade(shots)} busy={reading}
             onRemove={kind => { setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}
             allowance={allowanceText(allowance)} message={<>
-                {error && <p role="alert">{error}</p>}
+                {error && <p role="alert" tabIndex={-1} ref={alert}><strong className={styles.error}><span aria-hidden="true">✕</span> {error.text}</strong></p>}
                 {ordered.filter(s => s.quality.issues.length).map(s => <p key={s.kind}>{shotName(s)} · {SCAN_ISSUE_TEXT[s.quality.issues[0]!]}</p>)}
                 <p>Photos you grade are kept to improve Pokescout's grading.</p>
             </>} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}

@@ -291,6 +291,10 @@ test("Grade waits for a changed face, reviews once, submits once and returns a r
     await button(review, "Grade my card").evaluate(b => { b.click(); b.click(); });
     await page.getByRole("alert").waitFor();
     assert.equal(posts.length, 2, "one submission for a double click");
+    // The error is in view and focused, not two screens below the top of the guide.
+    const alert = await page.getByRole("alert").boundingBox();
+    assert.ok(alert.y >= 0 && alert.y + alert.height <= 844 - 90, "error in view above the tab bar: " + JSON.stringify(alert));
+    assert.ok(await page.getByRole("alert").evaluate(el => el === document.activeElement));
     await page.getByText("3 of 7 taken").waitFor();
     await button(page, "Grade my card").tap();
     await page.getByText("Estimated grade").waitFor();

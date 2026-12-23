@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import sql from "mssql";
 import sharp from "sharp";
 import { renameTitle, type SavedGrade } from "../../shared/collection/saved-grade.ts";
@@ -117,6 +117,11 @@ export function gradeHistoryRoutes(store = savedGrades()) {
         }
         await store.remove(res.locals.account.id, ids.map(id => id.toLowerCase()));
         res.json({ ok: true });
+    });
+    router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+        if (res.headersSent) { next(error); return; }
+        console.error("My grades failed:", error instanceof Error ? error.message : error);
+        res.status(503).json({ error: "Your grades can't be reached right now. Try again in a few minutes." });
     });
     return router;
 }

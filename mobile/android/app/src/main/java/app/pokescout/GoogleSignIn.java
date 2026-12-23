@@ -54,8 +54,10 @@ public class GoogleSignIn extends Plugin {
     private GateSession gate;
     /** Signs in again before the gate's token runs out while the app stays open. */
     private final Handler clock = new Handler(Looper.getMainLooper());
-    private final Runnable renew = this::signIn;
+    private final Runnable renew = this::renewQuietly;
     private boolean busy;
+    /** Only the gate's token is being renewed: the open page, and any photos on it, stay. */
+    private boolean quiet;
     /** After a refused account, show the account list instead of picking the last one again. */
     private boolean chooseAccount;
 
@@ -79,7 +81,7 @@ public class GoogleSignIn extends Plugin {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 WebResourceResponse launcher = launcherAsset(request);
                 if (launcher != null) return launcher;
-                WebResourceResponse response = gate.fetch(request, () -> getActivity().runOnUiThread(GoogleSignIn.this::signIn));
+                WebResourceResponse response = gate.fetch(request, () -> getActivity().runOnUiThread(() -> signIn(!request.isForMainFrame())));
                 return response != null ? response : super.shouldInterceptRequest(view, request);
             }
         });
@@ -98,7 +100,7 @@ public class GoogleSignIn extends Plugin {
 
     @Override
     protected void handleOnResume() {
-        if (gate.token() != null && !gate.fresh()) signIn();
+        if (gate.token() != null && !gate.fresh()) renewQuietly();
         else scheduleRenewal();
     }
 
@@ -117,7 +119,8 @@ public class GoogleSignIn extends Plugin {
     public Boolean shouldOverrideLoad(Uri url) {
         boolean google = "accounts.google.com".equalsIgnoreCase(url.getHost());
         if (google || isGateLogin(url)) {
-            signIn();
+            // The page heads for the gate's own sign-in when its token runs out mid-use; a page that never loaded has no script to renew.
+            if (google || gate.token() == null) signIn(); else renewQuietly();
             return true;
         }
         // Returning null delegates external links to Capacitor, which launches
@@ -130,9 +133,16 @@ public class GoogleSignIn extends Plugin {
         return gate.isServer(url) && url.getPath() != null && url.getPath().startsWith("/.auth/login");
     }
 
-    private void signIn() {
-        if (busy) return;
+    private void signIn() { signIn(false); }
+    private void renewQuietly() { signIn(true); }
+
+    private void signIn(boolean keepPage) {
+        if (busy) {
+            if (!keepPage) quiet = false; // Someone is waiting on the sign-in page itself, so load the app when it finishes.
+            return;
+        }
         busy = true;
+        quiet = keepPage;
         // The account that signed in before is picked without asking (a renewal shows no list);
         // with none yet, or after a refused account, Google's list of the phone's accounts opens.
         ask(!chooseAccount);
@@ -182,7 +192,10 @@ public class GoogleSignIn extends Plugin {
             getActivity().runOnUiThread(() -> {
                 busy = false;
                 scheduleRenewal();
-                getBridge().getWebView().loadUrl(server.buildUpon().path("/").clearQuery().build().toString());
+                WebView view = getBridge().getWebView();
+                String home = server.buildUpon().path("/").clearQuery().build().toString();
+                if (!quiet || token == null) { view.loadUrl(home); return; }
+                view.evaluateJavascript(GateSession.renewSource(token), kept -> { if (!"true".equals(kept)) view.loadUrl(home); });
             });
         } catch (IOException | JSONException error) {
             failed("failed");
@@ -192,7 +205,11 @@ public class GoogleSignIn extends Plugin {
     private void failed(String reason) {
         getActivity().runOnUiThread(() -> {
             busy = false;
-            getBridge().getWebView().loadUrl(getBridge().getErrorUrl() + "?signin=" + reason);
+            WebView view = getBridge().getWebView();
+            String problem = getBridge().getErrorUrl() + "?signin=" + reason, token = gate.token();
+            if (!quiet || token == null || "private".equals(reason)) { view.loadUrl(problem); return; }
+            // A renewal that didn't work (no signal, or dismissed) keeps the page; its next request asks again.
+            view.evaluateJavascript(GateSession.renewSource(token), kept -> { if (!"true".equals(kept)) view.loadUrl(problem); });
         });
     }
 

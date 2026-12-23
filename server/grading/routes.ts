@@ -128,6 +128,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
             // A malformed upstream answer says nothing about the photos.
             // Preserve the draft and let the user choose whether to retry it.
             if (!validAnswer) {
+                console.error("Photo grade answer unreadable:", id);
                 res.status(502).json({ code: "GRADE_RESPONSE_INVALID", error: "The grader returned an unreadable answer. Try again with the same photos." });
                 return;
             }
@@ -135,7 +136,13 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
         } catch (error) {
             if (abort.signal.aborted) return;
             const spending = aiSpendingFailure(error);
-            if (spending) { res.status(spending.code === "AI_BUDGET" ? 402 : 503).json({ error: spending.message, code: spending.code }); return; }
+            if (spending) {
+                console.error("Photo grade refused:", spending.code, spending.message);
+                const budget = spending.code === "AI_BUDGET";
+                res.status(budget ? 402 : 503).json({ code: spending.code, error: budget ? spending.message
+                    : "Grading is unavailable right now. Try again in a few minutes; you weren't charged." });
+                return;
+            }
             console.error("Photo grade failed:", error instanceof Error ? error.message : error);
             res.status(502).json({ error: "The grader didn't answer. Try again in a moment; you weren't charged." });
         }
