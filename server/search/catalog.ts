@@ -302,9 +302,14 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
     return resolved;
 }
 
-/** Resolve backup artwork only after a primary image proves unusable. */
+/** Resolve backup artwork only after a primary image proves unusable, from whichever catalog didn't supply that image. */
 export async function backupCatalogPhoto(card: CatalogChoice, signal?: AbortSignal, options: Partial<CatalogDependencies> = {}) {
-    if (card.provider !== "PKMNPrices") return undefined;
+    if (card.provider !== "PKMNPrices") {
+        const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
+        // A picture is optional: a refused or failed lookup leaves the card tile, never a failed search.
+        const answer = await preferred?.({ name: card.name, set: card.set, number: card.number }, signal ?? AbortSignal.timeout(6_000)).catch(() => null);
+        return answer?.candidates.find(candidate => sameCatalogIdentity(card, candidate))?.image;
+    }
     const answer = await resolveTcgDexCatalog({ name: card.name, set: card.set, number: card.number,
         year: card.year ?? undefined }, { ...options, signal });
     return answer.candidates.find(candidate => sameCatalogIdentity(card, candidate))?.image;

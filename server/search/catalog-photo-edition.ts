@@ -158,7 +158,7 @@ export async function withCatalogPhotoEditions(choices: CatalogChoice[], signal?
             wanted: edition as Edition, shows: imageEdition ?? "unknown", where: "find" });
         // The primary scan may be missing, unreadable, or show another edition.
         // Reuse any exact fallback already acquired for a year or finish query.
-        const fallbackImage = card.fallbackImage ?? (card.provider === "PKMNPrices" && !card.metadataSourceUrl
+        const fallbackImage = card.fallbackImage ?? (!card.metadataSourceUrl
             ? await backup(card, signal) : undefined);
         signal?.throwIfAborted();
         const fallbackImageEdition = card.fallbackImageEdition ?? await label(card.set, fallbackImage);
