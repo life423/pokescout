@@ -291,7 +291,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const budgetError = shown.minPrice !== "" && shown.maxPrice !== "" && Number(shown.minPrice) > Number(shown.maxPrice)
         ? "The lower price has to come first." : "";
     const wantedCard = selectedCard ?? { name: cardName(boxText), set: shown.set, number: shown.number };
-    const peek = useCardPeek(gate?.signedOut || !boxText ? null : { name: wantedCard.name, set: wantedCard.set, number: wantedCard.number }, openOption === "edition");
+    // Choices that show the card may look further for its picture. Typing, prices and wear never do.
+    const showsCard = openOption === "edition" || openOption === "finish" || openOption === "condition" && shown.grader !== "raw";
+    const peek = useCardPeek(gate?.signedOut || !boxText ? null : { name: wantedCard.name, set: wantedCard.set, number: wantedCard.number }, showsCard);
     function clearReviews() {
         // Auctions found for the last card, filters or ZIP never stay under changed ones.
         auctions.reset();

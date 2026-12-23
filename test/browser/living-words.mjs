@@ -8,6 +8,7 @@ const raichu = { catalogId: "pkmnprices-1", name: "Raichu", set: "Base Set", num
     photos: { "first-edition": [FIRST], unlimited: [UNLIMITED] }, scans: [] };
 const gengar = { catalogId: "me3-50", name: "Gengar", set: "Perfect Order", number: "50/88", year: 2026, finishes: ["holo", "reverse-holo", "non-holo"], art: { url: "https://assets.tcgdex.net/en/me/me3/50/low.webp" },
     photos: { unlimited: ["https://assets.tcgdex.net/en/me/me3/50/low.webp"] }, scans: [] };
+const pikachu = { ...raichu, catalogId: "base1-58", name: "Pikachu", number: "58/102", finishes: ["non-holo"] };
 
 async function open(t, { width = 390, touch = true, signedOut = false, broken = () => false, plan } = {}) {
     const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
@@ -22,7 +23,7 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
         if (/tcgdex|pkmnprices/.test(url.hostname)) return broken(url.href) ? route.abort() : route.fulfill({ path: "client/public/favorites/base1-4.png" });
         if (url.origin !== origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px 16px 96px"></main>' });
-        if (url.pathname.endsWith("/peek")) { peeks.push(url.search); return route.fulfill({ json: { card: { "14/102": raichu, "50/88": gengar }[url.searchParams.get("number")] ?? null } }); }
+        if (url.pathname.endsWith("/peek")) { peeks.push(url.search); return route.fulfill({ json: { card: { "14/102": raichu, "50/88": gengar, "58/102": { ...pikachu, photos: url.searchParams.has("full") ? raichu.photos : { "first-edition": [FIRST] } } }[url.searchParams.get("number")] ?? null } }); }
         if (url.pathname.endsWith("/photo-gaps")) { gaps.push(...route.request().postDataJSON()); return route.fulfill({ status: 204, body: "" }); }
         if (url.pathname.endsWith("/interpret")) { asked.push(route.request().postDataJSON()); return route.fulfill(plan ? { json: plan } : { status: 503, json: { error: "Offline" } }); }
         if (url.pathname.endsWith("/run")) { runs.push(route.request().postDataJSON()); return route.fulfill({ status: 503, json: { error: "Offline" } }); }
@@ -159,6 +160,27 @@ test("the choices show the real card, only as the edition it is, and record ever
     await panel.getByText("Same photo, with the shine added.").waitFor();
     await page.waitForTimeout(100);
     assert.deepEqual(gaps.map(gap => [gap.reason, gap.shown, gap.printing.finish]), [["no-source", "drawn-shine", "holo"], ["no-source", "drawn-shine", "reverse-holo"], ["no-source", "drawn-shine", "non-holo"]]);
+});
+
+test("a picture the quick lookup didn't have is never recorded as missing", async t => {
+    const { page, box, panel, peeks, gaps, prompt, pick } = await open(t);
+    await box.fill("Raichu 14/102");
+    await prompt("Edition?").click();
+    await pick("Any edition");
+    await page.waitForTimeout(100);
+    gaps.length = 0;
+    // The edition choices are closed but still hold the card, and the quick answer has no Unlimited picture yet.
+    await box.fill("Pikachu 58/102");
+    await page.waitForTimeout(600);
+    assert.ok(peeks.at(-1).includes("Pikachu") && !peeks.at(-1).includes("full"));
+    assert.deepEqual(gaps, []);
+    await prompt("Condition?").click();
+    await page.waitForTimeout(100);
+    assert.ok(!peeks.at(-1).includes("full"), "wear shows no card, so it looks no further");
+    await prompt("Edition?").click();
+    await panel.getByRole("button", { name: "Unlimited", exact: true }).locator("img").first().waitFor();
+    await page.waitForTimeout(100);
+    assert.deepEqual(gaps.map(gap => [gap.printing.name, gap.printing.edition]), [["Pikachu", "shadowless"]]);
 });
 
 test("a picture that won't load leaves an outline of the same size and is recorded apart", async t => {

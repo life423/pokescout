@@ -17,7 +17,7 @@ const field = (value: unknown, max: number) => {
 };
 
 /** The card being typed, for the pictures in the search box's choices. While typing it uses only the free catalog and
- * editions already read. `full`, asked for when the edition choices open, may read a photo's edition once with the AI. */
+ * editions already read. `full`, asked for when choices that show the card open, may read a photo's edition once with the AI. */
 export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalogPhoto, saved = savedPhotoEdition as PhotoLabel, label = labelCatalogPhoto, reference = referenceForChoice } = {}) {
     return async (input: { name?: unknown; set?: unknown; number?: unknown; full?: unknown }, signal?: AbortSignal): Promise<CardPeek | null> => {
         const name = field(input.name, 120), set = field(input.set, 80), number = field(input.number, 25), full = input.full === "1";
