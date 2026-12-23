@@ -304,8 +304,16 @@ test("the box sends only the years that were typed or shown, also after a failed
         createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
     });
     const box = page.locator("#card-name");
-    const send = async () => { const reply = page.waitForResponse("**/api/card-search/interpret"); await box.press("Enter"); await reply;
-        await page.locator("form[aria-busy=false]").waitFor(); return asked.at(-1).input; };
+    const send = async () => {
+        const reply = page.waitForResponse("**/api/card-search/interpret");
+        await box.press("Enter");
+        const interpreted = await reply;
+        await page.locator("form[aria-busy=false]").waitFor();
+        // A successful keyboard search delivers focus to its results. The next
+        // edit must keep focus and submit every character the user types.
+        if (interpreted.ok()) await page.getByRole("region", { name: "Search results" }).locator("h2:focus").waitFor();
+        return asked.at(-1).input;
+    };
     const add = async words => { await box.press("End"); await page.keyboard.type(words); };
 
     // A failed search leaves the words alone. A year added to them is sent exactly as typed.
