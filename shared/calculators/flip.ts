@@ -175,11 +175,17 @@ export function flip({ copy, resale, otherAsksCents = [] }: FlipInput, costs: Fl
 export type FlipOrder = "profit" | "return" | "fastest";
 const RANK: Record<FlipVerdict, number> = { buy: 0, offer: 1, "too-slow": 2, "price-too-high": 3 };
 
+/** What a flip makes when bought the way it's suggested: at the opening offer when it needs one, else at the asking price. */
+export function planned(f: Flip): { payCents: Cents; profitCents: number; returnRate: number } {
+    if (f.verdict !== "offer" || !f.offer || f.profitAtOfferCents === null) return { payCents: f.copy.itemCents, profitCents: f.profitCents, returnRate: f.returnRate };
+    return { payCents: f.offer.openCents, profitCents: f.profitAtOfferCents, returnRate: f.profitAtOfferCents / (f.sale.keepCents - f.profitAtOfferCents) };
+}
+
 /** Copies to buy now first, then ones worth an offer, each by the chosen order. */
 export function rankFlips(flips: readonly Flip[], order: FlipOrder = "profit"): Flip[] {
     const compare: Record<FlipOrder, (a: Flip, b: Flip) => number> = {
-        profit: (a, b) => b.profitCents - a.profitCents,
-        return: (a, b) => b.returnRate - a.returnRate,
+        profit: (a, b) => planned(b).profitCents - planned(a).profitCents,
+        return: (a, b) => planned(b).returnRate - planned(a).returnRate,
         fastest: (a, b) => (a.daysToSell ?? Number.MAX_SAFE_INTEGER) - (b.daysToSell ?? Number.MAX_SAFE_INTEGER),
     };
     return [...flips].sort((a, b) => RANK[a.verdict] - RANK[b.verdict] || compare[order](a, b)

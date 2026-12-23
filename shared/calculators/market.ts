@@ -1,0 +1,98 @@
+import { FLIP_COSTS, FLIP_TARGETS, RESALE_ROOM, roomFor, type CardKind, type Cents, type FlipCosts, type FlipTargets } from "./costs.ts";
+import { daysToSell, flip, mostToPay, rankFlips, saleProceeds, type Flip, type FlipOrder, type ResaleEstimate } from "./flip.ts";
+
+// Turns what's for sale now into flips: every copy of every card is priced
+// against its other copies, and the best copy stands for its card.
+
+export interface FlipListing {
+    itemId: string;
+    url: string;
+    itemCents: Cents;
+    /** Null when the listing hasn't quoted shipping. */
+    shippingCents: Cents | null;
+    importCents?: Cents;
+    acceptsOffers: boolean;
+}
+
+/** One exact card in one condition or grade, with its matching copies for sale. */
+export interface FlipCard {
+    id: string;
+    name: string;
+    set: string;
+    number: string;
+    imageUrl: string | null;
+    condition: { kind: "raw"; label: string } | { kind: "graded"; grader: string; grade: string };
+    /** Null when there's nothing to base a price on. */
+    resale: ResaleEstimate | null;
+    listings: FlipListing[];
+}
+
+export interface FlipMarket {
+    /** What the search matched, as shown in headings: a set's name or a card's. */
+    label: string;
+    cards: FlipCard[];
+    /** True for made-up prices, which the page says out loud. */
+    sample?: boolean;
+}
+
+export interface FlipSettings { costs: FlipCosts; targets: FlipTargets }
+export const FLIP_DEFAULTS: FlipSettings = { costs: FLIP_COSTS, targets: FLIP_TARGETS };
+
+export interface CardFlips {
+    card: FlipCard;
+    /** Every copy for sale, best first. Empty without a resale price. */
+    flips: Flip[];
+    /** The best copy when it meets the goals, at its price or with an offer. */
+    best: Flip | null;
+    /** The most to pay with shipping included; null when no price meets the goals. */
+    limitCents: Cents | null;
+    /** With shipping, where the profit at the estimated resale price runs out. */
+    breakEvenCents: Cents | null;
+    /** How far below the estimate the limit is planned for, as a share. */
+    room: number;
+    /** Too few matching sales for a firm price. */
+    estimated: boolean;
+    daysToSell: number | null;
+}
+
+export const isFlip = (f: Flip): boolean => f.verdict === "buy" || f.verdict === "offer";
+export const kindOf = (card: FlipCard): CardKind => card.condition.kind;
+const deliveredCents = (listing: FlipListing, costs: FlipCosts): Cents => listing.itemCents + (listing.shippingCents ?? costs.unquotedShippingCents) + (listing.importCents ?? 0);
+
+export function cardFlips(card: FlipCard, { costs, targets }: FlipSettings = FLIP_DEFAULTS): CardFlips {
+    const { resale, listings } = card, kind = kindOf(card);
+    if (!resale) return { card, flips: [], best: null, limitCents: null, breakEvenCents: null, room: 0, estimated: false, daysToSell: null };
+    const room = roomFor(kind, resale.sales);
+    const flips = rankFlips(listings.map(listing => flip({
+        copy: { itemId: listing.itemId, itemCents: listing.itemCents, shippingCents: listing.shippingCents, importCents: listing.importCents, kind, acceptsOffers: listing.acceptsOffers },
+        resale,
+        otherAsksCents: listings.filter(other => other !== listing).map(other => deliveredCents(other, costs)),
+    }, costs, targets)));
+    const cautious = saleProceeds(Math.floor(resale.cents * (1 - room)), kind, costs);
+    return {
+        card, flips, room,
+        best: flips[0] && isFlip(flips[0]) ? flips[0] : null,
+        limitCents: mostToPay(cautious.keepCents, 0, 0, costs, targets),
+        breakEvenCents: mostToPay(saleProceeds(resale.cents, kind, costs).keepCents, 0, 0, costs, { ...targets, minProfitCents: 0, minReturn: 0 }),
+        estimated: resale.sales < RESALE_ROOM.firmSales[kind],
+        daysToSell: flips[0]?.daysToSell ?? daysToSell(resale, 0),
+    };
+}
+
+/** Cards with a copy worth buying, best first. */
+export function bestCards(cards: readonly CardFlips[], order: FlipOrder = "profit"): CardFlips[] {
+    const byItem = new Map(cards.flatMap(entry => entry.best ? [[entry.best.copy.itemId, entry] as const] : []));
+    return rankFlips([...byItem.values()].map(entry => entry.best!), order).map(best => byItem.get(best.copy.itemId)!);
+}
+
+export interface NearMiss { entry: CardFlips; cheapestCents: Cents; limitCents: Cents }
+
+/** Cards that only cost too much today, nearest to their limit first. */
+export function nearMisses(cards: readonly CardFlips[], { costs, targets }: FlipSettings = FLIP_DEFAULTS, count = 3): NearMiss[] {
+    return cards.flatMap(entry => {
+        const cheapest = Math.min(...entry.card.listings.map(listing => deliveredCents(listing, costs)));
+        if (entry.best || entry.limitCents === null || !Number.isFinite(cheapest) || cheapest <= entry.limitCents) return [];
+        if (entry.daysToSell === null || entry.daysToSell > targets.sellWithinDays) return [];
+        return [{ entry, cheapestCents: cheapest, limitCents: entry.limitCents }];
+    }).sort((a, b) => (a.cheapestCents - a.limitCents) / a.limitCents - (b.cheapestCents - b.limitCents) / b.limitCents).slice(0, count);
+}

@@ -1,0 +1,108 @@
+import { useState } from "react";
+import { planned, type FlipOrder } from "../../../../shared/calculators/flip.ts";
+import { bestCards, nearMisses, type CardFlips, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { days, dollars, signed, wait, wholePercent } from "./format.ts";
+import { Art, Condition, EbayLink, Estimated, Goals, Icon, Split } from "./parts.tsx";
+import styles from "./Flips.module.css";
+
+const ORDERS: { value: FlipOrder; label: string }[] = [{ value: "profit", label: "Most profit" }, { value: "return", label: "Best return" }, { value: "fastest", label: "Fastest" }];
+
+/** What to pay for the card's best copy, with shipping, and what that makes. */
+function plan(entry: CardFlips) {
+    const best = entry.best!, { payCents, profitCents, returnRate } = planned(best);
+    return { best, offer: best.verdict === "offer", payCents, profitCents, returnRate, shippingCents: best.purchase.shippingCents, deliveredCents: payCents + best.purchase.shippingCents,
+        url: entry.card.listings.find(listing => listing.itemId === best.copy.itemId)!.url };
+}
+const shippingText = (cents: number) => cents ? "with shipping" : "free shipping";
+
+function Hero({ entry, onOpen }: { entry: CardFlips; onOpen: (id: string) => void }) {
+    const { card } = entry, { best, offer, payCents, shippingCents, deliveredCents, profitCents, returnRate, url } = plan(entry);
+    return <section className={styles.hero} aria-label="Best flip">
+        <Art card={card} className={styles.heroArt} />
+        <div className={styles.heroHead}>
+            <p className={styles.eyebrow}>{offer ? "Best flip, with an offer" : "Best flip"}</p>
+            <h2>{card.name}</h2>
+            <p className={styles.sub}>{card.set} · {card.number} <Condition card={card} /></p>
+        </div>
+        <div className={styles.heroBody}>
+            <p className={styles.make}><b>Make {dollars(profitCents)}</b><span>{wholePercent(returnRate)} return on what you pay</span></p>
+            <div className={styles.trade}>
+                <p><small>{offer ? "Offer" : "Buy now for"}</small><b>{dollars(offer ? payCents : deliveredCents)}</b><span>{offer && shippingCents ? `plus ${dollars(shippingCents)} shipping` : shippingCents ? "shipping included" : "free shipping"}</span></p>
+                <Icon name="next" size={26} />
+                <p><small>Resell for</small><b>{dollars(best.sale.saleCents)}</b><span>sells in about {days(best.daysToSell!)}</span></p>
+            </div>
+            <Split legend amounts={{ payCents: best.sale.keepCents - profitCents, feeCents: best.sale.feeCents, shipOutCents: best.sale.shipOutCents, profitCents }} />
+            {entry.limitCents !== null && <p className={styles.limit}>Worth buying up to <b>{dollars(entry.limitCents)}</b> with shipping <Estimated entry={entry} /></p>}
+            <div className={styles.actions}><EbayLink url={url} /><button type="button" className={styles.secondary} onClick={() => onOpen(card.id)}>See every copy</button></div>
+        </div>
+    </section>;
+}
+
+function Row({ entry, rank, onOpen }: { entry: CardFlips; rank: number; onOpen: (id: string) => void }) {
+    const { card } = entry, { best, offer, payCents, shippingCents, deliveredCents, profitCents, returnRate } = plan(entry);
+    const pay = dollars(offer ? payCents : deliveredCents);
+    return <li><button type="button" className={styles.row} data-card={card.id} onClick={() => onOpen(card.id)}>
+        <span className={styles.rank}>{rank}</span>
+        <Art card={card} />
+        <span className={styles.who}>
+            <b>{card.name}</b>
+            <span>{card.number} <Condition card={card} /></span>
+            <span className={styles.tradeLine}>{offer ? "Offer" : "Buy"} <b>{pay}</b>, sell <b>{dollars(best.sale.saleCents)}</b> <Estimated entry={entry} /></span>
+        </span>
+        <span className={styles.cell} data-wide><b>{pay}</b><small>{offer ? shippingCents ? `offer, plus ${dollars(shippingCents)} shipping` : "offer, free shipping" : shippingText(shippingCents)}</small></span>
+        <span className={styles.cell} data-wide><b>{entry.limitCents === null ? "" : dollars(entry.limitCents)}</b></span>
+        <span className={styles.cell} data-wide><b>{dollars(best.sale.saleCents)}</b><Estimated entry={entry} /></span>
+        <span className={styles.cell} data-wide><b>{days(best.daysToSell!)}</b></span>
+        <span className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{wholePercent(returnRate)} return</small></span>
+        <Icon name="next" />
+    </button></li>;
+}
+
+export function FlipResults({ label, entries, settings, onGoals, onOpen }: { label: string; entries: CardFlips[]; settings: FlipSettings; onGoals: () => void; onOpen: (id: string) => void }) {
+    const [order, setOrder] = useState<FlipOrder>("profit");
+    const flips = bestCards(entries, order);
+    if (!flips.length) return <NoFlips label={label} entries={entries} settings={settings} onGoals={onGoals} onOpen={onOpen} />;
+    const rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
+    // The offers get their own heading, unless the best flip is an offer too and so is everything after it.
+    const split = firstOffer >= 0 && flips[0].best!.verdict === "buy" ? firstOffer : rest.length;
+    const list = (from: number, to: number) => <ol className={styles.rows}>{rest.slice(from, to).map((entry, index) => <Row key={entry.card.id} entry={entry} rank={from + index + 2} onOpen={onOpen} />)}</ol>;
+    return <>
+        <div className={styles.titleRow}><h1 tabIndex={-1}>{flips.length} flip{flips.length === 1 ? "" : "s"} in {label}</h1><Goals settings={settings} onChange={onGoals} /></div>
+        <div className={styles.results}>
+            <Hero entry={flips[0]} onOpen={onOpen} />
+            {rest.length > 0 && <section aria-label="More flips">
+                <div className={styles.listHead}><h3>More flips</h3>
+                    <div className={styles.segment} role="group" aria-label="Sort by">{ORDERS.map(({ value, label }) => <button key={value} type="button" aria-pressed={order === value} onClick={() => setOrder(value)}>{label}</button>)}</div>
+                </div>
+                <div className={styles.columns} aria-hidden="true"><span /><span /><span>Card</span><span>Buy for</span><span>Pay up to</span><span>Resell for</span><span>Sells in</span><span>You make</span><span /></div>
+                {split > 0 && list(0, split)}
+                {split < rest.length && <><div className={styles.group}><h4>Worth an offer</h4><p>Priced a little high, but the seller takes offers</p></div>{list(split, rest.length)}</>}
+            </section>}
+        </div>
+    </>;
+}
+
+function NoFlips({ label, entries, settings, onGoals, onOpen }: { label: string; entries: CardFlips[]; settings: FlipSettings; onGoals: () => void; onOpen: (id: string) => void }) {
+    const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
+    const near = nearMisses(entries, settings);
+    const closest = near.length === 0 ? "" : near.length === 1 ? " This one is the closest." : ` These ${near.length === 2 ? "two" : "three"} are the closest.`;
+    return <>
+        <div className={styles.empty}>
+            <h1 tabIndex={-1}>No flips in {label} today</h1>
+            <p className={styles.lead}>Nothing for sale right now makes {dollars(minProfitCents)} and {wholePercent(minReturn)} within {wait(sellWithinDays)}, after fees, tax and postage.{closest}</p>
+            <Goals settings={settings} onChange={onGoals} />
+        </div>
+        {near.length > 0 && <ol className={styles.near}>{near.map(({ entry, cheapestCents, limitCents }) => <li key={entry.card.id}>
+            <button type="button" data-card={entry.card.id} onClick={() => onOpen(entry.card.id)}>
+                <Art card={entry.card} />
+                <span className={styles.nearText}>
+                    <b>{entry.card.name}</b>
+                    <span className={styles.sub}>{entry.card.number} <Condition card={entry.card} /></span>
+                    <span className={styles.nearLimit}>Buy it at <strong>{dollars(limitCents)}</strong> or less</span>
+                    <span className={styles.fact}><span>Cheapest now</span> <b>{dollars(cheapestCents)}</b></span>
+                    <span className={styles.fact}><span>Resells for</span> <b>{dollars(entry.card.resale!.cents)}</b></span>
+                </span>
+            </button>
+        </li>)}</ol>}
+    </>;
+}
