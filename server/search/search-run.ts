@@ -18,6 +18,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type ReplayMode } from "../lib/dev-replay.ts";
+import { benchmarkEvidence, localBenchmarkEvidence, type BenchmarkEvidence } from "./benchmark-evidence.ts";
 import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
 import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
@@ -36,6 +37,7 @@ let workingRuns = 0;
 export const activeSearchRuns = () => workingRuns;
 
 interface Run {
+    benchmark?: BenchmarkEvidence;
     metrics: RunMetrics;
     searchId: string;
     events: SearchRunEvent[];
@@ -154,8 +156,12 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             },
             refresh: (listing, criteria, signal) => deps.refresh({ listingId: listing.id, searchId, criteria }, signal)
                 .catch(error => { signal.throwIfAborted(); return rethrow(offerFailure)(error); }),
-            compare: async (criteria, listingIds, signal) => !listingIds.length ? null
-                : deps.compare({ searchId, criteria, listingIds }, signal).catch(error => { signal.throwIfAborted(); return rethrow(comparisonFailure)(error); }),
+            compare: async (criteria, listingIds, signal) => {
+                if (!listingIds.length) return null;
+                const compare = () => deps.compare({ searchId, criteria, listingIds }, signal);
+                const benchmark = benchmarkEvidence();
+                return (benchmark ? benchmark.compare(compare) : compare()).catch(error => { signal.throwIfAborted(); return rethrow(comparisonFailure)(error); });
+            },
         };
     }
 
@@ -174,6 +180,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     }
 
     function emit(run: Run, event: SearchRunEvent) {
+        run.benchmark?.event(event);
         if (event.type === "batch") run.data = event.data;
         if (event.type === "resolved") run.criteria = event.group.criteria;
         if (event.type === "reviewed") {
@@ -299,6 +306,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
             { seed: run.reviews, selected, incoming, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
                 Object.assign(run.metrics, { slots, skipped, timedOut, limited });
+                run.benchmark?.record("review-limits", { slots, skipped, timedOut, limited });
             } });
         await retrieval;
         if (run.criteria?.grader === "raw" && review.length) {
@@ -350,11 +358,18 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 times: [], startedAt: performance.now(), replaySource: previous?.replaySource };
             const recording = deps.recordings && deps.record!() ? deps.recordings : null;
             if (recording && job.kind === "new") run.retrieved = { batches: [] };
+            if (process.env.POKESCOUT_BENCHMARK_EVIDENCE === "1") {
+                const criteria = job.kind === "new" ? job.criteria as CardSearchRequest | null : run.criteria;
+                if (criteria && (criteria.grader ?? "raw") === "raw") {
+                    run.benchmark = localBenchmarkEvidence(searchId, job.kind, deps.replay!());
+                    run.benchmark?.record("request", { criteria: { ...criteria }, parent: job.kind === "continue" ? previous?.benchmark?.segment ?? null : null });
+                }
+            }
             runs.set(searchId, run);
             workingRuns++;
-            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () =>
-                deps.reviewTimeMs === undefined ? execute(run, job) :
-                    withAiUsageContext({ searchId, learning: true, rawSearch: true }, () => execute(run, job))).then(
+            const work = () => deps.reviewTimeMs === undefined ? execute(run, job) :
+                withAiUsageContext({ searchId, learning: true, rawSearch: true }, () => execute(run, job));
+            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
                 () => {},
                 error => {
                     if (controller.signal.aborted) emit(run, { type: "stopped" });
@@ -368,6 +383,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
                 setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();
+                return run.benchmark?.finish();
             });
         },
         async redactSellers(searchId: string) {

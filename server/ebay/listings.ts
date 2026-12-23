@@ -1,4 +1,5 @@
 import { listingSourceFingerprint } from "../search/listing-source.ts";
+import { benchmarkEvidence } from "../search/benchmark-evidence.ts";
 
 import { structuralDamage } from "../search/structural-damage.ts";
 import { stripInspectionAdvice, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesDamagedCondition, sellerDisclosesSevereDamage } from "./card-damage.ts";
@@ -525,8 +526,21 @@ export function ambiguousGalleryIds(): Set<string> {
 
 export async function getFinalistDetails(id: string, signal: AbortSignal) {
     const saved = await searchSummaryDetails(id);
-    if (saved && !saved.fromSearchSummary && validRecovery(saved, saved, configuredShippingZip())) return saved;
-    return getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal });
+    const benchmark = benchmarkEvidence();
+    if (saved && !saved.fromSearchSummary && validRecovery(saved, saved, configuredShippingZip())) {
+        benchmark?.receipt(id, saved, "reused-getItem", "finalist");
+        return saved;
+    }
+    const read = getListingDetails(id, { maxAgeHours: 0, keepReserve: true, signal });
+    if (!benchmark) return read;
+    try {
+        const details = await read;
+        benchmark.receipt(id, details, "getItem", "finalist");
+        return details;
+    } catch (error) {
+        benchmark.failedFinalist(id, error instanceof EbayError ? error.status : null);
+        throw error;
+    }
 }
 function validRecovery(held: ListingDetails, live: ListingDetails, zip: string | null) {
     const age = Date.now() - Date.parse(live.retrievedAt ?? "");
@@ -548,6 +562,7 @@ export async function recoverFinalistQuote(id: string, fingerprint: string, sign
     if (held.shipping != null) return held;
     if ((await ebayUsage())?.braking) return null;
     const live = toListingDetails(await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id }));
+    benchmarkEvidence()?.receipt(id, live, "getItem", "quote-recovery");
     signal.throwIfAborted();
     if (!validRecovery(held, live, zip)) return null;
     return updateSummaries(scope, async save => {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createDealEvaluator, parseDealSales, loadDealMarketComparisons, MARKET_CONTEXT_BUDGET_MS } from "../../server/search/deal-evaluation.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
+import { BenchmarkEvidence, benchmarkEvidence } from "../../server/search/benchmark-evidence.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { dealEvidenceKey, supportedReview } from "../../shared/deals.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -124,6 +125,31 @@ function fixture(rows = [listing(1, 100), listing(2, 180)], grades = [6, 8], ext
         select: async () => ({ picks: [pick(rows.at(-1)!.id, rows.length === 1 ? "only-reviewed-match" : "quality-for-price", rows.length === 1 ? null : rows[0]!.id)] }) };
     return { evaluate: createDealEvaluator({ ...defaults, ...extra }), reviews, rows };
 }
+
+test("local capture preserves first pick, alternatives, and provider call counts", async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "rank-with-capture-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const capture = new BenchmarkEvidence(searchId, "new", root);
+    async function rank(observe: boolean) {
+        const rows = [listing(1, 20), listing(2, 30)], reads: string[] = [];
+        const f = fixture(rows, [6, 8], {
+            select: async () => { reads.push("selection"); return { picks: [pick(id(1)), pick(id(2))] }; },
+            finalist: async (listingId: string) => {
+                reads.push(listingId);
+                const item = { ...rows.find(row => row.id === listingId)!, retrievedAt: at };
+                benchmarkEvidence()?.receipt(listingId, item, "getItem", "finalist");
+                return item;
+            },
+        });
+        const compare = () => f.evaluate(request());
+        const result = await (observe ? capture.run(() => capture.compare(compare)) : compare());
+        return { result, reads };
+    }
+    const off = await rank(false), on = await rank(true);
+    await capture.finish();
+    assert.ok(off.result.recommendations.length > 0 && off.reads.includes(id(1)));
+    assert.deepEqual(on, off);
+});
 
 test("Raichu: consider an overlooked LP copy against the third pick even when the fifth is LP", async () => {
     const rows = [33.49, 32.24, 34.10, 19.99, 44.99, 35.95].map((price, i) => listing(i + 1, price));

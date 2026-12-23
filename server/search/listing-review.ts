@@ -15,6 +15,7 @@ import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, searc
 import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { benchmarkEvidence } from "./benchmark-evidence.ts";
 import { getBudgetContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpending, AiSpendingError } from "../ai/spending.ts";
@@ -1113,6 +1114,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 }
             }
             duplicatePhotos = audit?.duplicates ?? [];
+            benchmarkEvidence()?.gallery(listingId, mode, sourceFingerprint, images);
             availablePhotoCount -= duplicatePhotos.length;
             photoCoverage = { attempted: audit?.attempted ?? selected.length, failed: audit?.failed ?? selected.length - images.length,
                 omitted: sourcePhotoCount - selected.length + (audit?.omitted ?? 0),

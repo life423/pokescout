@@ -25,6 +25,7 @@ import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { loadListingImages, FULL_LISTING_PHOTO_LIMIT } from "./listing-images.ts";
 import { sellerImageUrls as sellerImages } from "../ebay/image-urls.ts";
+import { benchmarkEvidence } from "./benchmark-evidence.ts";
 
 // Three Browse pages (600 listings) form the retrieval pool: one call per 200 listings.
 // Every request also counts toward the search's hard cap (EBAY_SEARCH_CALL_CAP).
@@ -55,7 +56,10 @@ function pageFailureCode(error: unknown) {
 }
 
 export interface SearchDependencies {
-    search: (parameters: URLSearchParams, signal?: AbortSignal, onStage?: (stage: PageStage) => void) => Promise<{ itemSummaries?: SearchItem[]; total?: number }>;
+    search: (parameters: URLSearchParams, signal?: AbortSignal, onStage?: (stage: PageStage) => void) => Promise<{
+        itemSummaries?: SearchItem[]; total?: number;
+        benchmarkOrigin?: { source: "ebay-browse" | "browse-cache"; retrievedAt: string | null };
+    }>;
     destination: () => string | null;
     now: () => Date;
     searchId: () => string;
@@ -133,10 +137,14 @@ export function wrongForm(title: string, name: string) {
 }
 const nameMatches = (title: string, request: Required<CardSearchRequest>) => phrase(title, request.name)
     && (allowsRelatedForms(request) || !wrongForm(title, request.name));
-function summaryEligible(item: SearchItem, now: number) {
-    return validId(item.itemId) && typeof item.title === "string" && !item.itemGroupType && item.buyingOptions?.includes("FIXED_PRICE") && !item.buyingOptions.includes("AUCTION")
-        && !excludedTitle(item.title)
-        && (!item.itemEndDate || Date.parse(item.itemEndDate) > now);
+function summaryExclusion(item: SearchItem, now: number): string | null {
+    if (!validId(item.itemId)) return "invalid-listing-id";
+    if (typeof item.title !== "string") return "missing-title";
+    if (item.itemGroupType) return "variation-group";
+    if (!item.buyingOptions?.includes("FIXED_PRICE") || item.buyingOptions.includes("AUCTION")) return "not-fixed-price";
+    if (excludedTitle(item.title)) return "excluded-title";
+    if (item.itemEndDate && !(Date.parse(item.itemEndDate) > now)) return "ended-or-invalid-end-time";
+    return null;
 }
 function aspect(details: ListingDetails, ...names: string[]): string | null {
     for (const name of names) {
@@ -418,11 +426,22 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const summariesMs = Math.round(performance.now() - started);
     const at = dependencies.now(), checkedAt = at.toISOString();
     const all = [...unique.values()];
-    const summaries = all.filter(item => summaryEligible(item, at.getTime()))
+    const summaries = all.filter(item => !summaryExclusion(item, at.getTime()))
         .map(item => fromSummary(item, checkedAt, dependencies.quoteShipping));
     const ids = identityCandidateIds(summaries, summaries.map(listing => listing.id), request);
     const admitted = new Set(ids);
     const candidates = summaries.filter(item => admitted.has(item.id));
+    const benchmark = benchmarkEvidence();
+    if (benchmark) {
+        const byId = new Map(summaries.map(listing => [listing.id, listing]));
+        benchmark.record("admission", { byCardNumber, checkedAt, matches: Math.max(all.length, totalFound),
+            retrieved: all.length, candidates: candidates.length, partial, rows: all.map(item => {
+                const summary = byId.get(item.itemId);
+                const reason = !summary ? summaryExclusion(item, at.getTime()) : admitted.has(item.itemId) ? "candidate"
+                    : meetsSellerFeedbackFloor(summary) ? "candidate-limit" : "seller-feedback-floor";
+                return { listingId: item.itemId, reason, candidateTotal: summary?.total ?? null };
+            }) });
+    }
     // Return discovery immediately so review can overlap later pages.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
@@ -488,6 +507,15 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         finish(stage);
         pages++;
         const items = (response.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE);
+        const benchmark = benchmarkEvidence();
+        if (benchmark) {
+            const destination = dependencies.destination();
+            benchmark.record("browse-page", { byCardNumber, page: page + 1, query: pageParameters.get("q"),
+                source: response.benchmarkOrigin?.source ?? "unknown", retrievedAt: response.benchmarkOrigin?.retrievedAt ?? null,
+                reportedMatches: response.total ?? null, destination, currency: "USD", rows: items.map(item => ({
+                    listingId: item.itemId, title: item.title, price: amount(item.price), shipping: shippingQuote(item, destination),
+                    photos: [item.image?.imageUrl, ...(item.additionalImages ?? []).map(i => i.imageUrl)].filter(Boolean) })) });
+        }
         if (dependencies.quoteShipping === quotedShipping) {
             const stats = pageQuoteStats(items, dependencies.destination());
             console.info("browse-quotes", { page: pages, ...stats });
@@ -518,10 +546,12 @@ export async function browsePage(parameters: URLSearchParams, signal?: AbortSign
     const saved = key ? await readCache<BrowsePage>(key, reuse) : null;
     onStage?.("prepare");
     const page = saved ?? await ebayGet<BrowsePage>(path, { signal, onStage });
+    const origin = benchmarkEvidence() ? { source: saved ? "browse-cache" as const : "ebay-browse" as const,
+        retrievedAt: saved ? null : new Date().toISOString() } : null;
     if (key && !saved) await writeCache(key, page).catch(() => {});
     onStage?.("summaries");
     await rememberSearchSummaries(page.itemSummaries);
-    return page;
+    return origin ? { ...page, benchmarkOrigin: origin } : page;
 }
 type BrowsePage = Awaited<ReturnType<SearchDependencies["search"]>>;
 

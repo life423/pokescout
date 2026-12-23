@@ -4,6 +4,10 @@ import { promisify } from "node:util";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
 import { test } from "../fixtures/search-context.ts";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { BenchmarkEvidence } from "../../server/search/benchmark-evidence.ts";
 import { getListingDetails } from "../../server/ebay/listings.ts";
 import { offlineEbayCredentials, offlineBrowseLimits } from "../fixtures/ebay-credentials.ts";
 
@@ -120,6 +124,27 @@ async function checkRecovery(t: import("node:test").TestContext, shipping: numbe
 
 test("unknown totals recover once across duplicate pages and final validation, but changed evidence fails closed", t => checkRecovery(t, 3));
 test("confirmed free shipping replaces unknown delivery and survives duplicate pages, final validation and restart", t => checkRecovery(t, 0));
+
+test("the observed finalist reuses the genuine recovery receipt and its original time", async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "recovery-evidence-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const capture = new BenchmarkEvidence(getProviderContext().searchId!, "new", root);
+    await capture.run(() => checkRecovery(t, 0));
+    await capture.finish();
+    const folder = path.join(root, capture.segment);
+    const manifest = JSON.parse(await fs.readFile(path.join(folder, "manifest.json"), "utf8"));
+    const first = async (kind: string) => {
+        const entry = manifest.records.find((row: {kind: string}) => row.kind === kind);
+        return JSON.parse(await fs.readFile(path.join(folder, entry.sequence + ".json"), "utf8"));
+    };
+    const recovery = await first("quote-recovery"), finalist = await first("finalist");
+    assert.equal(recovery.source, "getItem");
+    assert.equal(finalist.source, "reused-getItem");
+    assert.equal(finalist.shipping, 0);
+    assert.equal(finalist.listingId, recovery.returnedId);
+    assert.ok(Number.isFinite(Date.parse(finalist.retrievedAt)));
+    assert.equal(finalist.retrievedAt, recovery.retrievedAt);
+});
 
 test("shipping counters distinguish masked, mismatched and unconfirmed calculated estimates without destination data", () => {
     const items = ["1****", "90001", undefined, "*****", "10001-1234"].map(postalCode => ({
