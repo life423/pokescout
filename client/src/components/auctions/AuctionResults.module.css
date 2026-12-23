@@ -1,8 +1,7 @@
 .auctions {
     container: auctions / inline-size;
-    margin: var(--space-5) auto;
+    margin: var(--space-5) 0;
     width: 100%;
-    max-width: 80rem;
     color: var(--text);
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
@@ -104,6 +103,11 @@
     .quote, .forecast { justify-content: center; }
     .picture { align-self: center; }
     .forecast { padding-left: var(--space-5); }
+}
+@container auctions (min-width: 90rem) {
+    .card { grid-template-columns: 9rem minmax(0, 1.5fr) minmax(0, .8fr) minmax(0, 1fr) 11rem; gap: var(--space-6); }
+    .card h3 { font-size: 1.25rem; }
+    .meta, .conditions, .identity p, .quote, .forecast { font-size: 1rem; }
 }
 @container auctions (max-width: 18rem) {
     .card { grid-template-columns: 1fr; grid-template-areas: "photo" "info" "quote" "forecast" "actions"; }
