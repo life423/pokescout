@@ -17,7 +17,7 @@ import { resolveCatalog, type CatalogResolution } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
 import { planSearch, requestedYear, SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
-import { matchesDatedCard, matchesDatedOption, matchesRequest, priceQuery, valueCatalog } from "./dated-catalog.ts";
+import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, priceQuery, valueCatalog } from "./dated-catalog.ts";
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
@@ -316,7 +316,7 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
         signal?.throwIfAborted();
         const catalogDone = performance.now();
         const criteria = { ...plan.criteria, edition: explicit ?? plan.criteria.edition };
-        const year = plan.year;
+        const year = numberedPromo(criteria) ? null : plan.year;
         const dated = year != null;
         if (dated) checkDatedCatalog(plan.catalogStatus);
         const choices = dated ? plan.choices.filter(choice => matchesRequest(criteria, choice, year)) : plan.choices;
@@ -438,7 +438,7 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
         // "1999 Charizard holo": only TCGdex knows release years. Find the printing there, then its PKMNPrices record.
         const words = card.name.normalize("NFKC");
         let year: number | null;
-        try { year = card.datedChoice?.year ?? requestedYear(words); }
+        try { year = card.datedChoice?.year ?? (numberedPromo(card) ? null : requestedYear(words)); }
         catch (error) {
             if (error instanceof SearchInputError) throw new ValueInputError(error.message);
             throw error;

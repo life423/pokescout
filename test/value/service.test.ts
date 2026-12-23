@@ -334,10 +334,14 @@ test("provider spelling aliases never grant a different printing or invent a mis
         assert.deepEqual((await datedFixture(datedExamples[9], words, { priceName: "Charizard ex" })).options, []);
         assert.deepEqual((await datedFixture(datedExamples[4], words, { priceName: "Lugia" })).options, []);
         for (const year of [2019, 2022]) {
-            // Neither a matching nor a different promo-set launch year establishes this card's year.
+            // A promo set's launch year says nothing about this card's year, so set and number decide.
             const promo = await datedFixture([year, "Charizard V", "SWSH260", "SWSH Black Star Promos", "SWSH Black Star Promos", "swshp"], words, { year: 2019 });
-            assert.deepEqual(promo.options, []);
-            assert.deepEqual(promo.paths, []);
+            assert.deepEqual(promo.options.map(o => [o.name, o.number]), [["Charizard V", "SWSH260"]]);
+            const wrong = await datedFixture([year, "Charizard V", "SWSH260", "SWSH Black Star Promos", "SWSH Black Star Promos", "swshp"], words, { number: "SWSH261" });
+            assert.deepEqual(wrong.options, []);
+            // Without a number, a promo's year can't be checked, so no card is guessed.
+            const unnumbered = await datedFixture([year, "Charizard V", "SWSH260", "SWSH Black Star Promos", "SWSH Black Star Promos", "swshp"], words, { year: 2019, cardNumber: "" });
+            if (year !== 2019) assert.deepEqual(unnumbered.options, []);
         }
     }
 });

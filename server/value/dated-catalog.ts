@@ -108,8 +108,15 @@ function matchesNumber(requested: string, actual: string) {
         (normalizeCardNumber(requested)?.total == null || normalizeCardNumber(actual)?.total != null);
 }
 
+/** A promo series runs for years under one catalog date, so that date can't confirm or refute a
+ * typed year. Its set and number already name one card, so the year is left out of the match. */
+export function numberedPromo(card: { set?: string | null; number?: string | null }) {
+    return /\bpromos?\b/i.test(card.set ?? "") && normalizeCardNumber(card.number)?.number != null;
+}
+
 export async function valueCatalog(query: CatalogQuery, options?: Parameters<typeof resolveCatalog>[1], lookup = resolveCatalog) {
     if (query.year == null) return lookup(query, options);
+    if (numberedPromo(query)) return lookup({ ...query, year: undefined }, options);
     const typedSet = classicSet(query, query.year);
     const set = typedSet && requestedSet(typedSet, query.number);
     const number = query.number;
