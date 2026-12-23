@@ -37,7 +37,9 @@ const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|worl
 
 /** The seller is pointing at a flaw the title won't name. */
 const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
-const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii)\b(?!\s*\/)/i;
+const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii|two)\b(?!\s*\/)/i;
+/** Novelty copies of famous cards, sold under the real card's number. */
+const NOVELTY = /\b(?:gold(?:en)?[\s-]*(?:foil|metal|plated|card)|24k|metal|novelty|fan[\s-]?made)\b/i;
 // Spellings the sale rules miss.
 const OTHER_LANGUAGE = /\b(?:portug\w*|brazil\w*|jap|jpn?|dutch|polish|russian)\b/i;
 /** A copy asking under this share of its card's usual price is almost never that card in that condition. */
@@ -76,7 +78,7 @@ function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
 function fits(title: string, printing: CardPrinting): boolean {
     const name = canonicalCatalogName(printing.name);
     if (!namesCard(words(title), name) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(title, printing.finish)) return false;
-    return !OTHER_LANGUAGE.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
+    return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
 }
 /** A listing in the shape the sale checks read. */
 function asSale(item: FlipItem, id: number, day: string): SoldSale {

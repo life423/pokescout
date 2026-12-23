@@ -19,7 +19,7 @@ export function FlipCardView({ entry, settings, backLabel, onBack, onGoals }: { 
                 <div><h1 tabIndex={-1}>{card.name}</h1><p className={styles.sub}>{card.set} · {card.number} <Condition card={card} /></p></div>
             </section>
             {card.resale ? <Calculator entry={entry} settings={settings} onGoals={onGoals} />
-                : <section className={styles.panel}><h3>No resale price yet</h3><p className={styles.note}>There aren't any recorded sales of this card in this condition, so there's no price to plan a flip around.</p></section>}
+                : <section className={styles.panel}><h3>No resale price yet</h3><p className={styles.note}>Either too few have sold lately in this condition, or no copy is cheap enough today to be a flip.</p></section>}
         </div>
     </div>;
 }
