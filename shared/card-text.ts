@@ -37,6 +37,7 @@ const KEEP = new Set(["edition", "unlimited", "shadowless", "holo", "holofoil", 
 const letters = (text: string) => text.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z]/g, "");
 const SPECIES = POKEMON_NAMES.filter(name => !/\s/.test(name)).map(name => ({ name, key: letters(name) })).filter(item => item.key.length >= 4);
 const KNOWN = new Set(SPECIES.map(item => item.key));
+export const DASHED_CARD_FORM = /[-\u2010-\u2015](?:ex|gx|vmax|vstar|v|break|legend|lv\.?x)\b/i;
 
 /** Edit distance with swaps of neighbors (Damerau), stopping early past `limit`. */
 export function editDistance(a: string, b: string, limit = 3): number {
@@ -59,6 +60,11 @@ export function editDistance(a: string, b: string, limit = 3): number {
 
 /** The Pokémon a misspelled word most likely means, when exactly one is close enough. */
 export function correctPokemonWord(word: string): string | null {
+    const form = DASHED_CARD_FORM.exec(word);
+    if (form) {
+        const corrected = correctPokemonWord(word.slice(0, form.index));
+        return corrected ? corrected + word.slice(form.index) : null;
+    }
     const key = letters(word);
     if (key.length < 5 || KNOWN.has(key) || KEEP.has(key) || key !== word.toLowerCase().replace(/[^a-z]/g, "") || /\d/.test(word)) return null;
     const limit = key.length >= 8 ? 2 : 1;

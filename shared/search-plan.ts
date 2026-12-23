@@ -8,6 +8,8 @@ export interface CatalogChoice {
     /** A missing release year stays unknown rather than copying the search text. */
     year: number | null;
     finishes: Array<"holo" | "reverse-holo" | "non-holo">;
+    /** A complete catalog variant record rules out the other standard finishes. Price rows alone cannot establish this. */
+    exclusiveFinish?: "holo" | "reverse-holo" | "non-holo";
     /** Explicit catalog printing label; absent means the catalog does not establish it. */
     edition?: "unlimited" | "first-edition" | "shadowless";
     /** Catalog reference artwork, not a photo or condition assessment of an offer. */

@@ -37,6 +37,22 @@ function fixtures(overrides: Partial<CatalogDependencies> = {}, cards = [brief()
 const savedAnswer = (f: { cache: Map<string, CatalogResolution> }) =>
     ([...f.cache.entries()].find(([key]) => key.startsWith("catalog:search-identity:")) ?? [...f.cache.entries()][0]!)[1];
 
+test("a sole finish requires explicit variant flags and consistent detailed variants", async () => {
+    for (const [variants, detailed, expected] of [
+        [{ holo: true, normal: false, reverse: false }, [{ type: "holo" }], "holo"],
+        [{ holo: true, normal: false }, undefined, undefined],
+        [{ holo: true, normal: true, reverse: false }, undefined, undefined],
+        [{ holo: true, normal: false, reverse: false }, [{ type: "normal" }], undefined],
+    ] as const) {
+        const f = fixtures(), fetch = f.deps.fetch;
+        f.deps.fetch = async (url, signal) => url.includes("/cards/base1-4")
+            ? { ...detail(), variants: { wPromo: false, ...variants }, variants_detailed: detailed } : fetch(url, signal);
+        const found = await resolveCatalog({ name: "Charizard", number: "4/102" }, f.deps);
+        assert.equal(found.candidates.length, 1);
+        assert.equal(found.candidates[0]!.exclusiveFinish, expected);
+    }
+});
+
 test("a name with exactly one printing resolves; a broad name stays unresolved", async () => {
     const single = fixtures();
     const found = await resolveCatalog({ name: "charizard", finish: "holo" }, single.deps);

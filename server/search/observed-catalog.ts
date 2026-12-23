@@ -1,11 +1,10 @@
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { PrintingAssessment } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { setKey } from "../../shared/sets.ts";
+import { knownExpansionName, setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { resolveCatalog, type CatalogResolution } from "./catalog.ts";
 import { observedBaseSetEdition, printingGateForSet } from "./listing-printing.ts";
-import { exExpansionName } from "./identity-values.ts";
 
 export interface ObservedCardInput {
     /** These fields must come from agreeing, readable seller-photo observations. */
@@ -28,7 +27,7 @@ const releaseSets: Partial<Record<PrintingAssessment["release"], string>> = {
     "original-base-set": "Base Set", celebrations: "Celebrations", "base-set-2": "Base Set 2", evolutions: "Evolutions",
 };
 function sameSet(first: string, second: string) {
-    const a = exExpansionName(first), b = exExpansionName(second);
+    const a = knownExpansionName(first), b = knownExpansionName(second);
     if (a || b) return a === b;
     const key = (value: string) => /^(?:celebrations(?: classic collection)?|classic collection)$/.test(setKey(value)) ? "celebrations" : setKey(value);
     return key(first) === key(second);
@@ -60,7 +59,7 @@ export async function resolveObservedIdentity(input: ObservedCardInput, options:
     const releaseSet = printing && releaseSets[printing.release];
     const supportedRelease = releaseSet && printingGateForSet(printing, releaseSet, "any")?.supported ? releaseSet : undefined;
     if (input.set && supportedRelease && !sameSet(input.set, supportedRelease)) return empty();
-    const observedSet = input.set ? exExpansionName(input.set) ?? input.set : supportedRelease;
+    const observedSet = input.set ? knownExpansionName(input.set) ?? input.set : supportedRelease;
     // A local ID shared by unrelated sets needs an independently observed set.
     if (number.total === null && !observedSet) return empty("ambiguous");
     const edition = normalizeObservedEdition(supportedRelease === "Base Set" && printing ? observedBaseSetEdition(printing) ?? input.edition : input.edition);

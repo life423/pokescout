@@ -6,7 +6,7 @@ import { readCache, writeCache } from "../lib/cache.ts";
 import { labelGrades, type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../shared/card-search.ts";
 import type { IdentityField, ResolvedListingIdentity } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { catalogSetName, sellerSetName, setKey } from "../../shared/sets.ts";
+import { catalogSetName, knownExpansionName, sellerSetName, setKey } from "../../shared/sets.ts";
 import { cents, money } from "../../shared/money.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
@@ -18,7 +18,7 @@ import { getProviderContext, withProviderContext } from "../lib/provider-context
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
-import { exExpansionName, normalizeObservedFinish } from "./identity-values.ts";
+import { normalizeObservedFinish } from "./identity-values.ts";
 import { identityCandidateIds, meetsSellerFeedbackFloor, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
@@ -167,11 +167,10 @@ function cardNameWithoutNumber(value: string, requestedNumber: string): string {
 }
 const SET_ALIASES: Record<string, string> = {
     base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151",
-    "sword shield evolving skies": "evolving skies", "swsh evolving skies": "evolving skies", "swsh07 evolving skies": "evolving skies",
 };
 const normalizedSet = (value: string) => {
     const key = setKey(catalogSetName(value));
-    return exExpansionName(value) ?? SET_ALIASES[key] ?? key;
+    return knownExpansionName(value) ?? SET_ALIASES[key] ?? key;
 };
 function speciesOf(name: string) {
     let result = plainText(name).replace(/^(?:team )?[a-z]+ s /, "");

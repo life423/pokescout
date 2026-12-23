@@ -8,6 +8,7 @@ import { variantStampState } from "../../shared/listing-review.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
+import { lookupFinishPrinting } from "./catalog.ts";
 import { createHash } from "node:crypto";
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
@@ -20,11 +21,11 @@ import { aiSpending, AiSpendingError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
-import { loadListingImages, safeListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION } from "./listing-images.ts";
+import { loadListingImages, safeListingImageUrl, sizedListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION, type ListingImage } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, editionStamps } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
 import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { cents, money } from "../../shared/money.ts";
@@ -35,7 +36,7 @@ import { conflicts, explicitBaseSetEdition, normalizedValue, normalizeObservedFi
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
 import { EDITION_LINES, checkCertificate, lookupPsa, parseLabelViews, type LabelView } from "./graded/certificate.ts";
-import { readIdentityReceipt, saveIdentityReceipt, reuseIdentityReceipt, identityPhotoHash, SLAB_SCHEMA_NAME, slabReceiptVersions } from "./identity-receipt.ts";
+import { readIdentityReceipt, saveIdentityReceipt, reuseIdentityReceipt, identityPhotoHash, SLAB_SCHEMA_NAME, slabReceiptVersions, type IdentityReceipt } from "./identity-receipt.ts";
 
 const FIELDS: IdentityField[] = ["name", "number", "set", "language", "finish", "edition", "year", "grader", "grade"];
 const SOURCES = ["photo", "title", "item-specifics"] as const;
@@ -145,12 +146,14 @@ export function validateFrontIdentity(value: unknown, photoCount: number): Readi
 
 export function validateListingReading(value: unknown, details: ListingDetails, photos: number, discardUnverifiedSellerClaims = false, savedExtraction = false): Extraction {
     // Provider observations are capped at 16. Our validated name/number reading
-    // adds at most two observations before persistence; reuse must accept that
-    // derived representation without weakening fresh provider validation.
-    if (!object(value) || Object.keys(value).some(key => !["observations", "issues", "unreadableFields", "conditionAssessment", "printingAssessment", "photoIdentity"].includes(key)) || !Array.isArray(value.observations) || value.observations.length > (savedExtraction ? 18 : 16) ||
+    // adds up to two observations and an unchanged triage photo can supply one
+    // finish. Only the derived receipt can exceed the provider limit.
+    if (!object(value) || Object.keys(value).some(key => !["observations", "issues", "unreadableFields", "conditionAssessment", "printingAssessment", "photoIdentity"].includes(key)) || !Array.isArray(value.observations) || value.observations.length > (savedExtraction ? 19 : 16) ||
         !Array.isArray(value.issues) || value.issues.length > ISSUES.length || value.issues.some(issue => !ISSUES.includes(issue as any)) ||
         !Array.isArray(value.unreadableFields) || value.unreadableFields.length > FIELDS.length || value.unreadableFields.some(field => !FIELDS.includes(field as IdentityField)) ||
         new Set(value.unreadableFields).size !== value.unreadableFields.length) return fail();
+    if (value.observations.length === 19 && (value.observations[18]?.field !== "finish" || value.observations[18]?.source !== "photo" ||
+        value.observations.slice(0, 18).some(entry => entry?.field === "finish" && entry?.source === "photo"))) return fail();
     const ignoredFields = new Set<IdentityField>();
     const observations = value.observations.map((entry): Reading | null => {
         if (!object(entry) || Object.keys(entry).length !== 5 || !FIELDS.includes(entry.field as IdentityField) || !SOURCES.includes(entry.source as any)) return fail();
@@ -423,15 +426,39 @@ export function currentTerms(details: ListingDetails, at: string, destination: s
         authenticityGuarantee: details.authenticityGuarantee, availability: details.availability ?? "UNKNOWN" };
 }
 
-export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = []): ListingReview {
+function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"], card: CatalogChoice | undefined): number[] {
+    if (!card || !card.exclusiveFinish || card.finishes.length !== 1 || card.finishes[0] !== card.exclusiveFinish ||
+        card.sourceUrl !== `https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(card.catalogId)}` || !normalizeCardNumber(card.number)?.total) return [];
+    const visual = reading.observations.filter(item => item.source === "photo");
+    const fields = { name: card.name, number: card.number, language: "English" };
+    for (const field of ["name", "number", "language"] as const) {
+        const claims = visual.filter(item => item.field === field);
+        if (!claims.some(item => same(field, item.value, fields[field])) || claims.some(item => conflicts(field, item.value, fields[field]))) return [];
+    }
+    return photos.filter(photo => (["name", "number"] as const).every(field =>
+        visual.some(item => item.photoIndex === photo.index && item.field === field && same(field, item.value, fields[field])))).map(photo => photo.index);
+}
+
+export function reconcileListingReading(reading: Extraction, details: ListingDetails, criteria: Required<CardSearchRequest>, photos: ListingReview["photos"], at: string, destination: string | null = null, catalogCard?: CatalogChoice, views: LabelView[] = [], finishCard: CatalogChoice | null | undefined = catalogCard): ListingReview {
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
+    const frontViews = criteria.grader === "raw" ? catalogFrontViews(reading, photos, finishCard ?? undefined) : [];
+    const catalogBaseFront = requiresBaseSet && frontViews.length > 0 && same("set", finishCard!.set, "Base Set");
+    if (requiresBaseSet && criteria.grader === "raw" && reading.printingAssessment?.release === "original-base-set") {
+        const assessment = rawBaseSetEdition(reading.printingAssessment);
+        // Let the printing gate weigh the actual frame, copyright and stamp.
+        // Repeating an inference about the frame in the edition field does
+        // not turn an inconclusive shadow into a second, independent veto.
+        reading = { ...reading, printingAssessment: assessment, observations: reading.observations.filter(item =>
+            !(item.field === "edition" && item.source === "photo" && normalizedValue("edition", item.value) === "shadowless" &&
+                /\b(?:frame|shadow|stamp)\b/i.test(item.evidence) && !/\b(?:label|slab|printed words?)\b/i.test(item.evidence))) };
+    }
     const slab = requiresBaseSet ? baseSlabEvidence(reading, criteria, photos, views) : null;
     const stamp = criteria.grader === "raw" && reading.printingAssessment?.observations.some(item => item.feature === "variant-stamp")
         ? variantStampState(reading.printingAssessment, photos) : "absent";
     let printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
         ? "The seller photos show a special printing stamp." : "The photos do not clearly show the special stamp area."] }
         : printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
-        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false);
+        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront);
     const requested: Partial<Record<IdentityField, string>> = { name: criteria.name, language: "English", ...(criteria.number && { number: criteria.number }),
         // A set and collector number fix the release, so the year is only a requirement without them.
         ...(criteria.set && { set: criteria.set }), ...(criteria.year && !(criteria.set && criteria.number) && { year: String(criteria.year) }),
@@ -441,6 +468,18 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         // "1999 POKEMON GAME" is PSA's name for original Base Set, never another set.
         // The printing gate still decides whether the photos support that release.
         .map(item => requiresBaseSet && item.field === "set" && psaBaseSetLabel(item.value) ? { ...item, value: "Base Set" } : item);
+    // “Black Star Promo” spans several eras. A photographed promo mark and
+    // Wizards copyright on the same front identify the Wizards release.
+    if (stated.some(item => item.field === "set" && /^black star promos?$/.test(norm(item.value)))) {
+        const features = reading.printingAssessment?.observations ?? [];
+        const copyright = features.find(item => item.feature === "copyright-line" && item.value === "present" && /\b(?:19\d\d|200[0-3])\s+wizards\b/i.test(item.evidence));
+        const promo = features.find(item => (item.feature === "expansion-symbol" || item.feature === "front-layout") &&
+            item.value === "present" && /\bpromo\b/i.test(item.evidence) && !/\b(?:no|not|without)\b/i.test(item.evidence) &&
+            item.photoIndices.some(index => copyright?.photoIndices.includes(index) && photos.some(photo => photo.index === index)));
+        if (promo && copyright) stated.push({ field: "set", value: "Wizards Black Star Promos", source: "photo",
+            photoIndex: promo.photoIndices.find(index => copyright.photoIndices.includes(index) && photos.some(photo => photo.index === index))!,
+            evidence: [promo.evidence, copyright.evidence].join(" · ") });
+    }
     if (requiresBaseSet && printing?.supported && reading.printingAssessment) {
         // The copyright line, or else the holder's label when that alone established the release.
         const visual = reading.printingAssessment.observations.find(item => item.feature === "copyright-line" && item.value === "present");
@@ -449,7 +488,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         else if (label) stated.push({ field: "set", value: "Base Set", source: "photo", photoIndex: label.photoIndex, evidence: label.text.slice(0, 220) });
         const observedEdition = observedBaseSetEdition(reading.printingAssessment);
         if (observedEdition) {
-            const edition = reading.printingAssessment.observations.find(item => item.feature === "edition-stamp" && item.value !== "unreadable") ??
+            const print = copyrightPrint(reading.printingAssessment);
+            const edition = (print === "unlimited" ? visual : undefined) ?? reading.printingAssessment.observations.find(item => item.feature === "edition-stamp" && item.value !== "unreadable") ??
                 reading.printingAssessment.observations.find(item => item.feature === "copyright-line" && item.value === "present")!;
             stated.push({ field: "edition", value: observedEdition, source: "photo", photoIndex: edition.photoIndices[0]!, evidence: edition.evidence });
         }
@@ -501,6 +541,30 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
             sellerCorrections: [...new Set([...unique.values()].filter(item => item.field === field && item.source !== "photo" && conflicts(field, item.value, strongest.value))
                 .map(item => item.evidence))] }];
     });
+    // Only the photographed English name and full fraction, plus independent
+    // release evidence, can attach a catalog finish to this actual copy. One
+    // price or one requested finish is not a list of available variants.
+    const catalogFinish = frontViews.length ? finishCard?.exclusiveFinish : undefined;
+    const front = (field: IdentityField, value: string) => resolvedIdentity.find(item => item.field === field && same(field, item.value, value));
+    const photographedFinish = resolvedIdentity.find(item => item.field === "finish");
+    const marks = reading.printingAssessment;
+    const setName = normalizedValue("set", finishCard?.set ?? "").replace(/^ex /, "");
+    const photographedSet = finishCard && (front("set", finishCard.set) || catalogBaseFront && marks?.release === "original-base-set" ||
+        marks?.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && item.photoIndices.some(index => frontViews.includes(index)) &&
+            (" " + norm(item.evidence) + " ").includes(" " + setName + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence)));
+    if (finishCard && catalogFinish && marks && marks.confidence !== "low" && anniversaryMarkState(marks) === "absent" &&
+        same("set", criteria.set, finishCard.set) && stated.some(item => item.field === "set" && same("set", item.value, finishCard.set)) &&
+        !stated.some(item => item.field === "set" && conflicts("set", item.value, finishCard.set)) &&
+        !printing?.conflict && stamp === "absent" && reading.issues.every(issue => issue === "special-printing") &&
+        !stated.some(item => item.field === "finish" && item.source !== "photo" && conflicts("finish", item.value, catalogFinish)) &&
+        (!stated.some(item => item.field === "finish" && item.source === "photo") || photographedFinish && photographedSet)) {
+        const prior = resolvedIdentity.findIndex(item => item.field === "finish");
+        if (prior === -1 || conflicts("finish", resolvedIdentity[prior]!.value, catalogFinish)) {
+            if (prior !== -1) resolvedIdentity.splice(prior, 1);
+            resolvedIdentity.push({ field: "finish", value: catalogFinish, source: "catalog", photoIndices: frontViews,
+                evidence: `The photographed ${finishCard.name} ${finishCard.number} in ${finishCard.set} has one cataloged finish, ${catalogFinish} (${finishCard.sourceUrl}).`, sellerCorrections: [] });
+        }
+    }
     if (slab?.catalogHolo && printing?.supported && !stated.some(item => item.field === "finish" && item.source === "photo") &&
         !stated.some(item => item.field === "finish" && conflicts("finish", item.value, "holo"))) {
         resolvedIdentity.push({ field: "finish", value: "holo", source: "catalog", photoIndices: [slab.index], sellerCorrections: [],
@@ -537,7 +601,14 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
             : conflicts(item.field, item.value, requested[item.field]!) ? "conflicts" : "inconclusive" : "unrequested",
         ...(item.source !== "photo" && (authoritative.has(item.field) && conflicts(item.field, item.value, authoritative.get(item.field)!.value) || item.field === "grade" && photographedRaw)
             ? { relation: "inconclusive" as const, supersededByPhoto: true } : {}) }));
-    const effectiveObservations = observations.filter(item => !item.supersededByPhoto);
+    const supportedFinish = authoritative.get("finish");
+    if (supportedFinish?.source === "catalog") for (const item of observations) {
+        if (item.field === "finish" && item.source === "photo" && conflicts("finish", item.value, supportedFinish.value)) {
+            item.relation = "inconclusive";
+            item.supersededByCatalog = true;
+        }
+    }
+    const effectiveObservations = observations.filter(item => !item.supersededByPhoto && !item.supersededByCatalog);
     const inspected = inspectDetailsForReview(details, criteria, Date.parse(at), resolvedIdentity);
     const fieldConflicts = FIELDS.filter(field => {
         const values = effectiveObservations.filter(item => item.field === field);
@@ -573,7 +644,8 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         const values = effectiveObservations.filter(item => item.field === field);
         return values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));
     });
-    const conflict = inspected.excluded || effectiveObservations.some(item => item.relation === "conflicts") || internalConflict || printing?.conflict;
+    const conflict = inspected.excluded || effectiveObservations.some(item => item.relation === "conflicts") || internalConflict || printing?.conflict ||
+        supportedFinish?.source === "catalog" && requested.finish && conflicts("finish", supportedFinish.value, requested.finish);
     if (internalConflict) warnings.push("The title, photos or item specifics disagree; review the original listing.");
     const missing = Object.keys(requested).filter(field => !effectiveObservations.some(item => item.field === field && item.relation === "supports") &&
         !resolvedIdentity.some(item => item.field === field && same(item.field, item.value, requested[item.field]!)));
@@ -601,6 +673,39 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         printingStatus: printing ? printing.conflict ? "conflicting" : printing.supported ? "supported" : "unresolved" : "not-required" };
 }
 
+// A full reading can correct the finish. If it is silent, carry one cited
+// observation from the same seller photo, independently of the requested finish.
+async function retainPhotographedFinish(full: Extraction, receipt: IdentityReceipt | null, gallery: ReviewPhotoEvidence,
+    details: ListingDetails, loadThumbnail: (url: string) => Promise<ListingImage[]>): Promise<Extraction> {
+    if (!receipt || receipt.identityAnalysis === "full-photo-assessment" || receipt.extraction.issues.length ||
+        full.observations.some(item => item.field === "finish" && item.source === "photo")) return full;
+    const finishes = receipt.extraction.observations.filter(item => item.field === "finish" && item.source === "photo");
+    const first = finishes[0];
+    if (!first?.photoIndex || !normalizeObservedFinish(first.value) || finishes.some(item => conflicts("finish", first.value, item.value))) return full;
+    if (full.observations.some(item => item.source === "photo" && (item.field === "name" || item.field === "number") &&
+        receipt.extraction.observations.some(prior => prior.field === item.field && prior.source === "photo" && conflicts(item.field, prior.value, item.value)))) return full;
+    const cited = receipt.photos[first.photoIndex - 1];
+    if (!cited) return full;
+    const index = gallery.photos.findIndex(photo => normalizedPhoto(photo.url) === normalizedPhoto(cited.url));
+    const current = gallery.photos[index];
+    if (!current) return full;
+    if (current.hash !== cited.hash) {
+        // The small triage and full-size gallery renditions normally have
+        // different bytes. Verify the actual original rendition before reuse.
+        if (sizedListingImageUrl(current.url, TRIAGE_PHOTO_RENDITION) !== cited.url) return full;
+        const [thumbnail] = await loadThumbnail(current.url).catch(() => []); // Optional evidence; the caller still propagates cancellation.
+        if (!thumbnail || thumbnail.url !== cited.url || identityPhotoHash(thumbnail) !== cited.hash) return full;
+    }
+    const { conditionAssessment: _condition, ...identity } = receipt.extraction;
+    let initial: Extraction;
+    try { initial = validateListingReading(identity, details, receipt.photos.length, true, true); }
+    catch (error) { if (error instanceof ListingReviewError) return full; throw error; }
+    const finish = initial.observations.find(item => item.field === "finish" && item.source === "photo" && item.photoIndex === first.photoIndex);
+    if (!finish) return full;
+    return { ...full, observations: [...full.observations, { ...finish, photoIndex: index + 1 }],
+        unreadableFields: full.unreadableFields?.filter(field => field !== "finish") };
+}
+
 interface Dependencies {
     ready: () => Promise<void>;
     /** fromSearch: an ungraded first look or full check, which reads the search result instead of getItem. */
@@ -611,6 +716,7 @@ interface Dependencies {
     receipt: typeof readIdentityReceipt;
     saveReceipt: typeof saveIdentityReceipt;
     catalog: typeof resolveObservedIdentity;
+    finishPrinting: typeof lookupFinishPrinting;
     readSaved: typeof readReviewContext;
     now: () => Date;
     save: typeof saveReviewContext;
@@ -719,6 +825,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
         catalog: overrides.read && !overrides.catalog ? async () => ({ status: "not-found", candidates: [], truncated: false }) : resolveObservedIdentity,
+        finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
         now: () => new Date(), save: saveReviewContext, ...overrides };
     // Only an already accepted but unusable provider answer is a local analysis
@@ -773,21 +880,56 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 if (!values.length || values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)))) return undefined;
                 return [...values].sort((a, b) => Number(Boolean(normalizeCardNumber(b.value)?.total)) - Number(Boolean(normalizeCardNumber(a.value)?.total)))[0]!.value;
             };
+            const finishPrintings = new Map<string, Promise<CatalogChoice | undefined>>();
+            let fullCorrectedFinish = false;
+            const completePrinting = (name: string, number: string) => {
+                const key = JSON.stringify([name, number]);
+                let pending = finishPrintings.get(key);
+                if (!pending) {
+                    pending = dependencies.finishPrinting(name, number, signal);
+                    finishPrintings.set(key, pending);
+                }
+                return pending;
+            };
+            const finishPrintingFor = (reading: Extraction, target: Required<CardSearchRequest>) => {
+                const name = independentValue(reading, "name"), number = independentValue(reading, "number");
+                if (graded || !name || !number || !normalizeCardNumber(number)?.total ||
+                    !same("name", name, target.name) || target.number && !same("number", number, target.number) ||
+                    independentValue(reading, "language")?.toLowerCase() !== "english" || reading.issues.some(issue => issue !== "special-printing")) return undefined;
+                const photographed = independentValue(reading, "finish");
+                if (photographed && target.set && target.number && (target.finish === "any" || same("finish", photographed, target.finish))) return undefined;
+                return completePrinting(name, number);
+            };
             const reconcile = async (reading: Extraction, photos: ListingReview["photos"], views: LabelView[] = []): Promise<ListingReview> => {
                 const name = independentValue(reading, "name"), number = independentValue(reading, "number");
                 if ((!criteria.set || !criteria.number) && name && number) {
                     // Never let the wanted set/number choose the observed card.
                     const finish = independentValue(reading, "finish"), edition = independentValue(reading, "edition");
+                    let checkedFinish: CatalogChoice["exclusiveFinish"];
                     const found = await dependencies.catalog({ name, number,
                         set: independentValue(reading, "set"), language: independentValue(reading, "language"),
                         finish: normalizeObservedFinish(finish),
                         edition: normalizeObservedEdition(edition),
                         printingAssessment: reading.printingAssessment }, { signal });
                     if (found?.status === "matched" && !found.truncated && found.candidates.length === 1) identifiedCard = found.candidates[0];
+                    // A foil guess can also hide the card from a broad search's
+                    // catalog query. Check the front without that finish filter.
+                    if (found?.status === "not-found" && !found.truncated && finish && !fullCorrectedFinish) {
+                        const card = await finishPrintingFor(reading, criteria);
+                        if (card?.exclusiveFinish && (!criteria.set || same("set", criteria.set, card.set))) {
+                            const target = { ...criteria, number: criteria.number || card.number, set: criteria.set || card.set,
+                                finish: criteria.finish === "any" ? card.exclusiveFinish : criteria.finish };
+                            const check = reconcileListingReading(reading, details, target, photos, at, destination, undefined, [], card);
+                            if (check.verdict !== "conflicting-evidence" && check.resolvedIdentity?.some(item => item.field === "finish" && item.source === "catalog")) {
+                                identifiedCard = card;
+                                checkedFinish = card.exclusiveFinish;
+                            }
+                        }
+                    }
                     if (identifiedCard) resolvedCriteria = parseCardSearch({ ...criteria,
                         number: criteria.number || identifiedCard.number, set: criteria.set || identifiedCard.set,
                         year: criteria.year || identifiedCard.year || 0,
-                        finish: criteria.finish !== "any" ? criteria.finish : normalizeObservedFinish(finish) ??
+                        finish: criteria.finish !== "any" ? criteria.finish : checkedFinish ?? normalizeObservedFinish(finish) ??
                             (identifiedCard.finishes.length === 1 ? normalizeObservedFinish(identifiedCard.finishes[0]) : undefined) ?? "any",
                         edition: criteria.edition !== "any" ? criteria.edition : normalizeObservedEdition(edition) ?? normalizeObservedEdition(reading.printingAssessment?.edition) ?? normalizeObservedEdition(identifiedCard.edition) ?? "any" });
                 }
@@ -798,7 +940,10 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 });
                 identifiedCopy = Boolean(identifiedCard && name && number && same("name", name, identifiedCard.name) && same("number", number, identifiedCard.number) &&
                     !photoConflict && !reading.issues.some(issue => ["multiple-cards", "stock-photo"].includes(issue)) && (!actualPrinting || actualPrinting.supported));
-                return reconcileListingReading(reading, details, resolvedCriteria, photos, at, destination, identifiedCard, views);
+                let finishCard: CatalogChoice | null | undefined = fullCorrectedFinish ? null : identifiedCard;
+                if (!fullCorrectedFinish && !finishCard?.exclusiveFinish && resolvedCriteria.set && resolvedCriteria.number)
+                    finishCard = await finishPrintingFor(reading, resolvedCriteria);
+                return reconcileListingReading(reading, details, resolvedCriteria, photos, at, destination, identifiedCard, views, finishCard);
             };
             const sourceUrls = details.images.filter(url => safeListingImageUrl(url));
             const sourcePhotoCount = new Set(sourceUrls.map(normalizedPhoto)).size;
@@ -832,7 +977,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     reading = recoverIdentityEvidence(output.identityReading, details, images.length);
                     incomplete = true;
                 }
-                const second = reconcileListingReading(reading, details, criteria, photos, at, destination);
+                const earlierFinish = graded.resolvedIdentity?.find(item => item.field === "finish" && item.source === "photo");
+                const latestFinish = independentValue(reading, "finish");
+                const corrects = earlierFinish && latestFinish && conflicts("finish", earlierFinish.value, latestFinish);
+                const finishCard = !incomplete && !corrects ? await finishPrintingFor(reading, criteria) : undefined;
+                const second = reconcileListingReading(reading, details, criteria, photos, at, destination, undefined, [], finishCard);
                 const conflict = photographicConflict(second, reading);
                 // The independent identity and condition fields can fail validation
                 // separately. Salvage vetoes only. Never grade from a malformed reply.
@@ -992,9 +1141,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             // Positive proof of a wrong copy: a reprint mark, a photographed field that
             // contradicts the request, or a flagged lot, stock photo or special printing.
             const photographicProof = (review: ListingReview, reading: Extraction) => review.printingStatus === "conflicting" ||
+                review.resolvedIdentity?.some(item => item.source === "catalog" && item.field === "finish" && criteria.finish !== "any" && conflicts("finish", item.value, criteria.finish)) ||
                 review.observations.some(item => item.source === "photo" && item.relation === "conflicts") ||
                 reading.issues.some(issue => ["multiple-cards", "stock-photo"].includes(issue) || issue === "special-printing" &&
-                    !(review.printingStatus === "supported" && ["celebrations", "base-set-2", "evolutions"].includes(reading.printingAssessment?.release ?? "")));
+                    !(review.printingStatus === "supported" && ["celebrations", "base-set-2", "evolutions"].includes(reading.printingAssessment?.release ?? "")) &&
+                    // An isolated flag on a catalog-confirmed finish still needs
+                    // the full stamp-area inspection before it can rule a copy out.
+                    !(review.resolvedIdentity?.some(item => item.field === "finish" && item.source === "catalog") &&
+                        variantStampState(reading.printingAssessment, review.photos) !== "present"));
             // Two photos read differently: unsettled, not proof either way.
             const photosDisagree = (review: ListingReview) => FIELDS.some(field => {
                 const values = review.observations.filter(item => item.field === field && item.source === "photo");
@@ -1161,8 +1315,11 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     }
                     return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
                 }
-                // Replace stage-1 assumptions with this independently read full
-                // identity. Do not merge a weaker guessed field into the result.
+                const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
+                fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));
+                reading = await retainPhotographedFinish(reading, receipt, photoEvidence, details, url =>
+                    dependencies.images([url], signal, { maxImages: 1, tolerateFailures: true, evidenceVersion: sourceFingerprint, rendition: TRIAGE_PHOTO_RENDITION }));
+                signal?.throwIfAborted();
                 identifiedCard = undefined; resolvedCriteria = criteria;
                 identityAnalysis = "full-photo-assessment";
                 const identity = await reconcile(reading, photos);
