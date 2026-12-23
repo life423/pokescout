@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
-import { ruledOut, ruledOutReasons, type CheckedPhoto, type RailListing } from "../search-progress-view.ts";
+import { isKept, ruledOut, ruledOutReasons, type CheckedPhoto, type RailListing } from "../search-progress-view.ts";
 import { reducedMotion, useRolling } from "../motion.ts";
 import { InspectionLens } from "./InspectionLens.tsx";
 import { PriceRail } from "./PriceRail.tsx";
@@ -90,8 +90,9 @@ function useRailTransfer(panel: React.RefObject<HTMLDivElement | null>, photos: 
         if (compact || reducedMotion()) { moving.current?.cancel(); return; }
         if (!panel.current || before === photos || moving.current?.playState === "running" || document.hidden) return;
 
-        const busy = new Set(before.filter(p => p.verdict === "busy").map(p => p.id));
-        const arrivals = new Set(photos.filter(p => p.verdict === "pass" && busy.has(p.id)).map(p => p.id));
+        // A copy back from its condition check already stands on the rail; only a first pass travels there.
+        const waiting = new Set(before.filter(p => p.verdict === "busy" && !isKept(p)).map(p => p.id));
+        const arrivals = new Set(photos.filter(p => p.verdict === "pass" && waiting.has(p.id)).map(p => p.id));
         if (!arrivals.size) return;
         const row = panel.current.querySelector<HTMLElement>("[data-inspection-row]");
         if (!row) return;
@@ -204,12 +205,13 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
                         <span className={styles.label}>{priceLabel(photo)}</span>
                     </li>)}
                 </ul>
-                {!hasPicks && tray.length > 0 && <div className={styles.tray}>
-                    <button type="button" className={styles.trayToggle} aria-expanded={trayOpen} onClick={() => setTrayOpen(!trayOpen)}>
+                {/* Here from the start, so the first ruled-out copy does not push the price rail down. */}
+                {!hasPicks && <div className={styles.tray}>
+                    <button type="button" className={styles.trayToggle} aria-expanded={trayOpen} disabled={!tray.length} onClick={() => setTrayOpen(!trayOpen)}>
                         <span className={styles.stack} aria-hidden="true">{tray.slice(0, 2).map(photo => <span key={photo.id}>{thumbnail(photo, 30)}</span>)}</span>
                         <span className={styles.trayTitle}>Ruled out · <strong key={tray.length} className={styles.trayCount}>{tray.length.toLocaleString("en-US")}</strong></span>
                         <span className={styles.chips}>{reasons.slice(0, 3).map(({ note, count }) => <span key={note} className={styles.chip}><span aria-hidden="true">−</span> {note} <b>{count}</b></span>)}</span>
-                        <span className={styles.trayAction}>{trayOpen ? "Close tray" : "Open tray"}</span>
+                        {tray.length > 0 && <span className={styles.trayAction}>{trayOpen ? "Close tray" : "Open tray"}</span>}
                     </button>
                     {trayOpen && <ul className={styles.trayPhotos} aria-label="Listings ruled out">
                         {tray.slice(0, TRAY_SIZE).map(photo => <li key={photo.id} {...hover(photo)}>{thumbnail(photo, 36)}<span className={styles.chip}>{photo.note}</span></li>)}

@@ -22,8 +22,31 @@ export type Grader = typeof GRADERS[number];
 
 export interface ShotImage { type: ImageType; width: number; height: number; dataUrl: string }
 
+/** Only the requested angle and local cautions travel with each Grade image.
+ * Device, timestamps, retake count and the local "good" verdict stay out. */
+export interface CaptureHint { kind: ShotKind | "close-up"; issues: ScanIssue[] }
+export function captureHint({ kind, quality, unassigned }: CapturedShot): CaptureHint {
+    return { kind: unassigned ? "close-up" : kind, issues: [...new Set([...quality.issues, ...quality.warnings])] };
+}
+
+export function parseCaptureHints(value: unknown, count: number): CaptureHint[] | null {
+    if (!Array.isArray(value) || value.length !== count) return null;
+    const seen = new Set<ShotKind>(), result: CaptureHint[] = [];
+    for (const [index, entry] of value.entries()) {
+        if (!isObject(entry) || entry.kind !== "close-up" && (!oneOf(SHOT_KINDS, entry.kind) || seen.has(entry.kind))) return null;
+        const { kind, issues } = entry;
+        if (index === 0 ? kind !== "front" : index === 1 ? kind !== "back" : !(kind.startsWith("corner-") || kind === "tilt" || kind === "close-up")) return null;
+        if (!Array.isArray(issues) || issues.length > SCAN_ISSUES.length || !issues.every(issue => oneOf(SCAN_ISSUES, issue))) return null;
+        if (kind !== "close-up") seen.add(kind);
+        result.push({ kind, issues: SCAN_ISSUES.filter(issue => issues.includes(issue)) });
+    }
+    return result;
+}
+
 export interface CapturedShot {
     kind: ShotKind;
+    /** A bulk upload occupies a free slot without claiming that angle. */
+    unassigned?: boolean;
     image: ShotImage;
     /** camera: the shutter; camera-auto: took itself when the checks passed; file: the phone's camera app or library (the fallback). */
     source: "camera" | "camera-auto" | "file";

@@ -6,9 +6,9 @@
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--quiet-action); font-size: var(--text-xs); }
 .legend .ring, .legend .dot, .legend .cross { position: static; margin: 0 0 0 6px; transform: none; }
 
-.rail { position: relative; height: 190px; margin: 0 16px; transition: height .4s ease; }
-/* Until a copy is kept there is nothing to stand above the axis, so the rail stays short. */
-.rail[data-empty] { height: 64px; }
+.rail { position: relative; height: 190px; margin: 0 16px; }
+/* Room for a price with "+ ship" at either end. */
+.rail[data-wide-ends] { margin-inline: 36px; }
 /* The crowned best deal stands one row above the others. */
 .rail[data-crowned] { height: 250px; }
 /* Once a deal is called, copies that were set aside recede behind the kept ones. */
@@ -30,12 +30,16 @@
 .rail .cross::before { content: "−"; }
 
 /* A kept copy: its price, its photo, and a stem down to its point on the axis. Close prices step up a level. */
+@media (prefers-reduced-motion: no-preference) { .drop, .keptPoint { transition: left .4s var(--ease-out); } }
 .drop { position: absolute; bottom: 26px; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%); }
 .drop img { pointer-events: none; width: 30px; height: 42px; border-radius: 5px; object-fit: cover; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border-control), var(--lift); }
 .price[data-unquoted] { color: var(--warning); }
 .price { margin-bottom: 4px; color: var(--verified); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A kept copy in a crowded stretch: a solid point on the axis, the same mark as the legend's "kept". */
 .keptPoint { position: absolute; z-index: 4; bottom: 26px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--stage-pick); }
+/* A kept copy back for its condition check keeps its place; its point pulses until the check returns. */
+.drop[data-checking] > .dot, .keptPoint[data-checking] { animation: checking 1.6s ease-in-out infinite; }
+@keyframes checking { 50% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--stage-condition) 55%, transparent); } }
 .stem { width: 2px; height: calc(14px + var(--level) * 66px); background: var(--border-control); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--stage-pick); }
 .legend .dot { width: 8px; height: 8px; }
@@ -49,5 +53,7 @@
 .drop[data-best] .dot { width: 14px; height: 14px; background: var(--deal); box-shadow: 0 0 0 5px color-mix(in oklch, var(--deal) 22%, transparent), 0 0 20px color-mix(in oklch, var(--deal) 55%, transparent); }
 @keyframes crown { from { opacity: 0; transform: translateY(6px) scale(.9); } }
 
-@media (max-width: 40rem) { .rail { height: 112px; margin: 8px 12px 0; } .drop img { width: 22px; height: 31px; } .stem { height: calc(12px + var(--level) * 52px); } .rail[data-crowned] { height: 160px; } .legend { display: none; } }
-@media (prefers-reduced-motion: reduce) { .drop, .crown, .ring[data-state="busy"] { animation: none; } }
+/* The status gets its own line here, so its changing words never rewrap the heading and shift the rail. */
+@media (max-width: 64rem) { .status { order: 1; flex-basis: 100%; margin-left: 0; } }
+@media (max-width: 40rem) { .rail { height: 112px; margin: 8px 12px 0; } .rail[data-wide-ends] { margin-inline: 36px; } .drop img { width: 22px; height: 31px; } .stem { height: calc(12px + var(--level) * 52px); } .rail[data-crowned] { height: 160px; } .legend { display: none; } }
+@media (prefers-reduced-motion: reduce) { .crown, .ring[data-state="busy"], .drop[data-checking] > .dot, .keptPoint[data-checking] { animation: none; } }

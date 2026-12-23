@@ -40,6 +40,6 @@ export function InspectionLens({ photo, src, reviewing, onError }: { photo: Chec
                     : <li data-state="verdict">{photo.note ?? (photo.verdict === "pass" ? "Your card" : "Set aside")}</li>}
             </ul>
         </div>
-        {photo.title && <p className={styles.caption}>{photo.title}</p>}
+        <p className={styles.caption}>{photo.title}</p>
     </aside>;
 }

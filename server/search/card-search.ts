@@ -18,6 +18,7 @@ import { getProviderContext, withProviderContext } from "../lib/provider-context
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
+import { exExpansionName, normalizeObservedFinish } from "./identity-values.ts";
 import { identityCandidateIds, meetsSellerFeedbackFloor, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { usesGradedQueue } from "../../shared/graded-queue.ts";
 import { saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
@@ -144,9 +145,7 @@ function finishOf(value: string | null): CardSearchRequest["finish"] | null {
     if (!value) return null;
     const normalized = plainText(value).replace(/\b(?:normal|regular) wear(?: and tear)?\b/g, "");
     if (/\breverse\b/.test(normalized) && /\b(?:holo|holofoil|holographic|foil)\b/.test(normalized)) return "reverse-holo";
-    if (/\b(?:non holo|non holofoil|nonholo|nonholofoil|non holographic|non foil|regular|normal)\b/.test(normalized)) return "non-holo";
-    if (/\b(?:holo|holofoil|holographic|foil)\b/.test(normalized)) return "holo";
-    return null;
+    return normalizeObservedFinish(normalized) ?? null;
 }
 function editionOf(value: string): CardSearchRequest["edition"] | null {
     const normalized = plainText(value);
@@ -170,7 +169,10 @@ const SET_ALIASES: Record<string, string> = {
     base: "base set", "scarlet violet 151": "151", "sv 151": "151", "sv3 5 151": "151",
     "sword shield evolving skies": "evolving skies", "swsh evolving skies": "evolving skies", "swsh07 evolving skies": "evolving skies",
 };
-const normalizedSet = (value: string) => { const key = setKey(catalogSetName(value)); return SET_ALIASES[key] ?? key; };
+const normalizedSet = (value: string) => {
+    const key = setKey(catalogSetName(value));
+    return exExpansionName(value) ?? SET_ALIASES[key] ?? key;
+};
 function speciesOf(name: string) {
     let result = plainText(name).replace(/^(?:team )?[a-z]+ s /, "");
     for (const form of FORM_WORDS) result = result.replace(new RegExp(`\\b${form}\\b`, "g"), " ");

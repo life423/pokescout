@@ -1,4 +1,4 @@
-import { structuralDamage } from "./structural-damage.ts";
+import { separateDamageClaims, structuralDamage } from "./structural-damage.ts";
 import type { ConditionAssessment } from "../../shared/listing-review.ts";
 
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
@@ -104,15 +104,9 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
             pattern.test(part) && !/\b(?:no|never|without|not a|not an)\s+(?:matching |visible )?(?:line|mark|scuff|scratch|diagonal)\b/i.test(part)));
     const crossLine = /\b(?:(?:diagonal|long|horizontal|vertical) line|line (?:runs |extends )?(?:across|crosses))\b/i;
     const mark = /\b(?:line|mark|scuff|scratch)\b/i;
-    // A seller may show the same line in a wide shot and a close-up. If
-    // the cited observation still leaves a possible fold open, neither a
-    // normal grade nor a definite damage label is justified.
-    const possibleFold = /\b(?:possible|potential|suspected|may be|might be|could be|cannot rule out|can't rule out)\b[^.;!?]{0,52}\b(?:crease|bend|fold)\b|\b(?:crease|bend|fold) (?:cannot|can't|could not) be ruled out\b/i;
-    if (!findings.some(observedCrease) && findings.some(f => f.photoIndices.length && /\b(?:line|linear mark)\b/i.test(f.detail) &&
-        f.detail.split(/[.!?;]|\bbut\b/i).some(part => possibleFold.test(part) &&
-            !/\b(?:sleeve|holder|toploader|slab|not a|no (?:visible |possible )?|without)\b/i.test(part)))) {
+    if (unresolvedPhotoFold(reading)) {
         return { ...reading, ...noGrades, condition: null, confidence: "low",
-            summary: "A visible line may be a fold. Another angle is needed to check it." };
+            summary: "Another angle is needed to check a possible fold." };
     }
     const uncertain = [reading.summary, ...findings.map(f => f.detail)].some(text =>
         /\b(?:glare|reflection|holder|sleeve)\w*\b.*\b(?:obscure\w*|limit\w*|uncertain|may|could|unclear)\b/i.test(text));
@@ -131,7 +125,7 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
         return { ...reading, ...noGrades, condition: null, confidence: "low",
             summary: "Several lines cross the card. Another angle is needed to tell whether they are folds." };
     // Prose without supporting photo evidence is a conflict, not a numeric grade.
-    if (structuralDamage(reading.summary) && !findings.some(observedCrease))
+    if (photoStructure(reading.summary) === "confirmed" && !findings.some(observedCrease))
         return { ...reading, ...noGrades, condition: null, confidence: "low" };
     const obscured = findings.some(item => item.area === "surface" &&
         /\b(?:glare|reflection)\b.*\b(?:prevents?|blocks?|obscures?|hides?)\b.*\b(?:judging|assessing|evaluating|most|entire|whole|all)\b/i.test(item.detail) &&
@@ -143,10 +137,58 @@ export function validateConditionAssessment(input: unknown, photoCount: number, 
     return withinFindings(reading, usage);
 }
 
+// Consume only negated wear lists. An arbitrary span after "no" can swallow
+// a second, independent finding ("no scratch on front and a crease on back").
+function photoClaim(part: string): string {
+    return part.toLowerCase()
+        .replace(/\b(?:creas(?:e[ds]?|ing)|bend(?:s|ing)?|bent|fold(?:ed|s|ing)?)\b/g, "fold")
+        .replace(/\b(?:no|without|not a|not an)\s+(?:(?:a|an|any|other|evidence of|visible|definite|clear|obvious|distinct|clearly|identifiable|discernible|observed|apparent|deep|severe|major|minor|large|noticeable|prominent|card|corner|surface|holo|foil|scratch(?:es)?|scuffs?|marks?|stains?|dents?|damage|fold|or|and)[\s,]+){0,12}fold\b(?![- ]like\b)/g, "no mark")
+        .replace(/\b(card|copy) in (?:a |the )?(?:clear )?(?:sleeve|holder|toploader)\b/g, "$1");
+}
+
+function possiblePhotoFold(words: string): boolean {
+    if (!/\bfold\b/.test(words)) return false;
+    const alternative = /\b(?:or|versus|vs)\b/.test(words);
+    const holder = /\b(?:on|in|of) (?:the |a )?(?:sleeve|holder|toploader|slab|case)\b|\b(?:sleeve|holder|toploader|slab|case) (?:has|is|shows|fold)\b/.test(words);
+    if (holder && !(alternative && /\bcard\b/.test(words)) &&
+        !/\b(?:cannot|can't|unable to)\s+(?:tell|determine|exclude|rule out)\b/.test(words)) return false;
+    if (/\b(?:not (?:a |an )?|no (?:evidence of (?:a )?|visible |definite |possible |clear )?|without (?:a )?)(?:card )?fold\b|\bfold[- ]free\b/.test(words)) return false;
+    return words.includes("?") || /\bfold[- ]like\b|\bfold (?:is |was )?not (?:confirmed|ruled out|excluded)\b/.test(words) ||
+        /\b(?:possible|possibly|potential|suspected|may|might|could|appears to be|looks like|cannot|can't|unable to|unclear|uncertain|unconfirmed)\b.{0,70}\bfold\b/.test(words) ||
+        /\bfold (?:is |remains )?(?:possible|suspected|uncertain|unconfirmed|(?:cannot|can't|could not) be (?:ruled out|excluded|confirmed))\b/.test(words) ||
+        /\bfold or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:reflection|glare|print line|scratch|sleeve|scuff)\b/.test(words) ||
+        /\b(?:reflection|glare|print line|scratch|sleeve|scuff) or (?:a |an )?(?:(?:faint|slight|light|small|minor|subtle|thin) )?(?:card )?fold\b/.test(words);
+}
+
+// Photo prose only. Keep negative lists together, but separate "crease,
+// no dents" and "no creases, possible bend" into independent claims.
+function photoStructure(text: string): "confirmed" | "unresolved" | "none" {
+    let unresolved = false;
+    // Qualifiers about how far a known crease extends, lost colour or
+    // visibility from the other side do not negate the crease itself.
+    const parts = separateDamageClaims(text).split(/[.!;]|(?<=\?)|\b(?:but|however|although|though)\b|,\s*(?=(?:no|without|possible|potential|suspected|not visible from)\b)|\band\s+(?=(?:(?:a |an )?(?:possible|potential|suspected|confirmed)\b|a (?:visible|clear|crease|bend|fold)\b|(?:may|might|could) (?:reach|extend|continue)\b))|\bwithout (?=colou?r loss\b)/i);
+    for (const part of parts) {
+        const words = photoClaim(part);
+        if (possiblePhotoFold(words)) {
+            unresolved = true;
+            continue;
+        }
+        if (structuralDamage(words)) return "confirmed";
+    }
+    return unresolved ? "unresolved" : "none";
+}
+
+/** Use the same uncertainty gate on new assessments and already reviewed finalists. */
+export function unresolvedPhotoFold(assessment: ConditionAssessment): boolean {
+    const cited = assessment.findings.filter(f => f.photoIndices.length);
+    if (cited.some(observedCrease)) return false;
+    return cited.some(f => photoStructure(f.detail) === "unresolved") || photoStructure(assessment.summary) === "unresolved";
+}
+
 /** A positive, cited card crease matters even when its severity is understated. */
 export function observedCrease(finding: ConditionAssessment["findings"][number]): boolean {
     return ["minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
-        structuralDamage(finding.detail);
+        photoStructure(finding.detail) === "confirmed";
 }
 const affirmative = (text: string, pattern: RegExp) => text.split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
     !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b/i.test(part));

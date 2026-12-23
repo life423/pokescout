@@ -57,6 +57,8 @@ test("standalone loopback receiver gets a trusted key and cleans its shared stor
     assert.equal(challenge.status, 200);
     assert.match((await challenge.json()).challengeResponse, /^[a-f0-9]{64}$/);
     const file = path.join(dir, "price-cache", "a".repeat(40) + ".json");
+    // The standalone receiver may start before the first app cache write.
+    await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, JSON.stringify({ savedAt: new Date().toISOString(), data: { seller: { username: "private-fixture" }, grade: 8 } }));
     const body = JSON.stringify({ metadata: { topic: "MARKETPLACE_ACCOUNT_DELETION", schemaVersion: "1.0" },
         notification: { notificationId: "event-fixture", data: { username: "private-fixture" } } });

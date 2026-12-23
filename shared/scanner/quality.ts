@@ -7,7 +7,7 @@
 import { isHardHolder, type Holder, type ShotKind } from "./capture-plan.ts";
 
 /** Bumped whenever a threshold or rule changes, so a bundle says which checks passed it. */
-export const CHECK_VERSION = "scanner-quality-1";
+export const CHECK_VERSION = "scanner-quality-3";
 
 /** The client draws each photo's guide area into a frame this long on its long side before checking it. */
 export const ANALYSIS_LONG_SIDE = 192;
@@ -17,7 +17,7 @@ export interface LumaFrame { data: Float32Array; width: number; height: number }
 
 export const SCAN_ISSUES = [
     "too-dark", "too-bright", "blurry", "glare", "glare-on-holder",
-    "off-frame", "partly-off-frame", "label-unreadable", "no-shine", "shine-unchanged",
+    "off-frame", "partly-off-frame", "corner-missing", "label-unreadable", "no-shine", "shine-unchanged",
 ] as const;
 export type ScanIssue = typeof SCAN_ISSUES[number];
 export type Verdict = "good" | "warn" | "retake";
@@ -29,7 +29,8 @@ export const SCAN_ISSUE_TEXT: Record<ScanIssue, string> = {
     glare: "Glare on the card. Tilt it away from the light.",
     "glare-on-holder": "Glare on the plastic. Tilt the phone a little so the light slides off.",
     "off-frame": "The card isn't in the guide. Fill the guide with the card.",
-    "partly-off-frame": "Part of the card is outside the guide.",
+    "partly-off-frame": "Show all four corners against a plain, contrasting background.",
+    "corner-missing": "Show both edges of the requested corner against a plain background.",
     "label-unreadable": "The label isn't sharp enough to read. Move closer and hold steady.",
     "no-shine": "No shine on the foil yet. Tilt the card toward a light.",
     "shine-unchanged": "This looks like the front photo. Tilt the card until the shine moves.",
@@ -158,6 +159,63 @@ export function frameChange(a: LumaFrame, b: LumaFrame, share: Region = { x0: 0,
 
 const isCorner = (kind: ShotKind) => kind.startsWith("corner-");
 
+/** RMS change in the central artwork after removing a linear exposure
+ * change. A new exposure of the same texture is not a new card face.
+ * Incomparable sizes require a manual shutter. */
+export function faceChange(a: LumaFrame, b: LumaFrame): number | null {
+    if (a.width !== b.width || a.height !== b.height) return null;
+    const r = pixelRegion(a, { x0: 0.12, y0: 0.12, x1: 0.88, y1: 0.88 });
+    let n = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+    for (let row = r.y0; row < r.y1; row++) for (let col = r.x0; col < r.x1; col++) {
+        const i = row * a.width + col, u = a.data[i]!, v = b.data[i]!;
+        n++; x += u; y += v; xx += u * u; yy += v * v; xy += u * v;
+    }
+    if (!n) return null;
+    const variance = xx - x * x / n;
+    const covariance = xy - x * y / n;
+    if (variance <= 0) return null;
+    return Math.sqrt(Math.max(0, (yy - y * y / n - covariance ** 2 / variance) / n));
+}
+
+// Search each corner in local coordinates, with both axes pointing into
+// the card. Require two sustained boundaries ending at the same place.
+// This is an advisory framing check, never a finding about card wear.
+function cornerInFrame(frame: LumaFrame, right: boolean, bottom: boolean, close: boolean, inset: number) {
+    const { width, height, data } = frame;
+    if (Math.min(width, height) < 32) return false;
+    const at = (x: number, y: number) => data[(bottom ? height - 1 - y : y) * width + (right ? width - 1 - x : x)]!;
+    // The close-up bracket starts 22% from the side and 22–32% from
+    // the end. Full views have much less padding around the guide.
+    const start = close ? 0.08 : 0;
+    const end = close ? 0.45 : inset + 0.09;
+    const radius = Math.max(2, Math.round(Math.min(width, height) * (close ? 0.045 : 0.02)));
+    function boundary(x: number, y: number, horizontal: boolean) {
+        const length = Math.round((horizontal ? width : height) * (close ? 0.38 : 0.16));
+        const sample = (along: number, across: number) =>
+            horizontal ? at(x + along, y + across) : at(x + across, y + along);
+        let positive = 0, negative = 0, count = 0, texture = 0;
+        for (let d = radius * 2; d <= length; d++) {
+            const outside = sample(d, -radius);
+            const delta = sample(d, radius) - outside;
+            // Detail continuing outside an apparent edge could be printed
+            // artwork. Prompt for a plain background instead of auto-taking it.
+            if (Math.abs(outside - sample(d - 2, -radius)) > 12) texture++;
+            if (delta >= LIMITS.edgeStep) positive++;
+            if (delta <= -LIMITS.edgeStep) negative++;
+            count++;
+        }
+        // Repeating bars continue past the apparent corner.
+        return count > 0 && texture <= count * .25 && Math.max(positive, negative) >= count * 0.8 &&
+            Math.abs(sample(-radius, radius) - sample(-radius, -radius)) < LIMITS.edgeStep;
+    }
+    for (let y = Math.max(radius, Math.floor(height * start)); y <= height * end; y += radius) {
+        for (let x = Math.max(radius, Math.floor(width * start)); x <= width * end; x += radius) {
+            if (boundary(x, y, true) && boundary(x, y, false)) return true;
+        }
+    }
+    return false;
+}
+
 /** Checks one photo for its step. Blocking problems make it a retake; the rest are warnings the person may send anyway. */
 export function assessShot(frame: LumaFrame, context: ShotContext): QualityReport {
     const { kind, holder } = context, inset = context.inset ?? DEFAULT_INSET;
@@ -194,12 +252,17 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
         else if (metrics.glareShare > LIMITS.glareWarn || metrics.glareHotspot > LIMITS.hotspotRetake / 2) warn.push(glareIssue);
     }
 
-    if (!isCorner(kind) && context.checkFraming !== false) {
+    if (isCorner(kind)) {
+        if (!cornerInFrame(frame, kind.endsWith("-right"), kind.includes("-bottom-"), true, inset))
+            warn.push("corner-missing");
+    } else if (context.checkFraming !== false) {
         // A hard holder's own edge sits just outside the card, so look a little wider for the card's.
         metrics.sidesFound = sidesOnGuide(frame, inset, isHardHolder(holder) || holder === "slab" ? 0.13 : 0.09);
         const framingMatters = kind !== "tilt";
         if (metrics.sidesFound <= 2) (framingMatters ? retake : warn).push("off-frame");
-        else if (metrics.sidesFound === 3) warn.push("partly-off-frame");
+        else if (metrics.sidesFound === 3 || (kind === "front" || kind === "back") &&
+            [false, true].some(right => [false, true].some(bottom => !cornerInFrame(frame, right, bottom, false, inset))))
+            warn.push("partly-off-frame");
     }
 
     const verdict: Verdict = retake.length ? "retake" : warn.length ? "warn" : "good";

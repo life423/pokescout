@@ -1,7 +1,7 @@
 import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import { rawConditionFilters, type RawConditionFilter } from "../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isLibraryImage, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import { ZipPrompt } from "./ZipPrompt";
@@ -12,7 +12,7 @@ import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import orbitStyles from "./Orbit.module.css";
 import { foilTilt } from "../foil.ts";
 import { SearchProgress } from "./SearchProgress";
-import type { CheckedPhoto, RailListing } from "../search-progress-view";
+import { startCheck, type CheckedPhoto, type RailListing } from "../search-progress-view";
 import { PriceRail } from "./PriceRail";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
@@ -23,7 +23,7 @@ import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
-import { listingChatReady, selectedReference, interpretationText, photoCheckNote } from "../search-workflow";
+import { listingChatReady, selectedReference, interpretationText, photoCheckNote, cardTitle, splitTitle } from "../search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
@@ -37,6 +37,7 @@ import { stopPendingListingRequests, type GalleryLoadStates } from "../listing-r
 import { AuctionResults } from "./auctions/AuctionResults";
 import { ListingTypeSwitch, type ListingType } from "./auctions/ListingTypeSwitch";
 import { useAuctionRun } from "./auctions/useAuctionRun.ts";
+import type { AuctionWindow } from "../../../shared/auctions/types.ts";
 
 type SearchInput = { name: string; number: string; set: string; finish: string; condition: string; grader: string; grade: string; edition: string; minPrice: string; maxPrice: string };
 type Listing = SearchListing;
@@ -55,6 +56,9 @@ function fieldsFor(criteria: CardSearchRequest): SearchInput {
 const searchCostText = (usd: number) => usd < 1 ? `${(usd * 100).toFixed(1)}¢` : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(usd);
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 const finishLabels = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
+const editionLabels: Record<string, string> = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" };
+const titleFor = (card: { name: string; set: string; number: string }, { edition, finish }: SearchInput, year: number | null | undefined) =>
+    cardTitle(card, year, edition !== "any" && (editionLabels[edition] ?? edition), finish !== "any" && (finishLabels[finish as keyof typeof finishLabels] ?? finish));
 const time = (value: string) => new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const priceRangeLabel = (range: NonNullable<SearchResult["priceRange"]>) => range.minPrice === null ? `Up to ${money(range.maxPrice)}`
     : range.maxPrice === null ? `${money(range.minPrice)} and up` : `${money(range.minPrice)}–${money(range.maxPrice)}`;
@@ -111,7 +115,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const lastOption = useRef<OptionKey>("card");
     if (openOption) lastOption.current = openOption;
     const shownOption = openOption ?? lastOption.current;
-    const toggleOption = (key: OptionKey) => setOpenOption(current => current === key ? null : key);
+    const closeOption = () => {
+        searchForm.current?.querySelector<HTMLButtonElement>('[aria-controls="search-option-panel"][aria-expanded="true"]')?.focus();
+        setOpenOption(null);
+    };
     const focusOption = (key: OptionKey) => { setOpenOption(key); requestAnimationFrame(() => searchForm.current?.querySelector<HTMLElement>(`[data-option="${key}"] [aria-pressed="true"], [data-option="${key}"] input`)?.focus()); };
     const [busy, setBusy] = useState(false);
     const [phase, setPhase] = useState<"understanding" | "searching" | "reviewing" | "refreshing" | "assessing" | "comparing">("searching");
@@ -123,6 +130,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [listingType, setListingType] = useState<ListingType>("buy-now");
     const listingTypeNow = useRef<ListingType>("buy-now");
     const auctions = useAuctionRun();
+    // Outlives an edit, which clears the auctions themselves.
+    const auctionWindow = useRef<AuctionWindow>(10);
+    const showAuctionWindow = (windowHours: AuctionWindow) => { auctionWindow.current = windowHours; void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined }); };
     const [valueOpen, setValueOpen] = useState(false);
     const [favoriteValue, setFavoriteValue] = useState<Favorite | null>(null);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
@@ -164,8 +174,16 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const galleryRequests = useRef(new Map<string, AbortController>());
     const [resultCriteria, setResultCriteria] = useState<(SearchInput & { year: number }) | null>(null);
     const controller = useRef<AbortController | null>(null);
-    const searchField = useRef<HTMLInputElement>(null);
+    const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
+    const optionPanel = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!openOption || !window.matchMedia("(max-width: 40rem)").matches) return;
+        // Reveal only as much as needed. A touch should not focus a price
+        // or printing field and summon the keyboard before it is chosen.
+        optionPanel.current?.scrollIntoView({ block: "nearest",
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }, [openOption]);
     const searchBar = useRef<HTMLDivElement>(null);
     const maxPriceField = useRef<HTMLInputElement>(null);
     const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -175,8 +193,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     // A previously selected filter is a default when the buyer types a new description.
     const changedAfterText = useRef(new Set<keyof SearchInput>());
     const originalIntent = useRef<{ input: string; name: string } | null>(null);
+    // What the box says for the current fields: the words that were searched, or a reattached card's year.
+    const [boxWords, setBoxWords] = useState<{ name: string; set: string; number: string } & ({ text: string } | { year: number | undefined }) | null>(null);
+    const titleParts = useRef({ set: "", number: "" });
     const planHeading = useRef<HTMLHeadingElement>(null);
     const printingHeading = useRef<HTMLHeadingElement>(null);
+    const choosingPrinting = printingGroups.length > 0;
+    useEffect(() => {
+        if (!choosingPrinting || !printingHeading.current) return;
+        // Only one next step. Keep the first choice in reach without moving
+        // the buttons under a finger while a long picker is coming into view.
+        printingHeading.current.focus({ preventScroll: true });
+        printingHeading.current.closest("section")?.scrollIntoView({ block: "start", behavior: "instant" });
+    }, [choosingPrinting]);
     const budgetError = form.minPrice !== "" && form.maxPrice !== "" && Number(form.minPrice) > Number(form.maxPrice)
         ? "Maximum price must be at least the minimum price." : "";
     useEffect(() => () => { chatRequests.current.forEach(request => request.abort()); }, []);
@@ -223,7 +252,23 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         window.addEventListener("storage", storage);
         return () => { active = false; shipping.abort(); seq.current++; galleryRequests.current.forEach(request => request.abort()); controller.current?.abort(); window.removeEventListener(SHIPPING_DESTINATION_SAVED, saved); window.removeEventListener("focus", saved); window.removeEventListener("storage", storage); };
     }, []);
+    // An identified card shows its whole title. Until then the box keeps the words that were searched.
+    const selectedCard = selectedReference(plan, selectedCatalogId, form);
+    const boxText = selectedCard ? titleFor(selectedCard, form, selectedCard.year)
+        : boxWords && boxWords.name === form.name && boxWords.set === form.set && boxWords.number === form.number
+            ? "text" in boxWords ? boxWords.text : titleFor(form, form, boxWords.year) : form.name;
+    // The box grows to fit a long title. Browsers without field-sizing get the height set here.
+    useLayoutEffect(() => {
+        const box = searchField.current;
+        if (!box || CSS.supports("field-sizing", "content")) return;
+        const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; };
+        fit();
+        window.addEventListener("resize", fit);
+        return () => window.removeEventListener("resize", fit);
+    }, [boxText]);
     function clearReviews() {
+        // Auctions found for the last card, filters or ZIP never stay under changed ones.
+        auctions.reset();
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
@@ -234,15 +279,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (key === "name") {
             originalIntent.current = null;
             changedAfterText.current.clear();
+            // The first edit of a shown title starts from the card it names.
+            if (boxText !== form.name) titleParts.current = selectedCard ?? form;
+            setBoxWords(null);
         } else changedAfterText.current.add(key);
         if (busy) { controller.current?.abort(); seq.current++; setBusy(false); }
         manualFields.current.add(key);
         if (["name", "number", "set"].includes(key)) { setPlan(null); setSelectedCatalogId(null); setChoicesOpen(true); }
+        const kept = splitTitle(value, titleParts.current);
         setForm(previous => {
             const next = { ...previous, [key]: value };
             // A new name also replaces an unsubmitted favorite's automatic printing.
             if (key === "name") for (const field of ["number", "set", "finish", "edition", "grader", "grade", "condition"] as const) {
-                if (!manualFields.current.has(field)) next[field] = initial[field];
+                if (!manualFields.current.has(field)) next[field] = field === "set" || field === "number" ? kept[field] : initial[field];
             }
             return next;
         });
@@ -253,6 +302,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setSelectedCatalogId(null);
         setOpenOption(null);
         setError("");
+        setBoxWords(null); titleParts.current = { set: "", number: "" };
         originalIntent.current = null;
         changedAfterText.current.clear();
         const keepLabel = form.grader !== "raw" && (manualFields.current.has("grader") || manualFields.current.has("grade"));
@@ -284,6 +334,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         event?.preventDefault();
         const input = selection?.fields ?? form;
         if (!input.name.trim() || busy && !selection) return;
+        const shownWords = boxText.trim();
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
@@ -297,7 +348,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         let body = { ...input, year: selection?.plan.year ?? 0, name: input.name.trim(), number: input.number.trim(), set: input.set.trim() };
         let preparationId = selection?.plan.preparationId;
         let catalogId = selection ? selection.catalogId ?? selectedCatalogId : null;
-        auctions.reset();
         setSubmitted(JSON.stringify(input));
         requestAnimationFrame(() => statusPanel.current?.scrollIntoView({ block: "nearest", behavior: "auto" }));
         try {
@@ -314,7 +364,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     else if (manualFields.current.has(key) || key === "grade" || body[key] !== initial[key]) defaults[key] = body[key];
                 }
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
-                    body: JSON.stringify({ input: interpretationText(originalIntent.current, body.name), defaults, overrides }), signal: request.signal });
+                    body: JSON.stringify({ input: originalIntent.current ? interpretationText(originalIntent.current, body.name) : splitTitle(body.name, titleParts.current).rest, defaults, overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
                 if (understood.status === 402 && current === seq.current && !request.signal.aborted) {
                     setLimitNote(prepared.error || "No searches are available right now.");
@@ -326,14 +376,21 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 originalIntent.current = { input: prepared.input, name: prepared.criteria.name };
                 const next = fieldsFor(prepared.criteria);
                 setForm(next); setSubmitted(JSON.stringify(next)); setTypedGrade(null);
+                setBoxWords({ text: shownWords, name: next.name, set: next.set, number: next.number });
+                let keptPick = false;
                 if (prepared.catalogStatus !== "skipped" || prepared.requiresReview) {
                     setPlan(prepared);
-                    const exactChoice = prepared.catalogStatus === "matched" && prepared.choices.length === 1;
-                    setChoicesOpen(prepared.requiresReview && !exactChoice);
-                    setSelectedCatalogId(exactChoice ? prepared.choices[0]!.catalogId : null);
-                    catalogId = exactChoice ? prepared.choices[0]!.catalogId : null;
+                    // A card already picked stays picked through a retry, unless a filter now rules it out.
+                    const card = prepared.catalogStatus === "matched" && prepared.choices.length === 1 ? prepared.choices[0]
+                        : prepared.choices.find(choice => choice.catalogId === selectedCatalogId &&
+                            (next.edition === "any" || !choice.edition || choice.edition === next.edition) &&
+                            (next.finish === "any" || !choice.finishes.length || choice.finishes.some(finish => finish === next.finish)));
+                    keptPick = Boolean(card) && prepared.choices.length > 1 && (next.finish !== "any" || manualFields.current.has("finish"));
+                    setChoicesOpen(prepared.requiresReview && !card);
+                    setSelectedCatalogId(card?.catalogId ?? null);
+                    catalogId = card?.catalogId ?? null;
                 }
-                if (prepared.requiresReview) {
+                if (prepared.requiresReview && !keptPick) {
                     setOpenOption(null);
                     requestAnimationFrame(() => { planHeading.current?.focus({ preventScroll: true }); planHeading.current?.closest("section")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" }); });
                     return;
@@ -346,7 +403,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             if (preparationId) setPlan(previous => previous && { ...previous, preparationId: undefined });
             if (listingTypeNow.current === "auction") {
                 setResultCriteria({ ...body });
-                void auctions.start({ criteria: body as unknown as CardSearchRequest, catalogId, preparationId, windowHours: auctions.state.request?.windowHours ?? 10 })
+                void auctions.start({ criteria: body as unknown as CardSearchRequest, catalogId, preparationId, windowHours: auctionWindow.current })
                     .finally(() => gate?.onSearchSent());
                 return;
             }
@@ -435,7 +492,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 const source = workflow.current?.data, listing = source && [...source.verified, ...source.candidates].find(item => item.id === id), image = listing?.image;
                 // A listing that already has a first look is back for its condition check.
                 const look = usesGradedQueue(workflow.current?.criteria ?? criteria) ? "label" as const : workflow.current?.reviews[id]?.result ? "condition" as const : "identity" as const;
-                if (image) setCheckedPhotos(previous => [{ id, image, title: listing?.title, verdict: "busy" as const, look }, ...previous.filter(photo => photo.id !== id)]);
+                if (image) setCheckedPhotos(previous => startCheck(previous, { id, image, title: listing?.title, look }));
             } },
             reviewed: (id, entry) => { if (active() && workflow.current) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
@@ -477,7 +534,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
-        if (outcome.status === "needs-selection") requestAnimationFrame(() => printingHeading.current?.focus({ preventScroll: true }));
         return result;
     }
     /** Reattach to a search after a refresh. A finished run replays; a running one continues. */
@@ -491,6 +547,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 if (data.shippingDestination !== knownZip.current) { stopSearchRun(data.searchId); request.abort(); setError("The delivery ZIP changed. Run a new search for current prices."); return; }
                 const fields = fieldsFor(criteria);
                 setResumeId(null); setForm(fields); setSubmitted(JSON.stringify(fields));
+                if (fields.set && fields.number) setBoxWords({ name: fields.name, set: fields.set, number: fields.number, year: criteria.year });
                 setResultCriteria({ ...fields, year: criteria.year ?? 0 });
             });
         } catch (cause) {
@@ -512,13 +569,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     }
     function chooseListingType(next: ListingType) {
         listingTypeNow.current = next; setListingType(next);
-        if (next === "buy-now") auctions.reset();
+        if (next === "buy-now") { auctions.reset(); auctionWindow.current = 10; }
     }
     function newSearch() {
-        auctions.reset();
+        auctionWindow.current = 10;
         controller.current?.abort(); controller.current = null; seq.current++; clearReviews();
         // Keep a collector's explicit choice across cards. A condition parsed from one query belongs to that card.
         const keepCondition = form.grader === "raw" && manualFields.current.has("condition") && form.condition !== "any";
+        setBoxWords(null); titleParts.current = { set: "", number: "" };
         originalIntent.current = null; manualFields.current.clear(); changedAfterText.current.clear();
         if (keepCondition) manualFields.current.add("condition");
         setForm(keepCondition ? { ...initial, condition: form.condition } : initial); setPlan(null); setSelectedCatalogId(null);
@@ -595,9 +653,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const setAside = ranked?.rows.filter(item => !priceOnly(item) && !deferred(item) && !checkedCopy(item.id) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result).length;
     const assessedCount = Object.values(reviewStates).filter(entry => entry.result?.reviewStage === "condition" && entry.result.analysisOutcome === "assessed").length;
-    const selectedCard = selectedReference(plan, selectedCatalogId, form);
     const conditionLabel = !slab ? conditionNames[form.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
-    const editionLabel = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[form.edition] ?? form.edition;
+    const editionLabel = editionLabels[form.edition] ?? form.edition;
     const priceValue = form.minPrice && form.maxPrice ? `$${form.minPrice}–$${form.maxPrice}` : form.minPrice ? `From $${form.minPrice}` : form.maxPrice ? `Up to $${form.maxPrice}` : "Any";
     // A chip you have set is filled and carries a small picture; a chip left on Any stays a quiet outline.
     const optionChips: { key: OptionKey; label: string; value: string; set?: boolean; thumb?: string | null; swatch?: string; meter?: number }[] = [
@@ -650,18 +707,32 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <img src="/favorites/swsh7-215.png" alt="" /><img src="/favorites/sv3pt5-199.png" alt="" /><img src="/favorites/base1-4.png" alt="" />
             </div>
         </div></div></div>
-        <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}>
+        <form ref={searchForm} className={styles.searchForm} onSubmit={event => void search(event)} aria-busy={busy}
+            onKeyDown={event => {
+                if (event.key === "Escape" && openOption && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    closeOption();
+                }
+            }}>
             <div ref={searchBar} className={styles.searchRow}><span className={orbitStyles.glow} aria-hidden="true" />
-                <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><input id="card-name" ref={searchField} name="card-name" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={form.name} onChange={event => update("name", event.target.value)} /></label>
+                <label className={styles.searchInput}><SearchIcon /><span className={styles.visuallyHidden}>Card name</span><textarea id="card-name" ref={searchField} name="card-name" rows={1} enterKeyHint="search" autoComplete="off" placeholder="Try 1999 Charizard holo" maxLength={240} required value={boxText}
+                    onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) event.currentTarget.form?.querySelector<HTMLButtonElement>("button[type=submit]")?.click(); } }}
+                    onChange={event => update("name", event.target.value.replace(/[\r\n]+/g, " "))} /></label>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </div>
             <div className={styles.chipRow}><div className={styles.chips}>
-                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} data-set={chip.set || undefined} style={{ "--i": index } as CSSProperties} {...orbitHandlers} aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={() => toggleOption(chip.key)}>
+                {optionChips.map((chip, index) => <button key={chip.key} type="button" className={styles.chip} data-set={chip.set || undefined} style={{ "--i": index } as CSSProperties} {...orbitHandlers}
+                    aria-expanded={openOption === chip.key} aria-controls="search-option-panel" onClick={event => {
+                        if (openOption === chip.key) setOpenOption(null);
+                        else if (event.detail === 0) focusOption(chip.key);
+                        else setOpenOption(chip.key);
+                    }}>
                     {chip.set && chip.thumb && <img className={styles.chipThumb} src={chip.thumb} alt="" />}
                     {chip.set && chip.swatch && <span className={styles.chipSwatch} data-finish={chip.swatch} aria-hidden="true" />}
                     {chip.set && chip.meter && <span className={styles.chipMeter} aria-hidden="true">{[1, 2, 3, 4].map(step => <i key={step} data-on={step <= chip.meter! || undefined} />)}</span>}
-                    <span className={styles.chipLabel}>{chip.label}</span>{chip.value}<svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
+                    <span className={styles.chipLabel}>{chip.label}</span><span className={styles.chipValue}>{chip.value}</span>
+                    <svg className={styles.chevron} aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" stroke="currentColor" strokeWidth="1.6" fill="none" /></svg>
                 </button>)}
                 {!gate?.signedOut && <button type="button" className={styles.chip} data-set={zip ? "true" : undefined} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"}
                     onClick={() => shippingError ? onShippingSettings() : setZipPrompt("edit")}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z" /><circle cx="12" cy="10" r="2.5" /></svg>{shippingError ? "Check ZIP" : zip ?? "Add ZIP"}</button>}</div>
@@ -672,8 +743,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 </span>
             </div>
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
-                <div id="search-option-panel" role="group" aria-label={optionChips.find(chip => chip.key === shownOption)?.label} data-option={shownOption} className={styles.optionPanel}>
-                    <button type="button" className={styles.closePanel} aria-label="Close options" onClick={() => setOpenOption(null)}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button>
+                <div ref={optionPanel} id="search-option-panel" role="group" aria-label={optionChips.find(chip => chip.key === shownOption)?.label} data-option={shownOption} className={styles.optionPanel}>
+                    <button type="button" className={styles.closePanel} aria-label="Close options" onClick={closeOption}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button>
                     {shownOption === "card" && <>
                         <div><p className={styles.panelTitle}>Card type</p><div className={styles.choiceGrid}>{([["raw", "Ungraded"], ["PSA", "PSA"], ["CGC", "CGC"], ["BGS", "BGS"]] as const).map(([value, label]) => <button key={value} type="button" className={styles.choice} aria-pressed={form.grader === value} onClick={() => { update("grader", value); if (value !== "raw" && !labelGrades(value).includes(form.grade)) update("grade", "9"); }}>{label}</button>)}</div></div>
                         {form.grader !== "raw" && <div><p className={styles.panelTitle}>Grade on the label</p><div className={`${styles.choiceGrid} ${styles.gradeGrid}`}>{labelGrades(form.grader).map(value => <button key={value} type="button" className={`${styles.choice} ${styles.number}`} aria-pressed={form.grade === value} onClick={() => update("grade", value)}>{value}</button>)}</div></div>}
@@ -716,9 +787,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 onSkip={zipPrompt === "search" ? () => { skippedZip.current = true; setZipPrompt(false); void search(); } : undefined} />}
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
+            {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
+            {thumbnail(selectedCard, form.edition, form.finish) && <img className={styles.artGlow} src={thumbnail(selectedCard, form.edition, form.finish)!} alt="" aria-hidden="true" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
             <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} finish={form.finish} pulled={pulledCard === selectedCard.catalogId} />
             <div key={`info-${selectedCard.catalogId}`} className={`${styles.yourCardInfo} ${pulledCard === selectedCard.catalogId ? styles.rolledIn : ""}`}>
-                <p className={styles.matched}>Catalog reference</p>
+                <p className={styles.matched}>The card you're after</p>
                 <h3 id="your-card-name" ref={planHeading} tabIndex={-1}>{selectedCard.name}</h3>
                 <dl className={styles.specs}>
                     <div><dt>Set</dt><dd>{selectedCard.set}</dd></div>
@@ -733,16 +806,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
-                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={styles.quietButton} onClick={() => setValueOpen(true)}>See its value</button>}
+                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
             </div>
         </section>}
         {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
-            {valueOpen && <AnyCardValue catalogId={selectedCard.catalogId} finishes={selectedCard.finishes} finish={form.finish !== "any" ? form.finish as "holo" : undefined}
+            {valueOpen && <AnyCardValue key={JSON.stringify([selectedCard.catalogId, form.finish, form.edition])}
+                catalogId={selectedCard.catalogId} finishes={selectedCard.finishes}
+                edition={form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : selectedCard.edition}
+                finish={form.finish !== "any" ? form.finish as "holo" : undefined}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
                     : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />}
         </Drawer>}
-        {plan && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
+        {plan && !choosingPrinting && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
             <p>{plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
@@ -752,35 +828,36 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>}
         </section>}
-        {printingGroups.length > 0 && <section className={styles.interpretation} aria-label="Choose a photographed printing">
-            <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
-            <p>These versions were identified in the seller photos. Choose one to compare {graded ? "graded copies and prices" : "condition and price"}.</p>
-            <div className={styles.catalogChoices}>{printingGroups.map(group => <button type="button" key={group.key} onClick={() => void continueWorkflow(group)}>
-                <strong>{group.card.name} · {group.card.number}</strong><span>{group.card.set} · {!group.criteria.finish || group.criteria.finish === "any" ? "Any finish" : finishLabels[group.criteria.finish]} · {group.listingIds.length} {group.listingIds.length === 1 ? "listing" : "listings"}</span>
-            </button>)}</div>
-        </section>}
         {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
         {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
             cardLabel={[resultCriteria?.name ?? form.name, resultCriteria?.number ?? form.number].filter(Boolean).join(" ") + (resultCriteria && resultCriteria.grader !== "raw" ? `, ${resultCriteria.grader} ${resultCriteria.grade}` : `, ${conditionLabel.toLowerCase()}`)}
-            onWindowChange={windowHours => void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined })}
+            onWindowChange={showAuctionWindow}
             onRetry={() => void auctions.start({ ...auctions.state.request!, preparationId: undefined })}
             onBuyNow={() => { chooseListingType("buy-now"); void search(); }} /> :
         <div className={styles.lay} data-rail={showSummary || undefined}>
         {!showSummary && statusBlock}
         <div className={styles.layMain}>
+        {choosingPrinting && <section className={`${styles.interpretation} ${styles.printingPicker}`} aria-label="Choose a photographed printing">
+            <h3 ref={printingHeading} tabIndex={-1}>Which version are you looking for?</h3>
+            <p>Choose a version from the seller photos to compare {graded ? "graded copies and prices" : "condition and price"}.</p>
+            <div className={styles.catalogChoices}>{printingGroups.map(group => <button type="button" key={group.key} onClick={() => void continueWorkflow(group)}>
+                <span className={styles.choiceText}><strong>{group.card.name} · {group.card.number}</strong><span>{group.card.set} · {!group.criteria.finish || group.criteria.finish === "any" ? "Any finish" : finishLabels[group.criteria.finish]} · {group.listingIds.length}{"\u00a0"}{group.listingIds.length === 1 ? "listing" : "listings"}</span></span>
+                <span className={styles.choiceGo} aria-hidden="true">Select →</span>
+            </button>)}</div>
+        </section>}
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
             <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
-        {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
+        {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
                 onClick={() => void (canReattach ? continueWorkflow() : search())}>{canReattach ? "Resume search" : "Try search again"}</button>}
         </div>}
-        {result && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
+        {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
@@ -813,7 +890,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </details>}
             {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || !listingChatReady(item, reviewStates[item.id], busy)} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
             {!busy && graded && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>These listings lacked a usable label, did not match the printing or fell outside your search settings.</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
-            {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
+            {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
         </div>

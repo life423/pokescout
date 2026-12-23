@@ -788,6 +788,92 @@ test("unknown availability preserves the photographic assessment without inventi
     assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
 });
 
+test("verify mode cannot keep a matching grade over fresh conflicting photo evidence", async () => {
+    const examples = ["number", "name", "finish", "anniversary", "stamp", "special", "unreadable-stamp", "same",
+        "number-bad-grade", "finish-bad-concerns", "bad-grade-only", "valid-concern-bad-grade", "possible-fold",
+        "mixed-concerns", "creased-bad-concerns", "number-changed-photo", "number-price-change", "finish-suffix"] as const;
+    for (const [index, example] of examples.entries()) {
+        const next = identity();
+        const marks = next.printingAssessment.observations;
+        if (example === "anniversary") marks[0] = { ...marks[0]!, value: "present", evidence: "Anniversary logo on the art." };
+        if (example === "stamp" || example === "unreadable-stamp")
+            marks.push({ feature: "variant-stamp", photoIndices: [1], value: example === "stamp" ? "present" : "unreadable",
+                evidence: example === "stamp" ? "STAFF stamp across art." : "Glare across art." });
+        const field = example.split("-")[0];
+        if (field === "number" || field === "name" || field === "finish") {
+            const value = field === "number" ? "11/102" : field === "name" ? "Raichu" :
+                example === "finish-suffix" ? "Holo (Reverse)" : "reverse-holo";
+            const row = next.observations.find(o => o.field === field)!;
+            Object.assign(row, { value, source: "photo", photoIndex: 1, evidence: "Visible on front: " + value });
+        }
+        const reply = fullOutput(next);
+        if (example === "possible-fold") reply.conditionAssessment.findings[1]!.detail = "A crease is possible near the lower edge.";
+        if (example === "creased-bad-concerns") reply.conditionAssessment.findings[1]!.detail = "A card crease crosses the border.";
+        if (example === "special") Object.assign(reply.identityReading, { issues: ["special-printing"] });
+        if (example.includes("bad-grade")) reply.conditionAssessment.findings[0]!.photoIndices = [999];
+        if (example.endsWith("bad-concerns") || example === "valid-concern-bad-grade")
+            reply.identityConcerns.push({ kind: "different-card", photoIndices: [example.endsWith("bad-concerns") ? 999 : 1],
+                evidence: "Different printed number on the other front." });
+        if (example === "mixed-concerns") reply.identityConcerns.push(
+            { kind: "different-card", photoIndices: [1], evidence: "The printed name is different." },
+            { kind: "stock-photo", photoIndices: [999], evidence: "Invalid index." });
+        const local = { ...input, criteria: { ...criteria, maxPrice: 50 }, searchId: "c23e726a-0323-442a-bd36-e57d5bed60" + index.toString(16).padStart(2, "0") };
+        let revision = 1, price = details.price, now = Date.parse("2026-12-01T01:00:00Z");
+        const cache = analysisCache(request => request.schemaName !== "listing_full_assessment_v2" ? identity() :
+            JSON.parse(request.prompt).analysisMode === "verify" ? reply : fullOutput());
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+            now: () => new Date(now), details: async () => ({ ...details, price }),
+            images: async urls => urls.map((url, i) => ({ url, dataUrl: "bytes-" + i + "-" + (i === 1 ? revision : 1) })) });
+        await reviewer(local);
+        const first = await reviewer({ ...local, mode: "deep" });
+        assert.equal(first.reviewStatus, "complete", example);
+        const original = await readReviewContext(local.searchId, local.listingId);
+        now += 1000;
+        if (example === "number-changed-photo") revision++;
+        const checked = await reviewer({ ...local, mode: "verify" });
+        const keep = example === "same" || example === "bad-grade-only";
+        assert.equal(checked.reviewStatus, keep ? "complete" : "insufficient-evidence", example);
+        if (!keep) {
+            assert.equal(checked.eligibleForComparison, false, example);
+            assert.equal(checked.conditionAssessment?.grade, null, example);
+            const stored = await readReviewContext(local.searchId, local.listingId);
+            assert.equal(stored?.review.eligibleForComparison, false, example);
+            if (example === "number-changed-photo") {
+                assert.notDeepEqual(stored?.photoEvidence, original?.photoEvidence, "bind the veto to the changed back");
+                assert.equal(stored?.review.checkedAt, new Date(now).toISOString());
+                assert.equal((await saveReviewContext(local.searchId, local.criteria, first, original?.photoEvidence)).eligibleForComparison,
+                    false, "a late write for the previous gallery cannot clear the newer veto");
+            }
+            assert.equal((await saveReviewContext(local.searchId, local.criteria, first, stored?.photoEvidence)).eligibleForComparison,
+                false, "a late earlier result cannot restore a withheld grade");
+            const calls = cache.calls.length;
+            if (example === "number-price-change") {
+                price = 60;
+                assert.equal((await reviewer({ ...local, mode: "deep" })).preflightExcluded, true);
+                price = details.price;
+            }
+            for (const mode of ["deep", "initial", "deep"]) {
+                const repeated = await reviewer({ ...local, mode });
+                assert.equal(repeated.eligibleForComparison, false, example + " replay " + mode);
+                assert.equal(repeated.conditionAssessment?.grade, null, example + " replay " + mode);
+            }
+            assert.equal(cache.calls.length, calls, "unchanged rejected evidence needs no repeat analysis");
+            now += 1000;
+            revision++;
+            const updated = await reviewer({ ...local, mode: "deep" });
+            assert.equal(updated.reviewStatus, "complete", example + " changed gallery");
+            if (example === "number-changed-photo") {
+                const latest = await readReviewContext(local.searchId, local.listingId);
+                await saveReviewContext(local.searchId, local.criteria, first, original?.photoEvidence);
+                const after = await readReviewContext(local.searchId, local.listingId);
+                assert.equal(after?.review.checkedAt, updated.checkedAt, "an older complete grade cannot displace the new one");
+                assert.deepEqual(after?.photoEvidence, latest?.photoEvidence);
+            }
+        }
+        assert.equal(cache.calls.filter(r => JSON.parse(r.prompt).analysisMode === "verify").length, 1, example);
+    }
+});
+
 test("verify mode keeps the stricter of two grades and refuses an ungraded copy", async () => {
     const strict = { ...condition(), condition: "lightly-played", grade: 5, cgcGrade: 5 };
     const kind = { ...condition(), grade: 9, cgcGrade: 9 };

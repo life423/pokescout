@@ -7,7 +7,15 @@ export type InspectedArea = "corners" | "edges" | "centering" | "surface";
 export interface CheckedPhoto {
     id: string; image: string; title?: string; verdict: "busy" | "pass" | "fail" | "unchecked"; look: Look; note?: string;
     findings?: Partial<Record<InspectedArea, string>>;
+    /** Passed its last check and is back for another: still in the running, so it keeps its place on the price rail. */
+    kept?: boolean;
 }
+/** A listing goes under review: its photo moves to the front, and a copy that already passed stays kept until the new verdict. */
+export function startCheck(photos: CheckedPhoto[], next: Pick<CheckedPhoto, "id" | "image" | "title" | "look">): CheckedPhoto[] {
+    const before = photos.find(photo => photo.id === next.id);
+    return [{ ...next, verdict: "busy", ...before && isKept(before) && { kept: true } }, ...photos.filter(photo => photo !== before)];
+}
+export const isKept = (photo: CheckedPhoto) => photo.verdict === "pass" || photo.verdict === "busy" && photo.kept === true;
 export const ruledOut = (photo: CheckedPhoto) => photo.verdict === "fail";
 
 export interface ReasonCount { note: string; count: number }
@@ -23,7 +31,7 @@ export interface RailListing { id: string; image: string | null; price: number; 
 export type RailState = "listed" | "busy" | "kept" | "ruled-out" | "unsure";
 export function railState(photo: CheckedPhoto | undefined): RailState {
     if (!photo) return "listed";
-    return photo.verdict === "busy" ? "busy" : photo.verdict === "pass" ? "kept" : photo.verdict === "fail" ? "ruled-out" : "unsure";
+    return isKept(photo) ? "kept" : photo.verdict === "busy" ? "busy" : photo.verdict === "fail" ? "ruled-out" : "unsure";
 }
 
 export interface PriceAxis { min: number; max: number; ticks: number[]; log: boolean }
@@ -58,16 +66,22 @@ export function railPosition(price: number, axis: Pick<PriceAxis, "min" | "max">
     return Math.min(1, Math.max(0, at));
 }
 
-/** Stems for kept copies that would overlap their neighbour step up a level, so close prices stay readable.
- * A copy with no free level gets -1: it shows as a kept point on the axis without a photo, so a crowded stretch stays legible. */
-export function stemLevels(positions: number[], minGap: number, levels = 3): number[] {
-    const order = positions.map((position, index) => ({ position, index })).sort((a, b) => a.position - b.position);
-    const lastAt = Array<number>(levels).fill(-Infinity), result = Array<number>(positions.length).fill(-1);
-    for (const { position, index } of order) {
-        // A raised stem passes through the row below, so it also needs half a label's room from the last copy on each lower row.
-        const level = lastAt.findIndex((previous, at) => position - previous >= minGap && lastAt.slice(0, at).every(below => position - below >= minGap / 2));
-        if (level === -1) continue;
-        lastAt[level] = position; result[index] = level;
+/** One kept copy on the rail: where it stands (px) and the room its photo and price label need (px). */
+export interface RailSeat { id: string; at: number; room: number }
+/** Close kept copies stand on different rows so their photos and prices stay readable; -1 is a point on the axis without a
+ * photo. Copies already seated keep their row while it still fits, so a new arrival never takes a photo off the rail. */
+export function seatRail(copies: RailSeat[], rows: number, seated: ReadonlyMap<string, number> = new Map()): Map<string, number> {
+    const levels = new Map<string, number>(), placed: Array<RailSeat & { level: number }> = [];
+    // A raised stem passes through the rows below it, so it also needs half of each lower label's room.
+    const clear = (copy: RailSeat, level: number) => placed.every(other => Math.abs(copy.at - other.at) >=
+        (other.level === level ? (copy.room + other.room) / 2 : (other.level < level ? other.room : copy.room) / 2));
+    const seat = (copy: RailSeat, level: number) => { levels.set(copy.id, level); if (level >= 0) placed.push({ ...copy, level }); };
+    const byPlace = [...copies].sort((a, b) => a.at - b.at);
+    for (const copy of byPlace) {
+        const level = seated.get(copy.id) ?? -1;
+        if (level >= 0 && level < rows && clear(copy, level)) seat(copy, level);
     }
-    return result;
+    for (const copy of byPlace) if (!levels.has(copy.id))
+        seat(copy, Array.from({ length: rows }, (_, level) => level).find(level => clear(copy, level)) ?? -1);
+    return levels;
 }

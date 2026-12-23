@@ -106,9 +106,6 @@
 @keyframes sweep { to { transform: translateY(560%); } }
 .step { font-size: var(--text-lg); font-weight: 650; animation: step 360ms var(--ease-out) both; }
 @keyframes step { from { opacity: 0; transform: translateY(6px); } }
-.progress { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; }
-.progress li { width: 26px; height: 4px; border-radius: var(--radius-pill); background: var(--surface-raised); transition: background-color var(--dur-slow) ease; }
-.progress li[data-done] { background: var(--stage-condition); }
 
 /* Result */
 .result { display: grid; gap: var(--space-5); animation: settle var(--dur-slow) var(--ease-out) both; }

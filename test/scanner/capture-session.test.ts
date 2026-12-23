@@ -7,6 +7,32 @@ import { shot } from "./fixtures.ts";
 const run = (state: CaptureState, ...actions: CaptureAction[]) => actions.reduce(captureReducer, state);
 const AT = "2026-12-20T22:00:00.000Z";
 
+test("stationary duplicate is refused before a second face can become ready, in either order", () => {
+    for (const first of ["front", "back"] as const) {
+        const second = first === "front" ? "back" : "front";
+        const start = resumeCapture({ startAt: second, shots: [shot(first)], at: AT });
+        for (const source of ["camera-auto", "camera", "file"] as const) {
+            const same = shot(second, { image: shot(first).image, source });
+            assert.equal(captureReducer(start, { type: "take", shot: same }), start);
+        }
+    }
+});
+
+test("Grade reviews two different faces, preserves optional shots on skip and reviews a targeted replacement", () => {
+    const start = resumeCapture({ startAt: "front", at: AT, reviewAfterFaces: true });
+    const reviewed = run(start, { type: "take", shot: shot("front") }, { type: "take", shot: shot("back") });
+    assert.ok(readyToSend(reviewed));
+    const added = run(reviewed, { type: "retake", kind: "corner-bottom-right" }, { type: "take", shot: shot("corner-bottom-right") });
+    const kept = run(added, { type: "retake", kind: "corner-bottom-right" }, { type: "skip" });
+    assert.deepEqual(kept.shots, added.shots);
+    assert.ok(readyToSend(kept));
+    const target = resumeCapture({ startAt: "back", shots: Object.values(kept.shots), at: AT, reviewAfterFaces: true });
+    const fixed = run(target, { type: "take", shot: shot("back") });
+    assert.ok(readyToSend(fixed));
+    assert.equal(fixed.shots.back!.retakes, 1);
+    assert.equal(fixed.shots["corner-bottom-right"], added.shots["corner-bottom-right"]);
+});
+
 test("scanner session: setup picks the plan, start opens the first step", () => {
     let state = run(initialCapture(), { type: "choose", holder: "top-loader" }, { type: "choose", holo: true });
     assert.deepEqual(state.plan.map(step => step.kind), ["front", "back"]);

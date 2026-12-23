@@ -18,7 +18,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
-import { observedCrease } from "./listing-condition.ts";
+import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { EbayAuthenticationError, ebayRateLimited } from "../ebay/api.ts";
@@ -119,9 +119,7 @@ export function recommendable(review: ListingReview): boolean {
     if (!assessment || assessment.confidence === "low" || !assessment.coverage.front || !assessment.coverage.back) return false;
     // A specifically unresolved fold is a purchase risk even without a
     // mirrored mark. Generic glare and moving reflections aren't folds.
-    const unresolved = /\b(?:cannot|can.t|unable to) (?:determine|tell|confirm|rule out|exclude)\b[^.!?;]{0,70}\b(?:crease|fold|bend)\b/i;
-    if ([assessment.summary, ...assessment.findings.filter(f => f.photoIndices.length).map(f => f.detail)]
-        .some(text => /\b(?:lines?|linear marks?)\b/i.test(text) && unresolved.test(text))) return false;
+    if (unresolvedPhotoFold(assessment)) return false;
     const seen = (area: string) => assessment.findings.some(finding => finding.area === area && finding.severity !== "unassessable");
     return seen("corners") || seen("edges");
 }
@@ -651,8 +649,11 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         else result.verificationLimited = true;
                         return null;
                     }))))
-                    .filter((review): review is ListingReview => Boolean(review) && JSON.stringify(review!.conditionAssessment) !==
-                        JSON.stringify(pool.find(row => row.details.id === review!.listingId)?.review.conditionAssessment));
+                    .filter((review): review is ListingReview => {
+                        if (!review) return false;
+                        const before = pool.find(row => row.details.id === review.listingId)?.review;
+                        return Boolean(before && dealEvidenceKey(review) !== dealEvidenceKey(before));
+                    });
                 signal?.throwIfAborted();
                 if (corrected.length) {
                     verifiedReviews.push(...corrected);
@@ -670,7 +671,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             }
             // Up to five picks and five backups share the original 30-call
             // budget. Never present a search-page snapshot as a current offer.
-            const finalAt = deps.now();
             const limitFinalists = createLimiter(4);
             const checkedOffers = new Map<string, Candidate>();
             const attemptedFinalists = new Set<string>();
@@ -684,12 +684,13 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     const details = await deps.finalist(pick.listingId, signal);
                     signal?.throwIfAborted();
                     if (details.fromSearchSummary) return null;
-                    const terms = currentTerms(details, finalAt.toISOString(), destination);
+                    const receivedAt = deps.now();
+                    const terms = currentTerms(details, receivedAt.toISOString(), destination);
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.
                     if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) return null;
                     const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };
-                    if (!current(candidate, criteria, destination, finalAt.getTime())) return null;
+                    if (!current(candidate, criteria, destination, receivedAt.getTime())) return null;
                     checkedOffers.set(pick.listingId, candidate);
                     if (details.cardCondition) pick.sellerCondition = details.cardCondition;
                     return pick;
@@ -742,8 +743,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 }
             }
             const vacancies = checkedPicks.filter(pick => pick === null).length;
-            const lostFinalist = vacancies > 0;
-            if (lostFinalist && criteria.grader === "raw") {
+            if (vacancies > 0 && criteria.grader === "raw") {
                 const remaining = pool.filter(row => !attemptedFinalists.has(row.details.id));
                 const backups = deterministic ? ranked(remaining).map(row => ({ row })) : remaining.map(row => ({
                     row, beaten: strongerOffers(row, remaining, criteria, 5).length,
@@ -761,7 +761,17 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 }
                 console.info("raw-finalists", { vacancies, filled });
             }
-            const confirmedIds = new Set(checkedPicks.flatMap(pick => pick ? [pick.listingId] : []));
+            // A recovered quote may expire while slower reads or backups finish.
+            // Recheck locally at one decision time, without opening more reads.
+            const finalAt = deps.now();
+            for (const [id, candidate] of checkedOffers) {
+                if (current(candidate, criteria, destination, finalAt.getTime())) continue;
+                checkedOffers.delete(id);
+                redundant.delete(id);
+            }
+            const verified = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null && checkedOffers.has(pick.listingId));
+            const confirmedIds = new Set(verified.map(pick => pick.listingId));
+            const lostFinalist = verified.length !== checkedPicks.length;
             if (lostFinalist) {
                 // The client uses the evaluated pool for "Cheapest that passed".
                 // Remove rejected originals and backups from that pool together.
@@ -773,7 +783,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 result.excludedListingIds.push(...dropped);
             }
             const assessments = new Map(pool.map(row => [row.details.id, row.review.conditionAssessment!]));
-            const verified = checkedPicks.filter((pick): pick is DealRecommendation => pick !== null);
             // A replacement may be sound even if an earlier pick is damaged.
             // Preserve value order within each group, including all-damaged searches.
             if (deterministic) {
@@ -824,7 +833,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             result.checkedAt = finalAt.toISOString();
             if (winner && criteria.grader === "raw") {
                 // Only rechecked recommendations. Rejected alternates cannot move the estimate.
-                const asOf = deps.now().toISOString();
+                const asOf = result.checkedAt;
                 trackMarket(result, miss => {
                     if (!destination) return miss("no-reliable-subject");
                     const peers: VerifiedPeer[] = [];

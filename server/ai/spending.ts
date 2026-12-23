@@ -201,7 +201,7 @@ const HOLD_WAIT_MS = 140_000;
 export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
     allocate = process.env.NODE_TEST_CONTEXT ? undefined : allocateDaily, holdWaitMs = HOLD_WAIT_MS,
 }: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate } = {}) {
-    const pool = allocate && dailyPool(allocate);
+    const pool = allocate && dailyPool(allocate, now);
     const unavailable = (error: unknown) => accounting("Shared AI spending could not be verified. No paid request was sent.", error);
     const controlFile = path.join(directory, "ai-spending.json"), bookFile = path.join(directory, "ai-spending-v2.json");
     const serial = createLimiter(1);
@@ -297,7 +297,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 });
         });
     }
-    function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean, countedInputTokens?: number | null): Promise<AiReservation> {
+    function reserveOnce(body: unknown, context: AiUsageContext, baseEstimate: number, stage: SearchSpendStage | undefined, wait: boolean,
+        countedInputTokens?: number | null, signal?: AbortSignal): Promise<AiReservation | { preflightDay: string } | { stopped: unknown }> {
         return updateLedger(async edit => {
             await edit.authorize();
             if (edit.pause) throw new AiSpendingError("AI_PAUSED", "Paid AI is paused locally.");
@@ -366,6 +367,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             // the legacy per-stage estimator and the account's credit status.
             if (pool) {
                 const bound = reserveRawRequestUsd(body, countedInputTokens, processing);
+                if (signal?.aborted) return { stopped: signal.reason }; // Other callers may share this edit.
+                if (pool.needsPreflight(budgetDay, bound)) return { preflightDay: budgetDay };
                 if (!await pool.hold(budgetDay, reservation, bound).catch(unavailable)) deny();
                 if (centralDay(now()) !== budgetDay) return accounting("The spending day changed. Please retry.");
             }
@@ -380,6 +383,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
         async sharedDailyBudget() {
             const daily = await dailyBudget(await book());
             const global = pool ? await pool.committed(daily.day).catch(unavailable) : 0;
+            if (pool && centralDay(now()) !== daily.day) return accounting("The spending day changed. Please retry.");
             return { ...daily, committedUsd: Math.max(global, daily.committedUsd), limitUsd: dailyAiLimit() };
         },
         async status() {
@@ -416,10 +420,24 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             signal?.throwIfAborted();
             const estimate = estimateRequestUsd(body);
             const deadline = Date.now() + (waitForHolds ? holdWaitMs : 0);
+            let checkedDay: string | undefined;
             for (;;) {
-                try { return await reserveOnce(body, context, estimate, stage, Date.now() < deadline, countedInputTokens); }
-                catch (error) {
+                try {
+                    signal?.throwIfAborted();
+                    const result = await reserveOnce(body, context, estimate, stage, Date.now() < deadline, countedInputTokens, signal);
+                    if ("stopped" in result) throw result.stopped;
+                    if (!("preflightDay" in result)) return result;
+                    // No grant has been requested. Wait outside the ledger lease
+                    // and queue, then validate pause, caps and balance again.
+                    signal?.throwIfAborted();
+                    if (checkedDay || !pool) return accounting("Shared spending readiness expired.");
+                    checkedDay = result.preflightDay;
+                    await pool.preflight(checkedDay).catch(unavailable);
+                    signal?.throwIfAborted();
+                    if (centralDay(now()) !== checkedDay) return accounting("The spending day changed. Please retry.");
+                } catch (error) {
                     if (!(error instanceof WaitForHolds)) throw error;
+                    checkedDay = undefined; // A legitimate wait for existing receipts can outlast an idle connection.
                     signal?.throwIfAborted();
                     await new Promise(resolve => setTimeout(resolve, 250));
                     signal?.throwIfAborted();

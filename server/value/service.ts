@@ -23,6 +23,7 @@ import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-gra
 import { checkSales, needsRead } from "./clean.ts";
 import { readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
+import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeRowsPerDay } from "./market-data.ts";
 import { createSeriesStore, seriesRows, seriesStore } from "./series-store.ts";
 import { createSalesStore, salesStore } from "./sales-store.ts";
@@ -79,6 +80,8 @@ const LIVE: ValueDeps = { get: pkmnPricesGet, sales: salesStore, read: readTitle
 
 export async function valueCard(request: ValueRequest, signal?: AbortSignal, deps: Partial<ValueDeps> = {}): Promise<CardValue> {
     const { get, sales: store, read, label, log } = { ...LIVE, ...deps };
+    // A nested lookup (e.g. auctions) never reads or records the public graph.
+    const standalone = getProviderContext().creditCap === undefined;
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.value, async () => {
         const start = performance.now();
@@ -88,6 +91,12 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
+        const band = standalone && request.target.kind === "raw" && request.target.condition !== "any"
+            ? request.target.condition : undefined;
+        const graphDay = request.today ?? new Date().toISOString().slice(0, 10);
+        // Overlap a single optional history read with the existing lookup.
+        const history = band && !request.today && !Object.keys(deps).length && replayMode() === "off"
+            ? daySeries(printing, band, graphDay, null, readDays) : undefined;
         printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         let opinion = null;
@@ -107,7 +116,8 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         signal?.throwIfAborted();
         const titlesDone = performance.now();
         const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
-        const checked = checkSales(sales.filter(sale => !unread.has(sale.id)), printing, request.target, reads);
+        const usable = sales.filter(sale => !unread.has(sale.id));
+        const checked = checkSales(usable, printing, request.target, reads);
         const today = request.today ?? new Date().toISOString().slice(0, 10);
         const raw = request.target.kind === "raw";
         // Every condition from the same sales, each worked out on its own copy (an estimate marks the sales it used).
@@ -125,6 +135,20 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
                 anyConditionSaleIds: anySales.filter(sale => sale.counted).map(sale => sale.id),
             }),
             salesCoverage: { sampled: sales.length, complete }, tcgplayer, conditions, mix: raw ? conditionMix(anySales) : {}, checkedAt: new Date().toISOString(), notes: [] };
+        if (band) {
+            const liveDay = result.checkedAt.slice(0, 10);
+            const prior = await history ?? [];
+            const observation = closedDayEstimate(usable, printing, band, today, reads);
+            const limited = !complete || unread.size > 0;
+            // A shorter sample cannot overwrite a complete same-day observation.
+            if (observation && (!limited || prior.at(-1)?.date !== today)) {
+                if (prior.at(-1)?.date === today) prior.pop();
+                prior.push({ date: today, evidence: "sales", ...observation, ...(limited && { limited: true }) });
+                if (history && !limited && liveDay === today && today === graphDay)
+                    observe(() => dayObservation(printing, band, today, observation.price, observation));
+            }
+            result.pokescoutDays = prior;
+        }
         result.sold = await soldSummaries(result, null);
         observe(() => ({ table: "value_snapshots", key: digest(JSON.stringify([id, printing.variant, request.target, result.checkedAt])),
             data: { printing: projectPrinting(printing), variant: printing.variant, target: request.target, checkedAt: result.checkedAt,

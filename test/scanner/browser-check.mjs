@@ -16,7 +16,7 @@ const OUT = new URL("../../output/scanner/", import.meta.url);
 
 async function setup(t) {
     const server = await fixtureServer(t);
-    const browser = await chromium.launch({ channel: "chrome", args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+    const browser = await chromium.launch({ channel: "chrome", args: ["--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
     t.after(() => browser.close());
     await fs.mkdir(OUT, { recursive: true });
     return { origin: server.resolvedUrls.local[0], browser };
@@ -170,10 +170,12 @@ test("guided capture: desktop and a refused camera fall back to picking a photo,
             const context = canvas.getContext("2d");
             context.fillStyle = "#283044"; context.fillRect(0, 0, 630, 880);
             for (let i = 0; i < 400; i++) { context.fillStyle = `hsl(${i * 37 % 360} 70% 60%)`; context.fillRect(i * 13 % 600, i * 29 % 860, 18, 6); }
-            return canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+            const front = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+            context.fillStyle = "#98c"; context.fillRect(20, 20, 400, 600);
+            return [front, canvas.toDataURL("image/jpeg", 0.9).split(",")[1]];
         });
         await page.close();
-        return Buffer.from(data, "base64");
+        return data.map(s => Buffer.from(s, "base64"));
     })();
     const desktop = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" })).newPage();
     const errors = await mount(desktop, origin, { holder: "none" });
@@ -182,9 +184,11 @@ test("guided capture: desktop and a refused camera fall back to picking a photo,
     await audit(desktop, "8-desktop-file");
     const popups = [];
     desktop.context().on("page", page => popups.push(page.url()));
-    await desktop.locator("input[type=file]").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await desktop.locator("input[type=file]").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: jpeg[0] });
     await desktop.getByText("Back · 2 of 6").waitFor();
-    await desktop.locator("input[type=file]").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await desktop.locator("input[type=file]").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: jpeg[0] });
+    await desktop.getByText(/matches the other side/).waitFor();
+    await desktop.locator("input[type=file]").setInputFiles({ name: "back.jpg", mimeType: "image/jpeg", buffer: jpeg[1] });
     await desktop.getByText("Front top left corner · 3 of 6").waitFor();
     await desktop.getByRole("button", { name: "Done" }).click();
     await desktop.getByRole("button", { name: "Send 2 photos" }).click();

@@ -15,6 +15,23 @@ import { validateConditionAssessment } from "./listing-condition.ts";
 /** Private proof of downloaded bytes, separate from the AI's inspected sample. */
 export interface ReviewPhotoEvidence { version: 1; photos: { url: string; hash: string }[] }
 export interface ReviewContext { criteria: CardSearchRequest; review: ListingReview; photoEvidence?: ReviewPhotoEvidence }
+
+/** A completed full-gallery assessment withheld the grade. A weaker receipt,
+ * a missing download or a repeat of the same photos cannot resolve it. */
+export function withheldFullReview(review: ListingReview): boolean {
+    return review.mode === "deep" && review.identityAnalysis === "full-photo-assessment" &&
+        review.analysisOutcome === "assessed" && review.reviewStage === "condition" &&
+        review.conditionStatus === "insufficient-evidence" && review.reviewStatus === "insufficient-evidence" &&
+        !review.eligibleForComparison && review.conditionAssessment?.grade === null;
+}
+
+export function repeatsWithheldReview(previous: ReviewContext, criteria: CardSearchRequest, fingerprint: string,
+    evidence: ReviewPhotoEvidence | undefined): boolean {
+    if (!fingerprint || previous.review.sourceFingerprint !== fingerprint || !previous.photoEvidence?.photos.length ||
+        !withheldFullReview(previous.review) || JSON.stringify(previous.criteria) !== JSON.stringify(criteria)) return false;
+    const prior = new Map(previous.photoEvidence.photos.map(p => [normalizedPhoto(p.url), p.hash]));
+    return !evidence || evidence.photos.every(p => prior.get(normalizedPhoto(p.url)) === p.hash);
+}
 /** A selected photographed group can narrow an existing search; it cannot
  * silently change its budget, condition or explicit printing constraints. */
 export function reviewCriteriaCompatible(original: CardSearchRequest, narrowed: CardSearchRequest, review: ListingReview, forFullAssessment = false): boolean {
@@ -56,8 +73,19 @@ function identityFacts(review: ListingReview): string {
 export async function saveReviewContext(searchId: string, criteria: CardSearchRequest, review: ListingReview, photoEvidence?: ReviewPhotoEvidence): Promise<ListingReview> {
     return locked(key(searchId, review.listingId), async () => {
         const previous = await readReviewContext(searchId, review.listingId);
+        // Recheck under the write lock in case an older deep read finishes
+        // after the verification that rejected this same evidence.
+        if (previous && repeatsWithheldReview(previous, criteria, review.sourceFingerprint ?? "", photoEvidence)) {
+            // Report a transient offer failure for this request without erasing
+            // the photographic rejection when the price later comes back down.
+            return review.preflightExcluded ? review : previous.review;
+        }
         const sameSource = previous && JSON.stringify(previous.criteria) === JSON.stringify(criteria) &&
             Boolean(previous.review.sourceFingerprint) && previous.review.sourceFingerprint === review.sourceFingerprint;
+        // Even different bytes can be stale when the earlier request finishes
+        // last. Reopening a verified rejection needs a later gallery check.
+        if (sameSource && withheldFullReview(previous.review) &&
+            !(Date.parse(review.checkedAt) > Date.parse(previous.review.checkedAt))) return previous.review;
         const previousPhotos = new Map(previous?.photoEvidence?.photos.map(photo => [normalizedPhoto(photo.url), photo.hash]));
         // A URL can serve replacement bytes. Never carry an old grade across an
         // observed change, or authorize a legacy grade without byte proof. A
@@ -91,11 +119,12 @@ export async function saveReviewContext(searchId: string, criteria: CardSearchRe
         if (strongerAlreadyConfirmed && identityEvidenceStrength(review.identityAnalysis) < identityEvidenceStrength(previous.review.identityAnalysis)) return previous.review;
         // A stronger pass can start earlier but finish after a quick ordinary
         // request. Timestamp ordering alone must not choose weaker evidence.
-        // Request start time cannot prove that a grade still describes newly
-        // downloaded bytes. Keep normal ordering, except when this same listing
-        // supplied different bytes (or its legacy grade has no byte proof).
+        // An earlier request may invalidate a grade when it sees different
+        // bytes. It cannot replace a newer, byte-backed grade with its own.
+        const invalidatesChangedGallery = sameSource && photoEvidence && !sameEvidence &&
+            (review.reviewStatus !== "complete" || review.reviewStage !== "condition" || !previous.photoEvidence?.photos.length);
         if (previous && !review.preflightExcluded && Date.parse(previous.review.checkedAt) > Date.parse(review.checkedAt) && !incomingStronger &&
-            !(sameSource && photoEvidence && !sameEvidence)) return previous.review;
+            !invalidatesChangedGallery) return previous.review;
         // A later initial pass of unchanged evidence cannot erase the fuller
         // accepted analysis. A genuine conflict or changed copy still invalidates it.
         if (sameEvidence && !incomingStronger &&

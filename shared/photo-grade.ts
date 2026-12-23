@@ -1,8 +1,8 @@
 import type { RawConditionFilter } from "./card-search.ts";
 import type { ConditionAssessment } from "./listing-review.ts";
 
-// The in-person photo grader: a user photographs their own card (front, optionally
-// back) and gets estimated PSA and CGC grades, a condition class and per-area notes.
+// The in-person grader needs a front and a back. Additional views are optional.
+// A result includes estimated PSA and CGC grades, condition and per-area notes.
 // The server owns every rule here; the client only shows what it returns.
 
 export const PHOTO_PROBLEMS = ["blurry", "glare", "too-dark", "too-far", "cropped", "angled", "not-a-card", "multiple-cards", "in-thick-holder", "wrong-side"] as const;
@@ -76,7 +76,8 @@ export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[]
             .map(item => item.severity).reduce((worst, next) => SEVERITY_ORDER.indexOf(next) > SEVERITY_ORDER.indexOf(worst) ? next : worst);
         const notes = items.map(item => (item.area === "front" || item.area === "back") && !/^(front|back)\b/i.test(item.detail)
             ? `${item.area === "front" ? "Front" : "Back"}: ${item.detail}` : item.detail);
-        return { area, severity, notes: [...new Set(notes)] };
+        const partlyHidden = severity === "none-visible" && assessed.length !== items.length;
+        return { area, severity: partlyHidden ? "unassessable" as const : severity, notes: [...new Set(notes)] };
     });
 }
 

@@ -104,6 +104,8 @@ test("Movers card details open in place: one at a time, close by row, button, Es
 
     // The dollar panel opens the card in the list.
     await page.getByRole("complementary", { name: "Biggest dollar moves" }).getByRole("button").first().click();
+    // Card 60 is outside the first 50 rows. Wait for the list to expand and render that exact card.
+    await page.getByRole("region", { name: "Card 60 details", exact: true }).waitFor();
     assert.equal(await regions.count(), 1);
     await page.getByRole("button", { name: "Close details" }).click();
 

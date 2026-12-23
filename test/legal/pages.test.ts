@@ -19,6 +19,11 @@ test("terms and privacy are whole pages with no app code, and say what they must
         assert.equal(response.status, 200);
         assert.match(response.headers.get("content-type") ?? "", /text\/html/);
         const html = await response.text();
+        if (path === "/privacy") {
+            assert.doesNotMatch(html, /no outside service sees your ZIP/i);
+            assert.match(html, /<strong>eBay<\/strong>[^<]*ZIP[^<]*shipping/i);
+            assert.match(html, /ZIP and town names[^<]+<a [^>]+>GeoNames/);
+        }
         assert.doesNotMatch(html, /<script|\/assets\/|\/api\//i, `${path} must not load app code`);
         for (const words of must) assert.ok(html.includes(words), `${path} says ${words}`);
     }
