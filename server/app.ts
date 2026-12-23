@@ -286,7 +286,7 @@ for (const warning of ownerWarnings()) console.warn(warning);
 server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {
         // The scan takes the whole processor of a small server, so it steps aside for lookups and grades too, not only searches.
-        scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0 || activeApiRequests > 0);
+        scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0 || activeApiRequests > 0, Boolean(process.env.CONTAINER_APP_NAME));
         void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));
     }
     const address = server.address();

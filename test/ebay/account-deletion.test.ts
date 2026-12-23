@@ -94,7 +94,7 @@ test("verified duplicates coalesce, restart drains pending work and stale reads 
     await cache.write("late", listing);
     assert.equal(listing.seller.username, "exampleseller");
     const restarted = sellerPrivacy(directory);
-    assert.deepEqual(await restarted.sweep(), { files: 3, read: 3, removed: 5, processed: 1, skipped: 0 });
+    assert.deepEqual(await restarted.sweep(), { files: 3, listing: true, read: 3, removed: 5, processed: 1, skipped: 0 });
     const remaining = await cache.read("nested", 12);
     assert.deepEqual(remaining.candidates, [{ id: "123", seller: null }, { seller: other }]);
     assert.equal(remaining.review.grade, 9);
@@ -152,7 +152,7 @@ test("an active search can pause expiry, while new deletion notices still scrub 
         assert.equal(urgent.processed, 1);
     } finally { resume.resolve(); }
     assert.equal((await routine).files, 2);
-    assert.deepEqual(await sellerPrivacy(directory).sweep(), { files: 2, read: 0, removed: 0, processed: 0, skipped: 0 });
+    assert.deepEqual(await sellerPrivacy(directory).sweep(), { files: 2, listing: true, read: 0, removed: 0, processed: 0, skipped: 0 });
 });
 
 test("routine cleanup reads only new, changed and due files, across restarts, and deletes on the same schedule", async t => {
@@ -169,7 +169,7 @@ test("routine cleanup reads only new, changed and due files, across restarts, an
     await cache.write("new", { seller: { username: "second" }, price: 2 });
     assert.equal((await privacy.sweep(hour)).read, 3);
     // The same version, and the next one, skip everything unchanged.
-    assert.deepEqual(await privacy.sweep(hour), { files: 3, read: 0, removed: 0, processed: 0, skipped: 0 });
+    assert.deepEqual(await privacy.sweep(hour), { files: 3, listing: true, read: 0, removed: 0, processed: 0, skipped: 0 });
     assert.equal((await restarted().sweep(hour)).read, 0);
     assert.doesNotMatch(await fs.readFile(path.join(directory, ".seller-scan"), "utf8"), /first|second|username/);
 
@@ -233,6 +233,67 @@ test("a new version benefits from a pass the old one is still working through", 
         assert.ok(read <= 30, `${read} of 40 files read while the old version was still running`);
     } finally { resume.resolve(); }
     assert.equal((await old).read, 40);
+});
+
+test("the only app saving here skips the listing without deleting anything late", async t => {
+    const { directory } = await fixture(t);
+    let at = Date.now();
+    const clock = () => at, minute = 60_000, hour = 60 * minute, day = 24 * hour;
+    const file = (key: string) => path.join(directory, createHash("sha1").update(key).digest("hex") + ".json");
+    const entry = (username: string, sellerExpiresAt?: number) =>
+        ({ savedAt: new Date(at).toISOString(), ...sellerExpiresAt && { sellerExpiresAt }, data: { seller: { username } } });
+    const seller = async (key: string) => JSON.parse(await fs.readFile(file(key), "utf8")).data.seller;
+    const version = () => {
+        const store = sellerPrivacy(directory, clock);
+        return { ...store, pass: () => store.sweep(hour, new AbortController().signal, undefined, true) };
+    };
+    const first = version();
+    await first.write(file("early"), entry("early"));
+    assert.equal((await first.pass()).listing, true);
+    // The version it replaced may still have been saving, so it lists once more.
+    at += hour;
+    assert.equal((await first.pass()).listing, true);
+    // From here its own saves are on record, and a pass touches only what is due.
+    await first.write(file("own"), entry("own"));
+    at += hour;
+    assert.deepEqual(await first.pass(), { files: 2, listing: false, read: 0, removed: 0, processed: 0, skipped: 0 });
+
+    // The next version trusts that record for an hour, then finds what the old one saved after it.
+    at += 10 * minute;
+    const second = version();
+    assert.equal((await second.pass()).listing, false);
+    await first.write(file("handover"), entry("handover"));
+    await fs.writeFile(file("elsewhere"), JSON.stringify(entry("elsewhere", at + 90 * minute)));
+    assert.ok(second.nextListing() - at <= hour);
+    at = second.nextListing();
+    const found = await second.pass();
+    assert.deepEqual([found.listing, found.read, found.removed], [true, 3, 1]);
+    assert.equal(await seller("elsewhere"), null);
+
+    // Every seller still goes on the last pass before its seven days, with a listing once a day.
+    let listings = 0;
+    for (let i = 0; i < 7 * 24; i++) {
+        at += hour;
+        if ((await second.pass()).listing) listings++;
+        for (const key of ["early", "own", "handover"]) {
+            const { savedAt, data } = JSON.parse(await fs.readFile(file(key), "utf8"));
+            assert.equal(data.seller === null, at + hour >= Date.parse(savedAt) + 7 * day, `${key} after ${i + 1} hours`);
+        }
+    }
+    assert.equal(listings, 7);
+
+    // A deletion notice still goes through everything, and a removed file is no trouble.
+    await second.write(file("named"), entry("named"));
+    await second.write(file("gone"), entry("gone"));
+    await fs.unlink(file("gone"));
+    await second.accept("notice", { username: "named" });
+    const urgent = await second.pass();
+    assert.deepEqual([urgent.listing, urgent.removed, urgent.processed], [true, 1, 1]);
+    assert.equal(await seller("named"), null);
+    at += 7 * day;
+    await second.pass();
+    at += hour;
+    assert.equal((await second.pass()).listing, false);
 });
 
 test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {

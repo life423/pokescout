@@ -23,6 +23,10 @@ type Checked = [mtimeMs: number, size: number, due: number | null];
 // Raise this whenever the rules for finding a seller change, so that every
 // file is read again.
 const CHECKED_VERSION = 1;
+const hour = 3600_000;
+// During an update the old version keeps saving for a few minutes. A listing
+// made after this long has seen everything another version wrote.
+const HANDOVER_MS = 15 * 60_000;
 const expiry = new WeakMap<object, number>();
 const writes = queuedWrites<{ file: string; entry: Entry; clock: () => number; failure?: { error: unknown } }>(16);
 
@@ -78,14 +82,35 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
     // Most cache files never change, so a routine pass only reads those that
     // are new, changed or due. The record is saved because every deployment
     // starts a new pass. It holds file facts only, never anything about a seller.
+    // Going through a large network directory is itself slow, so this version's
+    // own saves are added as they happen, and the record says when it last
+    // covered every file.
     const checkedFile = path.join(directory, ".seller-scan");
-    let checked: Promise<Map<string, Checked>> | undefined;
+    const began = now();
+    let checked: Promise<Map<string, Checked>> | undefined, listedAt = -Infinity, completeAt = -Infinity;
     async function loadChecked() {
         try {
             const saved = JSON.parse(await fs.readFile(checkedFile, "utf8"));
-            if (saved.version === CHECKED_VERSION) return new Map(Object.entries<Checked>(saved.files));
+            if (saved.version === CHECKED_VERSION) {
+                const files = new Map(Object.entries<Checked>(saved.files));
+                if (![...files.values()].every(Array.isArray)) throw new Error();
+                if (saved.completeAt <= now()) completeAt = saved.completeAt;
+                return files;
+            }
         } catch { /* Missing or unreadable: read every file again. */ }
         return new Map<string, Checked>();
+    }
+    // Only a listing finds another version's files. Make one within an hour of
+    // the record last being complete, as every pass used to, until this version
+    // has listed once after the handover. Then its own saves keep the record
+    // complete, and a daily listing is a safeguard.
+    const settled = () => listedAt >= began + HANDOVER_MS;
+    const nextListing = () => settled() ? listedAt + 24 * hour : completeAt + hour;
+    // Call only once the file is in place. A time of zero never matches the file
+    // itself, so the next listing reads it.
+    async function saved(file: string, entry: Entry) {
+        const due = sellerParents(entry.data).length ? sellerExpiry(entry) : null;
+        (await (checked ??= loadChecked())).set(path.basename(file), [0, 0, due]);
     }
 
     // Persist fingerprints only. A redelivery after a crash or lost queue
@@ -130,12 +155,16 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     try {
                         scrub(row.entry, blocked, row.clock());
                         await writeJsonAtomic(row.file, row.entry);
+                        void saved(row.file, row.entry);
                     } catch (error) { row.failure = { error }; }
                 }));
             }), batch => !batch.some(row => row.file === file));
             if (item.failure) throw item.failure.error;
         },
-        async sweep(lookAheadMs = 0, signal?: AbortSignal, yieldIfBusy?: () => Promise<void> | undefined) {
+        nextListing,
+        // soleWriter: nothing outside this process saves here, apart from the
+        // version it replaces, so most passes can go by the record alone.
+        async sweep(lookAheadMs = 0, signal?: AbortSignal, yieldIfBusy?: () => Promise<void> | undefined, soleWriter = false) {
             signal?.throwIfAborted();
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
             const pending = new Set(rows.filter(row => row.pending).map(row => row.id));
@@ -151,7 +180,8 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
             // Large network directories must yield between batches. A single readdir
             // can occupy a filesystem worker for minutes, even after shutdown.
             // Finish enumerating before modifying entries in the directory.
-            const files: string[] = [], unread: { name: string; stat?: Stats }[] = [];
+            const files: string[] = [], unread: { name: string; stat?: Stats; last?: Checked }[] = [];
+            const listing = !soleWriter || pending.size > 0 || start >= nextListing();
             // Look at each file just after it is listed, while a network
             // directory still has its details to hand.
             async function look(names: string[]) {
@@ -161,11 +191,14 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     // A new deletion notice can name any seller, so it reads everything.
                     if (!pending.size && stat && last?.[0] === stat.mtimeMs && last[1] === stat.size &&
                         (last[2] === null || cutoff < last[2])) return;
-                    unread.push({ name, stat });
+                    unread.push({ name, stat, last });
                 }));
             }
             let seen = 0, looked = 0;
-            for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
+            if (!listing) {
+                const due = [...known].filter(([, [, , due]]) => due !== null && cutoff >= due).map(([name]) => name);
+                for (let i = 0; i < due.length; i += 16) await look(due.slice(i, i + 16));
+            } else for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
                 signal?.throwIfAborted();
                 if (item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name)) files.push(item.name);
                 // Few at a time, so a live search's own file reads never queue for long.
@@ -188,14 +221,15 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                 corrupt.push(name);
                 return null;
             }
-            async function clean({ name, stat }: typeof unread[number]) {
+            async function clean({ name, stat, last }: typeof unread[number]) {
                 const file = path.join(directory, name);
                 try {
                     read++;
                     // The details predate this read, so a write in between leaves an
                     // older time on record and the next pass reads the file again.
                     const remember = (due: number | null) => {
-                        if (!stat) return;
+                        // Leave it alone if the file was saved again meanwhile.
+                        if (!stat || known.get(name) !== last) return;
                         known.set(name, [stat.mtimeMs, stat.size, due]);
                         learned++;
                     };
@@ -210,15 +244,22 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     await exclusive(async () => {
                         const entry = parsed(await fs.readFile(file, "utf8"), name);
                         const count = entry ? scrub(entry, blocked, cutoff) : 0;
-                        if (count) await writeJsonAtomic(file, entry);
+                        if (count) {
+                            await writeJsonAtomic(file, entry);
+                            await saved(file, entry!);
+                        }
                         removed += count;
                     });
-                } catch { failures++; }
+                } catch (error) {
+                    // A file on record can have been removed since.
+                    if (!listing && (error as NodeJS.ErrnoException).code === "ENOENT") known.delete(name);
+                    else failures++;
+                }
             }
             // Losing the record only costs a slower pass, so a failed save never fails one.
             async function save() {
                 learned = 0;
-                await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, files: Object.fromEntries(known) })
+                await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, completeAt, files: Object.fromEntries(known) })
                     .catch(() => console.warn("Seller cleanup could not save its record of checked files."));
             }
             // Routine expiry leaves filesystem capacity for live searches.
@@ -237,9 +278,16 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                 }
             }));
             // Save the rest even when interrupted.
-            const present = new Set(files);
-            for (const name of known.keys()) if (!present.has(name)) { known.delete(name); learned++; }
-            if (learned) await save();
+            const finished = !signal?.aborted && !failures;
+            if (listing && finished) {
+                listedAt = start;
+                // Anything saved since the listing began is not in it, so keep those.
+                const present = new Set(files);
+                for (const [name, [mtimeMs]] of known) if (mtimeMs && !present.has(name)) known.delete(name);
+            }
+            const complete = finished && (listing || settled());
+            if (complete) completeAt = start;
+            if (learned || removed || complete) await save();
             // Let in-flight atomic writes settle before shutdown. An interrupted
             // scan must never clear receipts. The successor scans on startup.
             signal?.throwIfAborted();
@@ -252,7 +300,7 @@ export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_0
                     await writeJsonAtomic(journal, current.filter(row => row.pending || row.received + week > start));
                 });
             }
-            return { files: files.length, read, removed, processed: pending.size, skipped: corrupt.length };
+            return { files: listing ? files.length : known.size, listing, read, removed, processed: pending.size, skipped: corrupt.length };
         },
     };
 }
@@ -261,8 +309,8 @@ export const activeSellerPrivacy = sellerPrivacy(path.join(DATA_DIR, "price-cach
 
 // Sweep one interval early to keep the seven-day upper bound while online.
 // Startup catches downtime. Notifications can wake the same worker immediately.
-export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean = () => false) {
-    const interval = 3600_000;
+export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean = () => false, soleWriter = false) {
+    const interval = hour;
     let running = false, requested = false, timer: NodeJS.Timeout, failures = 0;
     async function run() {
         let next = interval;
@@ -270,10 +318,10 @@ export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean =
             while (requested && !signal.aborted) {
                 requested = false;
                 const started = performance.now();
-                const result = await activeSellerPrivacy.sweep(interval, signal, cleanupYield(() => !requested && busy(), signal));
+                const result = await activeSellerPrivacy.sweep(interval, signal, cleanupYield(() => !requested && busy(), signal), soleWriter);
                 failures = 0;
                 const elapsedMs = Math.round(performance.now() - started);
-                next = Math.max(60_000, interval - elapsedMs);
+                next = Math.max(60_000, Math.min(interval - elapsedMs, soleWriter ? activeSellerPrivacy.nextListing() - Date.now() : interval));
                 console.info("seller-cleanup-ms", JSON.stringify({ elapsedMs, ...result }));
             }
         } catch {
