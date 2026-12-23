@@ -1,6 +1,7 @@
 import type { ResaleEstimate } from "../../shared/calculators/flip.ts";
 import type { CardPrinting, CardValue } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
+import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { daysBetween } from "../value/clean.ts";
 import { valueCard, ValueInputError } from "../value/service.ts";
 import type { FlipKind } from "./match.ts";
@@ -29,7 +30,8 @@ export function resalePrices(value: CardValue, today: string): ResalePrices {
     return prices;
 }
 
-export async function flipPrices(printing: CardPrinting, target: FlipKind, signal?: AbortSignal, value = valueCard): Promise<ResaleResult> {
+/** Its own `get` leaves out the JustTCG second opinion, which the price doesn't use and the search would wait for. */
+export async function flipPrices(printing: CardPrinting, target: FlipKind, signal?: AbortSignal, value: typeof valueCard = (request, stop) => valueCard(request, stop, { get: pkmnPricesGet })): Promise<ResaleResult> {
     try {
         const result = await value({ catalogId: printing.catalogId, finish: printing.finish, firstEdition: printing.edition === "first-edition",
             target: target.kind === "raw" ? { kind: "raw", condition: "NM" } : target }, signal);

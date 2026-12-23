@@ -7,7 +7,7 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { finishesOf } from "../pricing/printing-variants.ts";
 import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
 import { parseConditionPrices } from "../value/market-data.ts";
-import { findCardForValue, hasFirstEdition, printingFrom } from "../value/service.ts";
+import { findCardForValue, hasFirstEdition, printingFrom, printingOptions } from "../value/service.ts";
 import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { FLIP_CONDITIONS, type FlipKind, type FlipPrinting } from "./match.ts";
 import { byWorth, type FlipCandidate } from "./search.ts";
@@ -18,7 +18,7 @@ import { byWorth, type FlipCandidate } from "./search.ts";
 /** A cheaper card can't clear the smallest useful profit after postage and fees. */
 export const MIN_CARD_PRICE = 20;
 export interface FlipCatalog { label: string; target: FlipKind; cards: FlipCandidate[] }
-export interface CatalogDependencies { get: (path: string, maxAgeHours?: number) => Promise<unknown>; find: typeof findCardForValue }
+export interface CatalogDependencies { get: (path: string, maxAgeHours?: number) => Promise<unknown>; find: typeof findCardForValue; printings: typeof printingOptions }
 
 type Row = Record<string, any>;
 const rows = (body: unknown): Row[] => {
@@ -38,7 +38,7 @@ export function pricedPrintings(detail: unknown): FlipPrinting[] {
     })).filter(({ guide }) => Object.values(guide).some(price => price >= MIN_CARD_PRICE));
 }
 
-export async function flipCatalog(query: string, signal?: AbortSignal, { get, find }: CatalogDependencies = { get: pkmnPricesGet, find: findCardForValue }): Promise<FlipCatalog> {
+export async function flipCatalog(query: string, signal?: AbortSignal, { get, find, printings: exact }: CatalogDependencies = { get: pkmnPricesGet, find: findCardForValue, printings: printingOptions }): Promise<FlipCatalog> {
     const slab = typedSlab(query), text = query.replace(SLAB_TEXT, " ").replace(/\s+/g, " ").trim();
     let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
     const key = setKey(catalogSetName(text));
@@ -52,8 +52,14 @@ export async function flipCatalog(query: string, signal?: AbortSignal, { get, fi
             condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(EBAY_SEARCH_CALL_CAP), page: "1" }), 24)));
         ids = lists.flatMap(list => rows(list).map(row => row.id as number));
     } else {
-        const { options, target: typed } = await find(query, signal);
-        if (typed?.kind === "graded") target = typed;
+        // "Umbreon VMAX 215/203" already says which card; anything looser goes to the finder, which may use AI.
+        const typed = /^(.*?\S)\s+#?([a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*)$/i.exec(text);
+        let options = typed ? await exact({ name: typed[1]!, number: typed[2]! }, signal) : [];
+        if (!options.length) {
+            const found = await find(query, signal);
+            options = found.options;
+            if (found.target?.kind === "graded") target = found.target;
+        }
         label = options[0]?.name ?? query;
         ids = options.map(option => Number(option.catalogId.split("-")[1]));
         wanted = ({ printing }) => options.some(option => option.catalogId === printing.catalogId && option.finish === printing.finish && option.firstEdition === (printing.edition === "first-edition"));

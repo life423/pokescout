@@ -10,7 +10,8 @@ import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
 import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
 import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
-import { findFlips, FLIP_CREDIT_CAP, PRICED_CARDS, type FlipDependencies } from "../../server/flips/run.ts";
+import { getAiUsageContext } from "../../server/ai/usage-context.ts";
+import { findFlips, FLIP_CREDIT_CAP, NEAREST_PRICED, PRICED_CARDS, type FlipDependencies } from "../../server/flips/run.ts";
 import { flipParameters, flipQuery, type FlipCandidate } from "../../server/flips/search.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
 
@@ -87,13 +88,14 @@ function market(count: number, overrides: Partial<FlipDependencies> = {}) {
 
 test("a search reads the most valuable cards first, never past 30 eBay calls, and prices the best few", async () => {
     const { dependencies, calls } = market(45);
-    let context: unknown;
-    const result = await findFlips("test set", SEARCH, undefined, { ...dependencies, prices: async (...input) => { context = getProviderContext(); return dependencies.prices(...input); } });
+    let context: unknown, ai: unknown;
+    const result = await findFlips("test set", SEARCH, undefined, { ...dependencies, prices: async (...input) => { context = getProviderContext(); ai = getAiUsageContext()?.searchId; return dependencies.prices(...input); } });
     assert.equal(calls.browse.length, 30);
     assert.equal(calls.browse[0], "45/200");
     assert.ok(!calls.browse.includes("15/200"));
     assert.equal(calls.priced.length, PRICED_CARDS);
     assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" });
+    assert.equal(ai, SEARCH, "title reads are recorded under the search");
     assert.equal(result.cards.length, 30);
     assert.equal(result.partial, undefined);
     const best = bestCards(result.cards.map(entry => cardFlips(entry)));
@@ -116,11 +118,11 @@ test("a search that hits a limit finishes with what it has; one that found nothi
     assert.equal(credits.partial, true);
 });
 
-test("cards nobody sells below the usual price aren't priced", async () => {
-    const { dependencies, calls } = market(3, { browse: async parameters => ({ itemSummaries: [item(`Pikachu ${/\((\d+\/200)/.exec(parameters.get("q")!)![1]} NM`, 140)] }) });
+test("when nothing is cheap, only the nearest few cards are priced", async () => {
+    const { dependencies, calls } = market(9, { browse: async parameters => ({ itemSummaries: [item(`Pikachu ${/\((\d+\/200)/.exec(parameters.get("q")!)![1]} NM`, 140)] }) });
     const result = await findFlips("test set", SEARCH, undefined, dependencies);
-    assert.equal(calls.priced.length, 0);
-    assert.ok(result.cards.every(entry => entry.resale === null));
+    assert.deepEqual(calls.priced.sort(), ["7/200", "8/200", "9/200"]);
+    assert.equal(result.cards.filter(entry => entry.resale).length, NEAREST_PRICED);
 });
 
 test("a set name lists its dearest cards; other words go to the card finder", async () => {
@@ -132,14 +134,18 @@ test("a set name lists its dearest cards; other words go to the card finder", as
         return path.startsWith("/cards?") ? { data: [{ id: detail.id }] } : detail;
     };
     const find = async () => ({ input: "", options: [{ catalogId: `pkmnprices-${detail.id}`, name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" as const, firstEdition: false, edition: null, image: null }], target: null, notes: [], truncated: false });
-    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find });
+    const asked: unknown[] = [];
+    const printings = async (query: unknown) => { asked.push(query); return (await find()).options; };
+    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find, printings });
     assert.equal(set.label, "Base Set");
     assert.deepEqual(set.target, { kind: "graded", grader: "PSA", grade: "9", qualifier: null });
     assert.equal(paths.filter(path => path.startsWith("/cards?")).length, 1);
     assert.match(paths[1]!, /set_id=463.*sort=price_desc.*per_page=30/);
-    const one = await flipCatalog("charizard 4/102", undefined, { get, find });
+    const one = await flipCatalog("charizard 4/102", undefined, { get, find: async () => { throw new Error("a typed number needs no AI"); }, printings });
     assert.equal(one.label, "Charizard");
+    assert.deepEqual(asked, [{ name: "charizard", number: "4/102" }]);
     assert.equal(one.cards.length, 1);
+    assert.equal((await flipCatalog("the fire dragon", undefined, { get, find, printings })).label, "Charizard");
     assert.deepEqual(pricedPrintings(detail)[0]!.guide, { NM: 1000.69, LP: 520.93, MP: 371.21, HP: 270.86 });
 });
 

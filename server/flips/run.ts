@@ -1,6 +1,9 @@
 import type { FlipCard, FlipMarket } from "../../shared/calculators/market.ts";
+import { RESALE_ROOM } from "../../shared/calculators/costs.ts";
+import { mostToPay, saleProceeds } from "../../shared/calculators/flip.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { CONDITION_NAMES } from "../../shared/photo-grade.ts";
+import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ebayRateLimited } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { quotedShipping } from "../ebay/listings.ts";
@@ -17,8 +20,9 @@ import { byWorth, flipParameters, type FlipCandidate } from "./search.ts";
 // One flip search: find the cards, read what's for sale (one eBay call per card, most valuable
 // first), match each listing to its exact card and condition, then price the cards that look cheap.
 
-/** Pricing a card reads its recorded sales, up to 121 credits, so only the most promising are priced. */
+/** Pricing a card reads its recorded sales, up to 121 credits, so only likely flips are priced, and the nearest few whatever they cost. */
 export const PRICED_CARDS = 12;
+export const NEAREST_PRICED = 3;
 /** The most PKMNPrices credits one flip search may spend, finding and pricing together. */
 export const FLIP_CREDIT_CAP = 1_000;
 
@@ -44,21 +48,24 @@ function groupsOf(candidate: FlipCandidate, matched: readonly MatchedListing[]):
         return copies.size ? [{ candidate, entry, copies }] : [];
     });
 }
-/** How far the cheapest copy sits under the catalog's price for its condition, in dollars; null when none does.
- * The catalog has no slab prices, so slabs go by the card's own value. */
-function promise({ entry, copies }: Group): number | null {
-    const gaps = [...copies].flatMap(([key, matches]) => {
-        if (key === "slab") return [entry.guide.NM ?? 0];
+const SLACK = 1.25;
+/** The cheapest copy's delivered price against the most worth paying if the card resold at the catalog's price: under 1 is
+ * likely a flip. Null when no copy could be one. The catalog has no slab prices, so slabs rank by the card's own worth. */
+function reach({ entry, copies }: Group): number | null {
+    const ratios = [...copies].flatMap(([key, matches]) => {
+        if (key === "slab") return [1 / Math.max(1, entry.guide.NM ?? 1)];
         const guide = entry.guide[key];
-        const cheapest = Math.min(...matches.map(({ listing }) => listing.itemCents + (listing.shippingCents ?? 0))) / 100;
-        return guide === undefined || cheapest > guide ? [] : [guide - cheapest];
+        if (!guide) return [];
+        const { keepCents } = saleProceeds(Math.floor(guide * 100 * (1 - RESALE_ROOM.firm.raw)), "raw");
+        const limit = mostToPay(keepCents, 0);
+        return limit === null ? [] : [Math.min(...matches.map(({ listing }) => listing.itemCents + (listing.shippingCents ?? 0))) / limit];
     });
-    return gaps.length ? Math.max(...gaps) : null;
+    return ratios.length ? Math.min(...ratios) : null;
 }
 
 export async function findFlips(query: string, searchId: string, signal?: AbortSignal, dependencies: Partial<FlipDependencies> = {}): Promise<FlipMarket> {
     const { catalog, browse, quoteShipping, prices, now } = { ...LIVE, ...dependencies };
-    return withProviderContext({ searchId, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" }, async () => {
+    return withProviderContext({ searchId, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" }, () => withAiUsageContext({ searchId }, async () => {
         const { label, target, cards } = await catalog(query, signal);
         const wanted = byWorth(cards).slice(0, EBAY_SEARCH_CALL_CAP);
         const failures: unknown[] = [];
@@ -82,8 +89,8 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
         })))).flat();
         if (wanted.length && !answered) throw failures[0];
 
-        const promising = groups.map(group => ({ group, gap: promise(group) })).filter((row): row is { group: Group; gap: number } => row.gap !== null)
-            .sort((a, b) => b.gap - a.gap).slice(0, PRICED_CARDS);
+        const promising = groups.map(group => ({ group, ratio: reach(group) })).filter((row): row is { group: Group; ratio: number } => row.ratio !== null)
+            .sort((a, b) => a.ratio - b.ratio).filter(({ ratio }, index) => index < NEAREST_PRICED || ratio <= SLACK).slice(0, PRICED_CARDS);
         const priced = new Map<Group, ResaleResult>(), pricing = createLimiter(4);
         let outOfCredits = false;
         await Promise.all(promising.map(({ group }) => pricing(async () => {
@@ -114,5 +121,5 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
             }];
         }));
         return { label, cards: found, ...(failures.length > 0 && { partial: true }) };
-    });
+    }));
 }

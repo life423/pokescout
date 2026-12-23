@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import { bestCards, cardFlips } from "../shared/calculators/market.ts";
+import { bestCards, cardFlips, nearMisses } from "../shared/calculators/market.ts";
 import { browseSearchAllowance } from "../server/ebay/search-budget.ts";
 import { findFlips } from "../server/flips/run.ts";
 import { withProviderContext } from "../server/lib/provider-context.ts";
@@ -19,3 +19,4 @@ for (const { card, best } of bestCards(entries)) {
     const copy = card.listings.find(listing => listing.itemId === best!.copy.itemId)!;
     console.log(`${card.name} ${card.number} ${"label" in card.condition ? card.condition.label : `${card.condition.grader} ${card.condition.grade}`}: buy ${dollars(copy.itemCents)} + ${copy.shippingCents === null ? "?" : dollars(copy.shippingCents)}, resale ${dollars(card.resale!.cents)} from ${card.resale!.sales} sales, ${best!.verdict} ${copy.url}`);
 }
+for (const { entry: { card }, cheapestCents, limitCents } of nearMisses(entries, undefined, 5)) console.log(`near miss: ${card.name} ${card.number} ${"label" in card.condition ? card.condition.label : card.condition.grade}: cheapest ${dollars(cheapestCents)}, worth up to ${dollars(limitCents)}, resale ${dollars(card.resale!.cents)} from ${card.resale!.sales} sales`);
