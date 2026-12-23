@@ -52,7 +52,7 @@ test("printings are told apart, and a silent title counts as the cheaper one", (
     const plain = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "unlimited", variant: "Unlimited" }, { NM: 20 });
     const first = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "first-edition", variant: "1st Edition" }, { NM: 90 });
     assert.deepEqual(match(["Pikachu 58/102 Base Set NM", "Pikachu 58/102 1st Edition NM"], [first, plain]).map(row => row?.printing.variant), ["Unlimited", "1st Edition"]);
-    const holo = card("Mew", "8/64", "Jungle"), reverse = card("Mew", "8/64", "Jungle", { finish: "reverse-holo", variant: "Reverse Holofoil" }, { NM: 300 });
+    const holo = card("Mew", "8/64", "Jungle"), reverse = card("Mew", "8/64", "Jungle", { finish: "reverse-holo", variant: "Reverse Holofoil" }, { NM: 110 });
     assert.deepEqual(match(["Mew 8/64 NM", "Mew 8/64 Reverse Holo NM"], [reverse, holo]).map(row => row?.printing.finish), ["holo", "reverse-holo"]);
 });
 
