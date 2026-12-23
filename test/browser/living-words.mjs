@@ -107,7 +107,7 @@ test("the choices show the real card, only as the edition it is, and record ever
     await prompt("Edition?").waitFor();
     assert.ok(peeks.length <= 2, "typing waits for a pause before looking the card up");
     assert.ok(peeks.every(search => !search.includes("full")), "typing never asks for a paid look");
-    // A grade before the edition: the slab holds the artwork alone, never another edition's stamp.
+    // A grade before the edition: the card shows the artwork alone, never another edition's stamp.
     await prompt("Condition?").click();
     await panel.getByRole("button", { name: "PSA", exact: true }).click();
     const width = locator => locator.evaluate(img => parseFloat(img.style.width || "100"));

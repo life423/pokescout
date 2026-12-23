@@ -33,12 +33,7 @@
 .wide .wear { justify-content: center; padding: 12px 8px; }
 
 .graded { display: flex; align-items: stretch; gap: 30px; margin-top: 18px; }
-.slab { flex: none; align-self: flex-start; width: 230px; padding: 10px; border-radius: 9px; background: linear-gradient(150deg, color-mix(in oklab, var(--text) 42%, transparent), color-mix(in oklab, var(--text) 20%, transparent) 45%, color-mix(in oklab, var(--text) 34%, transparent)); box-shadow: inset 0 0 0 1.5px var(--sheen-strong), var(--lift); }
-.label { display: flex; justify-content: space-between; gap: 4px; min-height: 5.2em; padding: 6px 8px; border: 2.5px solid var(--grade-label-edge); border-radius: 2px; background: var(--grade-label); color: var(--grade-label-ink); font-size: 13px; line-height: 1.25; font-weight: 700; text-transform: uppercase; overflow: hidden; }
-.label span { min-width: 0; overflow-wrap: anywhere; }
-.label span:last-child { flex: none; text-align: right; }
-.label b { display: block; font-size: 2.1em; line-height: 1; font-weight: 800; }
-.well { margin-top: 5px; padding: 6px 8px 7px; border-radius: 5px; background: color-mix(in oklab, var(--surface-image) 55%, transparent); }
+.card { flex: none; align-self: flex-start; width: 190px; }
 .grades { flex: 0 1 28rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: start; gap: 12px; }
 .grades button { min-height: 62px; padding: 0; border: 0; border-radius: 11px; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control); color: var(--text); font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
 .grades button:hover { background: var(--surface-hover); }
@@ -74,9 +69,7 @@
     .wear { gap: 6px; padding: 10px 4px 9px; }
     .wide .wear { padding: 10px 6px; }
     .graded { gap: 13px; margin-top: 12px; }
-    .slab { width: 136px; padding: 6px; }
-    .label { padding: 4px 5px; font-size: 8px; }
-    .well { padding: 5px 7px 6px; }
+    .card { width: 128px; }
     .grades { flex: 1; grid-template-columns: repeat(auto-fit, minmax(2.75rem, 1fr)); gap: 7px; }
     .grades button { min-height: var(--tap); font-size: 1.0625rem; }
     .grades button[data-lower] { font-size: .875rem; }

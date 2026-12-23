@@ -16,7 +16,6 @@ const FINISHES = Object.keys(finishLabels) as Finish[];
 const finishNotes: Record<Finish, string> = { holo: "Shiny picture", "reverse-holo": "Shiny border", "non-holo": "No shine" };
 const WEAR: [RawConditionFilter, string][] = [["mint", "PSA 9–10 look"], ["near-mint", "PSA 7–8 look"], ["lightly-played", "Small wear"], ["moderately-played", "Clear wear"], ["heavily-played", "Rough"], ["damaged", "Creased, torn"]];
 const AMOUNTS = ["50", "100", "200", "300", "500", "1000"];
-const GRADE_WORDS: Record<string, string> = { "10": "Gem mint", "9": "Mint", "8": "NM-MT", "7": "NM", "6": "EX-MT", "5": "EX", "4": "VG-EX", "3": "VG", "2": "Good", "1": "Poor" };
 
 // Where early cards print the marks that tell their editions apart, measured on Raichu 14/102's scans.
 const STAMP: Spot = { x: .081, y: .553, zoom: 5.2 }, SHADOW: Spot = { x: .895, y: .52, zoom: 5.2 };
@@ -127,18 +126,16 @@ function ConditionChoices({ shown, card, settled, choose }: ChoiceProps) {
     </>;
 }
 
-/** The card inside a slab whose label follows the grade. Before the edition is known, the well shows only the artwork. */
+/** The real card beside the grades, with no slab drawn around it: we have no photo of this card in each grade.
+ * Before the edition is known, only the artwork shows. */
 function GradeChoices({ shown, card, settled, choose }: ChoiceProps) {
     const grades = labelGrades(shown.grader), top = grades.slice(0, 11);
     const [all, setAll] = useState(false), whole = all || !top.includes(shown.grade);
     const edition = editionFor(card, shown), { sources } = pictureOf(card, edition), art = !sources.length && card?.art && allowed(card.art.url) ? [card.art.url] : [];
     useMissingPictures(card, settled, sources.length ? [] : [{ edition, shown: art.length ? "close-up" : "outline" }]);
     return <div className={styles.graded}>
-        <div className={styles.slab} aria-hidden="true">
-            <div className={styles.label}><span>{card ? <>{card.year} <br />{card.name}<br />#{card.number.split("/")[0]}</> : <>Your<br />card</>}</span><span>{shown.grader}<b>{shown.grade}</b>{GRADE_WORDS[shown.grade]}</span></div>
-            <div className={styles.well}><ChoiceCard sources={sources.length ? sources : art} crop={sources.length ? undefined : ARTWORK}
-                onMissing={() => { if (card && edition && sources.length) reportPhotoGap(gapFor(card, edition, undefined, "load-failed", "outline")); }} /></div>
-        </div>
+        <div className={styles.card} aria-hidden="true"><ChoiceCard sources={sources.length ? sources : art} crop={sources.length ? undefined : ARTWORK}
+            onMissing={() => { if (card && edition && sources.length) reportPhotoGap(gapFor(card, edition, undefined, "load-failed", "outline")); }} /></div>
         <div className={styles.grades} role="group" aria-label="Grade on the label">{(whole ? grades : top).map(grade => <button key={grade} type="button" aria-pressed={shown.grade === grade} onClick={() => choose("condition", { grader: shown.grader, grade, condition: "any" })}>{grade}</button>)}
             {!whole && <button type="button" data-lower="" onClick={() => setAll(true)}>Lower</button>}</div>
     </div>;
