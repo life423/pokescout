@@ -57,6 +57,8 @@ export async function checkPhotos(printing: CardPrinting, target: FlipKind, list
     if (ruledOut(result)) return null;
     if (target.kind === "raw") result = await review({ ...input, mode: "deep" }, signal);
     if (ruledOut(result)) return null;
+    // An answer that couldn't be used, or photos that didn't download, say nothing about the copy.
+    if (result.analysisOutcome === "invalid-response" || result.analysisOutcome === "no-usable-photos" && (result.photoCoverage?.failed ?? 0) > 0) throw new Error("The photos couldn't be checked this time.");
     // The full listing holds the seller's notes, and shows whether the photos changed since they were checked.
     const listing = await details(listingId, { maxAgeHours: 1, signal });
     if (result.sourceFingerprint && listingSourceFingerprint(listing) !== result.sourceFingerprint) return null;

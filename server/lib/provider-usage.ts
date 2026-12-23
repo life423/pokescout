@@ -65,6 +65,11 @@ export function createProviderUsageMonitor({ directory, now = Date.now }: { dire
         return { ...ledger, samples };
     }
     return {
+        /** The newest reading of the current quota period, however long ago it was: what's left can only have gone down since. */
+        async latest(provider: ProviderUsageProvider, accountKey: string): Promise<ProviderUsageObservation | null> {
+            const { file, accountHash } = target(provider, accountKey), sample = (await load(file, provider, accountHash))?.samples.at(-1);
+            return sample && Date.parse(sample.resetsAt) > now() ? sample : null;
+        },
         async record(provider: ProviderUsageProvider, accountKey: string, value: ProviderUsageObservation): Promise<void> {
             const sample = observation(value), at = now();
             // Expired or future observations cannot establish current usage.
@@ -115,10 +120,9 @@ export async function dailyProviderUsage(): Promise<ProviderUsageSnapshot[]> {
     const samples = await Promise.all(configured.map(([provider, key]) => key?.trim() ? monitor.read(provider, key) : null));
     return samples.filter((sample): sample is ProviderUsageSnapshot => sample !== null);
 }
-/** PKMNPrices credits left today, from the latest response headers we saw (null when unknown). */
+/** PKMNPrices credits left today, from the latest response headers we saw (null when none came since the daily reset). */
 export async function pkmnPricesCreditsLeft(): Promise<number | null> {
     const key = process.env.PKMNPRICES_API_KEY?.trim();
     if (!key) return null;
-    const usage = await monitor.read("PKMNPRICES", key).catch(() => null);
-    return usage && Date.parse(usage.resetsAt) > Date.now() ? usage.remaining : null;
+    return (await monitor.latest("PKMNPRICES", key).catch(() => null))?.remaining ?? null;
 }

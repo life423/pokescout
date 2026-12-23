@@ -5,8 +5,10 @@ import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { ProviderError } from "../lib/http.ts";
 import { popularCards, type PopularCard } from "../movers/popular.ts";
+import { PricingProviderError } from "../pricing/errors.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { finishesOf } from "../pricing/printing-variants.ts";
+import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
 import { parseConditionPrices } from "../value/market-data.ts";
 import { findCardForValue, hasFirstEdition, printingFrom, printingOptions } from "../value/service.ts";
@@ -20,7 +22,7 @@ import { byWorth, FLIP_CARDS, type FlipCandidate } from "./search.ts";
 export const MIN_CARD_PRICE = 20;
 /** Subsets the catalog files as sets of their own, though they came in the same packs. */
 const SUBSETS = ["galarian gallery", "trainer gallery", "classic collection", "shiny vault", "radiant collection"];
-export interface FlipCatalog { label: string; target: FlipKind; cards: FlipCandidate[]; /** The search for the next batch, when there is one. */ next?: string }
+export interface FlipCatalog { label: string; target: FlipKind; cards: FlipCandidate[]; /** Some cards couldn't be looked up. */ partial?: boolean; /** The search for the next batch, when there is one. */ next?: string }
 export interface CatalogDependencies { popular: typeof popularCards; get: (path: string, maxAgeHours?: number) => Promise<unknown>; find: typeof findCardForValue; printings: typeof printingOptions }
 
 type Row = Record<string, any>;
@@ -41,24 +43,44 @@ export function pricedPrintings(detail: unknown): FlipPrinting[] {
     })).filter(({ guide }) => Object.values(guide).some(price => price >= MIN_CARD_PRICE));
 }
 
-/** Fast-selling cards with every printing's catalog price, busiest first. */
-export async function popularCandidates(cards: readonly PopularCard[], get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<FlipCandidate[]> {
-    const limit = createLimiter(8);
-    const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    return (await Promise.all(cards.map(({ tcgplayerId, printing }) => limit(async (): Promise<FlipCandidate[]> => {
+/** Looks each card up, leaving out the ones that fail. A limit answers every later lookup the same way, so none start after it.
+ * Fails only when nothing could be looked up. */
+async function readCards<T>(items: readonly T[], read: (item: T) => Promise<FlipCandidate | null>, signal?: AbortSignal): Promise<{ cards: FlipCandidate[]; missed: number }> {
+    const limit = createLimiter(8), failures: unknown[] = [];
+    let stopped = false, missed = 0;
+    const found = await Promise.all(items.map(item => limit(async () => {
         signal?.throwIfAborted();
+        if (stopped) { missed++; return null; }
+        try { return await read(item); }
+        catch (error) {
+            signal?.throwIfAborted();
+            failures.push(error);
+            missed++;
+            if (error instanceof PriceResearchBudgetError || error instanceof PricingProviderError && error.kind !== "TEMPORARY") stopped = true;
+            return null;
+        }
+    })));
+    const cards = found.filter(card => card !== null);
+    if (!cards.length && failures.length) throw failures[0];
+    return { cards, missed };
+}
+/** Fast-selling cards with every printing's catalog price, busiest first. */
+export async function popularCandidates(cards: readonly PopularCard[], get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<{ cards: FlipCandidate[]; missed: number }> {
+    const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return readCards(cards, async ({ tcgplayerId, printing }) => {
         // The same request the Movers pictures make, so its week-long cache usually answers.
         const [row] = rows(await get("/cards?" + new URLSearchParams({ tcg_player_id: tcgplayerId, per_page: "1", page: "1" }), 24 * 7));
-        if (!row || String(row.tcg_player_id) !== tcgplayerId) return [];
+        if (!row || String(row.tcg_player_id) !== tcgplayerId) return null;
         const printings = pricedPrintings(await get(`/cards/${row.id}?currency=usd`, 24));
         const only = printings.filter(entry => plain(entry.printing.variant) === plain(printing)).map(entry => entry.printing.variant);
-        return printings.length ? [{ cardId: row.id, printings, ...(only.length && { only }) }] : [];
-    })))).flat();
+        return printings.length ? { cardId: row.id, printings, ...(only.length && { only }) } : null;
+    }, signal);
 }
 /** The cards that sell most often, whatever their set: the 22 busiest, or a later batch of them. */
 async function popularCatalog(batch: number, get: CatalogDependencies["get"], popular: typeof popularCards, signal?: AbortSignal): Promise<FlipCatalog> {
     const all = await popular(), from = (batch - 1) * FLIP_CARDS;
-    return { label: "popular cards", target: { kind: "raw" }, cards: byWorth(await popularCandidates(all.slice(from, from + FLIP_CARDS), get, signal)), ...(from + FLIP_CARDS < all.length && { next: popularQuery(batch + 1) }) };
+    const { cards, missed } = await popularCandidates(all.slice(from, from + FLIP_CARDS), get, signal);
+    return { label: "popular cards", target: { kind: "raw" }, cards: byWorth(cards), ...(missed > 0 && { partial: true }), ...(from + FLIP_CARDS < all.length && { next: popularQuery(batch + 1) }) };
 }
 
 export async function flipCatalog(query: string, signal?: AbortSignal, { get, find, printings: exact, popular }: CatalogDependencies = { popular: popularCards, get: pkmnPricesGet, find: findCardForValue, printings: printingOptions }): Promise<FlipCatalog> {
@@ -97,12 +119,10 @@ export async function flipCatalog(query: string, signal?: AbortSignal, { get, fi
         ids = options.map(option => Number(option.catalogId.split("-")[1]));
         wanted = ({ printing }) => options.some(option => option.catalogId === printing.catalogId && option.finish === printing.finish && option.firstEdition === (printing.edition === "first-edition"));
     }
-    const limit = createLimiter(8);
-    const cards = await Promise.all([...new Set(ids)].map(cardId => limit(async () => {
-        signal?.throwIfAborted();
+    const { cards, missed } = await readCards([...new Set(ids)], async cardId => {
         const printings = pricedPrintings(await get(`/cards/${cardId}?currency=usd`, 24));
         // Printings that weren't asked for stay, so their listings aren't taken for the one that was.
         return { cardId, printings, ...(wanted && { only: printings.filter(wanted).map(entry => entry.printing.variant) }) };
-    })));
-    return { label, target, cards: byWorth(cards.filter(card => card.printings.length && card.only?.length !== 0)).slice(0, FLIP_CARDS) };
+    }, signal);
+    return { label, target, cards: byWorth(cards.filter(card => card.printings.length && card.only?.length !== 0)).slice(0, FLIP_CARDS), ...(missed > 0 && { partial: true }) };
 }

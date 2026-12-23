@@ -4,6 +4,7 @@ import { cardFlips, isFlip, type FlipCard, type FlipMarket } from "../../shared/
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { NEW_QUERY } from "../../shared/flips.ts";
 import { auctionStop } from "../auctions/stops.ts";
+import { EbayError } from "../ebay/api.ts";
 import { nextEbayReset } from "../ebay/daily-budget.ts";
 import { quotedShipping } from "../ebay/listings.ts";
 import { browseSearchAllowance } from "../ebay/search-budget.ts";
@@ -22,7 +23,7 @@ import { flipWatchEnabled } from "./enabled.ts";
 import { matchListings, type FlipItem } from "./match.ts";
 import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide, PRICED_CARDS } from "./run.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
-import { newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
+import { flipParameters, newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 
 // Watches the fast-selling cards for new listings. A bargain on a card everyone wants sells soon after
 // it's listed, so a search now and then misses it. One eBay call covers about ten cards' newest
@@ -39,6 +40,8 @@ const DAILY_CREDITS = 20_000;
 /** eBay's data may not be shown once it's older than this. */
 const SHOW_FOR_MS = 6 * 60 * 60_000;
 const KEEP_HANDLED = 1_000;
+/** A copy whose check keeps failing is given up after this many. */
+const MAX_TRIES = 6;
 const keyOf = (itemId: string, price: number) => `${itemId}@${Math.round(price * 100)}`;
 /** One full search: up to 30 calls. */
 const FULL_SEARCH_CALLS = 30;
@@ -49,18 +52,22 @@ const SEARCH_CREDITS = 500;
 /** How close to the catalog's limit a new copy has to be before it's worth a full search. */
 const NEAR_ENOUGH = 1.1;
 
+/** `seenAt` is when a check last confirmed it. */
+interface Find { cardId: number; card: FlipCard; seenAt?: string }
 export interface WatchState {
     version: 1;
     checkedAt: string | null;
     /** How many cards the last check covered. */
     cards: number;
-    finds: { cardId: number; card: FlipCard }[];
+    finds: Find[];
     /** New copies already looked into, as item and price, so each is looked into once unless its price changes. */
     handled: string[];
     /** Copies whose photos or listing ruled them out. */
     failed: string[];
     /** Calls made in the eBay day that ends at `resetsAt`. */
     calls: { resetsAt: number; used: number };
+    /** Checks of a copy that failed for a passing reason, by item and price. */
+    tries?: Record<string, number>;
 }
 const EMPTY: WatchState = { version: 1, checkedAt: null, cards: 0, finds: [], handled: [], failed: [], calls: { resetsAt: 0, used: 0 } };
 
@@ -86,7 +93,7 @@ export interface WatchDependencies {
     /** Calls and credits left today; null when unknown. */
     ebay: () => Promise<{ limit: number; remaining: number } | null>;
     credits: () => Promise<number | null>;
-    candidates: (signal?: AbortSignal) => Promise<FlipCandidate[]>;
+    candidates: (signal?: AbortSignal) => Promise<{ cards: FlipCandidate[]; /** How many couldn't be looked up this time. */ missed: number }>;
     browse: (parameters: URLSearchParams, signal?: AbortSignal) => Promise<{ itemSummaries?: FlipItem[] }>;
     quoteShipping: (item: FlipItem) => number | null;
     find: typeof findFlips;
@@ -102,6 +109,13 @@ const LIVE: WatchDependencies = {
     used: searchId => withProviderContext({ searchId }, async () => (await browseSearchAllowance())?.used ?? 0),
 };
 
+/** The listing is gone, as opposed to a read that failed and may work next time. */
+function ended(error: unknown): boolean {
+    for (let current = error, depth = 0; current instanceof Error && depth < 10; current = current.cause, depth++)
+        if (current instanceof EbayError) return current.status === 404 || current.status === 410;
+    return false;
+}
+
 export type WatchResult = "checked" | "waiting";
 
 /** One look at the newest listings. Saves what it found, and what it spent even when it fails. */
@@ -109,22 +123,26 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
     const { store, now, ebay, credits, candidates, browse, quoteShipping, find, photos, seller, used } = { ...LIVE, ...dependencies };
     const saved = await store.load(), started = now();
     const calls = saved.calls.resetsAt > started.getTime() ? saved.calls : { resetsAt: nextEbayReset(started.getTime()), used: 0 };
-    const [quota, creditsLeft] = await Promise.all([ebay(), credits()]);
-    if (!quota || quota.remaining < quota.limit * KEEP_SHARE || creditsLeft !== null && creditsLeft < DAILY_CREDITS * KEEP_SHARE) return "waiting";
+    // Unknown only when nothing has been priced since the daily reset, so it's asked again once the cards are read.
+    const lowCredits = async () => { const left = await credits(); return left !== null && left < DAILY_CREDITS * KEEP_SHARE; };
+    const [quota, low] = await Promise.all([ebay(), lowCredits()]);
+    if (!quota || quota.remaining < quota.limit * KEEP_SHARE || low) return "waiting";
     if (calls.used + 2 * FULL_SEARCH_CALLS > WATCH_DAILY_CALLS) return "waiting";
 
     const scanId = randomUUID(), fullId = randomUUID();
     let state: WatchState = { ...saved, calls };
     try {
-        const { cards, newest } = await withShippingDestination(() => withProviderContext({ searchId: scanId, creditCap: FLIP_CREDIT_CAP }, async () => {
-            const cards = await candidates(signal), limit = createLimiter(3);
+        const { cards, missed, newest } = await withShippingDestination(() => withProviderContext({ searchId: scanId, creditCap: FLIP_CREDIT_CAP }, async () => {
+            const { cards, missed } = await candidates(signal), limit = createLimiter(3);
             const pages = await Promise.all(numberGroups(cards).map(group => limit(async () => {
                 signal?.throwIfAborted();
                 return { group, items: (await browse(newestParameters(group), signal)).itemSummaries ?? [] };
             })));
-            return { cards: pages.flatMap(({ group }) => group.cards), newest: pages.flatMap(({ group, items }) => matchListings(items, group.cards.flatMap(card => card.printings), { kind: "raw" }, started, quoteShipping)
+            return { missed, cards: pages.flatMap(({ group }) => group.cards), newest: pages.flatMap(({ group, items }) => matchListings(items, group.cards.flatMap(card => card.printings), { kind: "raw" }, started, quoteShipping)
                 .map(match => ({ match, card: group.cards.find(card => card.printings.some(({ printing }) => printing === match.printing))! }))) };
         }));
+
+        if (await lowCredits()) return "waiting";
 
         // New copies the catalog's price says could be flips, best first.
         const handled = new Set(saved.handled), failed = new Set(saved.failed), promising = new Map<FlipCandidate, string[]>();
@@ -136,54 +154,86 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
             .filter(({ row: { match, card }, key, ratio }) => ratio <= NEAR_ENOUGH && !handled.has(key) && !failed.has(key) && (card.only?.includes(match.printing.variant) ?? true)).sort((a, b) => a.ratio - b.ratio);
         // Most titles with no condition are played cards. The seller's listing says so for one call, before any price is paid for.
         const unstated = hopeful.filter(({ row }) => !row.match.stated).slice(0, SELLER_READS), asking = createLimiter(4), ruledOut: string[] = [];
-        const said = new Map(await withShippingDestination(() => withProviderContext({ searchId: scanId }, () => Promise.all(unstated.map(({ row, key }) => asking(async () => {
+        /** Copies whose check failed for a passing reason, so they stay open for the next one. A spent budget is no fault of the copy's. */
+        const unsettled = new Set<string>(), tries = { ...saved.tries };
+        const retry = (key: string, error: unknown) => {
+            if (auctionStop(error)) { unsettled.add(key); return; }
+            tries[key] = (tries[key] ?? 0) + 1;
+            if (tries[key] >= MAX_TRIES) failed.add(key); else unsettled.add(key);
+        };
+        const said = new Map((await withShippingDestination(() => withProviderContext({ searchId: scanId }, () => Promise.all(unstated.map(({ row, key }) => asking(async () => {
             signal?.throwIfAborted();
             const condition = await seller(row.match.listing.itemId, signal).catch(error => {
                 signal?.throwIfAborted();
                 // One listing that ended is only that listing; a spent budget ends the check.
                 if (auctionStop(error)) throw error;
+                if (!ended(error)) retry(key, error);
                 return null;
             });
+            if (unsettled.has(key)) return [];
             if (!condition || condition === "DMG") failed.add(key);
-            return [key, condition] as const;
-        }))))));
+            return [[key, condition] as const];
+        })))))).flat());
         for (const { row, key } of hopeful) {
             if (!row.match.stated && !said.has(key)) continue;
             if (!row.match.stated && ratioOf(row, said.get(key)!) > NEAR_ENOUGH) ruledOut.push(key);
             else promising.set(row.card, [...promising.get(row.card) ?? [], key]);
         }
-        // Earlier finds are searched again too: one that sold or changed price must not stay on the page.
-        const found = new Set(saved.finds.map(({ cardId }) => cardId));
-        const searched = [...new Set([...cards.filter(card => found.has(card.cardId)), ...promising.keys()])].slice(0, PRICED_CARDS);
-        let finds: WatchState["finds"] = [], finished = true, photoChecks = 0;
-        const looked = new Set<string>(), prices = new Map<string, number>();
+        // Earlier finds are searched again too, longest unconfirmed first: one that sold or changed price must not stay on the page.
+        const seenAt = (find: Find) => Date.parse(find.seenAt ?? saved.checkedAt ?? "");
+        const found = [...saved.finds].sort((a, b) => seenAt(a) - seenAt(b)).flatMap(({ cardId }) => cards.find(card => card.cardId === cardId) ?? []);
+        const searched = [...new Set([...found, ...promising.keys()])].slice(0, PRICED_CARDS);
+        let finds: Find[] = [], finished = true, photoChecks = 0;
+        const looked = new Set<string>(), read = new Set<string>(), prices = new Map<string, number>();
+        const settle = (error: unknown, key: string): never => {
+            if (ended(error)) { looked.add(key); failed.add(key); } else retry(key, error);
+            throw error;
+        };
         if (searched.length) {
             const market = await find(NEW_QUERY, fullId, signal, { catalog: async () => ({ label: NEW_QUERY, target: { kind: "raw" }, cards: searched }), creditCap: SEARCH_CREDITS,
                 // Copies already ruled out don't get their photos checked, or paid for, again.
                 browse: async (parameters, stop) => {
-                    const items = ((await browse(parameters, stop)).itemSummaries ?? []).filter(item => !failed.has(keyOf(item.itemId, Number(item.price?.value))));
+                    const page = await browse(parameters, stop);
+                    read.add(String(parameters));
+                    const items = (page.itemSummaries ?? []).filter(item => !failed.has(keyOf(item.itemId, Number(item.price?.value))));
                     for (const item of items) prices.set(item.itemId, Number(item.price?.value));
                     return { itemSummaries: items };
                 },
                 photos: async (printing, target, id, ...rest) => {
-                    const result = await photos(printing, target, id, ...rest), key = keyOf(id, prices.get(id)!);
-                    looked.add(key);
+                    const key = keyOf(id, prices.get(id)!);
                     photoChecks++;
+                    const result = await photos(printing, target, id, ...rest).catch(error => settle(error, key));
+                    looked.add(key);
                     if (!result || result.condition === "DMG") failed.add(key);
                     return result;
                 },
                 seller: async (id, stop) => {
-                    const condition = await seller(id, stop), key = keyOf(id, prices.get(id)!);
+                    const key = keyOf(id, prices.get(id)!), condition = await seller(id, stop).catch(error => settle(error, key));
                     if (!condition || condition === "DMG") { looked.add(key); failed.add(key); }
                     return condition;
                 } });
             finished = !market.partial;
-            finds = market.cards.filter(card => cardFlips(card, ANY_FLIP).flips.some(isFlip)).map(card => ({ card, cardId: searched.find(({ printings }) => printings.some(({ printing }) => card.id.startsWith(`${printing.catalogId}-`)))!.cardId }));
+            finds = market.cards.filter(card => cardFlips(card, ANY_FLIP).flips.some(isFlip)).map(card => ({ card, cardId: searched.find(({ printings }) => printings.some(({ printing }) => card.id.startsWith(`${printing.catalogId}-`)))!.cardId, seenAt: started.toISOString() }));
         }
         // Copies there was no time or photo check left for are looked into on the next check.
         const all = finished && photoChecks < PHOTO_CHECKS;
-        const done = [...ruledOut, ...searched.flatMap(card => promising.get(card) ?? []).filter(key => all || looked.has(key))];
-        state = { ...state, checkedAt: started.toISOString(), cards: cards.length, finds, handled: [...saved.handled, ...done].slice(-KEEP_HANDLED), failed: [...failed].slice(-KEEP_HANDLED) };
+        const settled = (key: string) => !unsettled.has(key) && (all || looked.has(key));
+        const done = [...ruledOut, ...searched.flatMap(card => promising.get(card) ?? []).filter(key => settled(key))];
+        // An earlier find stays while this check couldn't tell: its card or page wasn't read, or the copy is still there at its price, unchecked.
+        const pageRead = (find: Find) => searched.some(card => card.cardId === find.cardId && read.has(String(flipParameters(card, { kind: "raw" }))));
+        const kept = saved.finds.filter(find => {
+            if (started.getTime() - seenAt(find) >= SHOW_FOR_MS || finds.some(({ card }) => card.id === find.card.id)) return false;
+            if (!pageRead(find)) return missed > 0 || cards.some(({ cardId }) => cardId === find.cardId);
+            return cardFlips(find.card, ANY_FLIP).flips.filter(isFlip).some(({ copy }) => {
+                const key = keyOf(copy.itemId, copy.itemCents / 100), price = prices.get(copy.itemId);
+                return price !== undefined && keyOf(copy.itemId, price) === key && !failed.has(key) && !settled(key);
+            });
+        });
+        // One that leaves only because it couldn't be confirmed is looked into again once its page can be read.
+        const reopened = new Set([...unsettled, ...saved.finds.filter(find => !kept.includes(find) && !pageRead(find)).flatMap(({ card }) => card.listings.map(({ itemId, itemCents }) => keyOf(itemId, itemCents / 100)))]);
+        for (const key of [...looked, ...failed]) delete tries[key];
+        state = { ...state, checkedAt: started.toISOString(), cards: cards.length, finds: [...finds, ...kept], tries: Object.fromEntries(Object.entries(tries).slice(-KEEP_HANDLED)),
+            handled: [...saved.handled.filter(key => !reopened.has(key)), ...done].slice(-KEEP_HANDLED), failed: [...failed].slice(-KEEP_HANDLED) };
         return "checked";
     } finally {
         const made = await Promise.all([scanId, fullId].map(id => used(id).catch(() => FULL_SEARCH_CALLS)));
@@ -195,7 +245,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
 export async function newFlips(store: Pick<WatchStore, "load"> = LIVE.store, enabled = flipWatchEnabled(), now = Date.now()): Promise<FlipMarket> {
     const { checkedAt, cards, finds } = enabled ? await store.load() : EMPTY;
     const current = checkedAt !== null && now - Date.parse(checkedAt) < SHOW_FOR_MS;
-    return { label: "new listings", cards: current ? finds.map(({ card }) => card) : [], ...(current && { watch: { checkedAt: checkedAt!, cards } }) };
+    return { label: "new listings", cards: current ? finds.filter(({ seenAt }) => now - Date.parse(seenAt ?? checkedAt) < SHOW_FOR_MS).map(({ card }) => card) : [], ...(current && { watch: { checkedAt: checkedAt!, cards } }) };
 }
 
 /** Checks every 30 minutes until shutdown. A no-op unless both settings are on. */

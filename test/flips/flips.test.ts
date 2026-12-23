@@ -239,6 +239,45 @@ test("a condition's sales pace counts only its own recent sales", () => {
     assert.deepEqual(prices, { NM: { cents: 10050, source: "pokescout", sales: 3, windowDays: 30 } });
 });
 
+test("a busy card's pace covers only the days its saved sales reach back", () => {
+    const sales = Array.from({ length: 34 }, (_, index) => ({ condition: "LP", soldOn: `2026-12-${String(22 - index % 17).padStart(2, "0")}`, graph: true }));
+    const value = (complete: boolean) => ({ target: { kind: "raw", condition: "NM" }, conditions: [{ condition: "LP", price: 100, windowDays: 180 }], sales, salesCoverage: { sampled: 120, complete }, checkedAt: "2026-12-22T00:00:00.000Z" }) as unknown as CardValue;
+    assert.deepEqual([true, false].map(complete => resalePrices(value(complete), "2026-12-22").LP?.windowDays), [180, 16]);
+    const slab = { ...value(false), target: { kind: "graded" }, estimate: { price: 100, salesUsed: 34, windowDays: 90 } } as unknown as CardValue;
+    assert.equal(resalePrices(slab, "2026-12-22").slab?.windowDays, 16);
+});
+
+test("a card that can't be looked up is left out and the search says it's partial; a limit starts no more", async () => {
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const popular = async () => Array.from({ length: 20 }, (_, index) => ({ tcgplayerId: String(index + 1), printing: "Holofoil", price: 100, sales30d: 50 - index }));
+    let asked = 0;
+    const run = (fail: (id: number) => void) => flipCatalog("Popular cards", undefined, { popular, find: async () => { throw new Error("no card finder"); }, printings: async () => [], get: async path => {
+        const id = Number(/tcg_player_id=(\d+)/.exec(path)?.[1]);
+        if (!id) return detail;
+        asked++;
+        fail(id);
+        return { data: [{ id, tcg_player_id: id }] };
+    } });
+    const one = await run(id => { if (id === 7) throw new Error("bad gateway"); });
+    assert.deepEqual([one.cards.length, one.partial], [19, true]);
+    assert.equal((await run(() => {})).partial, undefined);
+    await assert.rejects(run(() => { throw new Error("offline"); }), /offline/);
+    asked = 0;
+    await assert.rejects(run(() => { throw new PriceResearchBudgetError("cap", "LIMIT"); }), PriceResearchBudgetError);
+    assert.ok(asked <= 8);
+    const market = await findFlips("popular", SEARCH, undefined, { catalog: async () => one, browse: async () => ({ itemSummaries: [] }) });
+    assert.equal(market.partial, true);
+});
+
+test("photos that couldn't be read are an error, not a verdict on the copy", async () => {
+    const check = (result: object) => checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
+        review: async () => result as never, details: async () => ({ cardCondition: null, price: 50, shipping: 5 }) as never, passes: () => false });
+    await assert.rejects(check({ analysisOutcome: "invalid-response" }));
+    await assert.rejects(check({ analysisOutcome: "no-usable-photos", photoCoverage: { failed: 2 } }));
+    assert.equal(await check({ analysisOutcome: "no-usable-photos", photoCoverage: { failed: 0 } }), null);
+    assert.equal(await check({ analysisOutcome: "assessed" }), null);
+});
+
 test("the route stays off until it's enabled, and checks its input", async t => {
     let searched = 0;
     const app = express().use(express.json()).use("/off", flipsRouter({ enabled: false })).use("/on", flipsRouter({ enabled: true, find: async query => { searched++; return { label: query, cards: [] }; } }));
