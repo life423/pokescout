@@ -8,6 +8,7 @@ import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./Shi
 import { ZipPrompt } from "./ZipPrompt";
 import styles from "./CardSearch.module.css";
 import { closeKeyboard } from "../keyboard.ts";
+import { useBack } from "../back.ts";
 import { FavoriteCards } from "./FavoriteCards";
 import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
@@ -181,6 +182,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
+    useBack(openOption !== null, closeOption, optionPanel);
     useEffect(() => {
         if (!openOption || !window.matchMedia("(max-width: 40rem)").matches) return;
         // Reveal only as much as needed. A touch should not focus a price

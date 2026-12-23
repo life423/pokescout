@@ -99,7 +99,7 @@ function projectRun(run: AuditRun, elapsedMs: number, counts: Awaited<ReturnType
         const seller = sellerKey(listing.seller);
         if (!seller) continue;
         const rank = picks.findIndex(p => p.listingId === item) + 1;
-        const skip = skipped.has(item) ? "ceiling" : reviews[item]?.error ? "review-error" :
+        const skip = skipped.has(item) ? "ceiling" : reviews[item]?.screened ? "screened" : reviews[item]?.error ? "review-error" :
             !report && metrics.timedOut ? "timeout" : !report && metrics.limited ? "budget" : undefined;
         const assessment = report?.conditionAssessment;
         rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {

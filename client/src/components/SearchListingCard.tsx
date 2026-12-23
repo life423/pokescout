@@ -5,6 +5,7 @@ import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMo
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
 import { SellerPhotoGallery, sellerPhotoIdentity, sellerPhotoUrls, type PhotoView } from "./SellerPhotoGallery.tsx";
 import styles from "./SearchListingCard.module.css";
+import { useBack } from "../back.ts";
 import { sellerConditionClass, sellerWarningText } from "../../../shared/condition-wording.ts";
 import { sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
@@ -344,6 +345,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         }
         setExpanded(value => !value);
     };
+    useBack(expanded, toggle, rowToggle);
     useEffect(() => {
         let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setShown(expanded)); });
         return () => cancelAnimationFrame(frame);

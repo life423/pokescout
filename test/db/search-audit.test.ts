@@ -162,3 +162,13 @@ test("only raw Find winners store private study misses and projection failures n
     assert.doesNotMatch(JSON.stringify(rows), /private seller|listing id|destination/);
     assert.doesNotMatch(JSON.stringify(evaluation), /marketStudy|projection-error/);
 });
+
+test("a wrong card set aside before its label read isn't recorded as a failed review", async () => {
+    const rows: Observation[] = [];
+    const audit = createSearchAudit(async () => totals, project => rows.push(...project()));
+    const listing = (id: string) => ({ id, seller: { username: "seller" } });
+    await audit({ ...run("a", "complete"), data: { candidates: [listing("wrong"), listing("failed")] },
+        reviews: { wrong: { error: "The lead photo shows a different card.", screened: true }, failed: { error: "The label could not be read." } } });
+    const reasons = rows.filter(row => row.table === "search_decisions").map(row => [row.item, row.data.reason]);
+    assert.deepEqual(reasons, [["wrong", "screened"], ["failed", "review-error"]]);
+});

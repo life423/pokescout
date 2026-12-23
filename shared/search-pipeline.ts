@@ -75,6 +75,8 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
 }
 
 export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; error?: string;
+    /** `error` says why a wrong or unavailable copy was set aside before its label read; nothing failed. */
+    screened?: boolean;
     /** Admitted before interruption, without a matching receipt for this stage. */
     unresolvedStage?: "initial" | "deep" };
 

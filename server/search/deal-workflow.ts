@@ -544,7 +544,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 case "started": events.started(event.id); break;
                 case "screened":
                     // The lead photo or the delivery quote ruled this copy out before any label read.
-                    reviews[event.id] = { error: event.reason, offerChecked: false };
+                    reviews[event.id] = { error: event.reason, screened: true, offerChecked: false };
                     events.reviewed(event.id, reviews[event.id]!, completed);
                     break;
                 case "review": {

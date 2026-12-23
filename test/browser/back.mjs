@@ -49,6 +49,17 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), false);
     await page.goForward(); await on("Value");
 
+    // Filters left open on Find close on Back there, and never catch a Back meant for another page.
+    await tab("Find").click(); await on("Find");
+    const filter = page.locator('[aria-controls="search-option-panel"]').first();
+    await filter.click(); assert.equal(await filter.getAttribute("aria-expanded"), "true");
+    await tab("Movers").click(); await on("Movers");
+    assert.equal(await back(), true); await on("Find");
+    assert.equal(await filter.getAttribute("aria-expanded"), "true");
+    assert.equal(await back(), true); await on("Find");
+    assert.equal(await filter.getAttribute("aria-expanded"), "false");
+    assert.equal(await back(), true); await on("Value");
+
     // A drawer closes first and the page behind it stays.
     await page.getByRole("button", { name: "Menu", exact: true }).click();
     assert.equal(await back(), true);
@@ -74,6 +85,11 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true); await on("Grade");
     assert.equal(await taken.count(), count); assert.equal(await taken.first().isVisible(), true, "the photo is still there");
     await page.getByRole("button", { name: "My grades" }).click();
+    const more = page.getByRole("button", { name: /^More for/ });
+    await more.click(); await page.getByRole("menu").waitFor();
+    assert.equal(await back(), true);
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    assert.equal(await more.isVisible(), true, "only the menu closed");
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
     await page.getByText("Estimated grade", { exact: true }).waitFor();
     assert.equal(await back(), true);
@@ -86,4 +102,35 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await start(); await on("Value");
     assert.equal(await back(), true);
     assert.deepEqual(errors, []);
+});
+
+test("Back closes a listing's details, unless its page is in the background", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        return url.pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<main id="root"></main>' }) : route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
+        const listing = { id: "v1|123456789012|0", title: "Raichu 14/102", price: 19.99, total: 19.99, shipping: 0, condition: "Ungraded", images: [], reasons: [], match: "candidate" };
+        createRoot(document.getElementById("root")).render(React.createElement(SearchListingCard, { listing, onShowListing() {} }));
+    });
+    const card = page.locator("article"), back = () => page.evaluate(() => window.__pokescoutBack());
+    const expanded = async value => { await page.locator(`article[data-expanded="${value}"]`).waitFor({ state: "attached" }); };
+    await card.getByRole("button", { name: /View listing details/ }).click();
+    await expanded(true);
+    await page.evaluate(() => { document.getElementById("root").hidden = true; });
+    assert.equal(await back(), false);
+    await expanded(true);
+    await page.evaluate(() => { document.getElementById("root").hidden = false; });
+    assert.equal(await back(), true);
+    await expanded(false);
+    assert.equal(await back(), false);
 });

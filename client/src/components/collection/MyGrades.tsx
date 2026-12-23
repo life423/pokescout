@@ -133,6 +133,7 @@ function RenameField({ grade, busy, onSave, onCancel }: { grade: SavedGrade; bus
 
 function Menu({ name, open, onOpenChange, items }: { name: string; open: boolean; onOpenChange: (open: boolean) => void; items: { label: string; action: () => void; danger?: boolean }[] }) {
     const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
+    useBack(open, () => { onOpenChange(false); trigger.current?.focus(); });
     useEffect(() => {
         if (!open) return;
         root.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
