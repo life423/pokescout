@@ -1,5 +1,6 @@
 import { purgeObservations } from "../db/observations.ts";
 import { identifiers, notice, validNotice, type Notice } from "./deletion-notice.ts";
+import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
@@ -16,6 +17,12 @@ const locked = createKeyedLock();
 type Entry = { savedAt: string; data: unknown; sellerExpiresAt?: number };
 type Receipt = { id: string; identifiers: string[]; received: number; pending: boolean };
 type Fields = Record<string, unknown>;
+// What the last read of a cache file found: its modified time, its size, and
+// when its seller details are due to go (null when it has none).
+type Checked = [mtimeMs: number, size: number, due: number | null];
+// Raise this whenever the rules for finding a seller change, so that every
+// file is read again.
+const CHECKED_VERSION = 1;
 const expiry = new WeakMap<object, number>();
 const writes = queuedWrites<{ file: string; entry: Entry; clock: () => number; failure?: { error: unknown } }>(16);
 
@@ -66,6 +73,19 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
             throw new StorageUnavailableError("Cannot verify seller deletion records.");
         }
+    }
+
+    // Most cache files never change, so a routine pass only reads those that
+    // are new, changed or due. The record is saved because every deployment
+    // starts a new pass. It holds file facts only, never anything about a seller.
+    const checkedFile = path.join(directory, ".seller-scan");
+    let checked: Promise<Map<string, Checked>> | undefined;
+    async function loadChecked() {
+        try {
+            const saved = JSON.parse(await fs.readFile(checkedFile, "utf8"));
+            if (saved.version === CHECKED_VERSION) return new Map(Object.entries<Checked>(saved.files));
+        } catch { /* Missing or unreadable: read every file again. */ }
+        return new Map<string, Checked>();
     }
 
     // Persist fingerprints only. A redelivery after a crash or lost queue
@@ -126,18 +146,37 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             if (pause) await pause();
             signal?.throwIfAborted();
             await fs.mkdir(directory, { recursive: true });
+            const known = await (checked ??= loadChecked());
+            const cutoff = start + lookAheadMs;
             // Large network directories must yield between batches. A single readdir
             // can occupy a filesystem worker for minutes, even after shutdown.
             // Finish enumerating before modifying entries in the directory.
-            const files: string[] = [];
-            let seen = 0;
+            const files: string[] = [], unread: { name: string; stat?: Stats }[] = [];
+            // Look at each file just after it is listed, while a network
+            // directory still has its details to hand.
+            async function look(names: string[]) {
+                await Promise.all(names.map(async name => {
+                    const stat = await fs.stat(path.join(directory, name)).catch(() => undefined);
+                    const last = known.get(name);
+                    // A new deletion notice can name any seller, so it reads everything.
+                    if (!pending.size && stat && last?.[0] === stat.mtimeMs && last[1] === stat.size &&
+                        (last[2] === null || cutoff < last[2])) return;
+                    unread.push({ name, stat });
+                }));
+            }
+            let seen = 0, looked = 0;
             for await (const item of await fs.opendir(directory, { bufferSize: 128 })) {
                 signal?.throwIfAborted();
                 if (item.isFile() && /^[a-f0-9]{40}\.json$/.test(item.name)) files.push(item.name);
+                // Few at a time, so a live search's own file reads never queue for long.
+                if (files.length - looked >= 16) {
+                    await look(files.slice(looked));
+                    looked = files.length;
+                }
                 if (++seen % 128 === 0 && pause) await pause();
             }
-            const cutoff = start + lookAheadMs;
-            let removed = 0, failures = 0;
+            await look(files.slice(looked));
+            let removed = 0, failures = 0, read = 0, learned = 0;
             const corrupt: string[] = [];
             // An unreadable cache entry cannot be served or cleaned, and must not
             // stall every other file. Skip it and name it in the log (never its contents).
@@ -149,13 +188,23 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                 corrupt.push(name);
                 return null;
             }
-            async function clean(name: string) {
+            async function clean({ name, stat }: typeof unread[number]) {
                 const file = path.join(directory, name);
                 try {
+                    read++;
+                    // The details predate this read, so a write in between leaves an
+                    // older time on record and the next pass reads the file again.
+                    const remember = (due: number | null) => {
+                        if (!stat) return;
+                        known.set(name, [stat.mtimeMs, stat.size, due]);
+                        learned++;
+                    };
                     const raw = await fs.readFile(file, "utf8");
-                    if (!raw.includes('"seller"')) return;
+                    if (!raw.includes('"seller"')) return remember(null);
                     const entry = parsed(raw, name);
-                    if (!entry || !scrub(entry, blocked, cutoff)) return;
+                    if (!entry) return;
+                    const parents = sellerParents(entry.data);
+                    if (!scrub(entry, blocked, cutoff, parents)) return remember(parents.length ? sellerExpiry(entry) : null);
                     // Re-read under the writers' lease so a concurrent refresh
                     // cannot be replaced by an older listing or paid assessment.
                     await exclusive(async () => {
@@ -168,16 +217,22 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             }
             // Routine expiry leaves filesystem capacity for live searches.
             // Explicit deletion requests still use the full cleanup pool.
-            const entries = files.values();
+            const entries = unread.values();
             const readers = signal && !pending.size ? 2 : 8;
             await Promise.all(Array.from({ length: readers }, async () => {
-                for (const name of entries) {
+                for (const entry of entries) {
                     const waiting = pause?.();
                     if (waiting) await waiting;
                     if (signal?.aborted) break;
-                    await clean(name);
+                    await clean(entry);
                 }
             }));
+            // Save what was learned even when interrupted, so the next version
+            // carries on from here. Losing the record only costs a slower pass.
+            const present = new Set(files);
+            for (const name of known.keys()) if (!present.has(name)) { known.delete(name); learned++; }
+            if (learned) await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, files: Object.fromEntries(known) })
+                .catch(() => console.warn("Seller cleanup could not save its record of checked files."));
             // Let in-flight atomic writes settle before shutdown. An interrupted
             // scan must never clear receipts. The successor scans on startup.
             signal?.throwIfAborted();
@@ -190,7 +245,7 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                     await writeJsonAtomic(journal, current.filter(row => row.pending || row.received + week > start));
                 });
             }
-            return { files: files.length, removed, processed: pending.size, skipped: corrupt.length };
+            return { files: files.length, read, removed, processed: pending.size, skipped: corrupt.length };
         },
     };
 }
@@ -216,7 +271,7 @@ export function scheduleSellerCleanup(signal: AbortSignal, busy: () => boolean =
             }
         } catch {
             if (signal.aborted) return;
-            // Each retry rereads the whole cache, so back off from one minute
+            // Each retry goes through the whole cache, so back off from one minute
             // up to the hourly interval while a problem persists.
             next = Math.min(interval, 60_000 * 2 ** failures++);
             console.error(`Seller cleanup incomplete. Retrying in ${Math.round(next / 60_000)} minute(s).`);
