@@ -93,7 +93,7 @@ test("a search reads the most valuable cards first, never past 30 eBay calls, an
     assert.equal(calls.browse[0], "45/200");
     assert.ok(!calls.browse.includes("15/200"));
     assert.equal(calls.priced.length, PRICED_CARDS);
-    assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP });
+    assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" });
     assert.equal(result.cards.length, 30);
     assert.equal(result.partial, undefined);
     const best = bestCards(result.cards.map(entry => cardFlips(entry)));

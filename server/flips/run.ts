@@ -58,7 +58,7 @@ function promise({ entry, copies }: Group): number | null {
 
 export async function findFlips(query: string, searchId: string, signal?: AbortSignal, dependencies: Partial<FlipDependencies> = {}): Promise<FlipMarket> {
     const { catalog, browse, quoteShipping, prices, now } = { ...LIVE, ...dependencies };
-    return withProviderContext({ searchId, creditCap: FLIP_CREDIT_CAP }, async () => {
+    return withProviderContext({ searchId, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" }, async () => {
         const { label, target, cards } = await catalog(query, signal);
         const wanted = byWorth(cards).slice(0, EBAY_SEARCH_CALL_CAP);
         const failures: unknown[] = [];

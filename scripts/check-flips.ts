@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import { bestCards, cardFlips } from "../shared/calculators/market.ts";
 import { browseSearchAllowance } from "../server/ebay/search-budget.ts";
