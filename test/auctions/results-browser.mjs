@@ -10,7 +10,7 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     t.after(() => browser.close());
     const page = await browser.newPage({ hasTouch: true, reducedMotion: "reduce", serviceWorkers: "block" });
     page.setDefaultTimeout(3000);
-    const errors = [];
+    const errors = [], reminders = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => {
         const url = route.request().url();
@@ -18,6 +18,12 @@ test("separate listing facts, estimates and missing evidence across screen sizes
             '<meta name="viewport" content="width=device-width, initial-scale=1"><div style="max-width:1280px;margin:auto;padding:16px"><div style="color:var(--link);font-size:14px">Pokescout · Design preview · Sample listings</div><main id="app"></main></div>' });
         if (url === "https://fixture.invalid/card") return route.fulfill({contentType:"image/svg+xml", body:
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 85 120"><rect width="85" height="120" rx="6" fill="#ffe38d"/><rect x="5" y="6" width="75" height="108" fill="#be5b39"/><path d="M12 21h61v48H12z" fill="#193866"/><path d="M12 69l25-33 10 19 10-9 16 23z" fill="#53b3db"/><path d="M12 14h40m-40 68h61M12 94h56M12 101h40" stroke="#fff0cf" stroke-width="3"/></svg>' });
+        if (url === origin + "api/sniper/preview") return route.fulfill({json: {quote: {url: "https://fixture.invalid/item"}}});
+        if (url === origin + "api/sniper") {
+            const { mode, maxBid } = route.request().postDataJSON();
+            reminders.push([mode, maxBid]);
+            return route.fulfill({json: {job: {}}});
+        }
         if (url.startsWith(origin) && !url.includes("/api/") && route.request().method() === "GET") return route.continue();
         errors.push("Unexpected request");
         return route.abort();
@@ -45,6 +51,12 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     assert.equal(await first.getByRole("link",{name:/Open on eBay .*Charizard/}).count(),1);
     assert.equal(await first.getByRole("button",{name:/Remind me .*Charizard/}).count(),1);
     assert.match(await second.innerText(), /Unknown/);
+    // The second copy has a raw model price that its sales don't support, so its reminder uses the next bid.
+    for (const card of [first, second]) {
+        await card.getByRole("button",{name:/Remind me/}).click();
+        await card.getByRole("button",{name:/Reminder set/}).waitFor();
+    }
+    assert.deepEqual(reminders, [["reminder", 364], ["reminder", 249.99]]);
     for (const width of [360, 390, 820, 1440, 2560]) {
         await page.setViewportSize({width, height:width < 800 ? 844 : 960});
         await first.locator("img").evaluate(img => img.decode());

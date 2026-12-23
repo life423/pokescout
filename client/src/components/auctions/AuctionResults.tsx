@@ -163,7 +163,7 @@ export function DefaultActions({ auction }: { auction: AuctionCard }) {
         setReminder("saving");
         try {
             const { quote } = await previewSnipe(auction.url, "reminder");
-            await armSnipe(quote, "reminder", auction.predicted ?? auction.nextBid);
+            await armSnipe(quote, "reminder", supportedForecast(auction)?.amount ?? auction.nextBid);
             setReminder("saved");
         } catch { setReminder("failed"); }
     }
