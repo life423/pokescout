@@ -13,6 +13,7 @@ import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { findFlips, FLIP_CREDIT_CAP, NEAREST_PRICED, PRICED_CARDS, type FlipDependencies } from "../../server/flips/run.ts";
+import { mostPopular } from "../../server/movers/popular.ts";
 import { flipParameters, flipQuery, PHOTO_CHECKS, type FlipCandidate } from "../../server/flips/search.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
 
@@ -35,7 +36,7 @@ test("a title must name the exact card, printing and condition", () => {
     const right = ["Charizard 4/102 Base Set Holo NM", "Pokemon Charizard Base Set #4 Lightly Played", "1999 Charizard 004/102 Near Mint", "Pokemon Base Set 4/102 Charizard MP"];
     assert.deepEqual(match(right, [charizard]).map(row => row?.condition), ["NM", "LP", "NM", "MP"]);
     const wrong = ["Charizard 4/102 Base Set Holo", "Dark Charizard 4/82 Team Rocket NM", "Charizard Base Set 2 4/130 NM", "Charizard 4/102 Celebrations Classic Collection NM",
-        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard Holofoil [CCC - 4/102] LP", "Charizard [4/102] NM Holofoil", "Charizard Base Set 2 4/102 NM", "Charizard Base Set Two 4/102 NM", "Charizard Gold Foil Pokemon Card 4/102 1999 NM", "Charizard 4/102 Base Set Portugese NM", "Charizard 4/102 creased", "Charizard 4/102 Base Set NM please read", "Blastoise 2/102 Base Set NM"];
+        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard Holofoil [CCC - 4/102] LP", "Charizard [4/102] NM Holofoil", "Charizard Base Set 2 4/102 NM", "Charizard Base Set Two 4/102 NM", "Charizard Gold Foil Pokemon Card 4/102 1999 NM", "Charizard 4/102 Base Set Portugese NM", "Charizard 4/102 Base Set NM リザードン", "Charizard 4/102 Base Set SV2a NM", "Charizard s12a 4/102 Base Set NM", "Charizard 4/102 creased", "Charizard 4/102 Base Set NM please read", "Blastoise 2/102 Base Set NM"];
     match(wrong, [charizard]).forEach((row, index) => assert.equal(row, undefined, wrong[index]));
     assert.equal(match(["Charizard G Lv.X 143/147 Supreme Victors LP"], [card("Charizard G LV.X", "143/147", "Supreme Victors")])[0]?.condition, "LP");
 });
@@ -141,6 +142,12 @@ test("every would-be flip has its photos checked first: worse copies move down, 
     const some = await findFlips("test set", SEARCH, undefined, many.dependencies);
     assert.equal(many.calls.photos.length, PHOTO_CHECKS);
     assert.equal(some.cards[0]!.listings.length, PHOTO_CHECKS);
+    // Every copy of the most profitable card is bad, and the other card still gets its checks.
+    const asked: string[] = [];
+    const shared = await findFlips("test set", SEARCH, undefined, market(2, { browse: copies(20), photos: async printing => { asked.push(printing.number); return printing.number === "2/200" ? null : { condition: "NM", itemCents: 5000, shippingCents: 500 }; },
+        prices: async printing => ({ prices: { NM: { cents: printing.number === "2/200" ? 20_000 : 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) }).dependencies);
+    assert.equal(asked.filter(number => number === "1/200").length, PHOTO_CHECKS / 2);
+    assert.equal(shared.cards.find(entry => entry.number === "1/200")?.listings.length, PHOTO_CHECKS / 2);
 });
 
 test("when nothing is cheap, only the nearest few cards are priced", async () => {
@@ -161,16 +168,16 @@ test("a set name lists its dearest cards; other words go to the card finder", as
     const find = async () => ({ input: "", options: [{ catalogId: `pkmnprices-${detail.id}`, name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" as const, firstEdition: false, edition: null, image: null }], target: null, notes: [], truncated: false });
     const asked: unknown[] = [];
     const printings = async (query: unknown) => { asked.push(query); return (await find()).options; };
-    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find, printings });
+    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find, printings, popular: async () => [] });
     assert.equal(set.label, "Base Set");
     assert.deepEqual(set.target, { kind: "graded", grader: "PSA", grade: "9", qualifier: null });
     assert.equal(paths.filter(path => path.startsWith("/cards?")).length, 1);
     assert.match(paths[1]!, /set_id=463.*sort=price_desc.*per_page=22/);
-    const one = await flipCatalog("charizard 4/102", undefined, { get, find: async () => { throw new Error("a typed number needs no AI"); }, printings });
+    const one = await flipCatalog("charizard 4/102", undefined, { get, find: async () => { throw new Error("a typed number needs no AI"); }, printings, popular: async () => [] });
     assert.equal(one.label, "Charizard");
     assert.deepEqual(asked, [{ name: "charizard", number: "4/102" }]);
     assert.equal(one.cards.length, 1);
-    assert.equal((await flipCatalog("the fire dragon", undefined, { get, find, printings })).label, "Charizard");
+    assert.equal((await flipCatalog("the fire dragon", undefined, { get, find, printings, popular: async () => [] })).label, "Charizard");
     assert.deepEqual(pricedPrintings(detail)[0]!.guide, { NM: 1000.69, LP: 520.93, MP: 371.21, HP: 270.86 });
 });
 
@@ -207,7 +214,7 @@ test("a listing two cards both claim counts once", async () => {
 test("a set's gallery cards come with it", async () => {
     const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
     const lists: string[] = [];
-    await flipCatalog("Crown Zenith", undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], get: async (path: string) => {
+    await flipCatalog("Crown Zenith", undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], popular: async () => [], get: async (path: string) => {
         if (path.startsWith("/sets?")) return { data: [{ id: 1, name: "Crown Zenith: Galarian Gallery" }, { id: 2, name: "Crown Zenith" }, { id: 3, name: "Zenith" }] };
         if (!path.startsWith("/cards?")) return detail;
         lists.push(path);
@@ -215,4 +222,38 @@ test("a set's gallery cards come with it", async () => {
     } });
     assert.deepEqual(lists.map(path => /set_id=(\d+)/.exec(path)![1]), ["1", "2"]);
     assert.ok(lists.every(path => path.includes("per_page=11")));
+});
+
+test("a set is found by the catalog's shorter name too", async () => {
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const catalog = [{ id: 1, name: "Expedition" }, { id: 2, name: "Dragon" }, { id: 3, name: "Dragon Frontiers" }];
+    for (const [typed, id] of [["Expedition Base Set", 1], ["Expedition", 1], ["EX Dragon", 2], ["EX Dragon Frontiers", 3]] as const) {
+        const lists: string[] = [];
+        const { label } = await flipCatalog(typed, undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], popular: async () => [], get: async (path: string) => {
+            if (path.startsWith("/sets?")) return { data: catalog.filter(set => set.name.toLowerCase().includes(new URLSearchParams(path.slice(6)).get("name")!)) };
+            if (!path.startsWith("/cards?")) return detail;
+            lists.push(path);
+            return { data: [{ id: 4 }] };
+        } });
+        assert.deepEqual(lists.map(path => Number(/set_id=(\d+)/.exec(path)![1])), [id], typed);
+        assert.equal(label, catalog.find(set => set.id === id)!.name);
+    }
+});
+
+test("popular cards start from what sells most often, a batch at a time", async () => {
+    const row = (id: number, sales30d: number, price = 100, printing = "Holofoil") => ({ tcgplayerId: String(id), printing, price, sales30d });
+    assert.deepEqual(mostPopular([row(1, 5), row(2, 50), row(2, 9, 300, "1st Edition Holofoil"), row(3, 90, 40), row(4, 0)]).map(card => [card.tcgplayerId, card.printing]), [["2", "Holofoil"], ["1", "Holofoil"]]);
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const asked: string[] = [];
+    const deps = { find: async () => { throw new Error("no card finder"); }, printings: async () => [], popular: async () => Array.from({ length: 30 }, (_, index) => row(index + 1, 100 - index)),
+        get: async (path: string) => {
+            const id = /tcg_player_id=(\d+)/.exec(path)?.[1];
+            if (id) asked.push(id);
+            return id ? { data: [{ id: Number(id), tcg_player_id: Number(id) }] } : { ...detail, id: Number(/cards\/(\d+)/.exec(path)![1]) };
+        } };
+    const first = await flipCatalog("Popular cards", undefined, deps);
+    assert.deepEqual([first.cards.length, first.next, asked[0]], [22, "Popular cards 2", "1"]);
+    assert.deepEqual(first.cards[0]!.only, ["Holofoil"]);
+    const last = await flipCatalog("popular cards 2", undefined, deps);
+    assert.deepEqual([last.cards.length, last.next, asked[22]], [8, undefined, "23"]);
 });

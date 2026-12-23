@@ -41,7 +41,9 @@ const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii|two)\b(?!\s*\/)/i;
 /** Novelty copies of famous cards, sold under the real card's number. */
 const NOVELTY = /\b(?:gold(?:en)?[\s-]*(?:foil|metal|plated|card)|24k|metal|novelty|fan[\s-]?made)\b/i;
 // Spellings the sale rules miss.
-const OTHER_LANGUAGE = /\b(?:portug\w*|brazil\w*|jap|jpn?|dutch|polish|russian)\b/i;
+const OTHER_LANGUAGE = /\b(?:portug\w*|brazil\w*|jap|jpn?|dutch|polish|russian)\b|[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\p{Script=Hangul}]/iu;
+/** Japanese set codes, such as SV2a, S12a, SM8b and M2a. English codes and card numbers have no letter after the digits. */
+const JAPANESE_SET = /\b(?:sv|sm|s|m)\d{1,2}[a-z]\b/i;
 /** A copy asking under this share of its card's usual price is almost never that card in that condition. */
 export const TOO_CHEAP = 0.4;
 
@@ -78,7 +80,7 @@ function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
 function fits(title: string, printing: CardPrinting): boolean {
     const name = canonicalCatalogName(printing.name);
     if (!namesCard(words(title), name) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(title, printing.finish)) return false;
-    return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
+    return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && !JAPANESE_SET.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
 }
 /** A listing in the shape the sale checks read. */
 function asSale(item: FlipItem, id: number, day: string): SoldSale {

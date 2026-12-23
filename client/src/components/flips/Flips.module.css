@@ -42,6 +42,11 @@
 /* Start */
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: clamp(8px, 2vw, 40px) 0 clamp(32px, 3vw, 48px); max-width: 62rem; }
 .intro h1 { font-size: clamp(2.375rem, 1.6rem + 3.2vw, 4.25rem); }
+.start { justify-self: start; min-height: 56px; padding: 0 30px; font-size: 1.0625rem; }
+.next { margin-top: 28px; }
+/* The start page has one main action; searching by name comes second. */
+.intro .search .primary { background: var(--layer-3); color: var(--text); }
+.intro .search .primary:hover { background: var(--surface-hover); }
 .sets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 24px); }
 .page .sets { margin-top: var(--space-4); }
 .sets button { width: 100%; height: 100%; padding: clamp(16px, 2vw, 28px) clamp(12px, 1.6vw, 24px) clamp(14px, 1.6vw, 22px); border: 0; border-radius: 20px; background: var(--layer-1); box-shadow: var(--elev-1); text-align: left; cursor: pointer; }

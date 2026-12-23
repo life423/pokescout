@@ -69,26 +69,35 @@ function reach({ entry, copies }: Group): number | null {
 
 /** Looser than anyone's goals, so whatever the page could call a flip has had its photos checked. */
 const ANY_FLIP: FlipSettings = { ...FLIP_DEFAULTS, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 500, minReturn: .05, sellWithinDays: 180 } };
-/** Checks the photos of every copy that could be a flip, best first. A copy in worse shape than its title says moves to
+/** Checks the photos of every copy that could be a flip: each card's best first, so one card's bad copies can't use up the checks. A copy in worse shape than its title says moves to
  * the condition it's really in; one that fails, or that there was no budget left to check, is left out. Returns what stopped it early. */
 async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: FlipKind, check: (group: Group, id: string) => ReturnType<typeof checkPhotos>, signal?: AbortSignal): Promise<unknown[]> {
-    const order: readonly ResaleKey[] = FLIP_CONDITIONS, checked = new Set<string>();
+    const order: readonly ResaleKey[] = FLIP_CONDITIONS, checked = new Set<string>(), tried = new Map<Group, number>();
     const kind = (key: ResaleKey) => target.kind === "graded" ? { kind: "graded" as const, grader: target.grader, grade: target.grade } : { kind: "raw" as const, label: key };
     const waiting = () => [...priced].flatMap(([group, { prices }]) => [...group.copies].flatMap(([key, matches]) => {
         const resale = prices[key];
         return !resale ? [] : cardFlips({ id: "", name: "", set: "", number: "", imageUrl: null, condition: kind(key), resale, listings: matches.map(({ listing }) => listing) }, ANY_FLIP).flips
             .filter(flip => isFlip(flip) && !checked.has(flip.copy.itemId)).map(flip => ({ group, key, id: flip.copy.itemId, profit: flip.profitAtOfferCents ?? flip.profitCents }));
     })).sort((a, b) => b.profit - a.profit);
+    const next = (count: number) => {
+        const turns = new Map(tried);
+        return waiting().map(copy => {
+            const turn = turns.get(copy.group) ?? 0;
+            turns.set(copy.group, turn + 1);
+            return { ...copy, turn };
+        }).sort((a, b) => a.turn - b.turn).slice(0, count);
+    };
     const drop = ({ group, key, id }: { group: Group; key: ResaleKey; id: string }) => {
         const matches = group.copies.get(key)!, at = matches.findIndex(({ listing }) => listing.itemId === id);
         return matches.splice(at, 1)[0]!;
     };
     const stops: unknown[] = [];
     while (checked.size < PHOTO_CHECKS && !stops.length) {
-        const batch = waiting().slice(0, Math.min(4, PHOTO_CHECKS - checked.size));
+        const batch = next(Math.min(4, PHOTO_CHECKS - checked.size));
         if (!batch.length) return stops;
         await Promise.all(batch.map(async copy => {
             checked.add(copy.id);
+            tried.set(copy.group, (tried.get(copy.group) ?? 0) + 1);
             let found: Awaited<ReturnType<typeof check>> = null;
             try { found = await check(copy.group, copy.id); }
             catch (error) {
@@ -113,7 +122,7 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
     const { catalog, browse, quoteShipping, prices, photos, now } = { ...LIVE, ...dependencies };
     // The AI limits of a raw search: 25 cents in all.
     return withShippingDestination(() => withProviderContext({ searchId, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" }, () => withAiUsageContext({ searchId, rawSearch: true }, async () => {
-        const { label, target, cards } = await catalog(query, signal);
+        const { label, target, cards, next } = await catalog(query, signal);
         const wanted = byWorth(cards).slice(0, FLIP_CARDS);
         const failures: unknown[] = [];
         let stopped = false, answered = 0;
@@ -173,6 +182,6 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
                 listings: copies.map(({ listing }) => listing),
             }];
         }));
-        return { label, cards: found, ...(failures.length > 0 && { partial: true }) };
+        return { label, cards: found, ...(next && { next }), ...(failures.length > 0 && { partial: true }) };
     })));
 }

@@ -35,6 +35,13 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     };
     const heading = text => page.getByRole("heading", { level: 1, name: text }).waitFor();
 
+    // No card in mind: start from what sells fastest, then check the next batch.
+    await open();
+    await page.getByRole("button", { name: "Check fast-selling cards", exact: true }).click();
+    await page.getByRole("heading", { level: 1, name: /popular cards/ }).waitFor();
+    await page.getByRole("button", { name: "Check more fast-selling cards" }).click();
+    await page.waitForURL(/q=Popular\+cards\+2/);
+
     await open();
     await page.getByLabel("Set or card name").fill("Delta Reign");
     await page.getByRole("button", { name: "Find flips" }).click();
