@@ -415,7 +415,7 @@ test("a dated word fallback keeps the year with a fraction and never retries wit
             { plan: async () => { throw new SearchInterpretationError("Unsupported grade"); }, printings, get: unexpectedLookup });
         assert.deepEqual(result.options, []);
         assert.equal(result.target?.kind, "graded");
-        assert.deepEqual(reads, [{ name: "Charizard", year: 1999, finish: "holo", ...(fraction && { number: "4/102" }) }]);
+        assert.deepEqual(reads, [{ name: "Charizard", year: 1999, ...(fraction ? { number: "4/102" } : { finish: "holo" }) }]);
     }
 });
 
