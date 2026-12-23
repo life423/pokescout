@@ -380,7 +380,9 @@ const RARITY = /\b(?:special illustration(?: rare)?|illustration rare|secret rar
 async function findByWords(input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<CardFind> {
     const tidied = tidyCardText(input.replace(/[０-９＃／]/g, character => character.normalize("NFKC")));
     const slab = SLAB.exec(tidied.text);
-    const words = tidied.text.replace(SLAB, " ").replace(RARITY, " ").replace(/\s+/g, " ").trim();
+    const plain = tidied.text.replace(SLAB, " ").replace(RARITY, " ").replace(/\s+/g, " ").trim();
+    // "SWSH260" is a card's own number only beside "Promo". Elsewhere such a code can name a set.
+    const words = /\bpromos?\b/i.test(plain) ? plain.replace(/(?<!#)\b((?:swsh|sm|xy|bw|dp|hgss|svp)\d+)\b/i, "#$1") : plain;
     // Keep the same markers as Find. A genuinely printed "No. 1 Trainer"
     // is part of the name, and a marked 2016 is never the release year.
     const token = /(?:#|\bno\.(?!\s*\d+\s+trainer\b)|\bnumber\b)\s*([a-z]{0,5}\d+[a-z]?(?:\s*\/\s*[a-z]{0,5}\d+[a-z]?)?)\b|\b([a-z]{0,5}\d+[a-z]?\s*\/\s*[a-z]{0,5}\d+[a-z]?|(?:tg|gg)\d+)\b/i;
@@ -466,7 +468,8 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
             const unique = found.filter((item, index) => found.findIndex(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition) === index);
             return unique;
         }
-        for (const query of catalogQueries(card)) {
+        const undated = numberedPromo(card) ? { ...card, name: card.name.replace(NOISE, " ").replace(/\s+/g, " ").trim() || card.name } : card;
+        for (const query of catalogQueries(undated)) {
             const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }) }, signal);
             // The catalog matches loosely: every word asked for ("charizard ex" in "151") must be in the card's name or set.
             const candidates = (found?.candidates ?? []).filter(choice => setNames(`${choice.name} ${choice.set}`, `${query.name.replace(NOISE, " ")} ${query.set ?? ""}`));
