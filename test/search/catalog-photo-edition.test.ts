@@ -125,7 +125,7 @@ test("an old saved answer counts only when it saw the stamp", async () => {
     const url = "https://images.pkmnprices.com/cards/", old = (name: string, stamp: PhotoReading["firstEditionStamp"]) =>
         writeCache(`catalog:photo-edition:v4:${url}${name}`, { reading: read(stamp, "present") });
     await old("saw", "present"); await old("missed", "absent"); await old("again", "absent");
-    await writeCache(`catalog:photo-edition:v5:${url}again`, { reading: read("absent", "present") });
+    await writeCache(`catalog:photo-edition:v6:${url}again`, { reading: read("absent", "present") });
     assert.equal((await savedReading(url + "saw"))?.firstEditionStamp, "present");
     assert.equal(await savedReading(url + "missed"), null);
     assert.equal((await savedReading(url + "again"))?.firstEditionStamp, "absent");

@@ -11,6 +11,7 @@ import { catalogPhotosForEdition, isTwoEditionSet, isVerifiedCatalogPhoto, print
 import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { backupCatalogPhoto } from "./catalog.ts";
+import { stampMatch } from "./edition-stamp.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { logWrongEdition, type LogWrongEdition, type WrongEdition } from "./wrong-edition-log.ts";
 
@@ -36,8 +37,9 @@ export function imageKind(bytes: Uint8Array): "jpeg" | "png" | "webp" | null {
 }
 
 /** Raised when the check changes enough that saved answers can't be trusted. The check before 5 saw only the whole card
- * and missed the stamp on most small pictures, so its "no stamp" answers are read again; the stamps it saw were real. */
-export const PHOTO_CHECK = 5;
+ * and missed the stamp on most small pictures, so its "no stamp" answers are read again; the stamps it saw were real.
+ * Check 5 still missed a few clear stamps, so check 6 compares the stamp's shape before it believes "no stamp". */
+export const PHOTO_CHECK = 6;
 
 /** Where the stamp is printed, as shares of the card: below the artwork's left corner, and (Trainers, Energy) low on the left. */
 const STAMP_AREAS = [{ left: 0, top: .47, width: .3, height: .16 }, { left: 0, top: .72, width: .4, height: .26 }];
@@ -50,18 +52,43 @@ export async function stampCloseUps(bytes: Uint8Array): Promise<Buffer[]> {
 }
 
 const readingKey = (url: string, check = PHOTO_CHECK) => `catalog:photo-edition:v${check}:${url}`;
+const readSaved = async (url: string, check?: number) => (await readCache<{ reading: PhotoReading | null }>(readingKey(url, check), Infinity))?.reading ?? null;
 /** The saved answer for a photo, if there is one worth trusting. Never pays for a new look. */
 export async function savedReading(url: string): Promise<PhotoReading | null> {
-    const saved = await readCache<{ reading: PhotoReading | null }>(readingKey(url), Infinity);
-    if (saved?.reading) return saved.reading;
-    const older = await readCache<{ reading: PhotoReading | null }>(readingKey(url, 4), Infinity);
-    return older?.reading?.firstEditionStamp === "present" ? older.reading : null;
+    const saved = await readSaved(url);
+    if (saved) return saved;
+    for (const check of [5, 4]) {
+        const older = await readSaved(url, check);
+        if (older?.firstEditionStamp === "present") return older;
+    }
+    return null;
+}
+
+/** On 313 checked pictures the closest unstamped one matched .62 and the weakest stamped one .70. */
+const STAMPED = .66, UNSURE = .6;
+/** The stamp's shape only overrules an AI "no stamp": a clear match means it is there, a near match that nobody can say. */
+export function checkStampShape(reading: PhotoReading, match: number): PhotoReading {
+    if (reading.firstEditionStamp !== "absent" || match < UNSURE) return reading;
+    return { ...reading, firstEditionStamp: match >= STAMPED ? "present" : "unreadable" };
+}
+
+async function askAboutPhoto(bytes: Buffer, kind: string, signal?: AbortSignal): Promise<PhotoReading | null> {
+    const closeUps = await stampCloseUps(bytes);
+    // Like search interpretation, the check records its cost under the current search.
+    const output = await withAiUsageContext({ searchId: getAiUsageContext().searchId ?? randomUUID() }, () => runVisualStructured({
+        instructions: INSTRUCTIONS, prompt: "Catalog reference image of one card, then close-ups of the two places its 1st Edition stamp could be.", schemaName: "catalog_photo_edition_v4", schema: SCHEMA,
+        images: [`data:image/${kind};base64,${bytes.toString("base64")}`, ...closeUps.map(image => `data:image/jpeg;base64,${image.toString("base64")}`)] }, signal)) as Partial<PhotoReading> | null;
+    const valid = (value: unknown): value is Mark => value === "present" || value === "absent" || value === "unreadable";
+    return output && valid(output.firstEditionStamp) && valid(output.artworkShadow) && valid(output.copyrightNintendo99)
+        ? { firstEditionStamp: output.firstEditionStamp, artworkShadow: output.artworkShadow, copyrightNintendo99: output.copyrightNintendo99 } : null;
 }
 
 export async function readPhoto(url: string, signal?: AbortSignal): Promise<PhotoReading | null> {
     const saved = await savedReading(url);
     if (saved) return saved;
-    if (!process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set for this server");
+    // Check 5's other answers only need the shape compared, which is free.
+    const earlier = await readSaved(url, 5);
+    if (!earlier && !process.env.OPENAI_API_KEY?.trim()) throw new Error("OPENAI_API_KEY is not set for this server");
     // Image hosts often redirect to a storage server and label files as generic binary data,
     // so follow secure redirects and read the image type from the file's own first bytes.
     // TCGdex also serves each card at high resolution; small printed marks need it.
@@ -71,19 +98,15 @@ export async function readPhoto(url: string, signal?: AbortSignal): Promise<Phot
     if (!bytes.length || bytes.length > 4 * 1024 * 1024) throw new Error("the photo is empty or too large");
     const kind = imageKind(bytes);
     if (!kind) throw new Error(`the download is not a JPEG, PNG or WebP image (${response.headers.get("content-type") ?? "no type"})`);
-    const closeUps = await stampCloseUps(bytes);
-    // Like search interpretation, the check records its cost under the current search.
-    const output = await withAiUsageContext({ searchId: getAiUsageContext().searchId ?? randomUUID() }, () => runVisualStructured({
-        instructions: INSTRUCTIONS, prompt: "Catalog reference image of one card, then close-ups of the two places its 1st Edition stamp could be.", schemaName: "catalog_photo_edition_v4", schema: SCHEMA,
-        images: [`data:image/${kind};base64,${bytes.toString("base64")}`, ...closeUps.map(image => `data:image/jpeg;base64,${image.toString("base64")}`)] }, signal)) as Partial<PhotoReading> | null;
-    const valid = (value: unknown): value is Mark => value === "present" || value === "absent" || value === "unreadable";
-    const reading = output && valid(output.firstEditionStamp) && valid(output.artworkShadow) && valid(output.copyrightNintendo99)
-        ? { firstEditionStamp: output.firstEditionStamp, artworkShadow: output.artworkShadow, copyrightNintendo99: output.copyrightNintendo99 } : null;
+    const answer = earlier ?? await askAboutPhoto(bytes, kind, signal);
     // Never save an empty answer: it would stick forever. The next search asks again.
-    if (!reading) throw new Error("the AI answer was not usable");
+    if (!answer) throw new Error("the AI answer was not usable");
+    const match = answer.firstEditionStamp === "absent" ? await stampMatch(bytes) : 0;
+    const reading = checkStampShape(answer, match);
     await writeCache(readingKey(url), { reading });
-    console.info(`Catalog photo checked once and saved: ${url} → 1st Edition stamp ${reading?.firstEditionStamp ?? "?"}, ` +
-        `artwork shadow ${reading?.artworkShadow ?? "?"}, "99" in Nintendo years ${reading?.copyrightNintendo99 ?? "?"}`);
+    console.info(`Catalog photo checked once and saved: ${url} → 1st Edition stamp ${reading.firstEditionStamp}, ` +
+        `artwork shadow ${reading.artworkShadow}, "99" in Nintendo years ${reading.copyrightNintendo99}` +
+        (reading !== answer ? ` (the AI saw no stamp; its shape matches ${match.toFixed(2)})` : ""));
     return reading;
 }
 
