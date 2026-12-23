@@ -62,6 +62,21 @@ test("ungraded discovery mixes relevance and price in at most three Browse calls
     assert.match(result.notice, /sample of eBay/);
 });
 
+test("a short first-edition page broadens from the first relevance and cheapest pages, deduplicating overlaps", async () => {
+    const calls: Array<[string | null, string | null, string | null]> = [];
+    const broad = "Eevee (51/64,Jungle)";
+    const f = deps([], { search: async params => {
+        calls.push([params.get("q"), params.get("sort"), params.get("offset")]);
+        if (calls.length === 1) return { total: 1, itemSummaries: [summary(0)] };
+        const start = params.get("sort") === "price" ? 199 : 0;
+        return { total: 5000, itemSummaries: Array.from({ length: 200 }, (_, n) => ({ ...summary(n + start), title: "Eevee 51/64 Jungle" })) };
+    } });
+    const result = await runCardSearch({ ...request, edition: "first-edition" }, f.dependencies);
+    assert.deepEqual(calls, [[broad + " (1st,first) edition", null, "0"], [broad, null, "0"], [broad, "price", "0"]]);
+    assert.equal(result.searched, 399);
+    assert.ok(result.identityCandidateIds?.includes(id(398)));
+});
+
 test("discovery keeps provider relevance and deduplicates IDs without price, photo or seller-adjective ranking", async () => {
     const first = { ...summary(0, 9999), title: "Pokemon Eevee mint gem investment", image: undefined };
     const result = await runCardSearch(request, deps([first, summary(1, 1), summary(0, 2), summary(2, 500)]).dependencies);

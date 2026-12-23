@@ -60,6 +60,8 @@ export interface SearchDependencies {
         itemSummaries?: SearchItem[]; total?: number;
         benchmarkOrigin?: { source: "ebay-browse" | "browse-cache"; retrievedAt: string | null };
     }>;
+    /** The running photo queue can establish enough matching copies from the focused page. */
+    shouldBroaden?: () => Promise<boolean>;
     destination: () => string | null;
     now: () => Date;
     searchId: () => string;
@@ -396,8 +398,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // the category already limits results to Pokemon cards and photos check the rest.
     // Ungraded titles are just as varied ("Venusaur Base Set Holo", "Venusaur
     // 15/102 1999"), and every word is required, so the query names the card and
-    // either its number or its set. Finish, edition and "pokemon" are left to the
-    // category and the photos. A missing number or set narrows nothing.
+    // either its number or its set. A first-edition search can lead with a
+    // focused page. The broad query still admits titles that omit the edition.
     const spellings = numberSpellings(number);
     const ungradedPrinting = [...spellings, request.set && sellerSetName(request.set)].filter(Boolean);
     const browseQuery = graded
@@ -411,6 +413,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // Keep broad relevance coverage while spending the third raw Browse call
     // on the cheapest delivered offers that relevance may otherwise miss.
     const mixedRaw = request.grader === "raw" && !byCardNumber;
+    const firstEdition = mixedRaw && request.edition === "first-edition";
     if (lowestFirst) parameters.set("sort", "price");
     // Discovery must also admit omitted or incorrectly entered Language.
     // The photo identity stage establishes language before recommendation.
@@ -467,15 +470,18 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     for (let page = 0; page < (byCardNumber ? 1 : SEARCH_QUERY_LIMIT); page++) {
         signal?.throwIfAborted();
         const pageParameters = new URLSearchParams(parameters);
+        const focusedPage = firstEdition && page === 0;
         const pricePage = mixedRaw && page === SEARCH_QUERY_LIMIT - 1;
+        if (focusedPage) pageParameters.set("q", `${browseQuery} (1st,first) edition`);
         if (pricePage) {
             pageParameters.set("sort", "price");
             // Keep two broad pages for shorthand titles. On a saturated holo
             // search, cheaper non-holo printings can fill the broad price page.
-            if (request.finish === "holo" && number && request.set && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT)
+            if (!firstEdition && request.finish === "holo" && number && request.set && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT)
                 pageParameters.set("q", [request.name, spellings.length > 1 ? `(${spellings.join(",")})` : number, sellerSetName(request.set), "holo"].join(" "));
         }
-        pageParameters.set("offset", String(pricePage ? 0 : page * SEARCH_PAGE_SIZE));
+        const broadPage = firstEdition && !focusedPage ? page - 1 : page;
+        pageParameters.set("offset", String(pricePage ? 0 : broadPage * SEARCH_PAGE_SIZE));
         attempts++;
         let response: Awaited<ReturnType<SearchDependencies["search"]>>;
         let stage: PageStage = "prepare";
@@ -526,7 +532,11 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             finish("publish");
             console.info("browse-page-ms", JSON.stringify({ page: pages, ...timings }));
         }
-        if (items.length < SEARCH_PAGE_SIZE || totalFound > 0 && (page + 1) * SEARCH_PAGE_SIZE >= totalFound) break;
+        if (focusedPage) {
+            // A short or empty edition query says nothing about sellers who omitted the
+            // edition. The workflow may stop here only after checking the photos or a limit.
+            if (dependencies.shouldBroaden && !await dependencies.shouldBroaden()) break;
+        } else if (items.length < SEARCH_PAGE_SIZE || response.total && (broadPage + 1) * SEARCH_PAGE_SIZE >= response.total) break;
     }
     return snapshot();
 }
@@ -569,10 +579,10 @@ export async function searchByCardNumber(criteria: Required<CardSearchRequest>, 
 }
 
 export function searchCards(input: unknown, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>,
-    { searchId = randomUUID() }: { searchId?: string } = {}): Promise<CardSearchResponse> {
+    { searchId = randomUUID(), shouldBroaden }: { searchId?: string; shouldBroaden?: SearchDependencies["shouldBroaden"] } = {}): Promise<CardSearchResponse> {
     const request = parseCardSearch(input);
     return withShippingDestination(() => withProviderContext({ searchId }, async () => {
-        const result = await runCardSearch(request, liveBrowse(searchId), signal, onBatch ? async batch => {
+        const result = await runCardSearch(request, { ...liveBrowse(searchId), shouldBroaden }, signal, onBatch ? async batch => {
             await saveSearchWorkPlan(batch, request, true);
             await saveSearchInventory(batch);
             signal?.throwIfAborted();

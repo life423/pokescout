@@ -85,7 +85,7 @@ function lensFindings(assessment: ConditionAssessment): Partial<Record<Inspected
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
-    if (!review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
+    if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
     if (review.conditionStatus === "not-required") {
         const label = review.slabLabel;
         return label && review.eligibleForComparison ? { verdict: "pass", note: `${label.grader} ${label.grade}` }

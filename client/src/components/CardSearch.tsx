@@ -142,6 +142,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
     const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
+    const [canContinue, setCanContinue] = useState(true);
     const [searchBuild, setSearchBuild] = useState<string>();
     const [searchCost, setSearchCost] = useState<{ costUsd: number; ebayCalls: number | null } | null>(null);
     const [revealId, setRevealId] = useState<string | null>(null);
@@ -166,7 +167,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [submitted, setSubmitted] = useState("");
     const [candidatesOpen, setCandidatesOpen] = useState(false);
     const [shownCandidates, setShownCandidates] = useState(6);
-    const [reviewStates, setReviewStates] = useState<Record<string, ReviewState & { offerChecked?: boolean }>>({});
+    const [reviewStates, setReviewStates] = useState<Record<string, ReviewState & ReviewEntry>>({});
     const [reviewBusyIds, setReviewBusyIds] = useState<string[]>([]);
     const [, setReviewMode] = useState<ListingReviewMode>("initial");
     const [printingGroups, setPrintingGroups] = useState<PrintingGroup[]>([]);
@@ -276,6 +277,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     function clearReviews() {
         // Auctions found for the last card, filters or ZIP never stay under changed ones.
         auctions.reset();
+        setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
@@ -346,7 +348,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
         if (!selection && knownZip.current === null && !shippingError && !skippedZip.current) { setZipPrompt("search"); return; }
-        clearReviews(); setCompletion(null); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
+        clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
@@ -506,7 +508,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             } },
             reviewed: (id, entry) => { if (active() && workflow.current) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
-                setCheckedPhotos(previous => previous.map(photo => photo.id === id ? { ...photo, ...photoCheckNote(entry) } : photo));
+                const source = workflow.current.data;
+                const listing = entry.result?.listingSnapshot ?? [...source.verified, ...source.candidates].find(row => row.id === id);
+                setCheckedPhotos(previous => {
+                    const verdict = photoCheckNote(entry);
+                    if (previous.some(photo => photo.id === id))
+                        return previous.map(photo => photo.id === id ? { ...photo, ...verdict } : photo);
+                    // A resumed search replays its saved checks without a "started" event.
+                    if (!listing?.image) return previous;
+                    return [...previous, { id, image: listing.image, title: listing.title,
+                        look: entry.result?.reviewStage === "condition" ? "condition" : "identity", ...verdict }];
+                });
                 const snapshot = entry.result?.listingSnapshot, searchId = workflow.current.data.searchId;
                 if (snapshot) setResult(previous => previous?.searchId === searchId ? applyListingSnapshot(previous, snapshot) : previous);
                 setReviewBusyIds(previous => previous.filter(value => value !== id));
@@ -526,7 +538,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         };
         setInterruptedId(null);
         const result = await streamSearchRun(route, body, handlers, request.signal, onResponse).catch(cause => {
-            if (active() && cause instanceof SearchInterrupted && workflow.current) {
+            if (active() && workflow.current && (cause instanceof SearchInterrupted || pendingSearch() === workflow.current.data.searchId)) {
                 setInterruptedId(workflow.current.data.searchId);
                 setReviewBusyIds([]);
             }
@@ -541,6 +553,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
         void fetchSearchCost(searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
         setSearchBuild(outcome.build);
+        setCanContinue(outcome.canContinue !== false);
         setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
@@ -649,7 +662,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     // makes this a graded search on screen: stage labels, card type and headline.
     const slab = form.grader !== "raw" ? { grader: form.grader, grade: form.grade } : busy ? typedGrade : null;
     const graded = slab !== null;
-    const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped);
+    const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
     const comparedForDisplay = ranked?.compared ?? [];
     const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
     // Keep graded alternatives in delivered-price order after label and quote checks.
@@ -844,7 +857,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>}
         </section>}
-        {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
+        {!busy && !error && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
         {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
@@ -866,12 +879,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
             <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
-        {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
+        {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
-                onClick={() => void (canReattach ? continueWorkflow() : search())}>{canReattach ? "Resume search" : "Try search again"}</button>}
+                onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? "Resume search" : "Try search again"}</button>}
         </div>}
         {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
@@ -906,7 +919,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </details>}
             {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || !listingChatReady(item, reviewStates[item.id], busy)} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
             {!busy && graded && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>These listings lacked a usable label, did not match the printing or fell outside your search settings.</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
-            {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
+            {!busy && !incompleteRaw && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
         </div>

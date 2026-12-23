@@ -63,6 +63,20 @@ test("arbitrary IDs, missing search receipts and changed user filters never auth
     assert.equal(f.writes(), 1);
 });
 
+test("two recovered workers cannot reserve the same unstarted stage", async () => {
+    const f = fixture(); await f.plans.save(f.result, criteria);
+    const request = { searchId, listingId: id(0), criteria };
+    for (const mode of ["initial", "deep"]) {
+        const claim = () => f.plans.admit({ ...request, mode }, undefined, true);
+        const outcomes = await Promise.allSettled([claim(), claim()]);
+        assert.equal(outcomes.filter(row => row.status === "fulfilled").length, 1);
+        const duplicate = outcomes.find(row => row.status === "rejected");
+        assert.equal(duplicate?.reason.stage, mode);
+        await assert.rejects(claim(), /already started/);
+        f.identity(0);
+    }
+});
+
 test("a full worker wave commits together without admitting cancelled, unlisted or changed requests", async () => {
     const f = fixture(); await f.plans.save(f.result, criteria);
     const ids = Array.from({ length: 22 }, (_, n) => id(n));

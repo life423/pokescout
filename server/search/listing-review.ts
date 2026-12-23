@@ -1,4 +1,5 @@
 import { matchesRawCondition } from "../../shared/card-search.ts";
+import { UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { backBorderRisk } from "./back-border.ts";
 import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-assessment.ts";
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
@@ -837,16 +838,17 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
         now: () => new Date(), save: saveReviewContext, ...overrides };
-    // Only an already accepted but unusable provider answer is a local analysis
-    // failure. Budget, persistence, transport and cancellation errors still stop.
-    const readAccepted: Dependencies["read"] = async (request, signal) => {
-        try { return await dependencies.read(request, signal); }
-        catch (error) { if (error instanceof StructuredAiResponseError) return null; throw error; }
-    };
     /** secondLook: the graded queue's one extra label read of a copy whose first
      * reading was unsure. It never reuses the saved reading. */
-    const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
+    const review = async (input: unknown, signal?: AbortSignal, { secondLook, receiptOnly }: { secondLook?: NonNullable<ListingReview["labelUnsure"]>; receiptOnly?: boolean } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
+        // Re-scoping a recovered reading may use the same evidence but cannot buy
+        // another answer. Budget, persistence, transport and cancellation errors propagate.
+        const readAccepted: Dependencies["read"] = async (request, signal) => {
+            if (receiptOnly) throw new UnresolvedPhotoCheck(mode === "deep" ? "deep" : "initial");
+            try { return await dependencies.read(request, signal); }
+            catch (error) { if (error instanceof StructuredAiResponseError) return null; throw error; }
+        };
         signal?.throwIfAborted();
         return withReviewCost(() => withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();

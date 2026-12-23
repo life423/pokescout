@@ -11,6 +11,7 @@ import { readReviewContext, reviewCriteriaCompatible } from "./review-context.ts
 import type { ReviewEntry } from "../../shared/search-pipeline.ts";
 import { searchSummaryDetails } from "../ebay/listings.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
+import { UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 
 interface SearchWorkPlan {
     version: 1;
@@ -36,7 +37,7 @@ export function createSearchWorkPlans(store: Store = {
 }) {
     const locked = createKeyedLock();
     type Admission = { listingId: string; criteria: Required<CardSearchRequest>; signal?: AbortSignal;
-        stage: "conditionAdmittedIds" | "identityAdmittedIds"; failure?: { error: unknown } };
+        stage: "conditionAdmittedIds" | "identityAdmittedIds"; onlyUnstarted: boolean; failure?: { error: unknown } };
     const admissions = queuedWrites<Admission>(32);
     function checked(value: SearchWorkPlan | null, searchId: string): SearchWorkPlan {
         if (!value) throw new SearchInputError("This search is no longer available. Start a new search before reviewing listings.");
@@ -70,14 +71,14 @@ export function createSearchWorkPlans(store: Store = {
             await store.write(key(result.searchId), plan);
         });
     }
-    async function admit(input: unknown, signal?: AbortSignal) {
+    async function admit(input: unknown, signal?: AbortSignal, onlyUnstarted = false) {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new SearchInputError("Choose a listing from the current search.");
         const body = input as Record<string, unknown>;
         if (!validSearchId(body.searchId) || !validListingId(body.listingId) || body.mode !== undefined && !["initial", "deep"].includes(String(body.mode)))
             throw new SearchInputError("Choose a listing from the current search.");
         const searchId = body.searchId, listingId = body.listingId, criteria = parseCardSearch(body.criteria);
         const stage = body.mode === "deep" ? "conditionAdmittedIds" : "identityAdmittedIds";
-        const item: Admission = { listingId, criteria, stage, signal };
+        const item: Admission = { listingId, criteria, stage, signal, onlyUnstarted };
         signal?.throwIfAborted();
         const target = key(searchId);
         await admissions.enqueue(target, item, take => locked(target, async () => {
@@ -92,6 +93,8 @@ export function createSearchWorkPlans(store: Store = {
             };
             for (const row of batch) {
                 if (row.signal?.aborted) row.failure = { error: row.signal.reason };
+                if (!row.failure && row.onlyUnstarted && admitted[row.stage].has(row.listingId))
+                    row.failure = { error: new UnresolvedPhotoCheck(row.stage === "conditionAdmittedIds" ? "deep" : "initial") };
                 if (!row.failure) admitted[row.stage].add(row.listingId);
             }
             if (admitted.identityAdmittedIds.size !== plan.identityAdmittedIds.length ||
@@ -161,32 +164,61 @@ export async function saveSearchInventory(result: CardSearchResponse) {
     await writeCache(key(result.searchId) + ":inventory", result);
 }
 /** A raw continuation reloads only the inventory admitted by its saved plan. */
-export async function loadSearchInventory(searchId: string) {
+export async function loadSearchInventory(searchId: string, activeCriteria?: CardSearchRequest) {
     const plan = await plans.lookup(searchId);
     if (usesGradedQueue(plan.criteria)) return loadGradedInventory(searchId);
     const data = await readCache<CardSearchResponse>(key(searchId) + ":inventory", 12);
     if (!data || data.searchId !== searchId || !Array.isArray(data.candidates) || !Array.isArray(data.verified) ||
-        JSON.stringify(data.identityCandidateIds) !== JSON.stringify(plan.identityCandidateIds))
+        !Array.isArray(data.identityCandidateIds) || data.identityCandidateIds.some((id, index) => id !== plan.identityCandidateIds[index]))
         throw new SearchInputError("These listings have expired. Run the search again.");
-    return { data, criteria: plan.criteria, seed: await restoreRawReviews(plan, data) };
+    // A deployment can land between appending a Browse page to the plan and
+    // committing its inventory. Only the fully saved prefix was published to workers.
+    if (data.identityCandidateIds.length < plan.identityCandidateIds.length) {
+        const published = new Set(data.identityCandidateIds);
+        if (plan.identityAdmittedIds.some(id => !published.has(id)))
+            throw new SearchInputError("The listing inventory for a started photo check is missing.");
+        data.partialReason ??= "stream-ended-early";
+    }
+    const criteria = activeCriteria ? parseCardSearch(activeCriteria) : plan.criteria;
+    return { data, criteria, seed: await restoreRawReviews({ ...plan, criteria }, data) };
 }
 
-/** Only resume when every admitted paid stage has a durable, matching receipt.
- * An interrupted request may have been billed without saving its answer. */
+/** A durable admission is the dispatch boundary. A missing or stale receipt
+ * quarantines that copy, even if the provider never actually billed it. */
 export async function restoreRawReviews(plan: SearchWorkPlan, data: CardSearchResponse,
     read: typeof readReviewContext = readReviewContext, summary: typeof searchSummaryDetails = searchSummaryDetails): Promise<Record<string, ReviewEntry>> {
     const listings = new Map([...data.verified, ...data.candidates].map(row => [row.id, row]));
     const seed: Record<string, ReviewEntry> = {};
-    for (const id of plan.identityAdmittedIds) {
-        const listing = listings.get(id), saved = await read(plan.searchId, id), review = saved?.review;
-        const held = listing && !listing.sourceFingerprint ? await summary(id) : null;
-        const fingerprint = listing?.sourceFingerprint ?? (held ? listingSourceFingerprint(held) : undefined);
-        if (!listing || !saved || !review || JSON.stringify(parseCardSearch(saved.criteria)) !== JSON.stringify(plan.criteria) ||
-            review.listingId !== id || review.analysisOutcome !== "assessed" || !fingerprint || review.sourceFingerprint !== fingerprint ||
-            plan.conditionAdmittedIds.includes(id) && (review.mode !== "deep" || review.reviewStatus !== "complete" ||
-                review.identityAnalysis !== "full-photo-assessment"))
-            throw new SearchInputError("This search cannot safely resume an interrupted photo check. Completed evidence is retained.");
-        seed[id] = { result: review };
+    const conditions = new Set(plan.conditionAdmittedIds);
+    async function restore(id: string): Promise<ReviewEntry> {
+        const unresolvedStage = conditions.has(id) ? "deep" : "initial";
+        const listing = listings.get(id);
+        const saved = await read(plan.searchId, id).catch(error => {
+            if (error instanceof SearchInputError || error instanceof StorageUnavailableError && error.scope === "listing") return null;
+            throw error;
+        });
+        if (!listing || !saved || saved.review.listingId !== id || saved.review.analysisOutcome !== "assessed") return { unresolvedStage };
+        try {
+            if (JSON.stringify(parseCardSearch(saved.criteria)) !== JSON.stringify(plan.criteria)) return { unresolvedStage };
+        } catch (error) {
+            if (error instanceof SearchInputError) return { unresolvedStage };
+            throw error;
+        }
+        const held = !listing.sourceFingerprint ? await summary(id) : null;
+        const fingerprint = listing.sourceFingerprint ?? (held ? listingSourceFingerprint(held) : undefined);
+        const review = saved.review;
+        if (!fingerprint || review.sourceFingerprint !== fingerprint) return { unresolvedStage };
+        if (conditions.has(id) && !(review.mode === "deep" && review.identityAnalysis === "full-photo-assessment" &&
+            (review.reviewStatus === "complete" && review.reviewStage !== "identity" ||
+                review.reviewStatus === "insufficient-evidence" && review.reviewStage === "condition")))
+            return { ...(review.mode === "initial" || review.reviewStage === "identity" ? { result: review } : {}), unresolvedStage };
+        // A completed reading can also establish a conflict or insufficient evidence.
+        return { result: review };
+    }
+    for (let start = 0; start < plan.identityAdmittedIds.length; start += 12) {
+        const ids = plan.identityAdmittedIds.slice(start, start + 12);
+        const entries = await Promise.all(ids.map(restore));
+        ids.forEach((id, i) => { seed[id] = entries[i]!; });
     }
     return seed;
 }
