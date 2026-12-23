@@ -12,7 +12,7 @@ export const dollars = (value: number) => value < 10 ? `$${value.toFixed(2)}` : 
 export function typeSentence(counted: CheckedSale[], today: string): string {
     const { auction, fixed } = salesByType(counted);
     const short = ([[auction, "auction"], [fixed, "Buy It Now"]] as const).filter(([sales]) => sales.length < TYPE_LINE_SALES)
-        .map(([{ length }, kind]) => length ? `only ${length} ${kind} ${length === 1 ? "sale" : "sales"}` : `no ${kind} sales`).join(" and ");
+        .map(([{ length }, kind], index, all) => length ? `${index && all[0]![0].length ? "" : "only "}${length} ${kind} ${length === 1 ? "sale" : "sales"}` : `no ${kind} sales`).join(" and ");
     if (short) return `${short[0]!.toUpperCase()}${short.slice(1)} so far. A line needs ${TYPE_LINE_SALES}.`;
     const low = priceOn(auction, today)!.price, high = priceOn(fixed, today)!.price, gap = Math.abs(high - low);
     return gap < high * 0.03 ? "Auctions and Buy It Now sell for about the same."

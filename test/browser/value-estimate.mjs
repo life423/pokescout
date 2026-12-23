@@ -163,6 +163,12 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
         await page.close();
     });
 
+    await t.test("a short sample's pace is counted over the days it reaches back, not the whole price window", async () => {
+        const { page } = await open("short-sample");
+        assert.equal(await page.locator("figure > p").first().innerText(), "Sells about 4 times a week. Last sold yesterday.");
+        await page.close();
+    });
+
     await t.test("the page leaves Pokescout's line off until it is switched on", async () => {
         const { page } = await open("response-off", undefined, "img");
         assert.equal(await page.locator('[class*="pokescoutLine"], [class*="pokescoutPoint"]').count(), 0);

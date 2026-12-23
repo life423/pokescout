@@ -346,6 +346,10 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
         const line = (sales: CheckedSale[]) => sales.length < TYPE_LINE_SALES ? [] : saleLine(sales, rangeStart, today).filter(point => point.count >= TYPE_LINE_SALES);
         return { auction: line(kinds.auction), fixed: line(kinds.fixed) };
     }, [counted, rangeStart, today]);
+    // How often it sells is counted over the days the saved sales reach back, which can be far fewer than the price's window.
+    const windowStart = value.estimate.windowDays ? isoDay(Date.parse(today) - value.estimate.windowDays * DAY_MS) : rangeStart;
+    const oldestSaved = value.salesCoverage?.complete === false ? value.sales.map(sale => sale.soldOn).sort()[0] : undefined;
+    const paceStart = oldestSaved && oldestSaved > windowStart ? oldestSaved : windowStart;
     const comparing = view === "types";
     const series: { id: "ebay" | "tcgplayer" | "pokescout" | "auction"; name: string; line: DailyPrice[]; look: string | undefined }[] = (comparing
         ? [{ id: "ebay" as const, name: "Buy It Now", line: typeLines.fixed, look: styles.ebayLine }, { id: "auction" as const, name: "Auction", line: typeLines.auction, look: styles.auctionLine }]
@@ -363,7 +367,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
     const tcgName = condition === "any" ? `TCGplayer, ${Object.keys(shares).join(" + ") || "condition"} mix` : `TCGplayer ${what}`;
     const noVolume = !specific && volume === "failed";
     const sentence = comparing ? specific ? typeSentence(counted, today) : ""
-        : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, value.estimate.windowDays ? isoDay(Date.parse(today) - value.estimate.windowDays * DAY_MS) : rangeStart, today, dayLabel)
+        : noVolume ? "Sales volume unavailable" : specific ? paceSentence(allDays, paceStart, today, dayLabel)
         : volume ? paceSentence(allDays, isoDay(Date.parse(today) - 30 * DAY_MS), today, dayLabel) : "";
     const head = <>
         <div className={styles.views} role="group" aria-label="What the chart shows">{([["all", "Market price"], ["types", "Auction vs Buy It Now"]] as const).map(([key, name]) =>

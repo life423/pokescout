@@ -19,6 +19,8 @@ const CASES = {
     ended: { sales: Array.from({ length: 60 }, (_, i) => Math.floor(i * 1.5)), offersOn: back => back < 40 ? null : back < 48 ? 2 : 0 },
     none: { sales: Array.from({ length: 30 }, (_, i) => i * 3), offersOn: () => null },
 };
+// Six sales in ten days from a feed that reaches back no further, inside a price window of 180 days.
+CASES["short-sample"] = { sales: [1, 3, 4, 7, 8, 10], offersOn: () => 0 };
 /** How each sale sold, for the auction and Buy It Now chart: 9 auctions, 27 Buy It Now (9 of them accepted offers) and 9 unknown, or only 3 auctions. */
 const TYPES = { types: ["fixed_price", "auction", "best_offer_accepted", "fixed_price", null], "few-auctions": ["fixed_price"] };
 CASES.types = CASES["few-auctions"] = { sales: Array.from({ length: 45 }, (_, i) => i * 2), offersOn: () => 0 };
@@ -36,7 +38,8 @@ function value(target) {
     const sales = saleDays.map((back, i) => ({ id: i, counted: true, condition: target.condition === "any" ? "LP" : target.condition, conditionFrom: "title", title: "Synthetic sale " + (i + 1),
         price: Math.round((trend(back) + (i * 7 % 11 - 5) * 3) * factor * (saleTypeOf(i) === "auction" ? .8 : 1) * 100) / 100, soldOn: dayAgo(back), saleType: saleTypeOf(i), url: null }));
     return { printing, tcgplayer: target.kind === "raw" ? tcgplayer : [], target, sales, anyConditionSaleIds: [], conditions: [], mix: { LP: 1 }, notes: [], checkedAt: TODAY + "T12:00:00Z",
-        estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: 90 } };
+        estimate: { price: trend(0) * factor, estimated: sales.length < 10, basis: "", salesUsed: sales.length, inCondition: sales.length, windowDays: caseName === "short-sample" ? 180 : 90 },
+        ...caseName === "short-sample" ? { salesCoverage: { sampled: 120, complete: false } } : {} };
 }
 function valueStream(target) {
     // These cases exercise the production response contract without passing the prototype callback.
