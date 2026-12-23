@@ -105,6 +105,8 @@ export function photoEdition(reading: PhotoReading | null, set: string): Edition
  * Throws when the check itself fails (no download, no answer), so callers can try again later. */
 export type PhotoLabel = (url: string, set: string, signal?: AbortSignal) => Promise<Edition | null>;
 export const labelCatalogPhoto: PhotoLabel = async (url, set, signal) => photoEdition(await readPhoto(url, signal), set);
+/** The same answer when this photo was already read. It never pays for a new look. */
+export const savedPhotoEdition: PhotoLabel = async (url, set) => photoEdition(await savedReading(url), set);
 
 /** The stock photo for one exact printing (Check value), or null when none is confirmed to show it.
  * A set printed once needs no check; on a two-edition set the photo is checked once (saved forever),
