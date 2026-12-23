@@ -355,6 +355,14 @@ export function searchListingFromDetails(details: ListingDetails, checkedAt: str
         match: reasons.length ? "candidate" : "verified", reasons };
 }
 
+/** The ways a collector number is written, the printed way first. Catalogs pad some
+ * numbers (H01/H32, 002/102) that the card and most sellers write without zeros (H1/H32, 2/102),
+ * while newer sets print the zeros themselves (006/165). eBay matches whole words. */
+export function numberSpellings(number: string): string[] {
+    const plain = number.replace(/(^|[^\d])0+(?=\d)/g, "$1");
+    return [...new Set([plain, number])].filter(Boolean);
+}
+
 export async function runCardSearch(request: Required<CardSearchRequest>, dependencies: SearchDependencies, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>, byCardNumber = false): Promise<CardSearchResponse> {
     const started = performance.now();
     signal?.throwIfAborted();
@@ -382,7 +390,8 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     // 15/102 1999"), and every word is required, so the query names the card and
     // either its number or its set. Finish, edition and "pokemon" are left to the
     // category and the photos. A missing number or set narrows nothing.
-    const ungradedPrinting = [number, request.set && sellerSetName(request.set)].filter(Boolean);
+    const spellings = numberSpellings(number);
+    const ungradedPrinting = [...spellings, request.set && sellerSetName(request.set)].filter(Boolean);
     const browseQuery = graded
         ? [request.name, byCardNumber ? number : printing, request.grader, request.grade].join(" ")
         : [request.name, ungradedPrinting.length > 1 ? `(${ungradedPrinting.join(",")})` : ungradedPrinting[0] ?? ""].filter(Boolean).join(" ");
@@ -445,7 +454,7 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             // Keep two broad pages for shorthand titles. On a saturated holo
             // search, cheaper non-holo printings can fill the broad price page.
             if (request.finish === "holo" && number && request.set && totalFound > SEARCH_PAGE_SIZE * SEARCH_QUERY_LIMIT)
-                pageParameters.set("q", [request.name, number, sellerSetName(request.set), "holo"].join(" "));
+                pageParameters.set("q", [request.name, spellings.length > 1 ? `(${spellings.join(",")})` : number, sellerSetName(request.set), "holo"].join(" "));
         }
         pageParameters.set("offset", String(pricePage ? 0 : page * SEARCH_PAGE_SIZE));
         attempts++;

@@ -190,6 +190,23 @@ test("a single graded Browse request names only the card, printing and slab, and
     }
 });
 
+test("ungraded searches ask eBay for a collector number as printed and as the catalog pads it", async () => {
+    for (const [name, set, number, expected] of [
+        ["Ampharos", "Aquapolis", "H01/H32", "Ampharos (H1/H32,H01/H32,Aquapolis)"],
+        ["Pikachu", "Jungle", "060/064", "Pikachu (60/64,060/064,Jungle)"],
+        ["Mewtwo", "Base Set", "010/102", "Mewtwo (10/102,Base Set)"],
+        ["Pikachu", "Crown Zenith", "GG30/GG70", "Pikachu (GG30/GG70,Crown Zenith)"],
+        ["Snorlax", "Jungle", "11/64", "Snorlax (11/64,Jungle)"],
+        ["Pikachu", "", "060/064", "Pikachu (60/64,060/064)"],
+    ] as const) {
+        const target = parseCardSearch({ name, set, number, grader: "raw", finish: "any" });
+        const queries: string[] = [];
+        await runCardSearch(target, deps([], { search: async params => { queries.push(params.get("q")!); return { itemSummaries: [] }; } }).dependencies);
+        assert.deepEqual(queries, [expected], "both spellings share one request");
+        assert.equal(target.number, number, "photo checks keep the catalog number");
+    }
+});
+
 test("short slab titles can enter photo review without losing exact criteria or duplicating a listing", async () => {
     const target = parseCardSearch({ name: "Charizard", year: 1999, number: "004/102", set: "Base Set",
         grader: "PSA", grade: "8", finish: "holo", edition: "unlimited", maxPrice: 1400 });
