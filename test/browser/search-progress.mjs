@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 import { fixtureServer } from "./fixture-server.mjs";
 
-test("Find keeps a collector's condition and moves only newly kept photos to their own price", async t => {
+test("Find keeps a collector's condition and lands only newly kept photos on their own spot", async t => {
     const server = await fixtureServer(t);
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
@@ -28,15 +28,17 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
             const { App } = await import("/client/src/App.tsx");
             const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
+            const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+            const spots = searchSpots("any"), conditions = ["near-mint", "near-mint", "near-mint", "near-mint", "heavily-played", "near-mint", "near-mint"];
             const root = createRoot(document.getElementById("root"));
             root.render(React.createElement(App));
             const listings = [55, 35, 55, 55, 55, 12, 90].map((price, i) => ({
                 id: "v1|" + i + "|0", image: "/favorites/base1-4.png", price, delivered: true
             }));
             window.progress = (states, hasPicks = false) => {
-                const photos = listings.map((row, i) => ({ ...row, verdict: states[i] ?? "busy", look: "condition" }));
+                const photos = listings.map((row, i) => ({ ...row, verdict: states[i] ?? "busy", condition: states[i] === "pass" ? conditions[i] : undefined, look: "condition" }));
                 root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: listings.length,
-                    planned: listings.length, identified: 3, assessed: 2, matched: 3, photos, listings, hasPicks, onStop() {} }));
+                    planned: listings.length, identified: 3, assessed: 2, matched: 3, photos, listings, spots, hasPicks, onStop() {} }));
             };
         });
         const brand = page.getByRole("heading", { name: "Pokescout", exact: true });
@@ -73,20 +75,20 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         await row.locator("img").evaluate(img => img.decode());
         await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
             Number.isFinite(a.effect.getTiming().iterations)).map(a => a.finished.catch(() => {}))));
-        const flights = () => page.evaluate(() => document.getAnimations().filter(a => a.id === "price-rail-transfer").length);
+        const flights = () => page.evaluate(() => document.getAnimations().filter(a => a.id === "card-landing").length);
         // Capture the pre-verdict position. The source itself shrinks and
-        // moves as it turns green, even while the rail animation is paused.
+        // moves as it turns green, even while the landing is paused.
         const from = await row.locator("img").boundingBox();
         await update(["pass", "unchecked", "fail"]);
         await page.waitForFunction(() => {
-            const flight = document.getAnimations().find(a => a.id === "price-rail-transfer");
+            const flight = document.getAnimations().find(a => a.id === "card-landing");
             if (!flight) return false;
             flight.pause();
             flight.currentTime = 0;
             window.flight = flight;
             return true;
         });
-        const landing = page.locator('[data-kept-id="v1|0|0"] img');
+        const landing = page.locator('[data-copy="0:v1|0|0"]');
         const start = await landing.boundingBox();
         assert.ok(Math.abs(start.x - from.x) < 3 && Math.abs(start.y - from.y) < 6, "starts on the checked photo");
         await page.evaluate(() => { window.flight.currentTime = 245; });
@@ -94,28 +96,26 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         await capture("transfer");
         await page.evaluate(() => window.flight.finish());
         const end = await landing.boundingBox();
-        assert.ok(start.y < mid.y && mid.y < end.y && start.width > mid.width && mid.width > end.width);
-        assert.equal(await page.locator("[data-kept-id]").count(), 1);
+        assert.ok(start.y < mid.y && mid.y < end.y);
+        await page.getByText("1 copy", { exact: true }).waitFor();
+        assert.equal(await page.locator("[data-copy]").count(), 1);
         await update(["pass", "unchecked", "fail"]);
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         assert.equal(await flights(), 0);
         await page.emulateMedia({ reducedMotion: "reduce" });
         await update(["pass", "pass", "fail"]);
-        await page.locator('[data-kept-id="v1|1|0"]').waitFor();
+        await page.locator('[data-copy="0:v1|1|0"][data-lead]').waitFor();
+        await page.getByText("$35", { exact: true }).waitFor();
         assert.equal(await flights(), 0);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("landed");
-        // A crowded price resolves to one green point. The temporary photo goes away after landing.
+        // Many verdicts in one frame take their places together instead of queueing flights.
         if (width === 1440) {
-            await update(["pass", "pass", "fail", "pass", "busy", "busy", "busy"]);
-            await page.locator('[data-kept-id="v1|3|0"]').waitFor();
             await page.emulateMedia({ reducedMotion: "no-preference" });
-            await update(["pass", "pass", "fail", "pass", "pass"]);
-            await page.waitForFunction(() => document.getAnimations().some(a => a.id === "price-rail-transfer"));
-            const dot = page.locator('[data-kept-id="v1|4|0"]');
-            await dot.locator("img").waitFor();
-            await dot.locator("img").waitFor({ state: "detached" });
-            assert.equal((await dot.boundingBox()).width, 10);
+            await update(["pass", "pass", "fail", "pass", "pass", "pass", "pass"]);
+            await page.getByText("$12", { exact: true }).waitFor();
+            assert.equal(await flights(), 0);
+            assert.equal(await page.locator('[data-copy^="0:"]').count(), 5);
         }
         assert.deepEqual(errors, []);
         await page.close();

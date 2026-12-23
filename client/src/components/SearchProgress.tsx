@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
-import { isKept, ruledOut, ruledOutReasons, type CheckedPhoto, type RailListing } from "../search-progress-view.ts";
+import { ruledOut, ruledOutReasons, type CheckedPhoto, type PricedListing } from "../search-progress-view.ts";
+import { leftToCheck, type Spot } from "../cards-to-beat.ts";
+import { fallBack, largerPhoto } from "../listing-photo.ts";
 import { reducedMotion, useRolling } from "../motion.ts";
 import { InspectionLens } from "./InspectionLens.tsx";
-import { PriceRail } from "./PriceRail.tsx";
+import { CardsToBeat } from "./CardsToBeat.tsx";
 import styles from "./SearchProgress.module.css";
 
 export type { SearchStage, CheckedPhoto };
@@ -31,11 +33,6 @@ function checkedCount(stage: SearchStage, planned: number, identified: number, m
     const total = Math.max(planned, identified), noun = graded ? total === 1 ? "label" : "labels" : total === 1 ? "listing" : "listings";
     return `${count(identified, total)} ${noun} checked`;
 }
-
-/** eBay serves the same photo at several sizes; ask for a larger one for the preview. */
-const largerPhoto = (url: string) => /^https:\/\/i\.ebayimg\.com\//.test(url) ? url.replace(/\/s-l\d+(\.\w+)$/, "/s-l500$1") : url;
-/** A larger photo eBay doesn't serve falls back once to the thumbnail it came from. */
-const fallBack = (image: HTMLImageElement, original: string | undefined) => { if (!image.dataset.fallback && original) { image.dataset.fallback = "1"; image.src = original; } };
 
 /** How long a ruled-out photo plays its exit before it settles into the tray. */
 const LEAVE_MS = 900, SHEET_SIZE = 14, TRAY_SIZE = 18;
@@ -79,71 +76,10 @@ function useLensPhoto(photos: CheckedPhoto[]) {
     return current ?? next;
 }
 
-/** A pass is a place on the price rail, not a new winner. Follow at most one visible
- * photo at a time, even when the stream delivers many reviews in the same frame. */
-function useRailTransfer(panel: React.RefObject<HTMLDivElement | null>, photos: CheckedPhoto[], compact: boolean) {
-    const previous = useRef(photos);
-    const moving = useRef<Animation | null>(null);
-    useLayoutEffect(() => {
-        const before = previous.current;
-        previous.current = photos;
-        if (compact || reducedMotion()) { moving.current?.cancel(); return; }
-        if (!panel.current || before === photos || moving.current?.playState === "running" || document.hidden) return;
-
-        // A copy back from its condition check already stands on the rail; only a first pass travels there.
-        const waiting = new Set(before.filter(p => p.verdict === "busy" && !isKept(p)).map(p => p.id));
-        const arrivals = new Set(photos.filter(p => p.verdict === "pass" && waiting.has(p.id)).map(p => p.id));
-        if (!arrivals.size) return;
-        const row = panel.current.querySelector<HTMLElement>("[data-inspection-row]");
-        if (!row) return;
-        const bounds = row.getBoundingClientRect();
-        for (const card of row.querySelectorAll<HTMLElement>("[data-photo-id]")) {
-            const id = card.dataset.photoId!;
-            if (!arrivals.has(id)) continue;
-            const source = card.querySelector("img");
-            const target = panel.current.querySelector<HTMLElement>(`[data-kept-id="${CSS.escape(id)}"]`);
-            if (!source?.naturalWidth || !target || !target.animate) continue;
-            const start = source.getBoundingClientRect();
-            // The row is masked at its far edge. Never fly in from a hidden or unloaded slot.
-            if (start.left < bounds.left || start.right > bounds.right || start.bottom < 0 || start.top >= innerHeight) continue;
-            const image = target.querySelector("img");
-            const end = (image ?? target).getBoundingClientRect();
-            if (!end.width || !start.width || end.top >= innerHeight || end.bottom < 0) continue;
-            // Animate the rail image itself so the landing tracks its stem during reflow.
-            // In dense clusters the landing is a dot and needs a temporary thumbnail.
-            const flyer = image ?? (source.cloneNode() as HTMLImageElement);
-            if (!image) {
-                flyer.className = styles.toPoint;
-                flyer.loading = "eager";
-                target.append(flyer);
-            }
-            const dx = start.left + start.width / 2 - (end.left + end.width / 2);
-            const dy = start.top + start.height / 2 - (end.top + end.height / 2);
-            const scale = start.width / (image ? end.width : start.width);
-            const origin = `translate(${dx}px, ${dy}px)`;
-            const duration = 460;
-            const flight = flyer.animate([
-                { transform: `${origin} scale(${scale})`, easing: "ease-out" },
-                { offset: .18, transform: `${origin} translateY(-8px) scale(${scale * 1.04}) rotate(${dx > 0 ? -3 : 3}deg)`, easing: "cubic-bezier(.38,0,.22,1)" },
-                { transform: image ? "none" : "scale(.12)" },
-            ], { duration, id: "price-rail-transfer" });
-            const dim = source.animate([{ filter: "brightness(.32)" }, { filter: "brightness(.32)", offset: .7 }, { filter: "none" }], duration);
-            moving.current = flight;
-            flight.onfinish = flight.oncancel = () => {
-                dim.cancel();
-                if (!image) flyer.remove();
-                if (moving.current === flight) moving.current = null;
-            };
-            break;
-        }
-    }, [photos, compact, panel]);
-    useLayoutEffect(() => () => moving.current?.cancel(), []);
-}
-
 /** hasPicks: copies that passed are already shown below; nothing is called a deal until every listing is checked. */
-export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, hasPicks = false, onStop }: {
+export function SearchProgress({ graded, stage, found, planned, identified, matched, assessed, photos, listings, spots, hasPicks = false, onStop }: {
     graded: boolean; stage: SearchStage; found: number; planned: number; identified: number; matched: number; assessed: number; photos: CheckedPhoto[];
-    listings: RailListing[]; hasPicks?: boolean; onStop: () => void;
+    listings: PricedListing[]; spots: Spot[]; hasPicks?: boolean; onStop: () => void;
 }) {
     const current = STAGE_INDEX[stage];
     const progressCount = checkedCount(stage, planned, identified, matched, assessed, graded);
@@ -153,7 +89,6 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     // Confirming and condition checks run side by side; confirming stays lit until it catches up.
     const stillConfirming = stage === "assessing" && identified < planned;
     const panel = useRef<HTMLDivElement>(null);
-    useRailTransfer(panel, photos, hasPicks);
     const [preview, setPreview] = useState<{ image: string; original: string; left: number; top: number; note?: string } | null>(null);
     const [trayOpen, setTrayOpen] = useState(false);
     const isSettled = useSettled(photos);
@@ -205,7 +140,7 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
                         <span className={styles.label}>{priceLabel(photo)}</span>
                     </li>)}
                 </ul>
-                {/* Here from the start, so the first ruled-out copy does not push the price rail down. */}
+                {/* Here from the start, so the first ruled-out copy does not push cards to beat down. */}
                 {!hasPicks && <div className={styles.tray}>
                     <button type="button" className={styles.trayToggle} aria-expanded={trayOpen} disabled={!tray.length} onClick={() => setTrayOpen(!trayOpen)}>
                         <span className={styles.stack} aria-hidden="true">{tray.slice(0, 2).map(photo => <span key={photo.id}>{thumbnail(photo, 30)}</span>)}</span>
@@ -220,7 +155,8 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
             </div>
             {lensPhoto && <InspectionLens photo={lensPhoto} reviewing={reviewing} src={largerPhoto(lensPhoto.image)} onError={image => fallBack(image, lensPhoto.image)} />}
         </div>}
-        {!hasPicks && listings.length > 1 && photos.length > 0 && <PriceRail listings={listings} photos={photos} finished={false} remaining={Math.max(0, planned - identified)} />}
+        {!hasPicks && listings.length > 1 && photos.length > 0 && <CardsToBeat spots={spots} listings={listings} photos={photos}
+            left={leftToCheck({ planned, identified, matched, assessed, graded, choosing: stage === "refreshing" || stage === "comparing" })} />}
         {preview && <span className={styles.preview} data-below={hasPicks || undefined} style={{ left: preview.left, top: preview.top }} aria-hidden="true">
             <img src={preview.image} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => fallBack(event.currentTarget, preview.original)} />
             {preview.note && <span className={styles.previewNote}>{preview.note}</span>}

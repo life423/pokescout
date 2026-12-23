@@ -197,8 +197,8 @@
 @media (prefers-reduced-motion: reduce) { .pulled > div, .sparks, .rolledIn > * { animation: none; } .sparks { display: none; } .peek { transition: opacity 150ms; } }
 .balanceHint { align-self: center; color: var(--quiet-action); font-size: var(--text-sm); }
 .limitNote { margin-top: var(--space-5); padding: var(--space-4) var(--space-5); border: 1px solid var(--border-soft); border-radius: var(--radius-card); background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-md); }
-/* The finished price rail sits under the completion line, where the best deal gets its crown. */
-.finishedRail { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--layer-1); box-shadow: var(--elev-1); }
+/* The finished cards to beat sit under the completion line, where the best deal gets its crown. */
+.finishedSpots { margin: calc(-1 * var(--space-2)) 0 var(--space-4); padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--layer-1); box-shadow: var(--elev-1); }
 
 /* Results layout: the summary rail sits beside the results from 1180 px and stays in view; above them on narrower screens. */
 .lay { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--space-5); align-items: start; }

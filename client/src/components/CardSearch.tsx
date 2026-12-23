@@ -2,7 +2,7 @@ import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import type { RawConditionFilter } from "../../../shared/card-search.ts";
 import { catalogPhotosForEdition, isLibraryImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../shared/catalog-photo.ts";
 import { StockPhoto, useStockPhoto } from "./StockPhoto.tsx";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
 import { ZipPrompt } from "./ZipPrompt";
@@ -21,8 +21,9 @@ import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
 import { foilTilt } from "../foil.ts";
 import { SearchProgress } from "./SearchProgress";
-import { startCheck, type CheckedPhoto, type RailListing } from "../search-progress-view";
-import { PriceRail } from "./PriceRail";
+import { startCheck, type CheckedPhoto, type PricedListing } from "../search-progress-view";
+import { searchSpots } from "../cards-to-beat";
+import { CardsToBeat } from "./CardsToBeat";
 import { SearchButton } from "./SearchButton";
 import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
@@ -679,8 +680,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const displayedCompletion = completion;
     // A pick is explained against the whole field only once every copy is checked.
     const pickProvisional = busy || searchStopped || (completion === "partial" && !dealEvaluation?.recommendations.length) || completion === "limited";
-    // The price rail places each listing at its delivered total when shipping is quoted, else its listed price; a recommendation's checked total wins.
-    const railListings: RailListing[] = (() => {
+    // Cards to beat shows each listing at its delivered total when shipping is quoted, else its listed price; a recommendation's checked total wins.
+    const pricedListings: PricedListing[] = (() => {
         if (!result) return [];
         const checked = new Map(recommendations.map(item => [item.listing.id, item.listing.total]));
         return [...result.verified, ...result.candidates].flatMap(listing => {
@@ -691,6 +692,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     // A grade typed in the box makes this a graded search on screen before the AI has read it.
     const slab = shown.grader !== "raw" ? { grader: shown.grader, grade: shown.grade } : null;
     const graded = slab !== null;
+    const spotCondition = resultCriteria?.condition ?? shown.condition, spotSlab = slab && `${slab.grader} ${slab.grade}`;
+    const spots = useMemo(() => searchSpots(spotCondition, spotSlab), [spotCondition, spotSlab]);
     const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
     const comparedForDisplay = ranked?.compared ?? [];
     const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
@@ -730,7 +733,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const statusBlock = <>
         <div ref={statusPanel} data-state={busy ? "running" : displayedCompletion ?? undefined} className={busy ? styles.progressShell : styles.completionPanel} {...(!busy && { role: "status", "aria-live": "polite", "aria-atomic": true })}>
             {busy ? <SearchProgress graded={graded} stage={phase} found={result?.searched ?? 0} planned={plannedChecks} identified={identifiedCount}
-                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />
+                matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={pricedListings} spots={spots} hasPicks={showingProgressPicks} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <>
                     <div className={styles.summaryCard}>
                         {selectedArt && <StockPhoto {...selectedArt} where="find" alt="" />}
@@ -851,8 +854,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </button>)}</div>
         </section>}
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
-        {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
-            <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
+        {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && pricedListings.length > 1 &&
+            <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} /></div>}
         {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}

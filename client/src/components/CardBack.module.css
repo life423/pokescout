@@ -1,0 +1,8 @@
+.back { display: block; position: relative; aspect-ratio: 5 / 7; border-radius: 6px; background: var(--foil); }
+.back svg { position: absolute; inset: 4%; width: 92%; height: 92%; border-radius: 4px; background: radial-gradient(circle at 50% 50%, var(--card-back-glow), var(--card-back-ink) 72%); }
+.rings, .corners { fill: none; stroke: var(--foil-lavender); stroke-width: 1.5; opacity: .5; }
+.corners { stroke: var(--foil-cyan); stroke-width: 2; }
+.minor { fill: var(--foil-pink); }
+.star { fill: var(--foil-cyan); }
+.shade { fill: color-mix(in oklch, var(--card-back-ink) 38%, transparent); }
+.hub { fill: var(--card-back-ink); }

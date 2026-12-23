@@ -43,7 +43,7 @@
 .lens[data-verdict="fail"] .card { filter: grayscale(1) brightness(.6); box-shadow: 0 0 0 1px var(--border); }
 
 @media (max-width: 52rem) { .lens { width: auto; } }
-@media (max-width: 40rem) { .card { width: 84px; } .body { min-height: 115px; } .areas { gap: 4px; }
+@media (max-width: 40rem) { .title { white-space: nowrap; } .card { width: 84px; } .body { min-height: 115px; } .areas { gap: 4px; }
     /* A finding sits beside its area here, so four fit in the height of the photo. */
     .areas li { grid-template-columns: 16px auto auto; justify-content: start; align-items: baseline; } .areas small { grid-column: 3; margin-left: 4px; } }
 @media (prefers-reduced-motion: reduce) {
@@ -53,3 +53,5 @@
     .marker { opacity: 1; transform: none; transition: none; }
 }
 @media (forced-colors: active) { .scan { display: none; } .marker { box-shadow: 0 0 0 2px CanvasText; } }
+/* No room for both on the smallest phones; the row below shows how many are in hand. */
+@media (max-width: 22rem) { .title + span { display: none; } }

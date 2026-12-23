@@ -36,8 +36,6 @@
 .sheet li[data-look="condition"] { --stage: var(--stage-condition); }
 .thumb { position: relative; display: block; width: 56px; height: 76px; border-radius: 7px; background: var(--surface-raised); box-shadow: 0 0 0 1px color-mix(in oklch, var(--focus) 45%, transparent);
     transition: filter 400ms ease, transform 400ms var(--ease-out), box-shadow 300ms ease, padding 300ms ease; }
-.toPoint { position: absolute; top: 50%; left: 50%; translate: -50% -50%; width: 56px; height: 76px;
-    object-fit: cover; border-radius: 6px; box-shadow: 0 0 0 1px var(--stage-pick), var(--lift); pointer-events: none; }
 .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .label { max-width: 100%; overflow: hidden; color: var(--quiet-action); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
 /* Active checks inherit their actual task color from data-look. */
@@ -97,9 +95,11 @@
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .stop:hover { color: var(--text); }
 
-@media (max-width: 40rem) { .panel { padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; } .chips { order: 1; flex-basis: 100%; }.stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
+@media (max-width: 40rem) { .panel { padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; } .tray { padding-block: 4px; } .chips { display: none; }.stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
 
-@media (max-width: 24rem) { .panel:not([data-has-picks]) .headline { min-height: 84px; } }
+@media (max-width: 26rem) { .panel:not([data-has-picks]) .headline { min-height: 84px; } }
+/* The smallest phones: the four counts keep two lines instead of growing to four. */
+@media (max-width: 22rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; font-size: var(--text-xs); white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; } }
 
 /* Hover or focus a photo for a larger look. */
 .sheet li { cursor: zoom-in; }

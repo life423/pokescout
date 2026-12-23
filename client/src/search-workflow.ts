@@ -83,7 +83,7 @@ function lensFindings(assessment: ConditionAssessment): Partial<Record<Inspected
     return Object.fromEntries(Object.entries(worst).map(([area, severity]) => [area, SEVERITY_LABEL[severity!]]));
 }
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
-export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; findings?: Partial<Record<InspectedArea, string>> } {
+export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
     if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
     if (review.conditionStatus === "not-required") {
@@ -97,7 +97,7 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
             return { verdict: "unchecked", note: "Not confirmed" };
         const assessment = review.conditionAssessment, condition = assessment?.condition;
         return { verdict: "pass", note: condition ? `AI condition: ${condition[0]!.toUpperCase()}${condition.slice(1).replace(/-/g, " ")}` : "Your card",
-            ...assessment?.findings?.length && { findings: lensFindings(assessment) } };
+            ...condition && { condition }, ...assessment?.findings?.length && { findings: lensFindings(assessment) } };
     }
     const reprint = review.printingAssessment?.release === "celebrations" ||
         review.printingAssessment?.observations.some(item => item.feature === "anniversary-mark" && item.value === "present");

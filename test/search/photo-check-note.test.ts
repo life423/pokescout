@@ -20,6 +20,7 @@ test("the progress strip gives each checked listing a calm, plain reason", () =>
     assert.deepEqual(photoCheckNote(review({ analysisOutcome: "no-usable-photos" })), { verdict: "unchecked", note: "Skipped" });
     assert.deepEqual(photoCheckNote(review({})), { verdict: "pass", note: "Your card" });
     assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).note, "AI condition: Near mint");
+    assert.equal(photoCheckNote(review({ conditionAssessment: { condition: "near-mint" } as ListingReview["conditionAssessment"] })).condition, "near-mint");
     assert.deepEqual(photoCheckNote(review({ conditionAssessment: { condition: "lightly-played", findings: [
         { area: "corners", severity: "none-visible" }, { area: "corners", severity: "minor" }, { area: "front", severity: "major" }, { area: "edges", severity: "none-visible" }] } as unknown as ListingReview["conditionAssessment"] })).findings,
         { corners: "Minor wear", edges: "Clean" });

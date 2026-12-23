@@ -270,7 +270,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await page.goto(origin);
         await page.addStyleTag({ content: ":root { --status-inset: 32px; }" });
         await page.evaluate(async () => {
-            const { React, createRoot, SearchListingCard, PriceRail } = await import("/test/browser/raw-fixture.jsx");
+            const { React, createRoot, SearchListingCard } = await import("/test/browser/raw-fixture.jsx");
             const listing = { id: "v1|123456789012|0", title: "Raichu 14/102 Damaged", price: 19.99, total: 19.99,
                 shipping: 0, condition: "Ungraded", images: [], reasons: [], match: "candidate" };
             const result = { listingId: listing.id, photos: [], warnings: [], observations: [], remainingQuestions: [],
@@ -278,32 +278,10 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 grade: 5, confidence: "medium", findings: [], coverage: { front: true, back: true } } };
             createRoot(document.getElementById("root")).render(React.createElement(SearchListingCard, {
                 listing, review: { state: { result } }, onShowListing() {} }));
-            const rail = document.body.appendChild(document.createElement("aside"));
-            rail.style.margin = "0 16px";
-            const listings = Array.from({ length: 50 }, (_, n) => ({ id: String(n), price: 13.95 + n / 10, delivered: false }));
-            const railRoot = createRoot(rail);
-            // The first result can arrive before any prices are known.
-            railRoot.render(React.createElement(PriceRail, { listings: [], photos: [], finished: false, remaining: 50 }));
-            window.showPrices = () => railRoot.render(React.createElement(PriceRail, { listings, photos: listings.map(row => ({ ...row, verdict: "pass" })),
-                finished: false, remaining: 3 }));
             document.body.style.minHeight = "200vh";
         });
         await page.locator("#root").getByText(/Seller’s title says “Damaged”/).waitFor({ timeout: 5000 });
-        await page.evaluate(() => window.showPrices());
         assert.deepEqual(errors, []);
-        await page.locator("aside").getByText(/\+ ship/).first().waitFor({ timeout: 3000 });
-        await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
-        const boxes = await page.locator("aside [role=img]").getByText(/\+ ship/).evaluateAll(labels =>
-            labels.map(label => label.getBoundingClientRect().toJSON()));
-        assert.ok(boxes.length > 1);
-        // With reduced motion even sub-millisecond transitions can interpolate
-        // a reused point's width, height and transform for a whole frame.
-        const moving = await page.locator("aside [role=img]").getByText(/\+ ship/).evaluateAll(labels =>
-            labels.some(label => getComputedStyle(label.parentElement).transitionProperty !== "none" &&
-                parseFloat(getComputedStyle(label.parentElement).transitionDuration) > 0));
-        assert.equal(moving, false, "reduced-motion labels should be positioned immediately");
-        for (const a of boxes) for (const b of boxes) if (a !== b && Math.abs(a.top - b.top) < a.height)
-            assert.ok(a.right <= b.left || b.right <= a.left, "shipping labels overlap at " + width);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/raw-warning-" + width + ".png" });
         await page.evaluate(() => scrollTo(0, 100));
         const layout = await page.evaluate(() => {
@@ -324,7 +302,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                 const root = createRoot(progress);
                 window.removeProgress = () => { root.unmount(); progress.remove(); };
                 root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: 10, planned: 10,
-                    identified: 4, matched: 2, assessed: 1, photos, listings: [], onStop() {} }));
+                    identified: 4, matched: 2, assessed: 1, photos, listings: [], spots: [], onStop() {} }));
             });
             const progress = page.locator("#progressFixture");
             await progress.getByText("Unsure", { exact: true }).first().waitFor({ timeout: 3000 });
