@@ -24,6 +24,16 @@ export function observedBidCount(details: ListingDetails) {
     return (details.bidCountKnown ?? details.bids > 0) ? details.bids : null;
 }
 
+/** The days a band's sales really cover. A busy card's saved sample holds its newest sales only, so it can
+ * reach back days rather than the whole window. What it is missing is older than everything it holds. */
+export function coveredDays(value: CardValue, windowDays: number | null | undefined) {
+    if (!windowDays || windowDays <= 0) return null;
+    if (value.salesCoverage?.complete !== false) return windowDays;
+    const oldest = Math.min(...value.sales.map(sale => Date.parse(sale.soldOn)));
+    const days = Math.ceil((Date.parse(value.checkedAt) - oldest) / 86_400_000);
+    return Number.isFinite(days) ? Math.min(windowDays, Math.max(1, days)) : null;
+}
+
 /** Project only facts the current run already has. The photo assessment
  * may say Mint while the sales lookup uses the broader NM category. */
 export function auctionEvidence(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>,
@@ -39,7 +49,7 @@ export function auctionEvidence(details: ListingDetails, review: ListingReview, 
         label.finish === value?.printing.finish && label.edition === (value.printing.edition ?? "unlimited"));
     const supported = band && band.price && band.price > 0 && Number.isFinite(band.price) && band.estimated === false &&
         Number.isInteger(band.salesUsed) && band.salesUsed >= ESTIMATED_BELOW;
-    const incomplete = value?.salesCoverage?.complete === false || (supported && !(band.windowDays && band.windowDays > 0));
+    const windowDays = value && band ? coveredDays(value, band.windowDays) : null;
     const minimum = details.auctionBids?.minimumBid;
     const nativeBid = details.auctionBids?.currentBid;
     const hasCurrentBid = typeof nativeBid === "number" && Number.isFinite(nativeBid) && nativeBid > 0;
@@ -50,8 +60,8 @@ export function auctionEvidence(details: ListingDetails, review: ListingReview, 
         quoteAt: details.retrievedAt ?? null, bidCountKnown, hasCurrentBid,
         nextSource: typeof minimum === "number" && Number.isFinite(minimum) && minimum > 0 ? "listing"
             : hasCurrentBid ? "calculated" : "unknown",
-        forecast: !value ? "unavailable" : !matches || !sameGrade ? "printing" : incomplete || !band && !raw ? "unavailable"
+        forecast: !value ? "unavailable" : !matches || !sameGrade ? "printing" : supported && !windowDays || !band && !raw ? "unavailable"
             : supported ? "supported" : "insufficient",
-        salesUsed: band?.salesUsed ?? null, windowDays: band?.windowDays ?? null,
+        salesUsed: band?.salesUsed ?? null, windowDays,
     };
 }

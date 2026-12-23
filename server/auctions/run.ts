@@ -18,7 +18,7 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
 import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
 import { boundValue, copyIsPrinting } from "./printing.ts";
-import { auctionEvidence, observedBidCount } from "./result-evidence.ts";
+import { auctionEvidence, observedBidCount, coveredDays } from "./result-evidence.ts";
 import { auctionStop } from "./stops.ts";
 import { AUCTION_FACTOR, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 import { CURRENT_METHOD, legacyItemId, type AuctionSighting, type SoldResult } from "./snapshots.ts";
@@ -88,10 +88,10 @@ export function soldValueFor(value: CardValue | null, code: ConditionCode | null
 export function marketOf(value: CardValue | null, criteria: Required<CardSearchRequest>): AuctionMarket | null {
     if (!value) return null;
     if (value.target.kind === "graded")
-        return { label: `${criteria.grader} ${criteria.grade}`, price: value.estimate.price, salesUsed: value.estimate.salesUsed, windowDays: value.estimate.windowDays, others: [] };
+        return { label: `${criteria.grader} ${criteria.grade}`, price: value.estimate.price, salesUsed: value.estimate.salesUsed, windowDays: coveredDays(value, value.estimate.windowDays), others: [] };
     const row = (code: ConditionCode) => value.conditions.find(entry => entry.condition === code);
     const nm = row("NM");
-    return { label: CONDITION_NAMES.NM, price: nm?.price ?? null, salesUsed: nm?.salesUsed ?? 0, windowDays: nm?.windowDays ?? null,
+    return { label: CONDITION_NAMES.NM, price: nm?.price ?? null, salesUsed: nm?.salesUsed ?? 0, windowDays: coveredDays(value, nm?.windowDays),
         others: (["LP", "MP"] as const).flatMap(code => { const price = row(code)?.price; return price ? [{ label: CONDITION_NAMES[code], price }] : []; }) };
 }
 

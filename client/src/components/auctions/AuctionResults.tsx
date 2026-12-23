@@ -18,6 +18,8 @@ export interface AuctionResultsProps {
     renderActions?: (auction: AuctionCard) => ReactNode;
 }
 
+const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+
 function useAuctionClock(auctions: AuctionCard[]) {
     const [tick, setTick] = useState(Date.now);
     useEffect(() => {
@@ -86,7 +88,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
                 <p>We compare sales for the same printing and condition or slab grade. Mint uses the Near Mint sales group. A photo estimate can miss wear.</p>
                 <p>The estimated close is a forecast before shipping, independent of the bid. The range shows model uncertainty. Neither sets the value of an individual copy.</p>
                 {reference && reference.price !== null && reference.price > 0 && <p>Sales reference for {reference.label} · {money(reference.price)} from {reference.salesUsed} {reference.salesUsed === 1 ? "sale" : "sales"}
-                    {reference.windowDays ? ` in the last ${reference.windowDays} days` : ""}.</p>}
+                    {reference.windowDays ? ` in the last ${days(reference.windowDays)}` : ""}.</p>}
                 <p>Bids are snapshots. Confirm the latest amount and shipping on eBay.</p>
             </details>
         </>}
@@ -106,7 +108,7 @@ function Forecast({ auction, bid }: { auction: AuctionCard; bid: ReturnType<type
         {forecast ? <>
             <strong className={styles.price}>{wholeDollars(forecast.amount)}</strong>
             {forecast.range && <span>Range {wholeDollars(forecast.range.low)}–{wholeDollars(forecast.range.high)}</span>}
-            <span>{evidence?.salesUsed} sales{evidence?.windowDays ? ` in ${evidence.windowDays} days` : ""}</span>
+            <span>{evidence?.salesUsed} sales{evidence?.windowDays ? ` in ${days(evidence.windowDays)}` : ""}</span>
             <span>Before shipping</span>
             {!bid.status && (bid.next ?? bid.amount ?? 0) > forecast.amount &&
                 <span className={styles.caution}>{bid.next ? nextLabel : bid.label} exceeds forecast</span>}
