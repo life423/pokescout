@@ -82,13 +82,15 @@ function catalogArtwork(card: CatalogChoice, edition: string, finish: string) {
 function CatalogArtwork({ card, edition, finish, pulled = false }: { card: CatalogChoice; edition: string; finish: string; pulled?: boolean }) {
     const { printing, sources } = catalogArtwork(card, edition, finish);
     const { src: image, onError } = useStockPhoto(printing, "find", sources);
+    // For a set with several editions, a chosen one only ever gets photos checked to show it.
+    const confirmed = isOneEditionSet(card.set) || isTwoEditionSet(card.set) && Boolean(edition !== "any" || card.edition);
     return <figure className={`${styles.referenceArtwork} ${pulled ? styles.pulled : ""}`}>
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
         <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={onError} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
         {image && <figcaption>{isLibraryImage(image)
             ? <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
-            : "Catalog photo. Edition may vary."}</figcaption>}
+            : confirmed ? "Catalog photo" : "Catalog photo. Edition may vary."}</figcaption>}
     </figure>;
 }
 
@@ -417,11 +419,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 if (prepared.catalogStatus !== "skipped" || prepared.requiresReview) {
                     setPlan(prepared);
                     // A card already picked stays picked through a retry, unless a filter now rules it out.
-                    const card = prepared.catalogStatus === "matched" && prepared.choices.length === 1 ? prepared.choices[0]
+                    const card = prepared.choices.length === 1 ? prepared.choices[0]
                         : prepared.choices.find(choice => choice.catalogId === selectedCatalogId &&
                             (next.edition === "any" || !choice.edition || choice.edition === next.edition) &&
                             (next.finish === "any" || !choice.finishes.length || choice.finishes.some(finish => finish === next.finish)));
-                    keptPick = Boolean(card) && prepared.choices.length > 1 && (next.finish !== "any" || manualFields.current.has("finish"));
+                    keptPick = Boolean(card) && (prepared.choices.length > 1 || card!.catalogId === selectedCatalogId) && (next.finish !== "any" || manualFields.current.has("finish"));
                     setChoicesOpen(prepared.requiresReview && !card);
                     setSelectedCatalogId(card?.catalogId ?? null);
                     catalogId = card?.catalogId ?? null;
@@ -808,7 +810,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
                 {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
-                {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
+                {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>{form.finish === "any" && selectedCard.finishes.length !== 1 ? "Choose a finish above, then find deals." : "If this is your card, find deals."}</p>}
             </div>
         </section>}
         {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>

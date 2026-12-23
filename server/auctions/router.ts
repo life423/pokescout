@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
-import { AUCTION_WINDOWS, type AuctionEvent, type AuctionRequest, type AuctionWindow } from "../../shared/auctions/types.ts";
+import { auctionWindow, type AuctionEvent, type AuctionRequest } from "../../shared/auctions/types.ts";
 import { auditSearch, beginAudit, type AuctionAudit } from "../db/search-audit.ts";
 import { findAuctions } from "./run.ts";
 
@@ -14,7 +14,7 @@ const CATALOG_ID = /^[a-z0-9-]{1,80}$/i;
 
 export function parseAuctionRequest(body: unknown): AuctionRequest {
     const input = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
-    const windowHours = (AUCTION_WINDOWS as readonly number[]).includes(input.windowHours as number) ? input.windowHours as AuctionWindow : 10;
+    const windowHours = auctionWindow(input.windowHours) ?? 10;
     const catalogId = typeof input.catalogId === "string" && CATALOG_ID.test(input.catalogId) ? input.catalogId : null;
     const preparationId = typeof input.preparationId === "string" && UUID.test(input.preparationId) ? input.preparationId : undefined;
     return { criteria: parseCardSearch(input.criteria), catalogId, windowHours, ...(preparationId && { preparationId }) };

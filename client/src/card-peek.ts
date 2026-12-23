@@ -24,5 +24,7 @@ export function useCardPeek(wanted: { name: string; set: string; number: string 
         }, full ? 0 : PAUSE);
         return () => { window.clearTimeout(timer); leaving.abort(); };
     }, [need, full]);
-    return { card: (has(`${query}&full=1`) ? answers.get(`${query}&full=1`) : has(query) ? answers.get(query) : null) ?? null, settled: Boolean(query) && !need };
+    // An empty fuller answer keeps the card already found, but proves nothing about its missing pictures.
+    const fuller = answers.get(`${query}&full=1`), card = query ? fuller ?? answers.get(query) ?? null : null;
+    return { card, settled: Boolean(query) && !need && (!full || Boolean(fuller)) };
 }

@@ -195,6 +195,8 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition)
         // One card per catalog ID, even when two TCGdex records point at the same printing.
         .filter((card, index, all) => all.findIndex(other => other.catalogId === card.catalogId) === index);
+    // One card left for a named set and number is that card, however many other printings a catalog page left out.
+    if (candidates.length === 1 && query.set && query.number) return { status: "matched", candidates, truncated: false };
     const status = candidates.length !== result.candidates.length ? candidates.length === 1 && !result.truncated ? "matched"
         : candidates.length || result.truncated ? "ambiguous" : "not-found" : result.status;
     return { ...result, status, candidates };
@@ -302,9 +304,14 @@ async function resolveCatalogProviders(query: CatalogQuery, options: Partial<Cat
     return resolved;
 }
 
-/** Resolve backup artwork only after a primary image proves unusable. */
+/** Resolve backup artwork only after a primary image proves unusable, from whichever catalog didn't supply that image. */
 export async function backupCatalogPhoto(card: CatalogChoice, signal?: AbortSignal, options: Partial<CatalogDependencies> = {}) {
-    if (card.provider !== "PKMNPrices") return undefined;
+    if (card.provider !== "PKMNPrices") {
+        const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
+        // A picture is optional: a refused or failed lookup leaves the card tile, never a failed search.
+        const answer = await preferred?.({ name: card.name, set: card.set, number: card.number }, signal ?? AbortSignal.timeout(6_000)).catch(() => null);
+        return answer?.candidates.find(candidate => sameCatalogIdentity(card, candidate))?.image;
+    }
     const answer = await resolveTcgDexCatalog({ name: card.name, set: card.set, number: card.number,
         year: card.year ?? undefined }, { ...options, signal });
     return answer.candidates.find(candidate => sameCatalogIdentity(card, candidate))?.image;

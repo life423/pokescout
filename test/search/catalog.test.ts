@@ -242,6 +242,15 @@ test("every compatible PKMNPrices printing stays on a complete ambiguous match",
     assert.deepEqual(result.candidates.map(card => [card.catalogId, card.year]), [["pkmnprices-4521", null], ["pkmnprices-19037", null]]);
 });
 
+test("the only card of a named set and number is that card, even when the catalog's page left others out", async () => {
+    const primary = { ...pkmnResult(), status: "ambiguous" as const, truncated: true };
+    const f = fixtures({ preferred: async () => structuredClone(primary) });
+    const named = await resolveCatalog({ name: "Charizard", number: "4/102", set: "Base Set", edition: "first-edition", finish: "holo" }, f.deps);
+    assert.deepEqual([named.status, named.truncated, named.candidates.length], ["matched", false, 1]);
+    const unnamed = await resolveCatalog({ name: "Charizard", number: "4/102" }, f.deps);
+    assert.equal(unnamed.status, "ambiguous", "without a set it may still be another one");
+});
+
 test("accepted TCGdex evidence is reused before making new paid catalog requests", async () => {
     const f = fixtures();
     const query = { name: "Charizard", year: 1999 };

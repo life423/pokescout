@@ -21,7 +21,27 @@ export const darkBlastoiseUnlimitedPhoto = "https://storage.googleapis.com/image
 
 // English 10/102, printed artwork shadow, no edition stamp.
 const mewtwoUnlimitedPhoto = "https://storage.googleapis.com/images.pricecharting.com/0374cd52bb22be6591b9807241107c22c6f72b2f071869c6e6342a156be99e10/1600.jpg";
+// The other English Base Set holos, each inspected on Dec 23: the right card and number, the printed artwork shadow, no
+// edition stamp, not in a slab. TCGdex's own scan of each shows the 1st Edition stamp. Machamp (8) is left out: no scan
+// without a stamp was found.
+const baseSetHolos: Record<string, string> = {
+    "alakazam/1": "c377255c9193086af0d715d279d4fda50021ddd332977ac5974dd5bd004e695c",
+    "blastoise/2": "fduultrrfpaofkxz",
+    "chansey/3": "va2mjhk5v2rtxxe3",
+    "charizard/4": "hpgpcpsd42huitud",
+    "clefairy/5": "47d59467ece3bf922c56e3d649493160dd86c45252e7895a78693de79d34b72d",
+    "gyarados/6": "416dd89a3567bdca9fbccd2a751c54557bd9cf2210351de3e8913949659c6be3",
+    "hitmonchan/7": "e31d05739c6a5449f22f91f25332c068c07a768deac903c6df7f70988f42df7b",
+    "magneton/9": "90a71879c545bc03fb68e55744b2fb845ef4af2c25360b72410d7f8a6f9c3267",
+    "nidoking/11": "ub7hurj6g3mqkl5f",
+    "ninetales/12": "ywmwry3xp24ylmc4",
+    "poliwrath/13": "548a35b585a2a50ad54d63bc2f5af5582d72f5bb53015b910299d38c50d7f68c",
+    "venusaur/15": "jw45qdlqbx652hmf",
+    "zapdos/16": "c68de3d4f63adc0f7f641ea513dd197356860fc3326d955def5c17c70052bcfc",
+};
 const verifiedPhotos: Record<string, { unlimited: string; first?: string }> = {
+    ...Object.fromEntries(Object.entries(baseSetHolos).map(([card, id]) => ["base set/" + card + "/102", {
+        unlimited: `https://storage.googleapis.com/images.pricecharting.com/${id}/1600.jpg`, first: `https://assets.tcgdex.net/en/base/base1/${card.split("/")[1]}/high.webp` }])),
     // No stamp and a visible artwork shadow on the English 14/102 scan.
     "base set/raichu/14/102": { unlimited: "https://images.pkmnprices.com/cards/072b5132f453d89a.webp", first: "https://assets.tcgdex.net/en/base/base1/14/high.webp" },
     "base set/mewtwo/10/102": { unlimited: mewtwoUnlimitedPhoto },

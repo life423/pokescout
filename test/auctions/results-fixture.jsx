@@ -22,6 +22,7 @@ const action = value => window.actions.push(value);
 window.draw = mode => {
     const missing = forecast => ({ auctions: [{ ...card, predicted: null, evidence: {...evidence, forecast, sellerCondition: null} }] });
     const variants = {
+        custom: { request: {...state.request, windowHours: 36} },
         working: { status: "checking", auctions: [] },
         interrupted: { stopped: "interrupted" },
         exhausted: { status: "error", error: {code: "NO_SEARCHES_LEFT", message: "No searches remain."}, auctions: [] },

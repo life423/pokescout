@@ -9,13 +9,13 @@ const raichu = { catalogId: "pkmnprices-1", name: "Raichu", set: "Base Set", num
 const gengar = { catalogId: "me3-50", name: "Gengar", set: "Perfect Order", number: "50/88", year: 2026, finishes: ["holo", "reverse-holo", "non-holo"], art: { url: "https://assets.tcgdex.net/en/me/me3/50/low.webp" },
     photos: { unlimited: ["https://assets.tcgdex.net/en/me/me3/50/low.webp"] }, scans: [] };
 
-async function open(t, { width = 390, touch = true, signedOut = false, broken = () => false } = {}) {
+async function open(t, { width = 390, touch = true, signedOut = false, broken = () => false, plan } = {}) {
     const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = new URL(server.resolvedUrls.local[0]).origin;
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, reducedMotion: "reduce", serviceWorkers: "block" });
     page.setDefaultTimeout(5000);
-    const peeks = [], gaps = [], asked = [], errors = [];
+    const peeks = [], gaps = [], asked = [], runs = [], errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
@@ -24,7 +24,8 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px 16px 96px"></main>' });
         if (url.pathname.endsWith("/peek")) { peeks.push(url.search); return route.fulfill({ json: { card: { "14/102": raichu, "50/88": gengar }[url.searchParams.get("number")] ?? null } }); }
         if (url.pathname.endsWith("/photo-gaps")) { gaps.push(...route.request().postDataJSON()); return route.fulfill({ status: 204, body: "" }); }
-        if (url.pathname.endsWith("/interpret")) { asked.push(route.request().postDataJSON()); return route.fulfill({ status: 503, json: { error: "Offline" } }); }
+        if (url.pathname.endsWith("/interpret")) { asked.push(route.request().postDataJSON()); return route.fulfill(plan ? { json: plan } : { status: 503, json: { error: "Offline" } }); }
+        if (url.pathname.endsWith("/run")) { runs.push(route.request().postDataJSON()); return route.fulfill({ status: 503, json: { error: "Offline" } }); }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip: "60601" } });
         if (url.pathname === "/favorites/catalog.json") return route.fulfill({ json: [] });
         return route.continue();
@@ -37,7 +38,7 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
     }, signedOut);
     const box = page.locator("#card-name"), panel = page.locator("#search-option-panel");
     await box.waitFor();
-    return { page, box, panel, peeks, gaps, asked, errors, prompt: name => page.getByRole("button", { name, exact: true }),
+    return { page, box, panel, peeks, gaps, asked, runs, errors, prompt: name => page.getByRole("button", { name, exact: true }),
         lit: () => page.locator('#card-name').evaluate(field => [...field.previousElementSibling.querySelectorAll("[data-kind]")].map(word => word.textContent)),
         pick: name => panel.getByRole("button", { name, exact: true }).click() };
 }
@@ -67,7 +68,7 @@ test("words light up as they are typed, and each choice becomes a word in the bo
     await prompt("Edition?").waitFor();
     // What was chosen is what is sent, once, as words.
     await prompt("Price?").click();
-    await pick("$300");
+    await pick("Up to $300");
     await box.press("Enter");
     await page.getByRole("alert").waitFor();
     assert.equal(asked.at(-1).input, "Raichu 14/102 under $300");
@@ -87,6 +88,35 @@ test("a tap on a lit word opens its choices without the keyboard, and typing sti
     const start = await box.boundingBox();
     await page.touchscreen.tap(start.x + 12, start.y + 20);
     assert.equal(await page.evaluate(() => document.activeElement.id), "card-name", "the name itself is for typing");
+});
+
+test("a card already picked is searched, never asked for again", async t => {
+    const pikachu = { catalogId: "pkmnprices-12837", provider: "PKMNPrices", name: "Pikachu", set: "Base Set", number: "058/102", year: 1999, finishes: ["non-holo"], sourceUrl: "" };
+    const { page, box, runs } = await open(t, { plan: { input: "Pikachu", source: "ai", year: 1999, requiresReview: true, catalogStatus: "ambiguous", truncated: true, choices: [pikachu], notes: [],
+        criteria: { name: "Pikachu", year: 1999, number: "058/102", set: "Base Set", grade: "", finish: "non-holo", condition: "any", grader: "raw", edition: "first-edition", minPrice: null, maxPrice: null } } });
+    await box.fill("Pikachu Base Set 058/102 1999 1st Edition Non-holo");
+    await box.press("Enter");
+    await page.getByText("If this is your card, find deals.").waitFor();
+    assert.equal(await page.getByText("Choose a finish above").count(), 0, "the finish is already chosen");
+    assert.equal(runs.length, 0);
+    await page.locator("form button[type=submit]").click();
+    await page.getByRole("alert").waitFor();
+    assert.deepEqual(runs.map(run => [run.number, run.edition, run.finish]), [["058/102", "first-edition", "non-holo"]]);
+});
+
+test("Any is an answer: it always closes the choices, and each amount says it is the most to pay", async t => {
+    const { page, box, panel, prompt, pick } = await open(t);
+    await box.fill("Pikachu 58/102");
+    await prompt("Price?").click();
+    assert.match(await panel.getByRole("button", { name: "Up to $300", exact: true }).innerText(), /up to\s*\$300/i);
+    await pick("Any price");
+    assert.equal(await prompt("Price?").getAttribute("aria-expanded"), "false");
+    await prompt("Price?").click();
+    await pick("Up to $300");
+    assert.equal(await box.inputValue(), "Pikachu 58/102 under $300");
+    await pick("Any price");
+    assert.equal(await box.inputValue(), "Pikachu 58/102");
+    assert.equal(await page.locator('[aria-controls="search-option-panel"][aria-expanded="true"]').count(), 0);
 });
 
 test("values typed in the price fields stay there, even while they are half typed", async t => {
