@@ -1,4 +1,4 @@
-import type { Allocate } from "../db/ai-budget.ts";
+import type { Allocate, Release } from "../db/ai-budget.ts";
 import { dailyAiLimit } from "../accounts/provider-budget.ts";
 
 const units = 1e9;
@@ -6,17 +6,20 @@ const ceiling = 30 * units;
 // This is only a connection hint, never a cached allowance. The pool can
 // close an idle connection at 60 seconds. A grant remains authoritative.
 const warmMs = 45_000;
+// A program that has stopped making calls hands its spare money back after this long.
+const IDLE_MS = 30_000;
 class InvalidAllocation extends Error {}
 
 // A process may spend only its own prefunded balance. It is deliberately
 // transient: restoring a file snapshot must never restore spendable credit.
 // Holds use the spending guard's serial queue. Probes run outside its lease.
-export function dailyPool(allocate: Allocate, now = Date.now) {
+export function dailyPool(allocate: Allocate, now = Date.now, release?: Release, idleMs = IDLE_MS) {
     let balance = 0, date = "";
     let warm: { day: string; at: number } | undefined;
     let reading: { day: string; result: Promise<number> } | undefined;
     let funding: ReturnType<Allocate> | undefined;
     let granting = false, grantRevision = 0;
+    let idle: ReturnType<typeof setTimeout> | undefined;
     const holds = new WeakMap<object, { day: string; amount: number }>();
     async function allocation(day: string, need: number) {
         const limit = Math.floor(dailyAiLimit() * units);
@@ -45,6 +48,25 @@ export function dailyPool(allocate: Allocate, now = Date.now) {
             warm = undefined;
             throw error;
         } finally { clearTimeout(timer); }
+    }
+    // Only money no call has set aside goes back. A held call keeps its full amount
+    // until its receipt arrives, and a crash returns nothing. The balance is emptied
+    // before the request, so no late or failed reply can leave it usable here as well.
+    async function giveBack() {
+        clearTimeout(idle);
+        // A grant on its way was sized to add to this balance, so it isn't spare.
+        if (funding) return restartIdle();
+        const amount = balance;
+        if (!release || amount <= 0) return;
+        balance = 0;
+        try { await release(date, amount); }
+        catch { console.error("Unused daily AI allowance was not returned. It stays counted as spent."); }
+    }
+    function restartIdle() {
+        if (!release) return;
+        clearTimeout(idle);
+        idle = setTimeout(() => void giveBack(), idleMs);
+        idle.unref();
     }
     // Only a zero-need SELECT is retryable. Share a pending probe across a
     // worker burst. Never reuse its returned total for a later admission.
@@ -79,6 +101,7 @@ export function dailyPool(allocate: Allocate, now = Date.now) {
     }
     return {
         preflight,
+        giveBack,
         needsPreflight(day: string, usd: number) {
             if (day === date && Math.round(usd * units) <= balance) return false;
             const elapsed = warm?.day === day ? now() - warm.at : Infinity;
@@ -104,12 +127,15 @@ export function dailyPool(allocate: Allocate, now = Date.now) {
             }
             balance -= amount;
             holds.set(reservation, { day, amount });
+            restartIdle();
             return true;
         },
         settle(reservation: object, actual: number) {
             const hold = holds.get(reservation);
             holds.delete(reservation);
-            if (hold?.day === date) balance += hold.amount - Math.round(actual * units);
+            if (hold?.day !== date) return;
+            balance += hold.amount - Math.round(actual * units);
+            restartIdle();
         },
     };
 }

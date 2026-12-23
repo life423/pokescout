@@ -259,7 +259,7 @@ async function stopServer() {
     if (complete) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            await Promise.race([Promise.all([closeDatabase(), flushObservations().then(stopDatabase)]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
+            await Promise.race([Promise.all([closeDatabase(), Promise.all([flushObservations(), aiSpending.returnUnused()]).then(stopDatabase)]), new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); })]);
         } catch { console.error("Saved evidence storage did not close cleanly."); }
         finally { clearTimeout(timer); }
     }
