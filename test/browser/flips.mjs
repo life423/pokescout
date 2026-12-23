@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "./fixture-server.mjs";
+
+// Flip a card, on its sample prices: search, open a card and come back, try a price, change the goals,
+// and every state fits the phone, tablet, laptop and large screens.
+test("Flip a card searches, opens cards, tries prices, keeps goals and fits every width", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(7000);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1880px;margin:auto;padding:16px"></main>' });
+        if (url.pathname.startsWith("/favorites/")) return route.continue({ url: new URL("/client/public" + url.pathname, origin).href });
+        return route.continue();
+    });
+    const open = async (search = "", failing = false) => {
+        await page.goto(origin + search);
+        await page.evaluate(async failing => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { FlipPage } = await import("/client/src/components/flips/FlipPage.tsx");
+            const { sampleMarket } = await import("/client/src/components/flips/sample.ts");
+            window.fail = failing;
+            const load = query => window.fail ? Promise.reject(new Error("offline")) : sampleMarket(query);
+            createRoot(document.querySelector("main")).render(React.createElement(FlipPage, { load }));
+        }, failing);
+        await page.locator("h1").waitFor();
+    };
+    const heading = text => page.getByRole("heading", { level: 1, name: text }).waitFor();
+
+    await open();
+    await page.getByLabel("Set or card name").fill("Delta Reign");
+    await page.getByRole("button", { name: "Find flips" }).click();
+    await heading("7 flips in Delta Reign");
+    await page.getByText("Sample prices.").waitFor();
+    assert.match(page.url(), /view=flip&q=Delta\+Reign/);
+
+    // Sorting reorders the whole list, best flip included.
+    await page.getByRole("button", { name: "Best return" }).click();
+    await page.getByRole("region", { name: "Best flip" }).getByRole("heading", { name: "Groudon" }).waitFor();
+
+    // A row opens its card, and Back returns to the list with that row focused.
+    await page.locator('button[data-card="me6-117"]').click();
+    await heading("Kecleon");
+    assert.match(page.url(), /card=me6-117/);
+    const field = page.getByLabel("If you pay, with shipping");
+    assert.equal(await field.inputValue(), "$51.50");
+    await page.getByRole("button", { name: /^No profit/ }).click();
+    await page.getByText(/under your goals/).waitFor();
+    await field.fill("90");
+    await page.getByText("You lose").first().waitFor();
+    await field.fill("lots");
+    await page.getByText("Enter a price like 57.50.").waitFor();
+    await field.blur();
+    assert.equal(await field.inputValue(), "$90");
+    await page.getByRole("slider").press("Home");
+    await page.getByText("You make").first().waitFor();
+    await page.goBack();
+    await heading("7 flips in Delta Reign");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-card") === "me6-117");
+
+    // Goals: a bad value is refused by name, a good one reprices the list and survives a refresh.
+    await page.getByRole("button", { name: /Change/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Goals and costs" });
+    await dialog.getByLabel("Make at least").fill("a lot");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByText("Enter an amount like $20").waitFor();
+    await dialog.getByLabel("Make at least").fill("$30");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await heading("3 flips in Delta Reign");
+    await open("?view=flip&q=Delta+Reign");
+    await heading("3 flips in Delta Reign");
+    await page.getByRole("button", { name: /Change/ }).click();
+    await dialog.getByRole("button", { name: "Reset" }).click();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await heading("7 flips in Delta Reign");
+
+    // One match goes straight to the card; a failed load can be tried again.
+    await page.getByLabel("Set or card name").fill("kecleon");
+    await page.getByLabel("Set or card name").press("Enter");
+    await heading("Kecleon");
+    await open("?view=flip&q=Delta+Reign", true);
+    await heading("Flips didn't load");
+    await page.evaluate(() => { window.fail = false; });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await heading("7 flips in Delta Reign");
+
+    for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz"]) {
+        await open(search);
+        for (const width of [360, 390, 820, 1024, 1440, 2560]) {
+            await page.setViewportSize({ width, height: 900 });
+            // A resize reaches the page a frame or two before its media queries do.
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const cut = await page.evaluate(() => {
+                const outside = [...document.querySelectorAll("main :is(p, b, span, h1, h2, h3, h4, dt, dd, button, a, input)")].filter(element => {
+                    const box = element.getBoundingClientRect();
+                    return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0 && getComputedStyle(element).display !== "inline");
+                });
+                return outside.map(element => `${element.textContent.slice(0, 40)} (${element.parentElement.textContent.slice(0, 60)}) ${Math.round(element.getBoundingClientRect().right)}`).concat(document.documentElement.scrollWidth > innerWidth ? ["page scrolls sideways"] : []);
+            });
+            assert.deepEqual(cut, [], `${search || "start"} at ${width}`);
+        }
+    }
+    assert.deepEqual(errors, []);
+
+    // The page's own loader: real answers carry no sample label, and samples show only while the server has searches off.
+    let answer = { status: 200, json: { label: "Test Set", partial: true, cards: [] } };
+    await page.route("**/api/flips/search", route => route.fulfill(answer));
+    const live = async () => {
+        await page.goto(origin + "?view=flip&q=Delta+Reign");
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { FlipPage } = await import("/client/src/components/flips/FlipPage.tsx");
+            createRoot(document.querySelector("main")).render(React.createElement(FlipPage));
+        });
+    };
+    await live();
+    await page.getByText("Some cards are missing.").waitFor();
+    assert.equal(await page.getByText("Sample prices.").count(), 0);
+    answer = { status: 404, json: { error: "Flip searches are off.", code: "FLIPS_OFF" } };
+    await live();
+    await page.getByText("Sample prices.").waitFor();
+    answer = { status: 502, json: { error: "down" } };
+    await live();
+    await heading("Flips didn't load");
+});

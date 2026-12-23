@@ -101,7 +101,7 @@ test("admin session required; grant retry repairs audit without double credit", 
         exchange: async () => "", now: Date.now });
     const audit = path.join(dir, "audit.json");
     const server = express().use("/api", localApi, express.json())
-        .use("/api/admin", auth.requireAdmin, adminRoutes(balance, accounts, sessions, async () => ({ settledUsd: 0.25, heldUsd: 0.1 }), audit)).listen(0, "127.0.0.1");
+        .use("/api/account", auth.api).use("/api/admin", auth.requireAdmin, adminRoutes(balance, accounts, sessions, async () => ({ settledUsd: 0.25, heldUsd: 0.1 }), audit)).listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/admin`;
@@ -110,6 +110,12 @@ test("admin session required; grant retry repairs audit without double credit", 
         headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1", Cookie: "ps_session=" + token,
             "Idempotency-Key": operation }, body: JSON.stringify({ searches: n }) });
     const memberToken = await sessions.start(member.id), ownerToken = await sessions.start(owner.id);
+    // Flip a card is offered to administrators only, and only once it's switched on.
+    const flips = async (token: string) => (await (await fetch(base.replace("/admin", "/account"), { headers: { "X-Pokemon-Flipper": "1", Cookie: "ps_session=" + token } })).json() as { flips?: boolean }).flips;
+    assert.equal(await flips(ownerToken), undefined);
+    process.env.FLIPS_ENABLED = "true";
+    t.after(() => { delete process.env.FLIPS_ENABLED; });
+    assert.deepEqual([await flips(ownerToken), await flips(memberToken)], [true, undefined]);
     assert.equal((await grant("")).status, 401);
     assert.equal((await grant(memberToken)).status, 403);
     await fs.mkdir(audit);

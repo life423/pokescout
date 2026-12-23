@@ -59,7 +59,7 @@ function sameNumber(expected: string, found: string) {
 /** Some catalog titles append their collector ID, e.g. "Ampharos (H1)".
  * Remove only that verified suffix, never an owner, form or arbitrary label.
  */
-function printedCatalogName(value: RecordValue): string {
+export function printedCatalogName(value: RecordValue): string {
     const name = String(value.name).trim();
     const suffix = /\s+\((#?\s*[a-z]{0,5}\d{1,4}[a-z]?(?:\s*\/\s*[a-z]{0,5}\d{1,4}[a-z]?)?)\)\s*$/i.exec(name);
     const number = collectorNumber(value);

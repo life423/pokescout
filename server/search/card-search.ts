@@ -107,7 +107,7 @@ export function parseCardSearch(input: unknown): Required<CardSearchRequest> {
     return { name, year, number, set, grade: grader === "raw" ? "" : grade, finish, condition: grader === "raw" ? condition : "any", grader, edition, minPrice, maxPrice };
 }
 
-function excludedTitle(title: string): boolean {
+export function excludedTitle(title: string): boolean {
     const normalized = plainText(title);
     return /\b(lot|lots|bundle|bundles|bulk|proxy|proxies|replica|custom|orica|novelty|repack|mystery|random|digital|sticker|stickers|plush|poster|posters|keychain|playmat)\b/.test(normalized)
         || /\b(code|codes|ptcgo|ptcgl|you pick|pick your|choose your|select your|tcg pocket|no card|empty slab|case only|slab only|label only|art print|fan art|fan made|display art|art card|metal card|gold plated|art case|display case|acrylic case|acrylic display|display stand|card not included|card is not included|no card included|without card)\b/.test(normalized)
@@ -122,7 +122,7 @@ const isDiscovery = (request: Required<CardSearchRequest>) => !request.number &&
 const allowsRelatedForms = (request: Required<CardSearchRequest>) => isDiscovery(request)
     && !FORM_WORDS.some(form => phrase(request.name, form))
     && !/\b[a-z]+ s\b|\d/.test(plainText(request.name));
-function wrongForm(title: string, name: string) {
+export function wrongForm(title: string, name: string) {
     const normalized = plainText(title), wanted = plainText(name);
     return FORM_WORDS.some(form => !phrase(name, form) && (phrase(title, `${name} ${form}`) || phrase(title, `${form} ${name}`)))
         || new RegExp(`\\b(?:[a-z]+ s|team rocket s|team rockets|rockets) ${wanted}\\b`).test(normalized);
@@ -499,7 +499,7 @@ export function ebayReuseHours(): number {
     const minutes = Number(process.env.POKESCOUT_EBAY_REUSE_MINUTES);
     return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 24 * 60) / 60 : 0;
 }
-async function browsePage(parameters: URLSearchParams, signal?: AbortSignal, onStage?: (stage: PageStage) => void): Promise<BrowsePage> {
+export async function browsePage(parameters: URLSearchParams, signal?: AbortSignal, onStage?: (stage: PageStage) => void): Promise<BrowsePage> {
     const reuse = ebayReuseHours(), path = `/buy/browse/v1/item_summary/search?${parameters}`;
     const key = reuse ? `browse-page:${createHash("sha256").update(JSON.stringify([path, configuredShippingZip()])).digest("hex")}` : null;
     if (key) onStage?.("cache");

@@ -106,6 +106,7 @@
     --section-value: var(--foil-gold);
     --section-grade: var(--foil-lavender);
     --section-shop: var(--foil-pink);
+    --section-flip: var(--verified);
     /* Movers: ember is the section's own color (its nav pill). The data colors are separate. */
     --section-movers: oklch(80% 0.13 50);
     /* Movers data: market green up, coral down. Both below the deal in chroma and lightness; the coral

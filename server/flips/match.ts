@@ -1,0 +1,119 @@
+import { normalizeCardNumber } from "../../shared/card-number.ts";
+import { typedSlab } from "../../shared/card-search.ts";
+import type { FlipListing } from "../../shared/calculators/market.ts";
+import type { CardPrinting, SoldSale, ValueTarget } from "../../shared/market-value.ts";
+import type { ConditionCode } from "../../shared/photo-grade.ts";
+import { sellerSetName, setKey } from "../../shared/sets.ts";
+import { canonicalCatalogName } from "../identity/catalog-name.ts";
+import { excludedTitle, wrongForm } from "../search/card-search.ts";
+import { checkSales, namesNumber } from "../value/clean.ts";
+import { namesCard, titleEdition } from "../value/printing.ts";
+
+// Which exact card and condition each listing is, from its title alone. The rules that decide
+// whether a sale may price a card also decide whether a copy may be bought as that card, plus
+// stricter ones: a wrong match here costs money, so a title that leaves a doubt is left out.
+
+export interface FlipItem {
+    itemId: string;
+    title?: string;
+    price?: { value?: string; currency?: string };
+    buyingOptions?: string[];
+    itemGroupType?: string;
+    itemEndDate?: string;
+    seller?: { feedbackPercentage?: string };
+    image?: { imageUrl?: string };
+}
+/** One printing of a card with the catalog's price per condition, in dollars. */
+export interface FlipPrinting { printing: CardPrinting; guide: Partial<Record<ConditionCode, number>> }
+/** What a search is for: raw copies in the condition each title states, or one exact slab. */
+export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }>;
+export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; image: string | null; listing: FlipListing }
+
+/** Damaged copies are never offered: titles say too little about how bad the damage is. */
+export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];
+const MIN_FEEDBACK = 95;
+// Later prints that carry the original card's name and number.
+const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|world championships?|championship deck)\b/i;
+
+/** The seller is pointing at a flaw the title won't name. */
+const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
+const BASE_SET_2 = /\bbase\s*set\s*(?:2|ii|two)\b(?!\s*\/)/i;
+/** Novelty copies of famous cards, sold under the real card's number. */
+const NOVELTY = /\b(?:gold(?:en)?[\s-]*(?:foil|metal|plated|card)|24k|metal|novelty|fan[\s-]?made)\b/i;
+// Spellings the sale rules miss.
+const OTHER_LANGUAGE = /\b(?:portug\w*|brazil\w*|jap|jpn?|dutch|polish|russian)\b/i;
+/** A copy asking under this share of its card's usual price is almost never that card in that condition. */
+export const TOO_CHEAP = 0.4;
+
+const words = (text: string) => ` ${canonicalCatalogName(text)} `;
+function namesSet(title: string, set: string): boolean {
+    const key = setKey(sellerSetName(set));
+    return Boolean(key) && setKey(title).includes(key);
+}
+/** The number as a fraction, the set with the number, or a number only this set could use (SWSH101). */
+function namesPrinting(title: string, { number, set }: CardPrinting): boolean {
+    if (!namesNumber(title, number)) return false;
+    const own = normalizeCardNumber(number);
+    const fraction = (title.match(/\b[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*\b/ig) ?? []).some(value => namesNumber(value, number));
+    return fraction && own?.total !== null || namesSet(title, set) || Boolean(own?.numberPrefix && own.total === null && own.numberPrefix.length > 1);
+}
+/** Shadowless and 1st Edition copies cost several times more, so the title has to say so. */
+function editionFits(title: string, edition: CardPrinting["edition"]): boolean {
+    if (edition === "first-edition") return titleEdition(title) === "first-edition";
+    if (edition === "shadowless") return titleEdition(title) === "shadowless" && !/\b(?:not|non)[\s-]*shadowless\b/i.test(title);
+    return true;
+}
+/** Base Set cards were reprinted under the same number, so the title has to place the card in 1999. */
+function originalFits(title: string, set: string): boolean {
+    if (REPRINT.test(title) && !REPRINT.test(set)) return false;
+    if (setKey(set) !== "base set") return true;
+    return !BASE_SET_2.test(title) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
+}
+function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
+    const reverse = /\brev(?:erse)?\b/i.test(title), plain = /\bnon[\s-]?(?:holo|foil)/i.test(title);
+    if (finish === "reverse-holo") return reverse;
+    if (reverse) return false;
+    return finish === "holo" ? !plain : plain || !/\bholo/i.test(title);
+}
+function fits(title: string, printing: CardPrinting): boolean {
+    const name = canonicalCatalogName(printing.name);
+    if (!namesCard(words(title), name) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(title, printing.finish)) return false;
+    return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
+}
+/** A listing in the shape the sale checks read. */
+function asSale(item: FlipItem, id: number, day: string): SoldSale {
+    const slab = typedSlab(item.title!);
+    // "Lv.X 143/147" reads as "x 143", a lot of 143 cards.
+    return { id, title: item.title!.replace(/\blv\.?[\s-]*x\b/ig, "LVX"), price: Number(item.price!.value), currency: "USD", soldOn: day, saleType: "fixed_price", grader: slab?.grader ?? null, grade: slab?.grade ?? null,
+        qualifier: null, variant: null, attribution: "unknown", sellerCountry: "US", url: null, itemId: item.itemId };
+}
+function forSale(item: FlipItem, now: number): boolean {
+    const price = Number(item.price?.value), feedback = Number.parseFloat(item.seller?.feedbackPercentage ?? "");
+    return /^v1\|\d{9,15}\|0$/.test(item.itemId) && Boolean(item.title) && !item.itemGroupType && !excludedTitle(item.title!) && !WARNING.test(item.title!) &&
+        item.price?.currency === "USD" && Number.isFinite(price) && price > 0 &&
+        Boolean(item.buyingOptions?.includes("FIXED_PRICE")) && !item.buyingOptions!.includes("AUCTION") &&
+        !(item.itemEndDate && Date.parse(item.itemEndDate) <= now) && !(feedback < MIN_FEEDBACK);
+}
+
+/** Each copy's printing and condition. A title that fits two printings counts as the cheaper one. */
+export function matchListings<T extends FlipItem>(items: readonly T[], printings: readonly FlipPrinting[], target: FlipKind, now: Date, quoteShipping: (item: T) => number | null): MatchedListing[] {
+    const live = items.filter(item => forSale(item, now.getTime())), day = now.toISOString().slice(0, 10);
+    const worth = ({ guide }: FlipPrinting) => guide.NM ?? Math.max(0, ...Object.values(guide));
+    const found = new Map<string, MatchedListing>();
+    for (const { printing, guide } of [...printings].sort((a, b) => worth(a) - worth(b))) {
+        const fitting = live.filter(item => !found.has(item.itemId) && fits(item.title!, printing));
+        const checked = checkSales(fitting.map((item, index) => asSale(item, index, day)), printing, target.kind === "raw" ? { kind: "raw", condition: "any" } : target);
+        for (const sale of checked) {
+            if (!sale.counted) continue;
+            const condition = target.kind === "raw" ? sale.condition : null;
+            if (target.kind === "raw" && !(FLIP_CONDITIONS as readonly unknown[]).includes(condition)) continue;
+            const item = fitting[sale.id]!, shipping = quoteShipping(item), usual = condition ? guide[condition as ConditionCode] : undefined;
+            if (usual && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) continue;
+            found.set(item.itemId, { printing, condition: condition as ConditionCode | null, image: item.image?.imageUrl ?? null, listing: {
+                itemId: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, itemCents: Math.round(sale.price * 100),
+                shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: item.buyingOptions!.includes("BEST_OFFER"),
+            } });
+        }
+    }
+    return [...found.values()];
+}

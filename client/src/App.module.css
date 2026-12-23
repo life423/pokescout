@@ -9,6 +9,7 @@
 .nav[data-section="search"] { --accent: var(--section-find); }
 .nav[data-section="value"] { --accent: var(--section-value); }
 .nav[data-section="grade"] { --accent: var(--section-grade); }
+.nav[data-section="flip"] { --accent: var(--section-flip); }
 .nav[data-section="movers"] { --accent: var(--section-movers); }
 .navIndicator { position: absolute; top: 4px; bottom: 4px; left: 0; width: var(--nav-w, 0); transform: translateX(var(--nav-x, 0)); border-radius: var(--radius-pill);
     background: color-mix(in oklch, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 38%, transparent);
@@ -29,8 +30,8 @@
 @media (prefers-reduced-motion: reduce) { .navIndicator { transition: none; } .navButton[aria-current] .navIcon { animation: none; } }
 .main { width: 100%; max-width: 75rem; margin-inline: auto; padding: var(--space-5) 32px calc(var(--space-7) + env(safe-area-inset-bottom)); }
 /* Find a card widens once there is room for its summary rail; the other pages keep their own width. */
-@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 82.5rem; } }
-@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 117.5rem; padding-inline: 64px; } }
+@media (min-width: 73.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 82.5rem; } }
+@media (min-width: 118.75rem) { .shell:is([data-page="search"], [data-page="flip"], [data-page="movers"], [data-page="auctions"]) :is(.header, .main) { max-width: 117.5rem; padding-inline: 64px; } }
 .drawerSection { display: grid; gap: var(--space-3); }
 .drawerSection h3 { font-size: var(--text-sm); color: var(--quiet-action); }
 @media (max-width: 40rem) {

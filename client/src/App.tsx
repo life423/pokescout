@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AdminPanel } from "./components/AdminPanel";
 import { SnipesPage } from "./sniper/SnipesPage";
 import { Drawer } from "./components/Drawer";
@@ -15,11 +15,14 @@ import { TrainingReview } from "./components/TrainingReview";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
+const FlipPage = lazy(() => import("./components/flips/FlipPage.tsx").then(module => ({ default: module.FlipPage })));
+
 // The search a signed-out visitor typed survives the trip to Google and back.
 const PENDING_SEARCH = "pokescout:search-after-sign-in";
 const PAGES = [
     { view: "search", label: "Find a card", short: "Find", icon: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></> },
     { view: "value", label: "Check value", short: "Value", icon: <><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z" /><circle cx="8.5" cy="8.5" r="1.6" /></> },
+    { view: "flip", label: "Flip a card", short: "Flip", icon: <><path d="M4 9h13l-3.5-3.5" /><path d="M20 15H7l3.5 3.5" /></> },
     { view: "movers", label: "Movers", short: "Movers", icon: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></> },
     { view: "grade", label: "Grade a card", short: "Grade", icon: <><rect x="3" y="6.5" width="18" height="13" rx="2.5" /><path d="M8.5 6.5 10 4h4l1.5 2.5" /><circle cx="12" cy="13" r="3.5" /></> },
 ] as const;
@@ -44,9 +47,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [valueSearch, setValueSearch] = useState<string | undefined>();
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
     const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
-    const [view, setView] = useState<"search" | "value" | "movers" | "grade" | "auctions" | "admin" | "training">(() => {
+    const [view, setView] = useState<"search" | "value" | "flip" | "movers" | "grade" | "auctions" | "admin" | "training">(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
-        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "movers" ? "movers" : requested === "training" ? "training" : "search";
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "training" ? "training" : "search";
     });
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: true, available: false, account: null, searches: null }); }), []);
@@ -60,7 +63,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     }, [refreshAccount]);
     const signedOut = account?.signInRequired === true && account.account === null;
     // A page this visitor can't open (a ?view= link while signed out, Admin for others) shows Find a card instead of a blank page.
-    const page = signedOut || ((view === "admin" || view === "training") && !account?.isAdmin) ? "search" : view;
+    // Real flip searches are switched on per account by the server; development shows the page on sample prices without it.
+    const canFlip = import.meta.env.DEV || Boolean(account?.flips);
+    const pages = PAGES.filter(item => item.view !== "flip" || canFlip);
+    const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip;
+    const page = signedOut || barred ? "search" : view;
     // The active nav item's pill slides to it and takes its section's color (App.module.css).
     const navRef = useRef<HTMLElement>(null);
     useLayoutEffect(() => {
@@ -75,10 +82,19 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         const resized = new ResizeObserver(place);
         resized.observe(nav);
         return () => resized.disconnect();
-    }, [page]);
+        // The nav only exists once the account has loaded.
+    }, [page, account === null]);
     useEffect(() => { if (account?.account) setResumeQuery(query => query ?? takePendingSearch()); }, [account?.account]);
 
-    useEffect(() => { if ((view === "admin" || view === "training") && account && !account.isAdmin) setView("search"); }, [view, account]);
+    useEffect(() => { if (barred && account && !signedOut) setView("search"); }, [barred, account, signedOut]);
+
+    // Leaving Flips drops its search from the address bar, so a refresh stays on the page you moved to.
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (view === "flip" || url.searchParams.get("view") !== "flip") return;
+        for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
+        window.history.replaceState(window.history.state, "", url);
+    }, [view]);
 
     const gate: SearchGate | undefined = account?.signInRequired ? {
         signedOut,
@@ -97,9 +113,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         </a>
         {account && !signedOut && <>
             {/* The three everyday pages: a top nav on wide screens, a bottom tab bar on phones. */}
-            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={PAGES.some(item => item.view === page) ? page : undefined}>
+            <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={pages.some(item => item.view === page) ? page : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
-                {PAGES.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
+                {pages.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
                     onClick={() => { setValueSearch(undefined); setView(item.view); window.scrollTo({ top: 0 }); }}>
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
@@ -121,6 +137,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={page !== "search"}><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></div>
                 {page === "value" && <ValueLookup key={valueSearch ?? ""} initialQuery={valueSearch} />}
+                {page === "flip" && <Suspense fallback={null}><FlipPage /></Suspense>}
                 {page === "movers" && <MoversPage onOpenCard={(_id, row) => { setValueSearch(valueQuery(row)); setView("value"); window.scrollTo({ top: 0 }); }}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); setView("search"); window.scrollTo({ top: 0 }); }} />}
                 {page === "grade" && <PhotoGrader />}

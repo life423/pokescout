@@ -43,6 +43,7 @@ import { trainingRoutes } from "./training/routes.ts";
 import { createMoversRouter } from "./movers/router.ts";
 import { startMoversSchedule, type MoversSchedule } from "./movers/schedule.ts";
 import { auctionsRouter } from "./auctions/router.ts";
+import { flipsRouter } from "./flips/router.ts";
 const app = express();
 // Behind a hosting proxy, POKESCOUT_TRUST_PROXY (for example "1") lets req.ip be the visitor, not the proxy.
 if (process.env.POKESCOUT_TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.POKESCOUT_TRUST_PROXY) ? Number(process.env.POKESCOUT_TRUST_PROXY) : process.env.POKESCOUT_TRUST_PROXY);
@@ -139,6 +140,8 @@ app.use("/api/value", valueRoutes());
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
 let moversSchedule: MoversSchedule | null = null;
+// Flip a card: administrators only, and only with FLIPS_ENABLED=true.
+app.use("/api/flips", accounts.requireAdmin, flipsRouter({ shutdownSignal: shutdown.signal }));
 app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal }));
 app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
