@@ -47,6 +47,8 @@ function matchesSet(reference: CatalogChoice, label: string, typedNumber?: strin
     if (!series) return !/^[a-z0-9]+:/i.test(name) || /^Celebrations\s*:\s*Classic Collection$/i.test(name);
     if (SERIES.test(name.slice(series[0].length))) return false;
     const id = CATALOG_SERIES.exec(reference.catalogId);
+    // The "30th" id names no series, so an unnumbered "ME:" has nothing to disagree with.
+    if (!id && series[1] && !series[2]) return true;
     return id?.[1]?.toLowerCase() === (series[1] ?? "ex").toLowerCase() &&
         (!series[2] || Number(id?.[2]) === Number(series[2]));
 }
@@ -68,6 +70,22 @@ const classicNumbers: Record<string, readonly [name: string, number: string]> = 
     CC020: ["Reshiram", "113/114"], CC021: ["Zekrom", "114/114"], CC022: ["Mewtwo EX", "54/99"],
     CC023: ["Xerneas EX", "97/146"], CC024: ["M Rayquaza EX", "76/108"], CC025: ["Tapu Lele GX", "60/145"],
 };
+
+// These two are also ordinary cards in the main Celebrations set.
+const inBothCelebrations = new Set(["reshiram", "zekrom"]);
+/** Collectors shorten the reprints' set to "Classic Collection" or plain "Celebrations". A plain
+ * "Celebrations" means the reprints only when the card's name and printed number fit one of them. */
+function classicSet(card: Request, year?: number | null): string | null | undefined {
+    const set = card.set?.trim();
+    if (year !== 2021 || !set) return card.set;
+    if (/^classic collection$/i.test(set)) return CLASSIC;
+    if (!/^celebrations$/i.test(set)) return card.set;
+    const name = sameCatalogName(card.name, deltaGardevoir) ? "Gardevoir ex" : card.name;
+    const reprint = Object.values(classicNumbers).some(([printedName, printed]) => sameCatalogName(printedName, name) &&
+        (normalizeCardNumber(card.number)?.total != null ? matchesNumber(card.number!, printed)
+            : !inBothCelebrations.has(printedName.toLowerCase()) && (!card.number || matchesNumber(card.number, printed))));
+    return reprint ? CLASSIC : card.set;
+}
 
 const deltaGardevoir = "Gardevoir ex (Delta Species)";
 function priceCardName(choice: CatalogChoice) {
@@ -92,7 +110,8 @@ function matchesNumber(requested: string, actual: string) {
 
 export async function valueCatalog(query: CatalogQuery, options?: Parameters<typeof resolveCatalog>[1], lookup = resolveCatalog) {
     if (query.year == null) return lookup(query, options);
-    const set = query.set && requestedSet(query.set, query.number);
+    const typedSet = classicSet(query, query.year);
+    const set = typedSet && requestedSet(typedSet, query.number);
     const number = query.number;
     const mayBeClassic = query.year === 2021 && (!set || set.toLowerCase() === CLASSIC.toLowerCase());
     const name = mayBeClassic && sameCatalogName(query.name, deltaGardevoir) ? "Gardevoir ex" : query.name;
@@ -115,8 +134,9 @@ function allowsYear(set: string, year: number) {
 }
 
 export function matchesRequest(card: Request, choice: CatalogChoice, year: number) {
+    const set = classicSet(card, year);
     return choice.year === year && allowsYear(choice.set, year) && !/\bpromos?\b/i.test(choice.set) &&
-        matchesName(choice, card.name) && (!card.set || matchesSet(choice, card.set, card.number)) &&
+        matchesName(choice, card.name) && (!set || matchesSet(choice, set, card.number)) &&
         (!card.number || matchesNumber(card.number, choice.number) ||
             Boolean(gallery(card.number)) && compareCardNumbers(card.number, choice.number) === true);
 }

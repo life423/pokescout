@@ -213,6 +213,7 @@ const reviewedSets: DatedExample[] = [
     [2026, "Weedle", "1/86", "Chaos Rising", "ME04: Chaos Rising", "me04"],
     [2026, "Tropius", "1/84", "Pitch Black", "ME05: Pitch Black", "me05"],
     [2026, "Heracross", "1/103", "Delta Reign", "ME06: Delta Reign", "me06"],
+    [2026, "Pikachu", "7/128", "30th Celebration", "ME: 30th Celebration", "30th"],
     [2017, "Lunala GX", "66/149", "Sun & Moon", "SM Base Set", "sm1", "SM Base Set"],
     [2014, "Venusaur ex", "1/146", "XY", "XY Base Set", "xy1", "XY Base Set"],
     [2021, "Charizard", "4/102", "Celebrations Classic Collection", "Celebrations: Classic Collection", "cel25cc", "Celebrations: Classic Collection"],
@@ -282,6 +283,31 @@ test("Classic Collection preserves named reprints and the price catalog's printe
         }
         assert.deepEqual((await datedFixture(row, words, { priceName, localId, set: "Celebrations" })).options, []);
     }
+});
+
+test("collectors' short names find the Classic Collection reprints, never the main Celebrations set's own cards", async () => {
+    const label = "Celebrations: Classic Collection", full = "Celebrations Classic Collection";
+    for (const words of [false, true]) for (const typed of ["Classic Collection", "Celebrations"]) {
+        const row: DatedExample = [2021, "Charizard", "4/102", full, label, "cel25cc", typed];
+        for (const cardNumber of ["4/102", "#4", ""]) {
+            const { options } = await datedFixture(row, words, { localId: "CC002", cardNumber });
+            assert.deepEqual(options.map(o => [o.name, o.number, o.set]), [["Charizard", "4/102", label]], [typed, cardNumber, words].join(" "));
+        }
+        assert.deepEqual((await datedFixture(row, words, { localId: "CC002", year: 2020 })).options, []);
+        assert.deepEqual((await datedFixture(row, words, { localId: "CC002", cardNumber: "4/130" })).options, []);
+        const reshiram: DatedExample = [2021, "Reshiram", "113/114", full, label, "cel25cc", typed];
+        assert.equal((await datedFixture(reshiram, words, { localId: "CC020" })).options.length, 1);
+    }
+    // The same Pokemon printed in the main set keeps its own set, with or without a number.
+    for (const words of [false, true]) for (const cardNumber of ["2/25", "#2", ""]) {
+        const main: DatedExample = [2021, "Reshiram", "2/25", "Celebrations", "Celebrations", "cel25"];
+        assert.deepEqual((await datedFixture(main, words, { cardNumber })).options.map(o => [o.number, o.set]), [["2/25", "Celebrations"]]);
+    }
+});
+
+test("a numbered series label still needs the catalog to confirm it", async () => {
+    for (const words of [false, true]) for (const set of ["ME02: 30th Celebration", "EX 30th Celebration", "ME: Celebrations"])
+        assert.deepEqual((await datedFixture(reviewedSets.find(row => row[5] === "30th")!, words, { set })).options, []);
 });
 
 test("provider spelling keeps the year and finish on either side of an EX set", async () => {
