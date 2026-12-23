@@ -14,7 +14,7 @@ export function GradeHistory({ onNew, onOpen }: { onNew: () => void; onOpen: (re
     useEffect(() => {
         const controller = new AbortController();
         request<SavedGrade[]>(base, { signal: controller.signal, cache: "no-store" }).then(setGrades,
-            () => setError("Your grades couldn't be loaded. Please reopen My grades.")).finally(() => setLoading(false));
+            reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Your grades couldn't be loaded. Please reopen My grades."); }).finally(() => setLoading(false));
         return () => { controller.abort(); opening.current?.abort(); };
     }, []);
     return <MyGrades grades={grades} loading={loading} error={error} onGradeNew={onNew} onGradeAgain={onNew}

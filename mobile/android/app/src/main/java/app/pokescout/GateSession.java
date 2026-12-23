@@ -35,6 +35,8 @@ final class GateSession {
     private static final int MAX_REDIRECTS = 5;
     /** Answered here, never by the server. */
     static final String SCRIPT_PATH = "/__pokescout-app/gate.js";
+    /** Set by the page script: takes a renewed token without reloading the page. */
+    private static final String RENEW = "__pokescoutRenew";
     private static final Pattern HEAD = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
 
     private final SharedPreferences store;
@@ -108,9 +110,11 @@ final class GateSession {
      */
     static String scriptSource(String token) {
         return "(() => {\n"
-            + "  const token = " + JSONObject.quote(token) + ", header = " + JSONObject.quote(HEADER) + ";\n"
+            + "  let token = " + JSONObject.quote(token) + ";\n"
+            + "  const header = " + JSONObject.quote(HEADER) + ";\n"
             + "  const ours = url => { try { return new URL(url, location.href).origin === location.origin; } catch { return false; } };\n"
             + "  let renewing = false;\n"
+            + "  window." + RENEW + " = next => { token = next; renewing = false; return true; };\n"
             + "  const expired = (status, type) => { if (status === 401 && !/json/.test(type || \"\") && !renewing) { renewing = true; location.assign(\"/.auth/login/google\"); } };\n"
             + "  const fetch = window.fetch;\n"
             + "  window.fetch = function (input, init) {\n"
@@ -125,6 +129,11 @@ final class GateSession {
             + "    return send.call(this, body);\n"
             + "  };\n"
             + "})();\n";
+    }
+
+    /** Hands a renewed token to the open page. Evaluates to true only where the page script is running. */
+    static String renewSource(String token) {
+        return "typeof window." + RENEW + " === \"function\" && window." + RENEW + "(" + JSONObject.quote(token) + ")";
     }
 
     private static WebResourceResponse script(String token) {

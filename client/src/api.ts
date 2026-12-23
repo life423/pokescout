@@ -87,7 +87,8 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     });
 
     if (!response.ok) {
-        throw new ApiRequestError(body?.error ?? `Request failed (${response.status})`, body?.code);
+        throw new ApiRequestError(body?.error ?? (response.status === 401 ? "Your sign-in is being renewed. Try again in a moment."
+            : `Request failed (${response.status})`), body?.code);
     }
 
     return body as T;

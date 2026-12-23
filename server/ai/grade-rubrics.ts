@@ -48,5 +48,7 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         2: ["30f559c5cd8360f31b1f89b62b8c52403fe0f470bfa27ce6c73aaca43b52e152"],
         3: ["347ac21699ef364c4a35eb530f19ea77396d6a49f60b800613914f3b623fd050"],
         4: ["312baac751c1075a8009c629c3ac84a6fe8994c7e7a4eb1f2b521ffb7250bea8"],
+        // Every answer cites the front and the back, within the lengths the server accepts.
+        5: ["001edf4b9360466e22a657a2d7e6cc45baf480927af67fc0861024d1254ae5a1"],
     },
 };
