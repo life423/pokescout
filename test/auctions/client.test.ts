@@ -27,6 +27,8 @@ test("time left reads plainly and flags the final three hours", () => {
     assert.equal(timeLeft("2026-12-21T00:00:30Z", now), "Ending now");
     assert.equal(timeLeft("2026-12-21T00:41:00Z", now), "41m left");
     assert.equal(timeLeft("2026-12-21T02:23:00Z", now), "2h 23m left");
+    assert.equal(timeLeft("2026-12-21T23:59:00Z", now), "23h 59m left");
+    assert.equal(timeLeft("2026-12-23T04:10:00Z", now), "2d 4h left");
     assert.equal(endingSoon("2026-12-21T02:59:00Z", now), true);
     assert.equal(endingSoon("2026-12-21T03:01:00Z", now), false);
 });

@@ -10,12 +10,14 @@ import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.t
 const criteria = { name: "Dark Charizard", number: "4/82", set: "Team Rocket" };
 
 test("auction requests default to the 10-hour window and drop malformed ids", () => {
-    const parsed = parseAuctionRequest({ criteria, windowHours: 7, catalogId: "pkmnprices-12927", preparationId: "not-a-uuid" });
+    const parsed = parseAuctionRequest({ criteria, windowHours: 0, catalogId: "pkmnprices-12927", preparationId: "not-a-uuid" });
     assert.equal(parsed.windowHours, 10);
     assert.equal(parsed.catalogId, "pkmnprices-12927");
     assert.equal(parsed.preparationId, undefined);
     assert.equal(parseAuctionRequest({ criteria, windowHours: 12, catalogId: "<script>" }).windowHours, 12);
     assert.equal(parseAuctionRequest({ criteria, catalogId: "<script>" }).catalogId, null);
+    for (const windowHours of [1, 7, 36, 240]) assert.equal(parseAuctionRequest({ criteria, windowHours }).windowHours, windowHours);
+    for (const windowHours of [-1, 241, 7.5, "36", null, Infinity]) assert.equal(parseAuctionRequest({ criteria, windowHours }).windowHours, 10);
 });
 
 async function serve(options: Parameters<typeof auctionsRouter>[0]) {

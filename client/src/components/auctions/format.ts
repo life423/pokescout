@@ -12,7 +12,8 @@ export function timeLeft(endTime: string, now: number): string {
     const minutes = Math.floor((Date.parse(endTime) - now) / 60_000);
     if (minutes < 1) return "Ending now";
     if (minutes < 60) return `${minutes}m left`;
-    return `${Math.floor(minutes / 60)}h ${minutes % 60}m left`;
+    const hours = Math.floor(minutes / 60);
+    return hours < 24 ? `${hours}h ${minutes % 60}m left` : `${Math.floor(hours / 24)}d ${hours % 24}h left`;
 }
 
 /** Inside the last three hours the countdown gets greater emphasis. */

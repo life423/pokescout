@@ -5,6 +5,7 @@ import { armSnipe, previewSnipe } from "../../api.ts";
 import type { AuctionRunState } from "./useAuctionRun.ts";
 import { displayBid, endingSoon, endsAt, money, readableCondition, submittedCard, supportedForecast, timeLeft, wholeDollars } from "./format.ts";
 import { auctionView } from "./view.ts";
+import { WindowPicker } from "./WindowPicker.tsx";
 import styles from "./AuctionResults.module.css";
 
 export interface AuctionResultsProps {
@@ -49,10 +50,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
                 <h2 id="auctions-heading" tabIndex={-1}>Auctions ending soon</h2>
                 <p>{state.request ? submittedCard(state.request) : cardLabel}</p>
             </div>
-            <div className={styles.windows} role="group" aria-label="Ending within">
-                {([10, 12] as const).map(option => <button key={option} type="button" aria-pressed={hours === option}
-                    disabled={working || hours === option} onClick={() => onWindowChange(option)}>Next {option} hours</button>)}
-            </div>
+            <WindowPicker hours={hours} working={working} onChange={onWindowChange} />
         </header>
         {working && <div className={styles.progress} role="status">
             <strong>{found ? "Reviewing auction listings" : "Finding auctions on eBay"}</strong>
@@ -72,7 +70,7 @@ export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBu
             <h3>{ended ? "The auctions shown here have ended" : "No matching auctions to show"}</h3>
             {state.nextEndTime && Date.parse(state.nextEndTime) > now && <p>The next auction we found ends {endsAt(state.nextEndTime, now)}.</p>}
             <div className={styles.actions}>
-                {hours === 10 && <button type="button" className={styles.primary} onClick={() => onWindowChange(12)}>Look 12 hours out</button>}
+                {hours < 12 && <button type="button" className={styles.primary} onClick={() => onWindowChange(12)}>Look 12 hours out</button>}
                 <button type="button" className={styles.secondary} onClick={onBuyNow}>See Buy now copies</button>
             </div>
         </div>}

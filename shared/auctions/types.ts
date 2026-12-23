@@ -4,8 +4,14 @@ import type { AiCardCondition } from "../listing-review.ts";
 // Auctions ending soon: photo-checked eBay auctions for one card, soonest first, each with
 // the price it is likely to end around. The server does the work; the page shows what it sends.
 
+/** The one-tap choices. People can also type their own number of hours. */
 export const AUCTION_WINDOWS = [10, 12] as const;
-export type AuctionWindow = typeof AUCTION_WINDOWS[number];
+/** eBay's longest auction runs 10 days. */
+export const MAX_AUCTION_HOURS = 240;
+export type AuctionWindow = number;
+/** Whole hours from 1 to MAX_AUCTION_HOURS, or null. */
+export const auctionWindow = (value: unknown): AuctionWindow | null =>
+    typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_AUCTION_HOURS ? value : null;
 
 export interface AuctionRequest {
     criteria: CardSearchRequest;

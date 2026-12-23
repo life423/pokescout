@@ -381,7 +381,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
 
         // Nothing to show: say when the next auction for this card ends (one more call, only in this case).
         let nextEndTime: string | null = null;
-        if (!eligible.length && !stopped) {
+        if (!eligible.length && !stopped && request.windowHours < NEXT_LOOKAHEAD_HOURS) {
             try {
                 const later = await deps.browse(auctionParameters(criteria, started, NEXT_LOOKAHEAD_HOURS, 0), signal);
                 const upcoming = auctionsInWindow(later.itemSummaries ?? [], started, NEXT_LOOKAHEAD_HOURS)

@@ -76,6 +76,36 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     assert.equal(await toggle(12).evaluate(el=>el === document.activeElement && getComputedStyle(el).outlineStyle !== "none"),true);
     await page.keyboard.press("Enter");
     assert.deepEqual(await page.evaluate(()=>window.actions), [12]);
+    // People can type their own number of hours. Only a whole number eBay can answer starts a search.
+    const custom = page.getByRole("button",{name:"Custom hours"}), typed = page.getByLabel("Ending in the next");
+    for (const width of [360, 390, 820, 2560]) {
+        await page.setViewportSize({width, height:844});
+        await custom.click();
+        assert.equal(await typed.evaluate(el=>el === document.activeElement),true);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
+        assert.deepEqual(await page.locator("header button,header input").evaluateAll(nodes => nodes.filter(node =>
+            node.offsetHeight < 44 || node.offsetWidth < 44 || node.scrollWidth > node.clientWidth + 1).map(node=>node.textContent)),[],String(width));
+        await page.keyboard.press("Escape");
+        await typed.waitFor({state:"detached"});
+    }
+    await page.setViewportSize({width:390, height:844});
+    await custom.tap();
+    for (const bad of ["", "0", "241", "1.5", "abc"]) {
+        await typed.fill(bad);
+        await page.keyboard.press("Enter");
+        await page.getByText("Enter a whole number from 1 to 240.").waitFor();
+    }
+    assert.deepEqual(await page.evaluate(()=>window.actions), [12]);
+    await typed.fill("36");
+    await page.getByRole("button",{name:"Search",exact:true}).tap();
+    assert.deepEqual(await page.evaluate(()=>window.actions), [12, 36]);
+    await draw("custom");
+    await page.getByRole("button",{name:"Next 36 hours. Change",pressed:true}).tap();
+    assert.equal(await typed.inputValue(),"36");
+    await toggle(10).tap();
+    assert.deepEqual(await page.evaluate(()=>window.actions), [12, 36, 10]);
+    await page.evaluate(() => { window.actions.length = 1; });
+    await draw("done");
     await page.locator("summary").tap();
     await page.getByText(/individual copy/).first().waitFor();
     await draw("working");
