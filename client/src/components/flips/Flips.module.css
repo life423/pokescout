@@ -44,6 +44,14 @@
 .intro h1 { font-size: clamp(2.375rem, 1.6rem + 3.2vw, 4.25rem); }
 .start { justify-self: start; min-height: 56px; padding: 0 30px; font-size: 1.0625rem; }
 .next { margin-top: 28px; }
+.checked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; margin: 0; color: var(--text-soft); font-size: .9375rem; }
+.titleRow + .checked { margin: -8px 0 clamp(14px, 1.6vw, 24px); }
+.more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 28px; }
+.more p { margin: 0; color: var(--text-soft); }
+.more [aria-disabled="true"] { opacity: .6; cursor: default; }
+.empty .more { margin-top: 0; }
+.single { margin: 14px 0; }
+.single .more { margin-top: 0; }
 /* The start page has one main action; searching by name comes second. */
 .intro .search .primary { background: var(--layer-3); color: var(--text); }
 .intro .search .primary:hover { background: var(--surface-hover); }

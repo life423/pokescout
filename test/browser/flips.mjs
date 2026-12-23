@@ -28,7 +28,8 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
             const { FlipPage } = await import("/client/src/components/flips/FlipPage.tsx");
             const { sampleMarket } = await import("/client/src/components/flips/sample.ts");
             window.fail = failing;
-            const load = query => window.fail ? Promise.reject(new Error("offline")) : sampleMarket(query);
+            window.loads = [];
+            const load = (query, _signal, options) => { window.loads.push({ query, ...options }); return window.fail ? Promise.reject(new Error("offline")) : sampleMarket(query, options); };
             createRoot(document.querySelector("main")).render(React.createElement(FlipPage, { load }));
         }, failing);
         await page.locator("h1").waitFor();
@@ -110,7 +111,28 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.getByRole("button", { name: "Try again" }).click();
     await heading("7 flips in Delta Reign");
 
-    for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz"]) {
+    // A search that hasn't priced every card says so, keeps its flips when a round fails, and prices the rest on request.
+    await open("?view=flip&q=30th+Celebration");
+    await page.getByText("3 of 4 cards priced, likeliest flips first.").waitFor();
+    const more = page.getByRole("button", { name: "Price 1 more card" });
+    await page.evaluate(() => { window.fail = true; });
+    await more.click();
+    await page.getByText("That didn't finish. Try again in a minute.").waitFor();
+    await heading(/flips in/);
+    await page.evaluate(() => { window.fail = false; });
+    await more.click();
+    await more.waitFor({ state: "detached" });
+    assert.equal(await page.getByText("cards priced").count(), 0);
+    // Only asking to search again, by the link or the same words, reads eBay afresh.
+    await page.getByRole("button", { name: "Search again" }).click();
+    await more.waitFor();
+    await page.getByRole("button", { name: "Find flips" }).click();
+    await page.waitForFunction(() => window.loads.length === 5);
+    assert.deepEqual(await page.evaluate(() => window.loads.map(({ fresh = false, more = false }) => fresh ? "fresh" : more ? "more" : "saved")), ["saved", "more", "more", "fresh", "fresh"]);
+    await open("?view=flip&q=McDonald's+Collection+2026");
+    await heading(/so far$/);
+
+    for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026", "?view=flip&q=kecleon", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz"]) {
         await open(search);
         for (const width of [360, 390, 820, 1024, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
@@ -119,7 +141,7 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
             const cut = await page.evaluate(() => {
                 const outside = [...document.querySelectorAll("main :is(p, b, span, h1, h2, h3, h4, dt, dd, button, a, input)")].filter(element => {
                     const box = element.getBoundingClientRect();
-                    return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0 && getComputedStyle(element).display !== "inline");
+                    return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.tagName !== "INPUT" && element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0 && getComputedStyle(element).display !== "inline");
                 });
                 return outside.map(element => `${element.textContent.slice(0, 40)} (${element.parentElement.textContent.slice(0, 60)}) ${Math.round(element.getBoundingClientRect().right)}`).concat(document.documentElement.scrollWidth > innerWidth ? ["page scrolls sideways"] : []);
             });

@@ -31,6 +31,19 @@ export interface FlipCard {
     /** Null when there's nothing to base a price on. */
     resale: ResaleEstimate | null;
     listings: FlipListing[];
+    /** Copies under the resale price whose titles don't give a condition, so they aren't counted in the wait. */
+    unstatedCopies?: number;
+}
+
+/** What a search hasn't got to yet. */
+export interface FlipCoverage {
+    /** Cards with a resale price worked out, of all that are for sale. */
+    priced: number;
+    cards: number;
+    /** How many more one more round prices. */
+    next: number;
+    /** Copies that look like flips but whose photos nobody has checked, so they aren't shown as flips. */
+    uncheckedCopies: number;
 }
 
 export interface FlipMarket {
@@ -41,6 +54,10 @@ export interface FlipMarket {
     sample?: boolean;
     /** True when the search ended before every card was checked. */
     partial?: boolean;
+    /** When eBay was read. */
+    searchedAt?: string;
+    /** Set while there are cards or copies left to check. */
+    coverage?: FlipCoverage;
     /** The search that checks the next batch of cards, when there is one. */
     next?: string;
     /** The watch for new listings: when it last looked, and at how many cards. */

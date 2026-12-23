@@ -1,16 +1,15 @@
-import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { flipsEnabled } from "./enabled.ts";
-import { findFlips } from "./run.ts";
+import { createFlipSearches } from "./saved.ts";
 import { newFlips } from "./watch.ts";
 import { isNewQuery } from "../../shared/flips.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { ValueInputError } from "../value/service.ts";
 
-// POST /api/flips/search { query }: what to buy now and what it resells for (shared/calculators/market.ts).
+// POST /api/flips/search { query, fresh?, more? }: what to buy now and what it resells for (shared/calculators/market.ts).
+// A recent answer is given again unless `fresh` is set; `more` prices the next few cards of it.
 
-
-export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = findFlips, fresh = newFlips }: { fresh?: typeof newFlips; enabled?: boolean; shutdownSignal?: AbortSignal; find?: typeof findFlips } = {}) {
+export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = createFlipSearches(), fresh = newFlips }: { fresh?: typeof newFlips; enabled?: boolean; shutdownSignal?: AbortSignal; find?: ReturnType<typeof createFlipSearches> } = {}) {
     const router = Router();
     router.post("/search", async (req, res) => {
         res.set("Cache-Control", "no-store");
@@ -19,8 +18,8 @@ export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = f
         if (query.length < 2 || query.length > 200) { res.status(400).json({ error: "Type a set or card name.", code: "INPUT" }); return; }
         const cancelled = new AbortController();
         res.once("close", () => { if (!res.writableEnded) cancelled.abort(); });
-        const signal = AbortSignal.any([cancelled.signal, AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        try { res.json(isNewQuery(query) ? await fresh() : await find(query, randomUUID(), signal)); }
+        const server = AbortSignal.any([AbortSignal.timeout(120_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        try { res.json(isNewQuery(query) ? await fresh() : await find(query, { server, asked: AbortSignal.any([cancelled.signal, server]) }, { fresh: req.body.fresh === true, more: req.body.more === true })); }
         catch (error) {
             if (cancelled.signal.aborted) return;
             if (error instanceof ValueInputError || error instanceof SearchInterpretationError && error.status < 500) { res.status(400).json({ error: error.message, code: "INPUT" }); return; }

@@ -1,5 +1,6 @@
 import type { FlipCard, FlipMarket } from "../../../../shared/calculators/market.ts";
 import { isNewQuery, popularBatch, popularQuery } from "../../../../shared/flips.ts";
+import type { LoadOptions } from "./load.ts";
 import popular from "../../popular-cards.json" with { type: "json" };
 
 // Made-up prices for real cards, so the screens can be used before eBay and the
@@ -42,7 +43,10 @@ const CARDS: FlipCard[] = [
 
 const plain = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9/]+/g, " ").trim();
 
-export async function sampleMarket(query: string): Promise<FlipMarket> {
+/** The last card of these sets starts out unpriced, so "Price 1 more card" can be tried. */
+const UNPRICED = ["me55-151", "mcd26-9"];
+
+export async function sampleMarket(query: string, { more = false }: LoadOptions = {}): Promise<FlipMarket> {
     if (isNewQuery(query)) {
         const listed = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
         return { label: "new listings", sample: true, watch: { checkedAt: listed(12), cards: 110 }, cards: [["me6-138", 25], ["me6-117", 130], ["me6-114", 260]].map(([id, minutes]) => {
@@ -55,7 +59,11 @@ export async function sampleMarket(query: string): Promise<FlipMarket> {
     const wanted = plain(query), words = wanted.split(" ").filter(Boolean);
     const sets = [...new Set(CARDS.map(entry => entry.set))];
     const set = sets.find(name => plain(name) === wanted) ?? (wanted.length >= 4 ? sets.find(name => plain(name).includes(wanted)) : undefined);
-    if (set) return { label: set, sample: true, cards: CARDS.filter(entry => entry.set === set) };
+    if (set) {
+        const cards = CARDS.filter(entry => entry.set === set), left = more ? [] : cards.filter(({ id }) => UNPRICED.includes(id));
+        return { label: set, sample: true, searchedAt: new Date().toISOString(), cards: cards.map(card => left.includes(card) ? { ...card, resale: null } : card),
+            ...(left.length > 0 && { coverage: { priced: cards.length - left.length, cards: cards.length, next: left.length, uncheckedCopies: 0 } }) };
+    }
     const cards = words.length ? CARDS.filter(entry => { const text = ` ${plain(`${entry.name} ${entry.set} ${entry.number}`)}`; return words.every(word => text.includes(` ${word}`)); }) : [];
-    return { label: cards.length ? cards[0].name : query, sample: true, cards };
+    return { label: cards.length ? cards[0].name : query, sample: true, searchedAt: new Date().toISOString(), cards };
 }

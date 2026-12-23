@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { cardFlips, isFlip, type FlipCard, type FlipMarket } from "../../shared/calculators/market.ts";
+import { MAX_OFFER_DISCOUNT } from "../../shared/calculators/flip.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { NEW_QUERY } from "../../shared/flips.ts";
 import { auctionStop } from "../auctions/stops.ts";
@@ -49,8 +50,9 @@ const FULL_SEARCH_CALLS = 30;
 const SELLER_READS = 12;
 /** Most price credits one check's full search may spend. Sales are bought once and kept, so what one check can't afford the next one can. */
 const SEARCH_CREDITS = 500;
-/** How close to the catalog's limit a new copy has to be before it's worth a full search. */
-const NEAR_ENOUGH = 1.1;
+/** How close to the catalog's limit a new copy has to be before it's worth a full search. One that takes offers can ask for more,
+ * as far as the largest offer still brings it down to the limit. */
+const NEAR_ENOUGH = 1.1, NEAR_ENOUGH_WITH_OFFER = 1 / (1 - MAX_OFFER_DISCOUNT);
 
 /** `seenAt` is when a check last confirmed it. */
 interface Find { cardId: number; card: FlipCard; seenAt?: string }
@@ -150,8 +152,9 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
             const guide = condition && card.printings.find(entry => entry.printing === printing)!.guide[condition], most = guide ? mostAtGuide(guide) : null;
             return most === null ? Infinity : (listing.itemCents + (listing.shippingCents ?? 0)) / most;
         };
+        const nearEnough = ({ match }: typeof newest[number]) => match.listing.acceptsOffers ? NEAR_ENOUGH_WITH_OFFER : NEAR_ENOUGH;
         const hopeful = newest.map(row => ({ row, key: keyOf(row.match.listing.itemId, row.match.listing.itemCents / 100), ratio: ratioOf(row, row.match.condition) }))
-            .filter(({ row: { match, card }, key, ratio }) => ratio <= NEAR_ENOUGH && !handled.has(key) && !failed.has(key) && (card.only?.includes(match.printing.variant) ?? true)).sort((a, b) => a.ratio - b.ratio);
+            .filter(({ row, row: { match, card }, key, ratio }) => ratio <= nearEnough(row) && !handled.has(key) && !failed.has(key) && (card.only?.includes(match.printing.variant) ?? true)).sort((a, b) => a.ratio - b.ratio);
         // Most titles with no condition are played cards. The seller's listing says so for one call, before any price is paid for.
         const unstated = hopeful.filter(({ row }) => !row.match.stated).slice(0, SELLER_READS), asking = createLimiter(4), ruledOut: string[] = [];
         /** Copies whose check failed for a passing reason, so they stay open for the next one. A spent budget is no fault of the copy's. */
@@ -176,7 +179,7 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
         })))))).flat());
         for (const { row, key } of hopeful) {
             if (!row.match.stated && !said.has(key)) continue;
-            if (!row.match.stated && ratioOf(row, said.get(key)!) > NEAR_ENOUGH) ruledOut.push(key);
+            if (!row.match.stated && ratioOf(row, said.get(key)!) > nearEnough(row)) ruledOut.push(key);
             else promising.set(row.card, [...promising.get(row.card) ?? [], key]);
         }
         // Earlier finds are searched again too, longest unconfirmed first: one that sold or changed price must not stay on the page.

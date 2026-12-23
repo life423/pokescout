@@ -13,7 +13,8 @@ import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
-import { findFlips, FLIP_CREDIT_CAP, NEAREST_PRICED, PRICED_CARDS, type FlipDependencies } from "../../server/flips/run.ts";
+import { findFlips, FLIP_CREDIT_CAP, NEAREST_PRICED, PRICED_CARDS, startFlips, type FlipDependencies, type FlipSearch } from "../../server/flips/run.ts";
+import { createFlipSearches, KEEP_SEARCH_MS } from "../../server/flips/saved.ts";
 import { mostPopular } from "../../server/movers/popular.ts";
 import { flipParameters, flipQuery, PHOTO_CHECKS, type FlipCandidate } from "../../server/flips/search.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
@@ -280,7 +281,8 @@ test("photos that couldn't be read are an error, not a verdict on the copy", asy
 
 test("the route stays off until it's enabled, and checks its input", async t => {
     let searched = 0;
-    const app = express().use(express.json()).use("/off", flipsRouter({ enabled: false })).use("/on", flipsRouter({ enabled: true, find: async query => { searched++; return { label: query, cards: [] }; } }));
+    const asked: unknown[] = [];
+    const app = express().use(express.json()).use("/off", flipsRouter({ enabled: false })).use("/on", flipsRouter({ enabled: true, find: async (query, _signals, options) => { searched++; asked.push(options); return { label: query, cards: [] }; } }));
     const server = app.listen(0, "127.0.0.1");
     t.after(() => server.close());
     await new Promise(resolve => server.once("listening", resolve));
@@ -290,7 +292,8 @@ test("the route stays off until it's enabled, and checks its input", async t => 
     assert.equal((await off.json() as { code: string }).code, "FLIPS_OFF");
     assert.equal((await post("/on", { query: "x" })).status, 400);
     assert.deepEqual(await (await post("/on", { query: "  Base   Set " })).json(), { label: "Base Set", cards: [] });
-    assert.equal(searched, 1);
+    await post("/on", { query: "Base Set", fresh: true, more: "yes" });
+    assert.deepEqual([searched, asked], [2, [{ fresh: false, more: false }, { fresh: true, more: false }]]);
 });
 
 test("a listing two cards both claim counts once", async () => {
@@ -346,4 +349,118 @@ test("popular cards start from what sells most often, a batch at a time", async 
     assert.deepEqual(first.cards[0]!.only, ["Holofoil"]);
     const last = await flipCatalog("popular cards 2", undefined, deps);
     assert.deepEqual([last.cards.length, last.next, asked[22]], [8, undefined, "23"]);
+});
+
+const MORE = "1c1d8f90-2e3f-4a4b-8c9d-8e7f6a5b4c3d";
+const worthBuying = (cards: Parameters<typeof cardFlips>[0][]) => bestCards(cards.map(entry => cardFlips(entry))).length;
+
+test("a search says how many cards it priced, and carries on without reading eBay's lists again", async () => {
+    const { dependencies, calls } = market(22);
+    const contexts: unknown[] = [];
+    const search = await startFlips("test set", SEARCH, undefined, { ...dependencies, prices: async (...input) => { contexts.push(getProviderContext().searchId); return dependencies.prices(...input); } });
+    assert.deepEqual(search.market.coverage, { priced: 8, cards: 22, next: 8, uncheckedCopies: 0 });
+    assert.equal(search.market.searchedAt, NOW.toISOString());
+    assert.equal(worthBuying(search.market.cards), 8);
+    const second = await search.more(MORE);
+    assert.deepEqual([second.coverage, worthBuying(second.cards)], [{ priced: 16, cards: 22, next: 6, uncheckedCopies: 0 }, 16]);
+    assert.deepEqual([contexts[0], contexts.at(-1)], [SEARCH, MORE], "each round has its own spending limits");
+    const third = await search.more(MORE);
+    assert.deepEqual([third.coverage, worthBuying(third.cards)], [undefined, 22]);
+    assert.deepEqual([calls.browse.length, new Set(calls.priced).size, calls.priced.length, new Set(calls.photos).size, calls.photos.length], [22, 22, 22, 22, 22]);
+});
+
+test("copies past the photo limit are counted, and checked in the next round", async () => {
+    const one = market(1, { browse: async () => ({ itemSummaries: Array.from({ length: 12 }, () => item("Pikachu 1/200 Test Set NM", 50)) }), prices: async () => ({ prices: { NM: { cents: 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) });
+    const search = await startFlips("test set", SEARCH, undefined, one.dependencies);
+    assert.deepEqual([search.market.coverage, search.market.cards[0]!.listings.length], [{ priced: 1, cards: 1, next: 0, uncheckedCopies: 4 }, PHOTO_CHECKS]);
+    const rest = await search.more(MORE);
+    assert.deepEqual([rest.coverage, rest.cards[0]!.listings.length, one.calls.photos.length], [undefined, 12, 12]);
+});
+
+test("a card whose price lookup fails is tried once more, then no longer offered", async () => {
+    const { dependencies } = market(9);
+    const search = await startFlips("test set", SEARCH, undefined, { ...dependencies, prices: async (...input) => { if (input[0].number === "9/200") throw new Error("bad gateway"); return dependencies.prices(...input); } });
+    assert.deepEqual([search.market.partial, search.market.coverage?.priced, search.market.coverage?.next], [true, 7, 2]);
+    const second = await search.more(MORE);
+    assert.deepEqual([second.partial, second.coverage, worthBuying(second.cards)], [true, undefined, 8]);
+});
+
+test("when time runs out the search ends with what it has, and later rounds pick up the rest", async () => {
+    const never = () => new Promise<never>(() => {});
+    // Out of time while pricing: what was priced stays, and nothing new starts.
+    const pricing = new AbortController(), slow = market(12);
+    let arrive!: () => void, asked = 0;
+    const priced = await startFlips("test set", SEARCH, undefined, { ...slow.dependencies, soon: pricing.signal, prices: async (...input) => {
+        if (++asked === 3) { setTimeout(() => pricing.abort(), 5); await new Promise<void>(resolve => { arrive = resolve; }); }
+        else if (asked > 3) await never();
+        return slow.dependencies.prices(...input);
+    } });
+    assert.deepEqual([priced.market.coverage?.priced, priced.market.partial, slow.calls.photos.length], [2, undefined, 0]);
+    assert.equal(worthBuying(priced.market.cards), 0, "a copy nobody has checked is never shown as a flip");
+    assert.equal(priced.market.coverage?.uncheckedCopies, 2);
+    // A price that arrives late is kept for the next round.
+    arrive();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await priced.more(MORE, undefined, AbortSignal.abort())).coverage?.priced, 3);
+
+    // Out of time during a photo check: the copy waits, and passes in the next round.
+    const checking = new AbortController(), photo = market(1);
+    let hang = true;
+    const checked = await startFlips("test set", SEARCH, undefined, { ...photo.dependencies, soon: checking.signal, photos: async (...input) => { if (hang) { setTimeout(() => checking.abort(), 5); return never(); } return photo.dependencies.photos(...input); } });
+    assert.deepEqual([checked.market.coverage?.uncheckedCopies, worthBuying(checked.market.cards)], [1, 0]);
+    hang = false;
+    const after = await checked.more(MORE);
+    assert.deepEqual([after.coverage, worthBuying(after.cards)], [undefined, 1]);
+
+    // Out of time while reading eBay: the cards that were read are kept and the search says some are missing.
+    const reading = new AbortController(), lists = market(12);
+    let read = 0;
+    const some = await startFlips("test set", SEARCH, undefined, { ...lists.dependencies, soon: reading.signal, browse: async parameters => { if (++read > 4) { setTimeout(() => reading.abort(), 5); return never(); } return lists.dependencies.browse(parameters); } });
+    assert.deepEqual([some.market.cards.length, some.market.partial, some.market.coverage], [4, true, { priced: 0, cards: 4, next: 4, uncheckedCopies: 0 }]);
+    assert.equal(worthBuying((await some.more(MORE)).cards), 4);
+    await assert.rejects(startFlips("test set", SEARCH, undefined, { ...market(2).dependencies, soon: AbortSignal.abort() }));
+});
+
+test("cheaper copies with no stated condition are mentioned, not counted in the wait", async () => {
+    const titles = async () => ({ itemSummaries: [item("Pikachu 1/200 Test Set NM", 50), item("Pikachu 1/200 Test Set", 100), item("Pikachu 1/200 Test Set", 114), item("Pikachu 1/200 Test Set", 116)] });
+    const { cards } = await findFlips("test set", SEARCH, undefined, market(1, { browse: titles }).dependencies);
+    // $5 shipping puts the last two at $119 and $121, against a $120 resale price.
+    assert.equal(cards[0]!.unstatedCopies, 2);
+    assert.equal(cardFlips(cards[0]!).daysToSell, 1);
+});
+
+test("a recent answer is given again; asking afresh, or a late return, searches again", async () => {
+    let started = 0, rounds = 0, time = 0, release!: () => void;
+    const start = async (query: string): Promise<FlipSearch> => {
+        const id = ++started;
+        return { market: { label: `${query} ${id}`, cards: [], coverage: { priced: 8, cards: 20, next: 8, uncheckedCopies: 0 } },
+            more: async () => { rounds++; await new Promise<void>(resolve => { release = resolve; }); return { label: `${query} ${id} more`, cards: [] }; } };
+    };
+    const find = createFlipSearches({ start, now: () => time }), signals = { asked: new AbortController().signal, server: new AbortController().signal };
+    const label = async (query: string, options = {}) => (await find(query, signals, options)).label;
+    assert.deepEqual([await label("Jungle"), await label("jungle"), started], ["Jungle 1", "Jungle 1", 1]);
+    assert.equal(await label("Jungle", { fresh: true }), "Jungle 2");
+    // Two taps run one round, and its answer replaces the saved one.
+    const taps = [label("Jungle", { more: true }), label("Jungle", { more: true })];
+    await new Promise(resolve => setImmediate(resolve));
+    release();
+    assert.deepEqual([await Promise.all(taps), rounds, await label("Jungle"), await label("Jungle", { more: true }), rounds], [["Jungle 2 more", "Jungle 2 more"], 1, "Jungle 2 more", "Jungle 2 more", 1]);
+    time = KEEP_SEARCH_MS;
+    assert.equal(await label("Jungle"), "Jungle 3");
+    for (let index = 0; index < 10; index++) await label(`Set ${index}`);
+    const before = started;
+    await label("Jungle");
+    assert.equal(started, before + 1, "only the last few searches are kept");
+});
+
+test("a failed search or round isn't saved over a good answer", async () => {
+    let fail = true;
+    const find = createFlipSearches({ start: async () => { if (fail) throw new Error("down"); return { market: { label: "ok", cards: [], coverage: { priced: 1, cards: 2, next: 1, uncheckedCopies: 0 } }, more: async () => { throw new Error("down"); } }; } });
+    const signals = { asked: new AbortController().signal, server: new AbortController().signal };
+    await assert.rejects(find("Jungle", signals));
+    fail = false;
+    assert.equal((await find("Jungle", signals)).label, "ok");
+    await assert.rejects(find("Jungle", signals, { more: true }));
+    await assert.rejects(find("Jungle", signals, { more: true }));
+    assert.equal((await find("Jungle", signals)).label, "ok");
 });

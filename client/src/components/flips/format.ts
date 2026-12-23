@@ -28,6 +28,9 @@ export function ago(time: string, now = Date.now()): string {
     return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
+/** "4:10 PM" */
+export const clock = (time: string): string => new Date(time).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
 /** "$1,250.50" or "1250.5" as cents; null when it isn't an amount. */
 export function parseDollars(text: string): Cents | null {
     const clean = text.replace(/[$,\s]/g, "");

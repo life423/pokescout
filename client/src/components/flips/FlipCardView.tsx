@@ -44,7 +44,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
     const pick = (cents: Cents) => { setPayCents(cents); setTyped(null); };
     const typedCents = typed === null ? payCents : parseDollars(typed);
 
-    const cheaper = first?.cheaperCopies ?? 0;
+    const cheaper = first?.cheaperCopies ?? 0, silent = card.unstatedCopies ?? 0;
     const worth = flips.filter(isFlip), over = flips.filter(f => !isFlip(f));
     return <>
         <section className={styles.panel} data-area="answers">
@@ -54,6 +54,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
                 <div><dt>Sells in</dt><dd><b>{entry.daysToSell === null ? "Unknown" : days(entry.daysToSell)}</b><span>{cheaper ? `after ${cheaper} cheaper ${cheaper === 1 ? "copy" : "copies"}` : "at today's pace"}</span></dd></div>
             </dl>
             {limitCents !== null && <p className={styles.note}>At {dollars(limitCents)} you still meet your goals if it resells for {wholePercent(room)} less.</p>}
+            {silent > 0 && <p className={styles.note}>The wait doesn't count {silent} more {silent === 1 ? "copy" : "copies"} under {dollars(resale.cents)} with no condition in the title.</p>}
             <h3>Try a price</h3>
             <div className={styles.try}>
                 <label className={styles.priceField} htmlFor={field}><span>If you pay, with shipping</span>
