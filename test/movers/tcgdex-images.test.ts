@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { resolveMoverImages, type ImageCache, type ImageCacheDocument } from "../../server/movers/images.ts";
 import { localIds, nameWords, setCandidates, tcgdexImageLookup } from "../../server/movers/tcgdex-images.ts";
 import { fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
+import { PHOTO_CHECK } from "../../server/search/catalog-photo-edition.ts";
 import { emptyLists, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // No provider calls: TCGdex, PKMNPrices and the edition check are stubs.
@@ -79,7 +80,7 @@ test("on two-edition WOTC cards a picture shows only on its own edition's row; a
     // PKMNPrices already answered with 1st Edition photos (cached); TCGdex is asked for the rows still blank.
     const m = memory({ version: 1, entries: {
         "10": { url: stock(10), checkedAt: now().toISOString(), edition: "first-edition" },
-        "11": { url: stock(11), checkedAt: now().toISOString(), edition: "unlimited" },
+        "11": { url: stock(11), checkedAt: now().toISOString(), edition: "unlimited", editionCheck: PHOTO_CHECK },
         "12": { url: stock(12), checkedAt: now().toISOString(), edition: "first-edition" },
     } });
     const asked: string[] = [];
@@ -111,4 +112,22 @@ test("a failed edition check (no spending lease yet) makes the scheduler try the
     for (let i = 0; i < 50 && !saved!.lists["7d-up"][0]!.imageUrl; i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(saved!.lists["7d-up"][0]!.imageUrl, stock(20));
     schedule.stop();
+});
+
+test("a picture an older check called Unlimited is checked again, and hidden until it is", async () => {
+    const rows = [row("20", { name: "Raichu (14)", set: "Fossil", number: "14/62", printing: "Unlimited Holofoil", imageUrl: stock(20) }),
+        row("21", { name: "Articuno (2)", set: "Fossil", number: "02/62", printing: "1st Edition Holofoil" })];
+    const old = { checkedAt: now().toISOString() };
+    const m = memory({ version: 1, entries: { "20": { ...old, url: stock(20), edition: "unlimited", backup: { ...old, url: dex("base/base3/14"), edition: "unlimited" } },
+        "21": { ...old, url: stock(21), edition: "first-edition" } } });
+    const run = (label: (url: string) => Promise<"first-edition" | "unlimited">) => resolveMoverImages(snap(rows), { cache: m.cache,
+        lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); }, label, log: async () => {}, now });
+    const failed = await run(async () => { throw new Error("offline"); });
+    assert.deepEqual(pictures(failed.snapshot), [null, stock(21)], "a blank until the check works; the stamp it saw still counts");
+    const asked: string[] = [];
+    const fixed = await run(async url => { asked.push(url); return "first-edition"; });
+    assert.deepEqual(asked, [stock(20), dex("base/base3/14")]);
+    assert.deepEqual(pictures(fixed.snapshot), [null, stock(21)]);
+    await run(async () => { throw new Error("checked once"); });
+    assert.equal(m.current().entries["20"]!.edition, "first-edition");
 });

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { imageKind, photoEdition, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
+import sharp from "sharp";
+import { writeCache } from "../../server/lib/cache.ts";
+import { imageKind, photoEdition, savedReading, stampCloseUps, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
 import { catalogPhotosForEdition, darkBlastoiseUnlimitedPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 
@@ -100,4 +102,29 @@ test("a reviewed Unlimited scan needs no AI call for catalog artwork", async () 
     const result = await withCatalogPhotoEditions([card], undefined, async () => { calls++; return null; }, "unlimited");
     assert.deepEqual(result, [card]);
     assert.equal(calls, 0);
+});
+
+test("the stamp close-ups hold both places a stamp is printed, enlarged", async () => {
+    const mark = (left: number, top: number, input: string) => ({ left, top, input: { create: { width: 18, height: 18, channels: 3 as const, background: input } } });
+    // 322 x 450, as catalogs serve them: under the artwork on a Pokemon card, low on the left on a Trainer card.
+    const card = await sharp({ create: { width: 322, height: 450, channels: 3, background: "#fff" } })
+        .composite([mark(28, 250, "#f00"), mark(24, 395, "#00f")]).png().toBuffer();
+    const [pokemon, trainer] = await stampCloseUps(card);
+    for (const [image, channel] of [[pokemon!, 0], [trainer!, 2]] as const) {
+        const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        assert.equal(info.width, 1000);
+        let marked = 0;
+        for (let i = 0; i < data.length; i += info.channels) if (data[i + channel]! > 200 && data[i + 2 - channel]! < 60) marked++;
+        assert.ok(marked > 60 * 60, "the mark is there and at least 60 pixels wide");
+    }
+});
+
+test("an old saved answer counts only when it saw the stamp", async () => {
+    const url = "https://images.pkmnprices.com/cards/", old = (name: string, stamp: PhotoReading["firstEditionStamp"]) =>
+        writeCache(`catalog:photo-edition:v4:${url}${name}`, { reading: read(stamp, "present") });
+    await old("saw", "present"); await old("missed", "absent"); await old("again", "absent");
+    await writeCache(`catalog:photo-edition:v5:${url}again`, { reading: read("absent", "present") });
+    assert.equal((await savedReading(url + "saw"))?.firstEditionStamp, "present");
+    assert.equal(await savedReading(url + "missed"), null);
+    assert.equal((await savedReading(url + "again"))?.firstEditionStamp, "absent");
 });
