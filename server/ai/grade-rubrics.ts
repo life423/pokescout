@@ -45,6 +45,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     // A finer wear scale: "trace" separates barely visible flaws from light wear.
     user_photo_grade_v3: {
         1: ["34bd9235c8acf9cceb6b4457f278742f3f0ef969048030c325175c647ddedb67"],
+        // Marks are traced across photos first; reflections and marks on plastic are not wear.
+        2: ["574c23cb749629275c4a18dbf08f95348d72bdba0548713c2a078c4eda00e78d"],
     },
     // Front, back and up to ten close-ups, with a numbered photo to retake.
     user_photo_grade_v2: {

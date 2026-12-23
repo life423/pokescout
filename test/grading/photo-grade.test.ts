@@ -49,7 +49,7 @@ test("Grade preserves denied wear lists and withholds a separate possible crease
 
 test("the in-person grader reuses the listing condition rubric, and its instructions are registered", () => {
     assert.ok(PHOTO_GRADE_INSTRUCTIONS.includes(DUAL_GRADE_CONDITION_INSTRUCTIONS));
-    assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@1`,
+    assert.equal(rubricFor(PHOTO_GRADE_SCHEMA_NAME, sha256(PHOTO_GRADE_INSTRUCTIONS)), `${PHOTO_GRADE_SCHEMA_NAME}@2`,
         "add the new hash to grade-rubrics.ts: the current rubric if grades should not change, a new one if they should");
 });
 
