@@ -33,15 +33,20 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     const form = page.locator("form").filter({ has: page.locator("#card-name") });
     const filter = label => form.getByRole("button", { name: new RegExp("^" + label) }).first();
     const panel = page.locator("#search-option-panel");
+    const open = async label => { const button = filter(label); if (await button.getAttribute("data-written")) await button.press("Enter"); else await button.tap(); };
     await form.getByRole("button", { name: /Ships to 12345/ }).waitFor();
     await page.evaluate(() => document.fonts.ready);
-    async function layout(width, state, expected = 6) {
+    async function layout(width, state) {
         await page.setViewportSize({ width, height: state === "landscape" ? 390 : 852 });
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        // A button is drawn slightly smaller while it is pressed. Measure once the last tap is over.
+        await page.waitForFunction(() => [...document.querySelectorAll("form button")].every(button =>
+            !button.matches(":active") && ["none", "1"].includes(getComputedStyle(button).scale) && getComputedStyle(button).transform === "none"));
         if (process.env.POKESCOUT_UI_AUDIT === "1")
             await form.screenshot({ path: "output/find-" + state + "-" + width + ".png", animations: "disabled" });
-        const controls = form.locator('button[aria-controls="search-option-panel"], button[aria-label*="ZIP"]');
-        assert.equal(await controls.count(), expected + 1);
+        // A detail written in the box has its lit word to tap; its own button only shows itself to the keyboard.
+        const controls = form.locator('button[aria-controls="search-option-panel"]:not([data-written]), button[aria-label*="ZIP"]');
+        assert.ok(await controls.count() >= 2);
         const clipped = await controls.evaluateAll(buttons => buttons.flatMap(button => {
             const box = button.getBoundingClientRect();
             const dock = button.form.getBoundingClientRect();
@@ -60,8 +65,9 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     for (const width of [393, 320, 360, 390, 430, 480, 640, 820, 1440]) await layout(width, "initial");
     await page.setViewportSize({ width: 393, height: 852 });
     await page.locator("#card-name").fill("Alakazam");
+    await form.getByRole("button", { name: "Add a detail" }).tap();
     for (const [label, choice] of [["Condition", "Mint"], ["Finish", "Reverse holo"], ["Edition", "1st Edition"]]) {
-        await filter(label).tap();
+        await open(label);
         if (label === "Condition") {
             // Test before Playwright scrolls an offscreen option into view for the next tap.
             await panel.waitFor();
@@ -74,32 +80,33 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
         await panel.getByRole("button", { name: choice, exact: true }).tap();
         if (label === "Condition") await layout(393, "open");
         await panel.getByRole("button", { name: "Close options" }).tap();
-        assert.ok((await filter(label).textContent()).includes(choice));
+        assert.equal(await filter(label).getAttribute("aria-label"), label + " " + choice);
     }
-    await filter("Price").tap();
+    assert.equal(await page.locator("#card-name").inputValue(), "Alakazam Mint Reverse holo 1st Edition", "each choice becomes a word in the box");
+    await open("Price");
     await page.locator("#card-max-price").fill("100");
     await page.locator("#card-min-price").fill("200");
     await form.locator("#price-range-error").waitFor();
     await layout(320, "price-error");
     await page.locator("#card-min-price").fill("");
     assert.equal(await form.locator("#price-range-error").count(), 0);
-    await filter("Printing").tap();
+    await open("Set");
     await page.locator('input[name="card-set"]').fill("Base Set");
     await page.locator('input[name="card-number"]').fill("1/102");
-    await filter("Printing").tap();
+    await open("Printing");
     for (const width of [320, 360, 393, 430, 480, 820, 1440]) await layout(width, "selected");
     await page.setViewportSize({ width: 393, height: 852 });
-    await filter("Condition").tap();
+    await open("Condition");
     await panel.getByRole("button", { name: "Moderately played" }).tap();
-    await filter("Condition").tap();
-    await filter("Printing").tap();
+    await open("Printing");
     await page.locator('input[name="card-set"]').fill("Scarlet & Violet 151");
-    await filter("Printing").tap();
+    await open("Printing");
     await layout(360, "long");
     await layout(844, "landscape");
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await layout(360, "larger-text");
-    const auction = form.getByRole("button", { name: "Auctions", exact: true });
+    const auction = panel.getByRole("button", { name: "Auctions", exact: true });
+    await form.getByRole("button", { name: "Buy now", exact: true }).tap();
     assert.equal(await auction.evaluate(button => {
         const range = document.createRange();
         range.selectNodeContents(button.lastChild);
@@ -116,13 +123,15 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.keyboard.press("Escape");
     assert.equal(await filter("Condition").getAttribute("aria-expanded"), "false");
     assert.equal(await filter("Condition").evaluate(el => el === document.activeElement), true);
-    await form.getByRole("button", { name: "Auctions", exact: true }).tap();
-    await filter("Card type").focus();
+    await form.getByRole("button", { name: "Buy now", exact: true }).tap();
+    await panel.getByRole("button", { name: "Auctions", exact: true }).tap();
+    await filter("Condition").focus();
     await page.keyboard.press("Enter");
     await panel.getByRole("button", { name: "PSA", exact: true }).tap();
     await panel.getByRole("button", { name: "Close options" }).tap();
-    await layout(393, "graded", 5);
-    assert.equal(await form.getByRole("button", { name: "Auctions", exact: true }).getAttribute("aria-pressed"), "true");
+    await layout(393, "graded");
+    assert.equal(await filter("Condition").getAttribute("aria-label"), "Condition PSA 9");
+    assert.equal(await form.getByRole("button", { name: "Auctions", exact: true }).count(), 1);
     assert.deepEqual(errors, []);
 });
 
@@ -431,7 +440,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             sessionStorage.setItem("pokescout.pendingSearch", "offline");
             const { React, createRoot, CardSearch } = await import("/test/browser/raw-fixture.jsx");
             const main = document.body.appendChild(document.createElement("main"));
-            main.style.cssText = "max-width: 1080px; margin-inline: auto";
+            main.style.cssText = "max-width: 1080px; margin-inline: auto; padding-inline: 16px";
             createRoot(main).render(
                 React.createElement(CardSearch, { onShippingSettings() {} }));
         }, { timedOut, disconnect, stop });
@@ -543,12 +552,12 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
         if (process.env.POKESCOUT_UI_AUDIT === "1")
             await page.locator("main ol").filter({ has: row }).screenshot({ path: "output/raw-rows-" + width + ".png" });
-        const chip = page.getByRole("button", { name: /^Condition.*Any$/ });
+        const chip = page.getByRole("button", { name: "Condition?" });
         await chip.click({ timeout: 3000 });
         const panel = page.locator("#search-option-panel");
         await panel.getByText(/PSA 9–10/).waitFor({ timeout: 3000 });
         if (process.env.POKESCOUT_UI_AUDIT === "1") await panel.screenshot({ path: "output/raw-choices-" + width + ".png" });
-        for (const name of ["Mint", "Near mint", "Mint or near mint", "Exclude damaged", "Any condition"]) {
+        for (const name of ["Mint", "Near mint", "Mint or near mint", "Any but damaged", "Any condition"]) {
             const option = panel.getByRole("button", { name, exact: true });
             if (width < 500) await option.tap({ timeout: 2000 });
             else await option.press("Enter", { timeout: 2000 });
@@ -558,7 +567,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await panel.getByRole("button", { name: "Close options" }).click();
         // A reattached card's title follows the filters and keeps its year.
         for (const [chip, choice, title] of [["Edition", "1st Edition", "1999 1st Edition Holo"], ["Finish", "Reverse holo", "1999 1st Edition Reverse holo"]]) {
-            await page.getByRole("button", { name: new RegExp("^" + chip) }).first().click({ timeout: 3000 });
+            await page.getByRole("button", { name: new RegExp("^" + chip) }).first().press("Enter", { timeout: 3000 });
             await panel.getByRole("button", { name: choice, exact: true }).click({ timeout: 3000 });
             assert.equal(await page.locator("#card-name").inputValue(), "Raichu Base Set 14/102 " + title);
         }

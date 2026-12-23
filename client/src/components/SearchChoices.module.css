@@ -1,0 +1,87 @@
+/* The choices under the search box. Lavender is condition, cyan the card, gold the price, as in the box. */
+.panel { margin-top: 8px; padding: 18px 22px 22px; border-radius: 20px; background: linear-gradient(180deg, var(--surface), var(--surface-panel)); box-shadow: var(--elev-2); }
+.head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--tap); }
+.head p { flex: 1; min-width: 0; color: var(--text); font-size: 1.1875rem; font-weight: 700; }
+.any { min-height: var(--tap); padding: 0 12px; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-muted); font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.any[aria-pressed="true"] { color: var(--text); }
+.any[aria-pressed="true"]::before { content: "✓ " / ""; }
+.close { flex: none; width: var(--tap); height: var(--tap); margin-right: -10px; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; color: var(--link); cursor: pointer; }
+.any:hover, .close:hover { background: var(--surface-raised); color: var(--text); }
+.panel button { font-family: inherit; }
+.panel button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.note { margin-top: var(--space-3); color: var(--text-muted); font-size: var(--text-sm); }
+
+/* Edition and finish: the real card on each tile. */
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 210px)); gap: 20px; margin-top: var(--space-3); }
+.tile { min-width: 0; padding: 10px 10px 0; border: 0; border-radius: 14px; background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--border-control), var(--lift); color: var(--text); text-align: center; cursor: pointer; transition: transform var(--dur-fast) var(--ease-out); }
+.tile:hover, .wear:hover { transform: translateY(-2px); }
+.caption { display: block; padding: 12px 0 14px; }
+.caption b, .wear b { display: block; font-size: 1.125rem; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+.caption small, .wear small { display: block; color: var(--text-soft); font-size: .9375rem; line-height: 1.3; overflow-wrap: anywhere; }
+.tile[aria-pressed="true"] { background: var(--foil-cyan); color: var(--bg); box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--foil-cyan), 0 0 26px color-mix(in oklab, var(--foil-cyan) 45%, transparent); }
+.tile[aria-pressed="true"] small, .wear[aria-pressed="true"] small { color: inherit; }
+
+/* Condition: Ungraded or a grading company, then drawn wear or a grade. */
+.graders { display: flex; flex-wrap: wrap; max-width: 40rem; margin-top: var(--space-2); padding: 4px; border-radius: 15px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); }
+.graders button { flex: 1 1 auto; min-height: var(--tap); padding: 0 8px; border: 0; border-radius: 11px; background: none; color: var(--text-soft); font-size: .9375rem; font-weight: 600; cursor: pointer; }
+.graders button[aria-pressed="true"] { background: var(--foil-lavender); color: var(--bg); font-weight: 750; }
+.tiles[data-wear] { grid-template-columns: repeat(6, minmax(0, 170px)); gap: 14px; }
+.wear { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; min-height: var(--tap); padding: 18px 6px 14px; border: 0; border-radius: 16px; background: linear-gradient(180deg, color-mix(in oklab, var(--foil-lavender) var(--m), var(--surface-hover)), var(--surface-raised)); color: var(--text); cursor: pointer;
+    box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--foil-lavender) 62%, var(--border-control)), inset 0 2px 0 var(--sheen); transition: transform var(--dur-fast) var(--ease-out); }
+.wear[aria-pressed="true"] { background: var(--foil-lavender); color: var(--bg); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--foil-lavender); }
+.wide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 14px; margin-top: 14px; }
+.wide .wear { justify-content: center; padding: 12px 8px; }
+
+.graded { display: flex; align-items: stretch; gap: 30px; margin-top: 18px; }
+.card { flex: none; align-self: flex-start; width: 190px; }
+.grades { flex: 0 1 28rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: start; gap: 12px; }
+.grades button { min-height: 62px; padding: 0; border: 0; border-radius: 11px; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control); color: var(--text); font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
+.grades button:hover { background: var(--surface-hover); }
+.grades button[data-lower] { color: var(--text-soft); font-size: 1.0625rem; }
+.grades button[aria-pressed="true"] { background: var(--foil-lavender); color: var(--bg); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--foil-lavender); }
+
+/* Price: common limits in one row, then exact ones. */
+.amounts { display: flex; flex-wrap: wrap; gap: 6px; max-width: 40rem; margin-top: var(--space-2); }
+.amounts button { flex: 1 1 auto; min-width: var(--tap); min-height: var(--tap); padding: 0 4px; border: 0; border-radius: 11px; background: color-mix(in oklab, var(--foil-gold) 14%, var(--surface-raised)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--foil-gold) 55%, var(--border-control)); color: var(--text); font-size: .9375rem; font-weight: 700; cursor: pointer; }
+.amounts button[aria-pressed="true"] { background: var(--foil-gold); color: var(--bg); box-shadow: none; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); max-width: 40rem; margin-top: var(--space-3); }
+.fields label { display: block; min-width: 0; color: var(--text-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.fields input { display: block; width: 100%; min-height: 46px; margin-top: 6px; padding: 0 14px; border: 1px solid var(--border-control); border-radius: 13px; background: var(--bg); color: var(--text); font: inherit; font-size: 1rem; }
+.fields input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fields[data-money] input:not(:placeholder-shown) { border-color: var(--foil-gold); font-weight: 650; }
+.fields input[aria-invalid="true"] { border-color: var(--error); }
+.error { display: flex; gap: var(--space-2); margin-top: var(--space-2); color: var(--error-text); font-size: var(--text-sm); }
+
+@media (min-width: 56.01rem) { .panel { width: fit-content; min-width: min(100%, 44rem); } }
+@media (max-width: 56rem) {
+    .tiles[data-wear] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 40rem) {
+    .panel { padding: 6px 14px 14px; border-radius: 18px; scroll-margin-block: var(--space-3) calc(5rem + env(safe-area-inset-bottom, 0px)); }
+    .head p { font-size: 1rem; }
+    .tiles, .tiles[data-wear] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: var(--space-1); }
+    .tile { padding: 7px 7px 0; }
+    .caption { margin-inline: -4px; padding: 8px 0 10px; }
+    .caption b, .wear b { font-size: .9375rem; }
+    .caption small, .wear small { font-size: .8125rem; }
+    .graders { margin-top: 0; }
+    .tiles[data-wear], .wide { gap: 8px; margin-top: 10px; }
+    .wear { gap: 6px; padding: 10px 4px 9px; }
+    .wide .wear { padding: 10px 6px; }
+    .graded { gap: 13px; margin-top: 12px; }
+    .card { width: 128px; }
+    .grades { flex: 1; grid-template-columns: repeat(auto-fit, minmax(2.75rem, 1fr)); gap: 7px; }
+    .grades button { min-height: var(--tap); font-size: 1.0625rem; }
+    .grades button[data-lower] { font-size: .875rem; }
+    .amounts { gap: 5px; margin-top: 0; }
+}
+@media (max-width: 23.5rem) {
+    .panel { padding-inline: 12px; }
+    .amounts { gap: 4px; }
+    .amounts button { padding: 0 2px; font-size: .875rem; }
+    .tiles { gap: 7px; }
+    .tile { padding: 6px 6px 0; }
+    .caption b { font-size: .84375rem; }
+    .caption small { font-size: .75rem; }
+}
+@media (prefers-reduced-motion: reduce) { .tile, .wear { transition: none; } .tile:hover, .wear:hover { transform: none; } }

@@ -96,6 +96,15 @@ const lock = `SET XACT_ABORT ON; BEGIN TRANSACTION;
 DECLARE @status int;
 EXEC @status = sys.sp_getapplock @Resource='observation_writes', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
 IF @status < 0 THROW 51001, 'Observation writer busy', 1;`;
+// A version without a true picture keeps one row that counts how often it was missed. It stays filed under
+// the PKMNPrices card, the one our own reviewed pictures are matched to, once that catalog has named it.
+const saved = (path: string) => `JSON_VALUE(target.payload,'$.${path}')`;
+export const countedGap = `CASE WHEN JSON_VALUE(s.payload,'$.kind')='missing-front' THEN
+      JSON_MODIFY(JSON_MODIFY(JSON_MODIFY(s.payload,'$.count',ISNULL(TRY_CONVERT(int,${saved("count")}),1)+s.seen),
+        '$.firstSeen',ISNULL(${saved("firstSeen")},CONVERT(varchar(33),target.recorded_at,126))),
+        '$.printing.catalogId',CASE WHEN ${saved("printing.catalogId")} LIKE 'pkmnprices-%' THEN ${saved("printing.catalogId")} ELSE JSON_VALUE(s.payload,'$.printing.catalogId') END)
+      ELSE s.payload END`;
+export const newGap = "CASE WHEN JSON_VALUE(s.payload,'$.kind')='missing-front' THEN JSON_MODIFY(s.payload,'$.count',s.seen) ELSE s.payload END";
 export function mergeStatement(t: Table) {
     const ordered = t === "search_runs" || t === "search_decisions";
     const revision = (prefix: string) => `COALESCE(TRY_CONVERT(bigint,JSON_VALUE(${prefix}payload,'$.revision')),0)`;
@@ -112,17 +121,18 @@ export function mergeStatement(t: Table) {
     // replaces the legacy snapshot, so previous decision joins stay intact.
     const keyUpdate = t === "search_runs" ? "row_key=s.row_key, " : "";
     const match = t === "search_runs" ? `target.run_slot=${slot("s.")}` : "target.row_key=s.row_key";
+    const gaps = t === "catalog_photo_labels";
     const partition = t === "search_runs" ? slot("") : "row_key";
     return `
-    ;WITH src AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY ${partition} ORDER BY ${order}) AS rn FROM #incoming WHERE kind='${t}')
+    ;WITH src AS (SELECT *,ROW_NUMBER() OVER(PARTITION BY ${partition} ORDER BY ${order}) AS rn,COUNT(*) OVER(PARTITION BY ${partition}) AS seen FROM #incoming WHERE kind='${t}')
     MERGE dbo.${t} AS target USING
     (SELECT * FROM src WHERE rn=1 AND NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=src.seller_key)
        ${t === "grade_results" ? "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure WHERE grade_key=src.row_key)" : ""}
        ${t === "search_decisions" ? `AND (src.search_id IS NULL OR EXISTS(SELECT 1 FROM dbo.search_runs r WHERE r.search_id=src.search_id AND ${revision("r.")}=${revision("src.")}
            AND (${kind("r.")}<>'live-run' OR ${kind("src.")}='live-finding')))` : ""}) AS s
     ON ${match}
-    ${t === "shared_assessments" || t === "ai_costs" ? "" : `WHEN MATCHED${newer} THEN UPDATE SET ${keyUpdate}payload=s.payload, recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key${unlink}`}
-    WHEN NOT MATCHED THEN INSERT (row_key,search_id,item_id,seller_key,payload) VALUES(s.row_key,s.search_id,s.item_id,s.seller_key,s.payload);`;
+    ${t === "shared_assessments" || t === "ai_costs" ? "" : `WHEN MATCHED${newer} THEN UPDATE SET ${keyUpdate}payload=${gaps ? countedGap : "s.payload"}, recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key${unlink}`}
+    WHEN NOT MATCHED THEN INSERT (row_key,search_id,item_id,seller_key,payload) VALUES(s.row_key,s.search_id,s.item_id,s.seller_key,${gaps ? newGap : "s.payload"});`;
 }
 
 export async function persist(rows: Observation[]) {

@@ -33,6 +33,9 @@ export const isVerifiedCatalogPhoto = (url: string) => Object.values(verifiedPho
 
 const EDITIONS = ["first-edition", "unlimited", "shadowless"];
 export type PhotoEdition = NonNullable<CatalogChoice["imageEdition"]>;
+/** The editions a set was printed in. A set printed once has only the standard printing. */
+export const editionsOf = (set: string): PhotoEdition[] => !isTwoEditionSet(set) ? ["unlimited"]
+    : /^base(?: set)?$/.test(setKey(set)) ? ["first-edition", "shadowless", "unlimited"] : ["first-edition", "unlimited"];
 /** The edition key used by our reference library. A modern single-edition card
  * uses the standard printing; an unspecified vintage edition remains open. */
 export function referenceEdition(set: string, selected?: string | null, record?: PhotoEdition): PhotoEdition | undefined {

@@ -14,6 +14,10 @@ test("missing reference audit stores only an exact catalog identity including fi
     assert.notEqual(a!.key,gapObservation({...input,printing:{...input.printing,edition:"shadowless"}})!.key);
     assert.notEqual(a!.key,gapObservation({...input,printing:{...input.printing,finish:"holo"}})!.key);
     assert.notEqual(a!.key,gapObservation({...input,reason:"load-failed"})!.key);
+    // One version is one row, whichever screen or catalog missed its picture and however its number is written.
+    assert.equal(a!.key,gapObservation({...input,where:"search-choices",shown:"close-up",printing:{...input.printing,catalogId:"base1-5",number:"5/102",set:"Base"}})!.key);
+    assert.equal(gapObservation({...input,shown:"outline"})!.data.shown,"outline");
+    assert.equal(gapObservation({...input,shown:"photo"}),null);
     assert.equal(gapObservation({...input,where:"other"}),null);
     assert.equal(gapObservation({...input,printing:{...input.printing,catalogId:"bad/id"}}),null);
 });

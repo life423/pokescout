@@ -7,7 +7,7 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { priceResearchSummary } from "../pricing/research-budget.ts";
 import { pkmnCatalogImage } from "../search/pkmnprices-catalog.ts";
-import { labelCatalogPhoto, type PhotoLabel } from "../search/catalog-photo-edition.ts";
+import { labelCatalogPhoto, PHOTO_CHECK, type PhotoLabel } from "../search/catalog-photo-edition.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts";
 import { rowEdition } from "../../shared/movers/photo.ts";
@@ -36,10 +36,11 @@ export const SAVE_EVERY = 25;
 /** Consecutive failures with no answer at all that end a run early. */
 export const STOP_AFTER_FAILURES = 8;
 
-/** edition: which printing the photo shows, for a card printed in more than one ("unknown" when its marks don't say). */
-export interface BackupEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown" }
+/** edition: which printing the photo shows, for a card printed in more than one ("unknown" when its marks don't say).
+ * editionCheck: the PHOTO_CHECK that decided it. */
+export interface BackupEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown"; editionCheck?: number }
 /** backup: TCGdex's scan of the card, asked when PKMNPrices has none of this printing. */
-export interface ImageEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown"; backup?: BackupEntry }
+export interface ImageEntry { url: string | null; checkedAt: string; edition?: PhotoEdition | "unknown"; editionCheck?: number; backup?: BackupEntry }
 export interface ImageCacheDocument { version: 1; entries: Record<string, ImageEntry> }
 export interface ImageCache {
     load(): Promise<ImageCacheDocument>;
@@ -144,6 +145,11 @@ function verifiedPhoto(row: MoverRow): string | null {
     const edition = rowEdition(row);
     return edition && row.number ? printingPhoto({ name: nameWords(row.name), number: row.number, set: row.set, image: null }, edition) : null;
 }
+/** An edition decided by an older check is decided again, except a stamp it saw: it missed stamps but never made one up. */
+function forgetOldChecks(document: ImageCacheDocument) {
+    for (const entry of Object.values(document.entries)) for (const photo of [entry, entry.backup])
+        if (photo && photo.edition !== "first-edition" && photo.editionCheck !== PHOTO_CHECK) delete photo.edition;
+}
 /** The picture a row shows: a reviewed scan, else PKMNPrices', else TCGdex's, each only when it shows the row's edition. */
 function pictureFor(row: MoverRow, entry: ImageEntry | undefined): string | null {
     const edition = rowEdition(row);
@@ -159,6 +165,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     const cache = options.cache ?? createImageCache();
     const now = options.now ?? (() => new Date());
     const document = await cache.load();
+    forgetOldChecks(document);
     const ids = shownIds(snapshot);
     const time = now().getTime();
     const known = (id: string) => {
@@ -249,7 +256,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     const log = options.log ?? logWrongEdition;
     for (const [id, set] of unlabeled) {
         const entry = document.entries[id]!;
-        try { entry.edition = await label(entry.url!, set) ?? "unknown"; counts.editionChecks++; }
+        try { entry.edition = await label(entry.url!, set) ?? "unknown"; entry.editionCheck = PHOTO_CHECK; counts.editionChecks++; }
         catch (error) { counts.editionFailed = (counts.editionFailed ?? 0) + 1; console.warn(`Movers photo edition check failed for ${entry.url}: ${error instanceof Error ? error.message : String(error)}`); continue; }
         // Each printing of this product the photo doesn't show goes on the wrong-edition list (once, when checked).
         const wrong = new Map<PhotoEdition, MoverRow>();
@@ -263,7 +270,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
     for (const [id, rows] of rowsOf) {
         const entry = document.entries[id];
         if (!entry?.backup?.url || entry.backup.edition !== undefined || !rows.some(row => rowEdition(row) && !pictureFor(row, entry))) continue;
-        try { entry.backup.edition = await label(entry.backup.url, rows[0]!.set) ?? "unknown"; counts.editionChecks++; }
+        try { entry.backup.edition = await label(entry.backup.url, rows[0]!.set) ?? "unknown"; entry.backup.editionCheck = PHOTO_CHECK; counts.editionChecks++; }
         catch (error) { counts.editionFailed = (counts.editionFailed ?? 0) + 1; console.warn(`Movers photo edition check failed for ${entry.backup.url}: ${error instanceof Error ? error.message : String(error)}`); }
     }
     if (counts.found || counts.missed || counts.editionChecks || counts.backupLooked) await cache.save(document);
@@ -293,8 +300,8 @@ export function imageCountsText(counts: ImageRunCounts): string {
         `credits ${counts.credits ?? "unknown"}.`;
 }
 
-/** True when a shown card lacks a picture, so a boot-time fill is worth trying. */
+/** True when a boot-time fill is worth trying: a shown card lacks a picture, or has one an older edition check may have allowed. */
 export function missingImages(snapshot: MoversSnapshot): boolean {
     const shown = new Set(shownIds(snapshot));
-    return Object.values(snapshot.lists).some(rows => rows.some(row => shown.has(row.tcgplayerId) && !row.imageUrl));
+    return Object.values(snapshot.lists).some(rows => rows.some(row => shown.has(row.tcgplayerId) && (!row.imageUrl || rowEdition(row))));
 }

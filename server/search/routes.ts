@@ -5,6 +5,8 @@ import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
+import { cardPeek } from "./card-peek.ts";
+import { rateLimit } from "../lib/hardening.ts";
 import { SearchInterpretationError } from "./interpret.ts";
 import { aiSpending, aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
@@ -17,13 +19,13 @@ import type { SearchAccess } from "../accounts/search-access.ts";
 import { waitForRoute } from "./wait-for-route.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 
-export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion,
+export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
     shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
-    details?: typeof getSearchListingDetails; chat?: typeof askListingQuestion;
+    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; chat?: typeof askListingQuestion;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
     const router = Router();
     const runs = createSearchRuns({ search, ...run }, shutdownSignal);
@@ -86,6 +88,21 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
             const [{ settledUsd, heldUsd }, calls] = await Promise.all([spending(searchId), ebayCalls(searchId).catch(() => null)]);
             res.json({ searchId, costUsd: settledUsd, pendingUsd: heldUsd, ebayCalls: calls });
         } catch { res.status(503).json({ error: "The search cost could not be read right now." }); }
+    });
+    // The card in the search box, for the pictures in its choices. Those are extras, so a failure is just no card.
+    const peeks = rateLimit({ windowMs: 60_000, max: 120 }), fullPeeks = rateLimit({ windowMs: 60_000, max: 20 });
+    router.get("/peek", (req, res, next) => (req.query.full ? fullPeeks : peeks)(req, res, next), async (req, res) => {
+        res.set("Cache-Control", "no-store");
+        const gone = new AbortController();
+        const leave = () => { if (!res.writableEnded) gone.abort(); };
+        res.once("close", leave);
+        const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(req.query.full ? 15_000 : 6_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        try { const card = await waitForRoute(signal, () => peek(req.query, signal)); if (!res.destroyed) res.json({ card }); }
+        catch (error) {
+            if (res.destroyed) return;
+            if (error instanceof SearchInputError) res.status(400).json({ error: error.message });
+            else res.json({ card: null });
+        } finally { res.off("close", leave); }
     });
     router.post("/interpret", async (req, res) => {
         res.set("Cache-Control", "no-store");

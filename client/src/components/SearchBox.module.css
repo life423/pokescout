@@ -1,0 +1,53 @@
+/* The search box: the request in plain words, its prompts, and the Find button.
+   Each kind keeps one color here and in its choices: cyan is the card, lavender its condition, gold its price. */
+.box { composes: orbit from "./Orbit.module.css"; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 76px; padding: 10px 10px 10px 24px; border-radius: 22px;
+    background: var(--surface-panel); border: 1px solid var(--border-control); box-shadow: var(--lift); }
+.box:has(textarea:focus) { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* One quiet line of foil at rest; the orbit takes over while the box is lit. */
+.box::after { content: ""; position: absolute; left: 22px; right: 22px; bottom: -1px; height: 1px; background: var(--foil); opacity: .55; pointer-events: none; transition: opacity 600ms var(--ease-out); }
+.box[data-orbit]::after { opacity: 0; }
+.glow { composes: glow from "./Orbit.module.css"; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.request { flex: 1 1 0; min-width: min(100%, 9rem); display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; cursor: text; }
+.field { flex: 0 1 auto; min-width: 2rem; display: grid; }
+.field:has(textarea:placeholder-shown) { min-width: min(100%, 17rem); }
+.drawn, .field textarea { grid-area: 1 / 1; min-width: 0; margin: 0; padding: 7px 0; border: 0; font: inherit; font-size: 1.375rem; font-weight: 550; line-height: 34px; letter-spacing: normal; word-spacing: .08em; white-space: pre-wrap; overflow-wrap: break-word; }
+.drawn { color: var(--text); pointer-events: none; user-select: none; }
+/* As wide as the words themselves, so a lit word never moves the text around it. */
+.drawn > span { margin-inline: -3px; padding: 3px; border-radius: 7px; color: var(--word); background: color-mix(in oklab, var(--word) 15%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; animation: lit 260ms var(--ease-out); }
+.drawn > span[data-open] { box-shadow: 0 0 0 1.5px var(--word); }
+@keyframes lit { from { background: color-mix(in oklab, var(--word) 55%, transparent); } }
+.drawn { min-height: 48px; }
+.field textarea { width: 100%; height: 100%; outline: 0; resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--focus); }
+.field textarea::placeholder { color: var(--text-muted); font-weight: 450; }
+.field textarea::selection { color: transparent; background: color-mix(in oklab, var(--focus) 35%, transparent); }
+[data-kind] { --word: var(--foil-cyan); }
+[data-kind="condition"] { --word: var(--foil-lavender); }
+[data-kind="price"] { --word: var(--foil-gold); }
+
+.prompts { display: flex; flex-wrap: wrap; align-items: center; margin-block: -4px; }
+/* The button is a full 44 px to touch; only the pill inside it is drawn. */
+.prompt { min-width: 44px; min-height: var(--tap); padding: 0 6px 0 0; border: 0; background: none; color: var(--word); font: inherit; font-size: 1.0625rem; font-weight: 550; text-align: left; cursor: pointer; }
+.prompt > span { display: inline-block; padding: 3px 11px; border: 1px dashed color-mix(in oklab, currentColor 60%, transparent); border-radius: 9px; line-height: 26px; overflow-wrap: anywhere; transition: background-color var(--dur-fast) var(--ease-out); }
+.prompt[data-set] > span { border-style: solid; border-color: transparent; background: color-mix(in oklab, var(--word) 15%, transparent); }
+.prompt:hover > span { background: color-mix(in oklab, var(--word) 22%, transparent); }
+.prompt[aria-expanded="true"] > span { border: 1px solid currentColor; box-shadow: 0 0 0 1px currentColor; }
+.prompt:focus-visible { outline: none; }
+.prompt:focus-visible > span { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Its word is in the box. The button stays for the keyboard and screen readers, and shows itself when it has focus. */
+.prompt[data-written]:not(:focus-visible) { position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 40rem) {
+    .box { min-height: 60px; gap: 6px; padding: 6px 6px 6px 14px; border-radius: 18px; }
+    /* A page edge can sit right beside the box. */
+    .glow { inset: 0; }
+    .request { display: block; }
+    .drawn, .field textarea { padding: 7px 0; font-size: 1.1875rem; line-height: 32px; }
+    .drawn { min-height: 46px; }
+    .prompts { margin-block: -9px -5px; }
+    .prompt { font-size: .875rem; }
+    .prompt > span { padding: 1px 7px; border-radius: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .drawn > span { animation: none; } .prompt > span { transition: none; } }
+@media (forced-colors: active) { .field textarea { color: CanvasText; } .drawn { visibility: hidden; } }

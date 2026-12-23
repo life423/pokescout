@@ -43,9 +43,10 @@ test("Find keeps a collector's condition and moves only newly kept photos to the
         await brand.waitFor();
         assert.equal(await brand.evaluate(el => getComputedStyle(el).animationName), "none");
         const condition = page.getByRole("button", { name: /^Condition/ }).first();
+        await page.getByRole("button", { name: "Add a detail" }).click();
         await condition.click();
         const group = page.locator('[data-option="condition"]');
-        for (const label of ["Near mint", "Lightly played", "Moderately played", "Heavily played", "Damaged", "Exclude damaged", "Mint"]) {
+        for (const label of ["Near mint", "Lightly played", "Moderately played", "Heavily played", "Damaged", "Any but damaged", "Mint"]) {
             const pick = group.getByRole("button", { name: label, exact: true });
             if (width < 1000) await pick.tap();
             else await pick.press("Enter");

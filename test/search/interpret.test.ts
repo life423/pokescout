@@ -432,16 +432,33 @@ test("unsupported language does not silently become an English query", () => {
 });
 test("explicit price limits cannot be silently omitted, while best-deal wording remains supported", () => {
     for (const input of ["Charizard under $50", "Charizard under 50", "Charizard 50 dollars"])
-        assert.throws(() => validateInterpretation(reading(), input), /Price limits/);
+        assert.throws(() => validateInterpretation(reading(), input), /read that price/);
     assert.equal(validateInterpretation(reading(), "Find the best deal on Charizard").criteria.name, "Charizard");
 });
 
-test("typed budgets direct users to price controls before any AI request", async () => {
-    let calls = 0;
-    const plan = createSearchInterpreter({ interpret: async () => { calls++; return reading(); } });
-    for (const input of ["Mewtwo under $40", "Mewtwo between 20 and 40", "Mewtwo at least 15 dollars"])
-        await assert.rejects(plan(input), /Minimum and Maximum price fields/);
-    assert.equal(calls, 0);
+test("a typed budget becomes the price range, and the AI never sees it", async () => {
+    const seen: string[] = [];
+    const plan = createSearchInterpreter({ interpret: async text => { seen.push(text); return reading({ name: "Mewtwo" }); } });
+    for (const [input, minPrice, maxPrice] of [["Mewtwo under $40", undefined, 40], ["Mewtwo between 20 and 40", 20, 40], ["Mewtwo at least 15 dollars", 15, undefined]] as const) {
+        const { criteria, input: kept } = await plan(input);
+        assert.deepEqual([criteria.minPrice, criteria.maxPrice, kept], [minPrice, maxPrice, input]);
+    }
+    assert.deepEqual(new Set(seen), new Set(["Mewtwo"]));
+    // Two different limits, or a price with no card, are questions rather than guesses.
+    await assert.rejects(plan("Mewtwo under $40 under $60"), /read that price/);
+    await assert.rejects(plan("under $40"), /card's name/);
+    assert.equal(seen.length, 3);
+});
+test("shorthand and \"or better\" reach the search as the condition, edition and grade they mean", async () => {
+    const plan = (answer: object) => createSearchInterpreter({ interpret: async () => reading({ name: "Charizard", ...answer }) });
+    assert.equal((await plan({})("Charizard near mint or better")).criteria.condition, "mint-or-near-mint");
+    assert.equal((await plan({})("Charizard LP or better")).criteria.condition, "lightly-played-or-better");
+    assert.equal((await plan({})("Charizard no damage")).criteria.condition, "exclude-damaged");
+    assert.equal((await plan({ edition: "first-edition" })("Charizard 1st ed")).criteria.edition, "first-edition");
+    assert.deepEqual((({ grader, grade }) => [grader, grade])((await plan({ grader: "BGS", grade: "9.5" })("Charizard beckett 9.5")).criteria), ["BGS", "9.5"]);
+    const notMint = await plan({})("Charizard not mint");
+    assert.equal(notMint.criteria.condition, undefined, "\"not mint\" never becomes mint");
+    assert.match(notMint.notes[0]!, /not mint/);
 });
 test("AI unavailability never silently skips interpretation and aborted inputs do no work", async () => {
     const plan = createSearchInterpreter({ interpret: async () => { throw new Error("provider details"); } });

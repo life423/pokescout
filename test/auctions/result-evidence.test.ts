@@ -139,8 +139,9 @@ test("time and price display fail closed, even when another amount is present", 
         {...label,finish:"reverse-holo"}]) {
         assert.equal(supportedForecast(auctionCard(base,{slabLabel} as ListingReview,graded,sold)!), null);
     }
-    const incomplete = {...market(),salesCoverage:{sampled:20,complete:false}};
-    assert.equal(supportedForecast(auctionCard(base,raw("moderately-played"),criteria,incomplete)!), null);
+    // Without a dated sale, a limited sample cannot say how far back it reaches.
+    const undatedSample = {...market(),salesCoverage:{sampled:20,complete:false}};
+    assert.equal(supportedForecast(auctionCard(base,raw("moderately-played"),criteria,undatedSample)!), null);
     const undated = market();
     undated.conditions[0]!.windowDays = null;
     assert.equal(supportedForecast(auctionCard(base,raw("moderately-played"),criteria,undated)!), null);
@@ -173,4 +174,18 @@ test("display preserves a reported zero, an omitted count and a positive count f
         const result = auctionCard(details, raw("near-mint"), criteria, null)!;
         assert.equal(displayBid(result, Date.parse(details.retrievedAt!)).count, count ?? null);
     }
+});
+
+test("a busy card's limited sample still supports an estimate, and says how many days it covers", () => {
+    const busy = (sales: string[], count = 13) => ({ ...market("MP", count), checkedAt: "2026-12-23T21:30:00Z",
+        sales: sales.map(soldOn => ({ soldOn })), salesCoverage: { sampled: 180, complete: false } }) as unknown as CardValue;
+    const read = raw("moderately-played");
+    const card = auctionCard(base, read, criteria, busy(["2026-12-22", "2026-12-14"]))!;
+    assert.equal(card.evidence?.forecast, "supported");
+    assert.equal(supportedForecast(card)?.amount, 364);
+    assert.deepEqual([card.evidence?.salesUsed, card.evidence?.windowDays], [13, 10]);
+    // Never a longer reach than the window the sales were counted in, and still never on too few sales.
+    assert.equal(auctionCard(base, read, criteria, busy(["2026-05-01"]))!.evidence?.windowDays, 90);
+    assert.equal(supportedForecast(auctionCard(base, read, criteria, busy(["2026-12-14"], 4))!), null);
+    assert.equal(auctionCard(base, read, criteria, busy(["2026-12-14"], 4))!.evidence?.forecast, "insufficient");
 });

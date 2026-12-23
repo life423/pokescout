@@ -51,6 +51,16 @@ export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
 }
 
+// Early sets have no code, era or other spelling to register, only a name.
+const EARLY_SETS = new Set(["base set", "jungle", "fossil", "base set 2", "team rocket", "gym heroes", "gym challenge", "neo genesis", "neo discovery", "neo revelation", "neo destiny",
+    "legendary collection", "expedition", "expedition base set", "aquapolis", "skyridge", "celebrations", "evolutions", "151", "evolving skies"]);
+/** Whether typed words are a whole expansion name. A lone word that is also a card or an everyday word doesn't count. */
+export function isExpansionName(words: string): boolean {
+    const text = plainText(words);
+    if (EARLY_SETS.has(canonicalBaseSet2(text))) return true;
+    return Boolean(knownExpansionName(words)) && !/^(?:dragon|sandstorm|xy|sm|swsh|bw|dp|hgss|\w* ?promos?)$/.test(text);
+}
+
 export function canonicalBaseSet2(key: string): string {
     return /^(?:2000 )?(?:game )?base (?:set (?:2|ii)|ii)$/.test(key) ? "base set 2" : key;
 }
