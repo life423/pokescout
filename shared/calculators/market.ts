@@ -37,6 +37,8 @@ export interface FlipMarket {
     sample?: boolean;
     /** True when the search ended before every card was checked. */
     partial?: boolean;
+    /** The search that checks the next batch of cards, when there is one. */
+    next?: string;
 }
 
 export interface FlipSettings { costs: FlipCosts; targets: FlipTargets }

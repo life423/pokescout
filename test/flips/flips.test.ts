@@ -13,6 +13,7 @@ import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
 import { getAiUsageContext } from "../../server/ai/usage-context.ts";
 import { findFlips, FLIP_CREDIT_CAP, NEAREST_PRICED, PRICED_CARDS, type FlipDependencies } from "../../server/flips/run.ts";
+import { mostPopular } from "../../server/movers/popular.ts";
 import { flipParameters, flipQuery, PHOTO_CHECKS, type FlipCandidate } from "../../server/flips/search.ts";
 import { getProviderContext } from "../../server/lib/provider-context.ts";
 
@@ -161,16 +162,16 @@ test("a set name lists its dearest cards; other words go to the card finder", as
     const find = async () => ({ input: "", options: [{ catalogId: `pkmnprices-${detail.id}`, name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" as const, firstEdition: false, edition: null, image: null }], target: null, notes: [], truncated: false });
     const asked: unknown[] = [];
     const printings = async (query: unknown) => { asked.push(query); return (await find()).options; };
-    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find, printings });
+    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find, printings, popular: async () => [] });
     assert.equal(set.label, "Base Set");
     assert.deepEqual(set.target, { kind: "graded", grader: "PSA", grade: "9", qualifier: null });
     assert.equal(paths.filter(path => path.startsWith("/cards?")).length, 1);
     assert.match(paths[1]!, /set_id=463.*sort=price_desc.*per_page=22/);
-    const one = await flipCatalog("charizard 4/102", undefined, { get, find: async () => { throw new Error("a typed number needs no AI"); }, printings });
+    const one = await flipCatalog("charizard 4/102", undefined, { get, find: async () => { throw new Error("a typed number needs no AI"); }, printings, popular: async () => [] });
     assert.equal(one.label, "Charizard");
     assert.deepEqual(asked, [{ name: "charizard", number: "4/102" }]);
     assert.equal(one.cards.length, 1);
-    assert.equal((await flipCatalog("the fire dragon", undefined, { get, find, printings })).label, "Charizard");
+    assert.equal((await flipCatalog("the fire dragon", undefined, { get, find, printings, popular: async () => [] })).label, "Charizard");
     assert.deepEqual(pricedPrintings(detail)[0]!.guide, { NM: 1000.69, LP: 520.93, MP: 371.21, HP: 270.86 });
 });
 
@@ -207,7 +208,7 @@ test("a listing two cards both claim counts once", async () => {
 test("a set's gallery cards come with it", async () => {
     const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
     const lists: string[] = [];
-    await flipCatalog("Crown Zenith", undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], get: async (path: string) => {
+    await flipCatalog("Crown Zenith", undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], popular: async () => [], get: async (path: string) => {
         if (path.startsWith("/sets?")) return { data: [{ id: 1, name: "Crown Zenith: Galarian Gallery" }, { id: 2, name: "Crown Zenith" }, { id: 3, name: "Zenith" }] };
         if (!path.startsWith("/cards?")) return detail;
         lists.push(path);
@@ -215,4 +216,22 @@ test("a set's gallery cards come with it", async () => {
     } });
     assert.deepEqual(lists.map(path => /set_id=(\d+)/.exec(path)![1]), ["1", "2"]);
     assert.ok(lists.every(path => path.includes("per_page=11")));
+});
+
+test("popular cards start from what sells most often, a batch at a time", async () => {
+    const row = (id: number, sales30d: number, price = 100, printing = "Holofoil") => ({ tcgplayerId: String(id), printing, price, sales30d });
+    assert.deepEqual(mostPopular([row(1, 5), row(2, 50), row(2, 9, 300, "1st Edition Holofoil"), row(3, 90, 40), row(4, 0)]).map(card => [card.tcgplayerId, card.printing]), [["2", "Holofoil"], ["1", "Holofoil"]]);
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const asked: string[] = [];
+    const deps = { find: async () => { throw new Error("no card finder"); }, printings: async () => [], popular: async () => Array.from({ length: 30 }, (_, index) => row(index + 1, 100 - index)),
+        get: async (path: string) => {
+            const id = /tcg_player_id=(\d+)/.exec(path)?.[1];
+            if (id) asked.push(id);
+            return id ? { data: [{ id: Number(id), tcg_player_id: Number(id) }] } : { ...detail, id: Number(/cards\/(\d+)/.exec(path)![1]) };
+        } };
+    const first = await flipCatalog("Popular cards", undefined, deps);
+    assert.deepEqual([first.cards.length, first.next, asked[0]], [22, "Popular cards 2", "1"]);
+    assert.deepEqual(first.cards[0]!.only, ["Holofoil"]);
+    const last = await flipCatalog("popular cards 2", undefined, deps);
+    assert.deepEqual([last.cards.length, last.next, asked[22]], [8, undefined, "23"]);
 });

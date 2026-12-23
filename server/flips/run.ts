@@ -113,7 +113,7 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
     const { catalog, browse, quoteShipping, prices, photos, now } = { ...LIVE, ...dependencies };
     // The AI limits of a raw search: 25 cents in all.
     return withShippingDestination(() => withProviderContext({ searchId, creditCap: FLIP_CREDIT_CAP, browseMode: "interactive-card-search" }, () => withAiUsageContext({ searchId, rawSearch: true }, async () => {
-        const { label, target, cards } = await catalog(query, signal);
+        const { label, target, cards, next } = await catalog(query, signal);
         const wanted = byWorth(cards).slice(0, FLIP_CARDS);
         const failures: unknown[] = [];
         let stopped = false, answered = 0;
@@ -173,6 +173,6 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
                 listings: copies.map(({ listing }) => listing),
             }];
         }));
-        return { label, cards: found, ...(failures.length > 0 && { partial: true }) };
+        return { label, cards: found, ...(next && { next }), ...(failures.length > 0 && { partial: true }) };
     })));
 }

@@ -2,6 +2,7 @@ import type { MoversSnapshot } from "../../shared/movers/types.ts";
 import { candidates, rankMovers } from "./rank.ts";
 import { createHistoryStore, recordDay, withHistory, type HistoryStore } from "./history.ts";
 import { maxRequestsFromEnv, scanJustTcg, type ScanOptions, type ScanStop } from "./scan.ts";
+import { createPopularStore, mostPopular, type PopularStore } from "./popular.ts";
 import { createMoversStore, type MoversStore } from "./store.ts";
 import { imageCountsText, missingImages, resolveMoverImages, type ImageCache, type ImageLookup, type ImageRunCounts } from "./images.ts";
 
@@ -33,8 +34,8 @@ async function withImages(snapshot: MoversSnapshot, images: ImageOptions | undef
 }
 
 /** One scan: rank and save only when the cursor reached the end. */
-export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions; history?: HistoryStore }): Promise<RunResult> {
-    const { store, now = () => new Date(), images, history: historyStore = createHistoryStore(), ...scan } = options;
+export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions; history?: HistoryStore; popular?: PopularStore }): Promise<RunResult> {
+    const { store, now = () => new Date(), images, history: historyStore = createHistoryStore(), popular = createPopularStore(), ...scan } = options;
     const result = await scanJustTcg({ ...scan, key: options.key ?? moversKey() });
     if (!result.complete) return { saved: false, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length };
     const pool = candidates(result.cards);
@@ -47,6 +48,8 @@ export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: 
         await historyStore.save(history);
         ranked = withHistory(ranked, history, today);
     } catch { /* the details panel hides its chart until the next scan */ }
+    // Flip searches start from the busiest cards; without a new list they keep the last one.
+    await popular.save(mostPopular(pool.map(({ base }) => base))).catch(() => {});
     const pictured = await withImages(ranked, images, now);
     await store.save(pictured.snapshot);
     return { saved: true, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length, images: pictured.counts };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
+import { POPULAR_QUERY } from "../../../../shared/flips.ts";
 import { Drawer } from "../Drawer";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipCosts } from "./FlipCosts.tsx";
@@ -114,18 +115,19 @@ export function FlipPage({ load = loadFlips }: {
         {!place.query ? <>
             <section className={styles.intro}>
                 <h1>Buy it now.<br />Resell it for more.</h1>
-                <p className={styles.lead}>Search a set or one card. You'll see what to buy on eBay today, what it should resell for, and the most to pay.</p>
+                <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Start with the cards that sell most often, or pick a set or card.</p>
+                <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
                 {box}
                 <Goals settings={settings} onChange={openGoals} />
             </section>
-            <h3>Start with a set</h3>
+            <h3>Or start with a set</h3>
             <ul className={styles.sets}>{SETS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
                 <span className={styles.fan} aria-hidden="true">{art.map(id => <img key={id} src={`/favorites/${id}.png`} alt="" decoding="async" />)}</span>
                 <b>{name}</b>
             </button></li>)}</ul>
         </> : <>
             {(!card || single) && box}
-            {result.state === "loading" && <div className={styles.loading} role="status"><p>Reading what's for sale on eBay. A whole set can take a minute.</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div>}
+            {result.state === "loading" && <div className={styles.loading} role="status"><p>Reading what's for sale on eBay. This can take a minute.</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div>}
             {result.state === "error" && <div className={styles.empty} role="alert">
                 <h1>Flips didn't load</h1><p className={styles.lead}>Check your connection and try again.</p>
                 <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>
@@ -134,8 +136,9 @@ export function FlipPage({ load = loadFlips }: {
                 <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : "Check the spelling, or search the set's name."}</p>
             </div>}
             {market && entries.length > 0 && (card
-                ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
+                ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : market.label === "popular cards" ? "All flips" : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
                 : <FlipResults label={market.label} entries={entries} settings={settings} onGoals={openGoals} onOpen={openCard} />)}
+            {market?.next && !place.card && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>Check more fast-selling cards</button>}
         </>}
         <Drawer open={goalsOpen} onClose={() => setGoalsOpen(false)} title="Goals and costs">
             {goalsOpen && <FlipCosts settings={settings} onSave={next => { setSettings(next); saveSettings(next); setGoalsOpen(false); }} />}

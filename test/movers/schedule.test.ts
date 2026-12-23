@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { MIN_POPULAR_PRICE, type PopularCard } from "../../server/movers/popular.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -88,8 +89,13 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
     const store = memoryStore();
     let kept: PriceHistory = { version: 1, days: ["2026-12-19"], prices: {} };
     const history = { async load() { return kept; }, async save(value: PriceHistory) { kept = value; } };
-    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history });
+    let busiest: readonly PopularCard[] = [];
+    const popular = { async load() { return []; }, async save(cards: readonly PopularCard[]) { busiest = cards; } };
+    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular });
     assert.equal(done.saved, true);
+    // Flip searches start from the busiest cards of the same scan.
+    assert.ok(busiest.length > 0);
+    assert.ok(busiest.every((card, index) => card.price >= MIN_POPULAR_PRICE && card.sales30d <= (busiest[index - 1]?.sales30d ?? Infinity)));
     // Today's prices are kept for the details chart, and every row carries its 31-day line ending today.
     assert.deepEqual(kept.days, ["2026-12-19", "2026-12-20"]);
     const row = Object.values(store.value!.lists).flat()[0]!;
