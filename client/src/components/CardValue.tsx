@@ -434,7 +434,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
 
     return <figure className={styles.graph}>
         {head}
-        <div ref={graphRef} className={styles.graphBox} data-short={!estimates || undefined} style={{ minHeight: 240 }}>
+        <div ref={graphRef} className={styles.graphBox} style={{ minHeight: 240 }}>
             {/* Drawn only once its width is known, so it never paints at a guessed size first. */}
             {width > 0 && <svg key={view} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
                 onPointerMove={follow} onPointerDown={follow} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={step} onBlur={() => setHover(null)}>
@@ -446,7 +446,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
             </svg>}
-            {hover && <div className={styles.tip} style={{ left: `${x(hover) / W * 100}%` }} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
+            {hover && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
                 <strong>{dayLabel(hover)} · {what}</strong>
                 {comparing ? <>
@@ -460,7 +460,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
                     <span><i />{soldText}</span>
                 </>}
             </div>}
-            {!hover && <p className={styles.tipHint}>Touch the chart to read a day.</p>}
+            <p className={styles.tipHint} data-hidden={hover ? true : undefined}>Touch the chart to read a day.</p>
         </div>
         {!comparing && estimates && (single || !pokescoutLine.length) && <p className={styles.legend}><span>{single ? <><span className={styles.keyPokescout} />Pokescout estimate · {dayLabel(single.date)} · {money(single.price)}</>
             : "No Pokescout estimate in this range"}</span></p>}
