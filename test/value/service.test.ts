@@ -148,13 +148,13 @@ const datedExamples = [
 ] as const;
 
 type DatedExample = readonly [number, string, string, string, string, string, string?];
-async function datedFixture(row: DatedExample, words: boolean, changes: { year?: number; number?: string; set?: string; priceName?: string; cardNumber?: string; typedName?: string; typedWords?: string; localId?: string; omitSet?: boolean } = {}) {
+async function datedFixture(row: DatedExample, words: boolean, changes: { year?: number; number?: string; set?: string; priceName?: string; cardNumber?: string; typedName?: string; typedWords?: string; localId?: string; omitSet?: boolean; variants?: object } = {}) {
     const [year, name, number, set, priceSet, setId, typedSet = set] = row;
     const [local, total] = number.split("/");
     const localId = changes.localId ?? local;
     const printedNumber = changes.cardNumber ?? number;
     const typedName = changes.typedName ?? name;
-    const card = { id: setId + "-" + localId, localId, name, set: { id: setId, name: set }, variants: { holo: true } };
+    const card = { id: setId + "-" + localId, localId, name, set: { id: setId, name: set }, variants: changes.variants ?? { holo: true } };
     const setDetail = { ...card.set, cardCount: { official: Number(total) || 0 }, releaseDate: String(changes.year ?? year) + "-01-01" };
     const dated = async (request: CatalogQuery) => resolveCatalog(request, {
         preferred: null, ready: async () => {}, read: async () => null, write: async () => {},
@@ -213,7 +213,7 @@ const reviewedSets: DatedExample[] = [
     [2026, "Weedle", "1/86", "Chaos Rising", "ME04: Chaos Rising", "me04"],
     [2026, "Tropius", "1/84", "Pitch Black", "ME05: Pitch Black", "me05"],
     [2026, "Heracross", "1/103", "Delta Reign", "ME06: Delta Reign", "me06"],
-    [2026, "Pikachu", "7/128", "30th Celebration", "ME: 30th Celebration", "30th"],
+    [2026, "Cherrim", "7/128", "30th Celebration", "ME: 30th Celebration", "30th"],
     [2017, "Lunala GX", "66/149", "Sun & Moon", "SM Base Set", "sm1", "SM Base Set"],
     [2014, "Venusaur ex", "1/146", "XY", "XY Base Set", "xy1", "XY Base Set"],
     [2021, "Charizard", "4/102", "Celebrations Classic Collection", "Celebrations: Classic Collection", "cel25cc", "Celebrations: Classic Collection"],
@@ -302,6 +302,18 @@ test("collectors' short names find the Classic Collection reprints, never the ma
     for (const words of [false, true]) for (const cardNumber of ["2/25", "#2", ""]) {
         const main: DatedExample = [2021, "Reshiram", "2/25", "Celebrations", "Celebrations", "cel25"];
         assert.deepEqual((await datedFixture(main, words, { cardNumber })).options.map(o => [o.number, o.set]), [["2/25", "Celebrations"]]);
+    }
+});
+
+test("a finish the two catalogs disagree on never hides a dated card", async () => {
+    const cherrim: DatedExample = [2026, "Cherrim", "7/128", "30th Celebration", "ME: 30th Celebration", "30th"];
+    for (const words of [false, true]) for (const omitSet of [false, true]) {
+        const { options } = await datedFixture(cherrim, words, { omitSet, variants: { normal: true } });
+        assert.deepEqual(options.map(o => [o.name, o.number, o.finish]), [["Cherrim", "7/128", "holo"]]);
+    }
+    for (const [typed, count] of [["holo", 1], ["reverse holo", 0]] as const) {
+        const { options } = await datedFixture(cherrim, true, { variants: { normal: true }, typedWords: `2026 Cherrim 7/128 30th Celebration ${typed} SGC 9` });
+        assert.equal(options.length, count, typed);
     }
 });
 

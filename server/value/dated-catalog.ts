@@ -127,6 +127,8 @@ export async function valueCatalog(query: CatalogQuery, options?: Parameters<typ
     const classic = number && mayBeClassic
         && Object.values(classicNumbers).some(([printedName, printed]) => sameCatalogName(printedName, name) && matchesNumber(number, printed));
     const request = { ...query, name, ...(set && { set }) };
+    // With a number typed, the price record settles the finish. TCGdex's own can be wrong.
+    if (number) delete request.finish;
     if (classic) delete request.number;
     else if (number && gallery(number)) request.number = number.split("/")[0];
     const result = await lookup(request, { ...options, preferred: null });
@@ -156,7 +158,9 @@ export function matchesDatedCard(reference: CatalogChoice, card: Identity) {
 }
 
 export function matchesDatedOption(reference: CatalogChoice, option: Identity & { finish: CatalogChoice["finishes"][number] }, requested?: string | null) {
-    return matchesDatedCard(reference, option) && reference.finishes.includes(option.finish) &&
+    // The two catalogs often disagree on a card's finish (30th Celebration above all). The name,
+    // set, number and year already name one card, so its price record says which finishes exist.
+    return matchesDatedCard(reference, option) &&
         (!requested || matchesNumber(requested, option.number));
 }
 

@@ -363,7 +363,9 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
             options = options.filter(wanted);
         }
         if (dated) options = options.filter(option => choices.some(reference => matchesDatedOption(reference, option, criteria.number)));
-        if (criteria.finish && criteria.finish !== "any" && (dated || options.some(o => o.finish === criteria.finish)))
+        // A finish the collector typed must match. One filled in from the catalog is only a preference.
+        const typedFinish = dated && /\b(?:holo|reverse|foil)/i.test(input);
+        if (criteria.finish && criteria.finish !== "any" && (typedFinish || options.some(o => o.finish === criteria.finish)))
             options = options.filter(o => o.finish === criteria.finish);
         const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
