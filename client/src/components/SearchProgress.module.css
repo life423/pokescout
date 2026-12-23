@@ -86,10 +86,10 @@
 .trayAction { margin-left: auto; color: var(--quiet-action); font-size: var(--text-xs); }
 .trayToggle:hover .trayAction { color: var(--text); }
 .trayPhotos { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; padding: 0; list-style: none; animation: arrive 260ms var(--ease-out) both; }
-.trayPhotos li { display: grid; justify-items: center; gap: 6px; max-width: 96px; cursor: zoom-in; }
+.trayPhotos li { display: grid; align-content: start; justify-items: center; gap: 6px; max-width: 96px; cursor: zoom-in; }
 .trayPhotos img { width: 36px; height: 49px; border-radius: 5px; object-fit: cover; filter: grayscale(1); opacity: .6; transition: filter 300ms ease, opacity 300ms ease; }
 .trayPhotos li:hover img, .trayPhotos li:focus-visible img { filter: none; opacity: 1; }
-.trayPhotos .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 1px 8px; }
+.trayPhotos .chip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; padding: 1px 8px; overflow: hidden; border-radius: 10px; white-space: normal; text-align: center; }
 .trayPhotos li:focus-visible, .sheet li:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 8px; }
 
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
