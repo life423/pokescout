@@ -10,22 +10,29 @@ const FINISH_VARIANTS: Record<Finish, RegExp> = {
 
 export type PriceVariant = { label: string; finish: Finish; first: boolean };
 
-// Some PKMNPrices rows name only the edition. The English Jungle and Fossil
-// checklists separate the holo and regular rares by collector number. Require
-// both parts of the fraction plus matching rarity before using an unlabeled finish.
+// Some PKMNPrices rows name only the edition. The early sets' checklists separate the holo and regular rares by
+// collector number. Require both parts of the fraction plus matching rarity before using an unlabeled finish.
+// Each set's printed total and first and last regular rare; where given, its last uncommon and common too.
+const REGULAR: Record<string, { total: number; rares: readonly [number, number]; uncommons?: number; commons?: number }> = {
+    Jungle: { total: 64, rares: [17, 32], uncommons: 48, commons: 64 }, Fossil: { total: 62, rares: [16, 30], uncommons: 45, commons: 57 },
+    // Trainers and Energy break the rarity order in these, so only the holo rares at the front are kept out.
+    "Team Rocket": { total: 82, rares: [18, 82] }, "Gym Heroes": { total: 132, rares: [20, 132] }, "Gym Challenge": { total: 132, rares: [21, 132] },
+    "Neo Genesis": { total: 111, rares: [20, 111] }, "Neo Discovery": { total: 75, rares: [18, 75] },
+    "Neo Revelation": { total: 64, rares: [15, 64] }, "Neo Destiny": { total: 105, rares: [17, 105] },
+};
 function numberedNonHolo(detail: Record<string, unknown>): boolean {
-    if (!object(detail.set)) return false;
-    const jungle = detail.set.name === "Jungle";
-    if (!jungle && detail.set.name !== "Fossil") return false;
+    const set = object(detail.set) && typeof detail.set.name === "string" && Object.hasOwn(REGULAR, detail.set.name) ? REGULAR[detail.set.name] : undefined;
+    if (!set) return false;
     const local = /^(\d+)(?:\/(\d+))?$/.exec(String(detail.number ?? ""));
     const full = /^(?:(\d+)\/)?(\d+)$/.exec(String(detail.total_set_number ?? ""));
     if (!local || !full) return false;
     const n = Number(local[1]), total = Number(full[2]);
-    if (total !== (jungle ? 64 : 62) || local[2] && Number(local[2]) !== total || full[1] && Number(full[1]) !== n) return false;
+    if (total !== set.total || local[2] && Number(local[2]) !== total || full[1] && Number(full[1]) !== n) return false;
+    const [first, last] = set.rares, within = (from: number, to: number) => n >= from && n <= to;
     switch (detail.rarity) {
-        case "Rare": return jungle ? n >= 17 && n <= 32 : n >= 16 && n <= 30;
-        case "Uncommon": return jungle ? n >= 33 && n <= 48 : n >= 31 && n <= 45;
-        case "Common": return jungle ? n >= 49 && n <= 64 : n >= 46 && n <= 57;
+        case "Rare": return within(first, last);
+        case "Uncommon": return set.uncommons ? within(last + 1, set.uncommons) : within(first, last);
+        case "Common": return set.uncommons && set.commons ? within(set.uncommons + 1, set.commons) : within(first, last);
         default: return false;
     }
 }
