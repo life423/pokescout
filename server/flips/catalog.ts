@@ -1,6 +1,6 @@
 import { SLAB_TEXT, typedSlab } from "../../shared/card-search.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
-import { catalogSetName, setKey } from "../../shared/sets.ts";
+import { setKey, setSearchNames } from "../../shared/sets.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { ProviderError } from "../lib/http.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
@@ -42,16 +42,21 @@ export function pricedPrintings(detail: unknown): FlipPrinting[] {
 export async function flipCatalog(query: string, signal?: AbortSignal, { get, find, printings: exact }: CatalogDependencies = { get: pkmnPricesGet, find: findCardForValue, printings: printingOptions }): Promise<FlipCatalog> {
     const slab = typedSlab(query), text = query.replace(SLAB_TEXT, " ").replace(/\s+/g, " ").trim();
     let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
-    const key = setKey(catalogSetName(text));
     // "Celebrations: Classic Collection" keeps both halves here; elsewhere the part before a colon is a set code.
     const names = (name: string) => [setKey(name), setKey(name.replace(/:/g, " "))];
-    const wantedSets = [key, ...SUBSETS.map(subset => `${key} ${subset}`)];
-    const sets = key ? rows(await get("/sets?" + new URLSearchParams({ name: key, language: "English", per_page: "8", page: "1" }), 24 * 7))
-        .filter(set => typeof set.name === "string" && names(set.name).some(name => wantedSets.includes(name))) : [];
+    // The catalog may keep the short name ("Expedition") or leave out the series ("Dragon" for "EX Dragon").
+    const written = [...new Set([...setSearchNames(text), ...setSearchNames(text.replace(/^ex\s+/i, ""))])], keys = written.map(setKey);
+    const wantedSets = keys.flatMap(key => [key, ...SUBSETS.map(subset => `${key} ${subset}`)]);
+    let sets: Row[] = [];
+    for (const name of written) {
+        sets = rows(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: "8", page: "1" }), 24 * 7))
+            .filter(set => typeof set.name === "string" && names(set.name).some(key => wantedSets.includes(key)));
+        if (sets.length) break;
+    }
     signal?.throwIfAborted();
     let label = query, ids: number[], wanted: ((entry: FlipPrinting) => boolean) | null = null;
     if (sets.length) {
-        label = String((sets.find(set => setKey(set.name) === key) ?? sets[0]!).name).replace(/^[a-z0-9]+:\s*/i, "");
+        label = String((sets.find(set => keys.includes(setKey(set.name))) ?? sets[0]!).name).replace(/^[a-z0-9]+:\s*/i, "");
         const lists = await Promise.all(sets.map(set => get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
             condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(Math.ceil(FLIP_CARDS / sets.length)), page: "1" }), 24)));
         ids = lists.flatMap(list => rows(list).map(row => row.id as number));

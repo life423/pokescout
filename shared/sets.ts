@@ -37,8 +37,10 @@ export function canonicalBaseSet2(key: string): string {
 // A set's name as a lookup key, so the price sources' spellings match:
 // "SWSH09: Brilliant Stars" and "Brilliant Stars" are the same set, and a
 // printing in the name ("Base Set (Shadowless)") is still Base Set.
-export function setKey(name: string): string {
-    return canonicalBaseSet2((knownExpansionName(name) ?? name)
+export const setKey = (name: string): string => writtenKey(knownExpansionName(name) ?? name);
+/** The key for a name as it's written, without joining the sources' different names for one set. */
+function writtenKey(name: string): string {
+    return canonicalBaseSet2(name
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .toLowerCase()
@@ -58,6 +60,13 @@ const SHORTENED: [catalog: string, written: string][] = [["Expedition Base Set",
 export const sellerSetName = (set: string) => SHORTENED.find(([catalog]) => setKey(catalog) === setKey(set))?.[1] ?? knownExpansionName(set)?.replace(/^EX /, "") ?? set;
 /** The catalog name for a shortened set name; any other name is returned unchanged. */
 export const catalogSetName = (name: string) => SHORTENED.find(([, written]) => setKey(written) === setKey(name))?.[0] ?? name;
+
+// Names PKMNPrices files a set under when they aren't the printed one.
+const FILED: Record<string, string> = { "Sun & Moon": "SM Base Set", "Wizards Black Star Promos": "WoTC Promo" };
+/** What to look a set up by in a catalog that matches names literally: as written first, then its
+ * other names. setKey is only for comparing: "ex dragon" finds nothing where the set is "Dragon". */
+export const setSearchNames = (set: string): string[] =>
+    [...new Set([set, sellerSetName(set), catalogSetName(set), FILED[knownExpansionName(set) ?? ""] ?? set].map(writtenKey).filter(Boolean))];
 
 // Full English expansion names, for telling which set a photo note is about. An era that
 // prefixes other sets' names ("Sun & Moon: Team Up") is left out, because it settles nothing.

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CatalogQuery, CatalogResolution } from "./catalog.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { catalogSetName, setKey } from "../../shared/sets.ts";
+import { catalogSetName, setKey, setSearchNames } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
@@ -109,11 +109,14 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
         // A full card fraction targets the small candidate set without paying
         // for a separate set search. Set-only searches need a targeted set ID.
         if (query.set && !query.number) {
-            const sets = page(await get("/sets?" + new URLSearchParams({ name: setKey(query.set), language: "English", per_page: String(MAX_CARDS), page: "1" })));
-            truncated ||= sets.truncated;
-            setIds = [...new Set(sets.rows.filter(value => object(value) && id(value.id) && text(value.name) && value.language === "English" && sameSet(value.name, query.set!))
-                .map(value => { const set = value as RecordValue; setDetails.set(set.id, set); return set.id as number; }))];
-            if (!setIds.length) return empty(truncated ? "ambiguous" : "not-found", truncated);
+            for (const name of setSearchNames(query.set)) {
+                const sets = page(await get("/sets?" + new URLSearchParams({ name, language: "English", per_page: String(MAX_CARDS), page: "1" })));
+                truncated ||= sets.truncated;
+                setIds = [...new Set(sets.rows.filter(value => object(value) && id(value.id) && text(value.name) && value.language === "English" && sameSet(value.name, query.set!))
+                    .map(value => { const set = value as RecordValue; setDetails.set(set.id, set); return set.id as number; }))];
+                if (setIds.length) break;
+            }
+            if (!setIds?.length) return empty(truncated ? "ambiguous" : "not-found", truncated);
         }
         const candidates: CatalogChoice[] = [];
         const buckets = setIds ?? [undefined];
