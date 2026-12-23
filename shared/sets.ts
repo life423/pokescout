@@ -18,13 +18,34 @@ for (const { code, era, names } of [
         "Celestial Storm", "Lost Thunder", "Team Up", "Unbroken Bonds", "Unified Minds", "Cosmic Eclipse"] },
     { code: "SWSH", era: "Sword & Shield", names: ["Sword & Shield", "Rebel Clash", "Darkness Ablaze", "Vivid Voltage", "Battle Styles", "Chilling Reign",
         "Evolving Skies", "Fusion Strike", "Brilliant Stars", "Astral Radiance", "Lost Origin", "Silver Tempest"] },
+    { code: "XY", era: "XY", names: ["XY", "Flashfire", "Furious Fists", "Phantom Forces", "Primal Clash", "Roaring Skies", "Ancient Origins", "BREAKthrough", "BREAKpoint",
+        "Fates Collide", "Steam Siege", "Evolutions"] },
+    { code: "SV", era: "Scarlet & Violet", names: ["Scarlet & Violet", "Paldea Evolved", "Obsidian Flames", "Paradox Rift", "Temporal Forces", "Twilight Masquerade", "Stellar Crown",
+        "Surging Sparks", "Journey Together", "Destined Rivals"] },
+    { code: "ME", era: "Mega Evolution", names: ["Mega Evolution", "Phantasmal Flames", "Perfect Order", "Chaos Rising", "Pitch Black", "Delta Reign"] },
 ]) for (const [index, name] of names.entries()) {
     const codes = [code + (index + 1), code + String(index + 1).padStart(2, "0")];
     register(name, ...codes, ...codes.map(numbered => numbered + " " + name), code + " " + name, era + " " + name);
 }
-register("Evolutions", "XY Evolutions", "XY12 Evolutions", "XY12");
-register("Flashfire", "XY Flashfire", "XY02 Flashfire", "XY2 Flashfire");
-register("Roaring Skies", "XY Roaring Skies", "XY06 Roaring Skies", "XY6 Roaring Skies");
+register("XY", "XY Base Set");
+register("Sword & Shield", "SWSH01 Sword & Shield Base Set", "Sword & Shield Base Set");
+register("Scarlet & Violet", "SV01 Scarlet & Violet Base Set", "Scarlet & Violet Base Set");
+// Sets between the numbered ones, which the catalog files as "SV: Paldean Fates".
+for (const [code, era, names] of [
+    ["SM", "Sun & Moon", ["Shining Legends", "Dragon Majesty", "Hidden Fates", "Detective Pikachu"]],
+    ["SWSH", "Sword & Shield", ["Champion's Path", "Shining Fates", "Crown Zenith"]],
+    ["XY", "XY", ["Generations", "Double Crisis"]],
+    ["SV", "Scarlet & Violet", ["Paldean Fates", "Shrouded Fable", "Prismatic Evolutions", "Black Bolt", "White Flare"]],
+    ["ME", "Mega Evolution", ["Ascended Heroes", "30th Celebration"]],
+] as [string, string, string[]][]) for (const name of names) register(name, code + " " + name, era + " " + name);
+// Promo sets whose cards print the era in their number (SM241, SWSH179), and what the catalog calls them.
+const CODED_PROMOS = new Set<string>();
+for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", "SWSH Sword & Shield"], ["XY"], ["BW", "Black & White", "Black and White"],
+    ["HGSS", "HeartGold SoulSilver", "HeartGold & SoulSilver"], ["DP", "Diamond & Pearl", "Diamond and Pearl"]]) {
+    const promo = `${name} Black Star Promos`;
+    CODED_PROMOS.add(promo);
+    register(promo, ...[name, ...eras].flatMap(era => ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Cards"].map(kind => `${era} ${kind}`)));
+}
 
 export function knownExpansionName(value: string): string | undefined {
     return expansionNames.get(plainText(value).replace(/^pokemon /, "").replace(/\b(sun|sword) and (moon|shield)\b/, "$1 $2"));
@@ -49,6 +70,21 @@ function writtenKey(name: string): string {
         .replace(/\b(pokemon|shadowless|1st edition|first edition|unlimited)\b/g, " ")
         .replace(/[^a-z0-9]+/g, " ")
         .trim());
+}
+
+// Cards that came in a set's packs with numbers of their own (RC32/RC32, GG70/GG70).
+const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer gallery|shiny vault)$/i;
+/** Whether two names can both be right for one card. The card shows only its main set's symbol, so "Generations" and "Radiant
+ * Collection" both fit "Generations: Radiant Collection", and a plain "Black Star Promo" fits any promo with the era in its
+ * number. The card's number is compared separately, and tells those apart. */
+export function setsAgree(a: string, b: string): boolean {
+    // A code paired with another set's title ("SWSH02: Fusion Strike") stays a different name.
+    const whole = (name: string) => plainText(knownExpansionName(name) ?? name);
+    const halves = [a, b].map(name => SUBSET.exec(name.trim())?.slice(1).map(whole) ?? null);
+    if (halves[0] && halves[1]) return halves[0].every((half, index) => half === halves[1]![index]);
+    if (halves[0] ? halves[0].includes(whole(b)) : halves[1]?.includes(whole(a))) return true;
+    const generic = (name: string) => /^(?:pokemon )?black star promos?$/.test(plainText(name)), coded = (name: string) => CODED_PROMOS.has(knownExpansionName(name) ?? "");
+    return generic(a) && coded(b) || generic(b) && coded(a);
 }
 
 // Catalog names that sellers and slab labels shorten: nearly every listing and
