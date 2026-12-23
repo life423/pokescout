@@ -126,7 +126,8 @@ test("Grade requires both sides and keeps notes through the result and owner his
     const note = { kind: "question", said: "Scratch?", answer: "The photo shows a faint scratch.", changedGrade: false };
     const result = { id: "grade1", status: "graded", card: null, psa: 6, cgc: 6.5, condition: "LP", confidence: "high",
         areas: [], costUsd: null, summary: "Minor edge wear.", noteAnswers: [note], savedToGrades: true };
-    let submitted;
+    let submitted, thumbnail;
+    const drawn = () => page.waitForFunction(() => [...document.images].some(i => i.src.startsWith("blob:") && i.complete && i.naturalWidth > 0));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
@@ -135,7 +136,10 @@ test("Grade requires both sides and keeps notes through the result and owner his
             submitted = route.request().postDataJSON().photos;
             return route.fulfill({ json: result });
         }
-        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [{ ...result, title: "My Pichu", answers: [note], gradedAt: "2026-01-01T00:00:00Z" }] });
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [{ ...result, title: "My Pichu", thumbnailUrl: "/api/my-grades/grade1/thumbnail", answers: [note], gradedAt: "2026-01-01T00:00:00Z" }] });
+        // The server refuses any request without the app's marker, image tags included.
+        if (url.pathname === "/api/my-grades/grade1/thumbnail") return route.request().headers()["x-pokemon-flipper"] === "1"
+            ? route.fulfill({ contentType: "image/png", body: thumbnail }) : route.fulfill({ status: 403, json: { error: "refused" } });
         if (url.pathname === "/api/my-grades/grade1") return route.fulfill({ json: result });
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { unlimited: true } });
         return route.continue();
@@ -168,6 +172,7 @@ test("Grade requires both sides and keeps notes through the result and owner his
     await page.getByRole("alert").waitFor();
     const photo = async x => ({ name: "card.png", mimeType: "image/png", buffer: await page.screenshot({ clip: { x, y: 0, width: 630, height: 880 } }) });
     const first = await photo(790);
+    thumbnail = first.buffer;
     await chooser(front, first);
     await button(/^1\..*taken/).waitFor();
     assert.ok(await grade.isDisabled());
@@ -190,9 +195,13 @@ test("Grade requires both sides and keeps notes through the result and owner his
     await audit("result");
     await button("View my grades").click();
     await page.getByText("My Pichu", { exact: true }).waitFor();
+    await drawn();
     await audit("mine");
     await page.getByText("My Pichu", { exact: true }).click();
     await page.getByText(note.answer).waitFor();
+    await drawn();
+    assert.ok(await page.getByRole("img", { name: "Your card" }).isVisible());
+    await audit("saved");
     await button("Grade another card").click();
     await grade.waitFor();
     assert.ok(await grade.isDisabled());

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
+import { GradePhoto } from "./GradePhoto.tsx";
 import styles from "./MyGrades.module.css";
 
 const formatGrade = (value: number | null) => value === null ? "–" : Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -96,7 +97,7 @@ function Row({ grade, selecting, checked, menuOpen, renaming, busy, onToggle, on
     const condition = grade.condition ? CONDITION_NAMES[grade.condition] : "–";
     return <li className={styles.row} data-checked={checked || undefined}>
         {selecting ? <label className={styles.check}><input type="checkbox" checked={checked} onChange={onToggle} /><span className={styles.visuallyHidden}>Select {name}</span></label>
-            : grade.thumbnailUrl ? <img className={styles.thumb} src={grade.thumbnailUrl} alt="" loading="lazy" /> : <span className={styles.thumb} aria-hidden="true" />}
+            : <GradePhoto className={styles.thumb} src={grade.thumbnailUrl} alt="" />}
         {renaming ? <RenameField grade={grade} busy={busy} onSave={onRename} onCancel={onRenameEnd} />
             : <button type="button" className={styles.open} onClick={selecting ? onToggle : onOpen}>
                 <span className={styles.name}>{name}</span>

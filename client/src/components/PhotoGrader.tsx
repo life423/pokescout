@@ -13,6 +13,7 @@ import { GuidedCapture } from "./scanner/GuidedCapture";
 import { unchangedEvidence, type GradeReview } from "./scanner/ReviewScreen";
 import { referenceFor, stillFromFile } from "./scanner/frames";
 import { NotesAnswered, GradeResultActions } from "./scanner/NotesAnswered";
+import { GradePhoto } from "./collection/GradePhoto";
 import { GradeHistory } from "./collection/GradeHistory";
 import guide from "./scanner/GradeGuide.module.css";
 import { ScanValue } from "./ScanValue";
@@ -237,7 +238,7 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
     </div>;
     return <div className={styles.result}>
         <div className={styles.hero}>
-            {front && <img className={styles.heroPhoto} src={front} alt="Your card" />}
+            {front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
             <div className={styles.heroText}>
                 <p className={styles.eyebrow}>Estimated grade</p>
                 <h2 className={styles.cardName} tabIndex={-1} ref={heading}>{cardLine || "Your card"}</h2>

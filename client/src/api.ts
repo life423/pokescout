@@ -94,6 +94,13 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     return body as T;
 }
 
+/** A private image under /api, which needs the app's marker header. */
+export async function fetchImage(url: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await reach(url, { signal });
+    if (!response.ok) throw new ApiRequestError(`Request failed (${response.status})`);
+    return response.blob();
+}
+
 /** Grade one card from the user's own photos: a front, an optional back and close-ups. The photos are kept as training data. */
 export function gradeCardPhotos(photos: { front: string; back: string; notes?: string | null; closeUps?: string[];
     capture?: import("../../shared/scanner/capture-bundle.ts").CaptureHint[] }, signal?: AbortSignal): Promise<PhotoGradeResult> {
