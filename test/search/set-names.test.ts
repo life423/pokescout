@@ -51,12 +51,12 @@ test("the catalog's names agree with what the card and its seller say", () => {
     for (const [filed, seen] of [["XY - Fates Collide", "Fates Collide"], ["SV03: Obsidian Flames", "Obsidian Flames"], ["SV: Paldean Fates", "Paldean Fates"], ["SV: Scarlet & Violet 151", "151"],
         ["ME01: Mega Evolution", "Mega Evolution"], ["ME: 30th Celebration", "30th Celebration"], ["SM - Team Up", "Team Up"], ["SV10: Destined Rivals", "Scarlet & Violet Destined Rivals"],
         ["Generations: Radiant Collection", "Radiant Collection"], ["Generations: Radiant Collection", "Generations"], ["Crown Zenith: Galarian Gallery", "Crown Zenith"], ["SWSH12: Silver Tempest Trainer Gallery", "Silver Tempest"],
-        ["SM Promos", "SM Black Star Promos"], ["SM Promos", "Black Star Promo"], ["SM Promos", "Promo"], ["SWSH: Sword & Shield Promo Cards", "SWSH Black Star Promos"]] as const) {
+        ["SM Promos", "SM Black Star Promos"], ["SM Promos", "Black Star Promo"], ["SM Promos", "Promo"], ["SM Promos", "Sm"], ["XY Promos", "XY"], ["SWSH: Sword & Shield Promo Cards", "SWSH Black Star Promos"]] as const) {
         assert.ok(same("set", seen, filed), `${seen} / ${filed}`);
         assert.ok(!conflicts("set", filed, seen), `${filed} / ${seen}`);
     }
     for (const [filed, seen] of [["XY - Fates Collide", "Steam Siege"], ["SV03: Obsidian Flames", "SV04 Obsidian Flames"], ["Generations: Radiant Collection", "Legendary Treasures: Radiant Collection"],
         ["Generations: Radiant Collection", "Evolutions"], ["SWSH12: Silver Tempest Trainer Gallery", "Lost Origin"], ["SM Promos", "SWSH Black Star Promos"], ["SM Promos", "Wizards Black Star Promos"],
-        ["Celebrations: Classic Collection", "Celebrations"], ["ME: 30th Celebration", "30th Celebration: Classic Collection"], ["SV: Scarlet & Violet Promo Cards", "Black Star Promo"], ["Fates Collide", "Promo"]] as const)
+        ["Celebrations: Classic Collection", "Celebrations"], ["ME: 30th Celebration", "30th Celebration: Classic Collection"], ["SV: Scarlet & Violet Promo Cards", "Black Star Promo"], ["Fates Collide", "Promo"], ["SM Promos", "SWSH"], ["SM - Team Up", "SM Black Star Promos"]] as const)
         assert.ok(conflicts("set", filed, seen), `${filed} / ${seen}`);
 });

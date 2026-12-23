@@ -39,11 +39,11 @@ for (const [code, era, names] of [
     ["ME", "Mega Evolution", ["Ascended Heroes", "30th Celebration"]],
 ] as [string, string, string[]][]) for (const name of names) register(name, code + " " + name, era + " " + name);
 // Promo sets whose cards print the era in their number (SM241, SWSH179), and what the catalog calls them.
-const CODED_PROMOS = new Set<string>();
+const CODED_PROMOS = new Map<string, string>();
 for (const [name, ...eras] of [["SM", "Sun & Moon"], ["SWSH", "Sword & Shield", "SWSH Sword & Shield"], ["XY"], ["BW", "Black & White", "Black and White"],
     ["HGSS", "HeartGold SoulSilver", "HeartGold & SoulSilver"], ["DP", "Diamond & Pearl", "Diamond and Pearl"]]) {
     const promo = `${name} Black Star Promos`;
-    CODED_PROMOS.add(promo);
+    CODED_PROMOS.set(promo, plainText(name));
     register(promo, ...[name, ...eras].flatMap(era => ["Black Star Promo", "Black Star Promos", "Promo", "Promos", "Promo Cards"].map(kind => `${era} ${kind}`)));
 }
 
@@ -75,16 +75,19 @@ function writtenKey(name: string): string {
 // Cards that came in a set's packs with numbers of their own (RC32/RC32, GG70/GG70).
 const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer gallery|shiny vault)$/i;
 /** Whether two names can both be right for one card. The card shows only its main set's symbol, so "Generations" and "Radiant
- * Collection" both fit "Generations: Radiant Collection", and a plain "Black Star Promo" or "Promo" fits any promo with the era in its
- * number. The card's number is compared separately, and tells those apart. */
+ * Collection" both fit "Generations: Radiant Collection", a plain "Black Star Promo" or "Promo" fits any promo with the era in its
+ * number, and so does that era alone ("SM"). The card's number is compared separately, and tells those apart. */
 export function setsAgree(a: string, b: string): boolean {
     // A code paired with another set's title ("SWSH02: Fusion Strike") stays a different name.
     const whole = (name: string) => plainText(knownExpansionName(name) ?? name);
     const halves = [a, b].map(name => SUBSET.exec(name.trim())?.slice(1).map(whole) ?? null);
     if (halves[0] && halves[1]) return halves[0].every((half, index) => half === halves[1]![index]);
     if (halves[0] ? halves[0].includes(whole(b)) : halves[1]?.includes(whole(a))) return true;
-    const generic = (name: string) => /^(?:pokemon )?(?:black star )?promos?(?: cards?)?$/.test(plainText(name)), coded = (name: string) => CODED_PROMOS.has(knownExpansionName(name) ?? "");
-    return generic(a) && coded(b) || generic(b) && coded(a);
+    const fitsPromo = (written: string, name: string) => {
+        const era = CODED_PROMOS.get(knownExpansionName(name) ?? ""), text = plainText(written);
+        return era !== undefined && (text === era || /^(?:pokemon )?(?:black star )?promos?(?: cards?)?$/.test(text));
+    };
+    return fitsPromo(a, b) || fitsPromo(b, a);
 }
 
 // Catalog names that sellers and slab labels shorten: nearly every listing and
