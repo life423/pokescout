@@ -787,9 +787,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 onSkip={zipPrompt === "search" ? () => { skippedZip.current = true; setZipPrompt(false); void search(); } : undefined} />}
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
+            {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
+            {thumbnail(selectedCard, form.edition, form.finish) && <img className={styles.artGlow} src={thumbnail(selectedCard, form.edition, form.finish)!} alt="" aria-hidden="true" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
             <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} finish={form.finish} pulled={pulledCard === selectedCard.catalogId} />
             <div key={`info-${selectedCard.catalogId}`} className={`${styles.yourCardInfo} ${pulledCard === selectedCard.catalogId ? styles.rolledIn : ""}`}>
-                <p className={styles.matched}>Catalog reference</p>
+                <p className={styles.matched}>The card you're after</p>
                 <h3 id="your-card-name" ref={planHeading} tabIndex={-1}>{selectedCard.name}</h3>
                 <dl className={styles.specs}>
                     <div><dt>Set</dt><dd>{selectedCard.set}</dd></div>
@@ -804,7 +806,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
-                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={styles.quietButton} onClick={() => setValueOpen(true)}>See its value</button>}
+                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>Choose a finish above, then find deals.</p>}
             </div>
         </section>}
@@ -888,7 +890,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </details>}
             {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || !listingChatReady(item, reviewStates[item.id], busy)} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
             {!busy && graded && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>These listings lacked a usable label, did not match the printing or fell outside your search settings.</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
-            {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><SearchIcon /><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={styles.textButton} onClick={() => searchField.current?.focus()}>Edit search</button></div>}
+            {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
         </div>

@@ -33,8 +33,8 @@
 .stop:hover { color: var(--text); }
 
 /* Done: the fill completes in green, a check draws in, then the way to your deals rises up. */
-.action[data-state="done"] .button { color: var(--on-deal); background: var(--deal); }
-.action[data-state="done"] .fill { background: var(--deal); }
+.action[data-state="done"] .button { color: var(--on-primary); background: var(--section-find); }
+.action[data-state="done"] .fill { background: var(--section-find); }
 .check { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .button[data-finishing] .fill { animation: complete 380ms var(--ease-out) both; }
 @keyframes complete { from { transform: scaleX(.95); } to { transform: scaleX(1); } }

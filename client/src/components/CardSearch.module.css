@@ -49,8 +49,12 @@
 .chevron { color: var(--quiet-action); transition: transform 260ms var(--ease-out); }
 .chip[aria-expanded="true"] .chevron { color: var(--link); transform: rotate(180deg); }
 .chipsEnd { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-4); white-space: nowrap; }
-.quietButton { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
-.quietButton:hover { color: var(--quiet-action-hover); }
+/* Color jobs on Find: cyan is something you can do here, gold is money and value, lavender is condition, mint is only the Best pick. */
+.quietButton { min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--section-find); font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+.quietButton:hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
+.goLink { justify-self: start; white-space: nowrap; }
+.goLink::after { content: " →"; }
+.valueLink { color: var(--section-value); }
 .slide { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 340ms var(--ease-out); }
 .slide[data-open] { grid-template-rows: 1fr; }
 @media (prefers-reduced-motion: reduce) { .slide { transition: none; } }
@@ -132,7 +136,7 @@
 }
 
 /* Your card: the matched catalog printing, compact, above the results. */
-.yourCard { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 36px; align-items: center; padding: 26px 32px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
+.yourCard { position: relative; isolation: isolate; overflow: hidden; margin-top: 28px; display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); gap: 36px; align-items: center; padding: 26px 32px; border-radius: 20px; background: var(--layer-2); box-shadow: var(--elev-2); }
 .referenceArtwork { margin: 0; display: grid; gap: var(--space-2); justify-items: center; }
 .referenceArtwork > div { width: 100%; aspect-ratio: 63 / 88; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); }
 .referenceArtwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -145,7 +149,9 @@
 .cardTile small { color: var(--quiet-action); font-size: var(--text-xs); }
 .referenceArtwork figcaption { color: var(--quiet-action); font-size: var(--text-xs); line-height: 1.35; text-align: center; }
 .yourCardInfo { min-width: 0; }
-.matched { color: var(--quiet-action); font-size: var(--text-sm); }
+.artGlow { position: absolute; z-index: -1; left: -10%; top: -40%; width: 60%; height: 180%; object-fit: cover; filter: blur(60px) saturate(1.5); opacity: .4; pointer-events: none;
+    mask-image: radial-gradient(closest-side, var(--text) 25%, transparent 100%); }
+.matched { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .yourCardInfo h3 { margin-top: 6px; font-size: 2.25rem; line-height: 1.05; font-weight: 800; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .yourCardInfo h3:focus { outline: none; }
 .specs { margin: 18px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); border-block: 1px solid var(--border-soft); }
@@ -208,7 +214,7 @@
 .textButton { display: inline-flex; gap: var(--space-2); align-items: center; justify-content: center; min-height: var(--tap); padding: var(--space-2) 0; background: none; border: 0; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; text-align: left; }
 .textButton:hover { color: var(--quiet-action-hover); text-decoration: underline; text-underline-offset: 4px; }
 /* A step the user should take next gets the link color. */
-.textButton.nextStep { color: var(--link); font-weight: 600; }
+.textButton.nextStep { color: var(--section-find); font-weight: 650; }
 .footnote { padding-bottom: var(--space-5); font-size: var(--text-xs); color: var(--text-muted); }
 
 .error, .notice { border: 1px solid var(--border-control); background: var(--surface); color: var(--text); padding: var(--space-4); border-radius: var(--radius-control); margin: var(--space-5) 0; }
@@ -224,7 +230,9 @@
 .otherListings { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
 
 .candidates { margin-top: var(--space-5); }.candidateToggle { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: left; gap: var(--space-3); min-height: 52px; border: 1px solid var(--border); border-radius: var(--radius-control); background: none; padding: var(--space-3) var(--space-4); cursor: pointer; }.candidateToggle:hover { background: var(--surface); }
-.noResults { border: 1px dashed var(--border-control); border-radius: var(--radius-card); padding: var(--space-7); text-align: center; color: var(--text-muted); }.noResults svg { margin-bottom: var(--space-3); }
+.noResults { display: grid; justify-items: start; gap: var(--space-2); border-radius: 22px; padding: var(--space-6); background: var(--layer-2); box-shadow: var(--elev-2); color: var(--text-soft); }
+.noResults p { max-width: 60ch; color: var(--text); font-size: var(--text-md); }
+.noResultsIcon { display: grid; place-items: center; width: 46px; height: 46px; margin-bottom: var(--space-2); border-radius: 14px; color: var(--section-find); background: color-mix(in oklch, var(--section-find) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--section-find) 35%, transparent); }
 
 @media (max-width: 40rem) {.resultsHeader { display: block; }.timestamp { text-align: left; margin-top: var(--space-3); }.noResults { padding: var(--space-5); } }
 .appliedBudget { color: var(--text); font-size: var(--text-sm); margin-bottom: var(--space-2); }
@@ -305,13 +313,12 @@
 .summaryStages[data-done] i:nth-child(2) { background: var(--stage-search); }
 .summaryStages[data-done] i:nth-child(3) { background: var(--stage-confirm); }
 .summaryStages[data-done] i:nth-child(4) { background: var(--stage-condition); }
-.summaryStages[data-success] i:nth-child(5) { background: var(--stage-pick); }
-.summaryStages[data-success] + .summaryText strong { color: var(--stage-pick); }
+.summaryStages[data-success] i:nth-child(5) { background: var(--section-find); }
 .summaryStages[data-success] + .summaryText strong::before { content: "✓ "; }
 .summaryText { display: flex; flex-direction: column; gap: 4px; }
 .summaryText strong { font-size: var(--text-md); font-weight: 700; }
 .summaryText p { color: var(--text-soft); font-size: var(--text-sm); line-height: 1.5; }
-.summaryText .summaryBest { color: var(--verified); font-weight: 650; }
+.summaryText .summaryBest { color: var(--section-value); font-weight: 650; }
 .summaryAdmin { padding-top: var(--space-3); border-top: 1px solid var(--border-soft); color: var(--text-muted); font-size: var(--text-xs); }
 .summaryAdmin span { display: flex; justify-content: space-between; color: var(--text-soft); font-weight: 600; }
 .summaryAdmin em { font-style: normal; color: var(--text-muted); font-weight: 500; }
