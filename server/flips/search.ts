@@ -35,7 +35,7 @@ export function numberGroups(cards: readonly FlipCandidate[]): { query: string; 
     const groups: { query: string; cards: FlipCandidate[] }[] = [];
     for (const card of cards) {
         const { number } = card.printings[0]!.printing;
-        if (!/[a-z/]/i.test(number)) continue;
+        if (!/\d/.test(number) || !/[a-z/]/i.test(number)) continue;
         const last = groups.at(-1), asked = last?.query.slice(1, -1).split(",") ?? [];
         const query = `(${[...new Set([...asked, ...numbers(number)])].join(",")})`;
         if (last && query.length <= MAX_QUERY) { last.query = query; last.cards.push(card); }
@@ -47,7 +47,8 @@ export function numberGroups(cards: readonly FlipCandidate[]): { query: string; 
  * set's name, which on its own would fill the page with the set's other cards. */
 export function flipQuery({ name, number, set }: CardPrinting, target: FlipKind): string {
     const slab = target.kind === "graded" ? ` ${target.grader} ${target.grade}` : "";
-    const printing = number.includes("/") ? `(${numbers(number).join(",")})` : `${number} ${sellerSetName(set).replace(/[^\p{L}\p{N}&' ]+/gu, " ")}`;
+    // A promo's number ("SWSH020") names its set, and sellers rarely write the catalog's name for it.
+    const printing = /^[a-z]{2,}\d+$/i.test(number) ? number : number.includes("/") ? `(${numbers(number).join(",")})` : `${number} ${sellerSetName(set).replace(/[^\p{L}\p{N}&' ]+/gu, " ")}`;
     return `${canonicalCatalogName(name)} ${printing}${slab}`.replace(/\s+/g, " ").slice(0, MAX_QUERY);
 }
 export function flipParameters(card: FlipCandidate, target: FlipKind): URLSearchParams {

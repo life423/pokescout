@@ -8,7 +8,7 @@ import { parseCardSearch } from "../search/card-search.ts";
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
-import { sameCatalogName } from "../identity/catalog-name.ts";
+import { printedName } from "../identity/catalog-name.ts";
 import type { FlipKind } from "./match.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos
@@ -34,16 +34,8 @@ export async function askSeller(listingId: string, signal?: AbortSignal): Promis
     return sellerCondition((await getListingDetails(listingId, { maxAgeHours: 1, signal })).cardCondition);
 }
 
-/** The name printed on the card: the catalog's "Sylveon EX (Full Art)" reads "Sylveon EX". */
-export function printedName(name: string): string {
-    const shorter = name.replace(/\s*\([^()]*\)\s*$/, "");
-    return shorter && shorter !== name && sameCatalogName(shorter, name) ? printedName(shorter) : name;
-}
-
 export function flipCriteria(printing: CardPrinting, target: FlipKind): Required<CardSearchRequest> {
-    // A promo's own number ("SM241") settles which set it's from, and the catalog's name for that set isn't on the card.
-    const promo = /\bpromos?\b/i.test(printing.set) && /^[a-z]{2,}-?\d/i.test(printing.number);
-    return parseCardSearch({ name: printedName(printing.name), number: printing.number, set: promo ? "" : printing.set, finish: printing.finish,
+    return parseCardSearch({ name: printedName(printing.name), number: printing.number, set: printing.set, finish: printing.finish,
         edition: printing.edition ?? (isTwoEditionSet(printing.set) ? "unlimited" : "any"),
         ...(target.kind === "graded" && { grader: target.grader, grade: target.grade }) });
 }

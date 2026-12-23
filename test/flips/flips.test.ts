@@ -8,7 +8,7 @@ import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
 import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
-import { checkPhotos, flipCriteria, printedName, sellerCondition } from "../../server/flips/photos.ts";
+import { checkPhotos, sellerCondition } from "../../server/flips/photos.ts";
 import { resalePrices } from "../../server/flips/price.ts";
 import { flipsRouter } from "../../server/flips/router.ts";
 import { flipsEnabled } from "../../server/flips/enabled.ts";
@@ -76,7 +76,7 @@ test("a slab search takes only that grader and grade", () => {
 test("the eBay search names the card once, both ways its number is written, and a price range", () => {
     const umbreon = card("Umbreon ex", "60/131", "Prismatic Evolutions");
     assert.equal(flipQuery(umbreon.printing, { kind: "raw" }), "umbreon ex (60/131,060/131)");
-    assert.equal(flipQuery(card("Pikachu", "SWSH020", "SWSH: Sword & Shield Promo Cards").printing, { kind: "raw" }), "pikachu SWSH020 SWSH Sword & Shield Promo Cards");
+    assert.equal(flipQuery(card("Pikachu", "SWSH020", "SWSH: Sword & Shield Promo Cards").printing, { kind: "raw" }), "pikachu SWSH020");
     const parameters = flipParameters({ cardId: 7, printings: [umbreon] }, { kind: "raw" });
     assert.equal(parameters.get("sort"), "price");
     assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{4000},price:[32..150],priceCurrency:USD");
@@ -182,14 +182,6 @@ test("the worse of the seller's condition and the photos counts", async () => {
     const check = async (cardCondition: string | null) => (await checkPhotos(card("Pikachu", "1/200", "Test Set").printing, { kind: "raw" }, "v1|200000000001|0", SEARCH, undefined, {
         review: async () => ({ conditionAssessment: { condition: "lightly-played" } }) as never, details: async () => ({ cardCondition, price: 50, shipping: 5 }) as never, passes: () => true }))?.condition;
     assert.deepEqual([await check("Moderately played (Very good)"), await check("Near mint or better"), await check(null)], ["MP", "LP", "LP"]);
-});
-
-test("photos are checked against the name and set printed on the card", () => {
-    assert.deepEqual(["Sylveon EX (Full Art)", "Umbreon GX (Alternate Art Secret)", "Glaceon V (Alternate Full Art)", "Mew V (Secret)", "Pikachu (Cosmos Holo) (Full Art)", "Mewtwo & Mew GX", "Nidoran ♀", "Pikachu (Staff)"].map(printedName),
-        ["Sylveon EX", "Umbreon GX", "Glaceon V", "Mew V", "Pikachu (Cosmos Holo)", "Mewtwo & Mew GX", "Nidoran ♀", "Pikachu (Staff)"]);
-    const promo = flipCriteria(card("Umbreon & Darkrai GX", "SM241", "SM Promos").printing, { kind: "raw" });
-    assert.deepEqual([promo.name, promo.number, promo.set], ["Umbreon & Darkrai GX", "SM241", ""]);
-    assert.equal(flipCriteria(card("Nidorina", "101", "Nintendo Promos").printing, { kind: "raw" }).set, "Nintendo Promos");
 });
 
 test("when nothing is cheap, only the nearest few cards are priced", async () => {
