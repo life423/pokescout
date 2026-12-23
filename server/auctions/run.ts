@@ -18,6 +18,7 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import type { CardValue } from "../../shared/market-value.ts";
 import type { AuctionCard, AuctionEvent, AuctionMarket, AuctionRequest, AuctionStop } from "../../shared/auctions/types.ts";
 import { boundValue, copyIsPrinting } from "./printing.ts";
+import { auctionEvidence, observedBidCount } from "./result-evidence.ts";
 import { auctionStop } from "./stops.ts";
 import { AUCTION_FACTOR, conditionCode, likelyRange, nextBid, predictEnd } from "../../shared/auctions/predict.ts";
 import { CURRENT_METHOD, legacyItemId, type AuctionSighting, type SoldResult } from "./snapshots.ts";
@@ -105,16 +106,18 @@ export function auctionCard(details: ListingDetails, review: ListingReview, crit
     if (!details.endTime || details.price === null || !details.url) return null;
     const bids = details.bids ?? 0;
     const currentBid = details.auctionBids?.currentBid ?? details.price;
-    const next = nextBid({ currentBid, bids, minimumBid: details.auctionBids?.minimumBid });
+    const next = nextAuctionBid(details, currentBid);
     const code = criteria.grader === "raw" ? conditionCode(review.conditionAssessment?.condition) : null;
     if (criteria.grader === "raw" && !code) return null;
     const grade = code ?? `${review.slabLabel?.grader ?? criteria.grader} ${review.slabLabel?.grade ?? criteria.grade}`;
-    const soldValue = value && copyIsPrinting(review, value.printing, criteria) ? soldValueFor(value, code) : null;
+    const matches = !!value && copyIsPrinting(review, value.printing, criteria);
+    const soldValue = matches ? soldValueFor(value, code) : null;
     const features = soldValue !== null && value ? historyFeatures(value, code, soldValue, criteria.grader !== "raw", learned?.today ?? today) : null;
     const { predicted, range, method } = prediction(soldValue, features, criteria, learned?.model ?? null);
     return { id: details.id, url: details.url, title: details.title, image: details.images[0] ?? null, endTime: details.endTime,
         currentBid, bids, nextBid: next, shipping: details.shipping, seller: details.seller?.username ?? null,
         sellerFeedback: details.seller?.feedbackPercentage ?? null, grade,
+        evidence: auctionEvidence(details, review, criteria, value, matches, code),
         predicted, range, aboveUsual: predicted !== null && next > predicted, soldValue, method, features };
 }
 
@@ -142,12 +145,18 @@ export function sightingOf(card: ShownCard, criteria: Required<CardSearchRequest
 
 const cents = (amount: number) => Math.round(amount * 100);
 
+// A native current bid proves bidding has started even when the count is missing.
+function nextAuctionBid(details: ListingDetails, currentBid: number) {
+    return nextBid({ currentBid, bids: observedBidCount(details) ?? (details.auctionBids?.currentBid ? 1 : 0),
+        minimumBid: details.auctionBids?.minimumBid });
+}
+
 // The next bid is actionable now. A prediction above the maximum need not rule it out.
 function withinMaximum(details: ListingDetails, maximum: number | null): boolean {
     if (maximum == null) return true;
     const currentBid = details.auctionBids?.currentBid ?? details.price;
     if (currentBid == null || details.shipping == null) return false;
-    const next = nextBid({ currentBid, bids: details.bids ?? 0, minimumBid: details.auctionBids?.minimumBid });
+    const next = nextAuctionBid(details, currentBid);
     return cents(next) + cents(details.shipping) <= cents(maximum);
 }
 
@@ -169,7 +178,7 @@ function disagrees(details: ListingDetails, summary: ListingDetails): boolean {
     const differs = (now: unknown, before: unknown) => now !== null && now !== undefined && now !== before;
     return differs(summary.auctionBids?.currentBid ?? summary.price, details.auctionBids?.currentBid ?? details.price) ||
         differs(summary.auctionBids?.minimumBid, details.auctionBids?.minimumBid) ||
-        differs(summary.bids, details.bids) || differs(summary.shipping, details.shipping) ||
+        differs(observedBidCount(summary), observedBidCount(details)) || differs(summary.shipping, details.shipping) ||
         differs(summary.endTime && Date.parse(summary.endTime), Date.parse(details.endTime ?? "")) || summary.title.trim() !== details.title.trim();
 }
 /** When eBay gave this answer, or null when that is missing, unreadable or in the future: such a read has no known age. */
@@ -194,8 +203,10 @@ export function needsFreshRead(details: ListingDetails, summary: ListingDetails 
     const at = readAt(details, now), seen = summary && readAt(summary, now);
     if (at === null || contradicts(summary, details, now)) return true;
     const stated = (fact: unknown) => fact !== null && fact !== undefined && fact !== "";
-    const restated = summary && seen !== null && now - seen <= OFFER_QUOTE_MAX_AGE_MS && stated(summary.price) && stated(summary.bids) && stated(summary.endTime) &&
-        (stated(summary.auctionBids?.minimumBid) || !stated(details.auctionBids?.minimumBid));
+    const restated = summary && seen !== null && now - seen <= OFFER_QUOTE_MAX_AGE_MS && stated(summary.price) && observedBidCount(summary) !== null && stated(summary.endTime) &&
+        (!stated(details.auctionBids?.currentBid) || stated(summary.auctionBids?.currentBid)) &&
+        (!stated(details.auctionBids?.minimumBid) || stated(summary.auctionBids?.minimumBid)) &&
+        (!stated(details.shipping) || stated(summary.shipping));
     return now - at > OFFER_QUOTE_MAX_AGE_MS && !restated;
 }
 
@@ -212,7 +223,7 @@ const photosChecked = (review: ListingReview) => !review.preflightExcluded && re
 function pastCeiling(details: ListingDetails, ceiling: number | null): boolean {
     const currentBid = details.auctionBids?.currentBid ?? details.price;
     if (ceiling === null || currentBid == null) return false;
-    return cents(nextBid({ currentBid, bids: details.bids ?? 0, minimumBid: details.auctionBids?.minimumBid })) + cents(details.shipping ?? 0) > cents(ceiling);
+    return cents(nextAuctionBid(details, currentBid)) + cents(details.shipping ?? 0) > cents(ceiling);
 }
 
 const worthChecking = (details: ListingDetails, criteria: Required<CardSearchRequest>, now: number) =>
@@ -230,16 +241,17 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
         // Prices load beside the eBay work, inside this search's own accounting: Value's PKMNPrices
         // credits are capped at its usual 121 under this search ID, and its AI title reads share the
         // search's ledger entry (the 25-cent ceiling) instead of opening a second one.
-        const valueError = { stop: null as AuctionStop | null };
         const valued = withProviderContext({ creditCap: CREDIT_CAPS.value }, () => withAiUsageContext({ searchId, rawSearch: true },
             () => withPriceResearchSignal(signal, () => deps.value(request, criteria, signal))))
-            .then(value => boundValue(value, request.catalogId, criteria))
+            .then(candidate => {
+                const value = boundValue(candidate, request.catalogId, criteria);
+                return { value, stop: null, absence: value ? null : candidate ? "printing"
+                    : request.catalogId?.startsWith("pkmnprices-") ? "unavailable" : "unlinked" } as const;
+            })
             .catch(error => {
                 // A credit cap or a missing price only leaves predictions out. Spending records, storage
                 // or the search's used-up AI budget stop the search before any photo check.
-                const stop = auctionStop(error);
-                valueError.stop = stop;
-                return null;
+                return { value: null, stop: auctionStop(error), absence: "lookup-failed" } as const;
             });
         const items: AuctionSummary[] = [];
         for (let page = 0; page < AUCTION_PAGES; page++) {
@@ -266,13 +278,13 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (details && worthChecking(details, criteria, started.getTime())) eligible.push(details);
         }
         emit({ type: "started", searchId, found: Math.min(eligible.length, AUCTION_REVIEW_LIMIT) });
-        const value = await valued;
+        const { value, stop: valueStop, absence } = await valued;
         // Photos used on two listings can't show which copy is for sale, so those never get a paid check.
         const shared = criteria.grader === "raw" ? deps.sharedGalleries() : new Set<string>();
         const ceiling = priceCeiling(value, criteria);
         const candidates = checkOrder(byTitleHint(eligible, criteria), row => pastCeiling(row, ceiling) ? 1 : 0)
             .filter(row => !shared.has(row.id));
-        stopped ??= valueError.stop;
+        stopped ??= valueStop;
         emit({ type: "market", market: marketOf(value, criteria) });
         // Earlier searches' predictions for this card settle from the sold sales Value just read (no extra calls).
         if (value && request.catalogId) await deps.snapshots?.settle(request.catalogId, value.sales).catch(() => 0);
@@ -326,12 +338,22 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
             if (!withinMaximum(details, criteria.maxPrice)) return;
             if (!deps.passes(details, review, criteria, deps.now().getTime())) return;
             const now = deps.now().getTime();
+            if (!replayIgnoresCacheAge()) {
+                if (needsFreshRead(details, latest, now)) return;
+                // A recent summary that restated every quote fact is the source
+                // of the bid time. Do not date it to the older photo/notes read.
+                if (latest && now - Date.parse(details.retrievedAt!) > OFFER_QUOTE_MAX_AGE_MS) {
+                    details = { ...details, retrievedAt: latest.retrievedAt };
+                }
+            }
             const today = new Date(now).toISOString().slice(0, 10);
             const card = auctionCard(details, review, criteria, value, learned && { model: learned, today }, today);
             if (card && criteria.minPrice !== null && card.predicted !== null && card.shipping !== null &&
                 cents(card.predicted) + cents(card.shipping) < cents(criteria.minPrice)) return;
             if (card && Date.parse(card.endTime) > now) {
                 const { soldValue: _base, method: _method, features: _features, ...auction } = card;
+                // Explain an unavailable price on the event only. Keep prediction records unchanged.
+                if (absence && auction.evidence) auction.evidence = { ...auction.evidence, forecast: absence };
                 const sighting = sightingOf(card, criteria);
                 if (sighting) {
                     sightings.push(sighting);

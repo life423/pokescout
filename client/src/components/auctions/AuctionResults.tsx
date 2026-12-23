@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { AuctionCard, AuctionWindow } from "../../../../shared/auctions/types.ts";
-import { AUCTION_FACTOR } from "../../../../shared/auctions/predict.ts";
+import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { armSnipe, previewSnipe } from "../../api.ts";
 import type { AuctionRunState } from "./useAuctionRun.ts";
-import { endingSoon, endsAt, money, timeLeft, wholeDollars } from "./format.ts";
+import { displayBid, endingSoon, endsAt, money, readableCondition, submittedCard, supportedForecast, timeLeft, wholeDollars } from "./format.ts";
 import { auctionView } from "./view.ts";
 import styles from "./AuctionResults.module.css";
 
@@ -18,134 +18,147 @@ export interface AuctionResultsProps {
     renderActions?: (auction: AuctionCard) => ReactNode;
 }
 
-const GAP_PERCENT = Math.round((1 - AUCTION_FACTOR) * 100);
-
-function useNow(intervalMs = 30_000) {
-    const [now, setNow] = useState(() => Date.now());
-    useEffect(() => { const timer = setInterval(() => setNow(Date.now()), intervalMs); return () => clearInterval(timer); }, [intervalMs]);
-    return now;
+function useAuctionClock(auctions: AuctionCard[]) {
+    const [tick, setTick] = useState(Date.now);
+    useEffect(() => {
+        const now = Date.now();
+        const deadlines = auctions.flatMap(a => [Date.parse(a.endTime), Date.parse(a.evidence?.quoteAt ?? "") + 300_001]);
+        const next = Math.min(now + 15_000, ...deadlines.filter(time => time > now));
+        const update = () => setTick(Date.now());
+        const timer = setTimeout(update, next - now);
+        document.addEventListener("visibilitychange", update);
+        return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", update); };
+    }, [auctions, tick]);
+    return Date.now();
 }
 
 export function AuctionResults({ state, cardLabel, onWindowChange, onRetry, onBuyNow, renderActions = auction => <DefaultActions auction={auction} /> }: AuctionResultsProps) {
-    const now = useNow();
+    const now = useAuctionClock(state.auctions);
     const hours = state.request?.windowHours ?? 10;
-    const working = state.status === "finding" || state.status === "checking";
-    // Only auctions still running are shown; one that ends while the page is open drops off.
-    const live = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
     const view = auctionView(state, now);
-    const limited = view === "stopped", none = view === "none";
-    const [headline, subline] = working ? [`Finding auctions ending in the next ${hours} hours`, state.total ? `${state.total} found, soonest first.` : "Looking on eBay, soonest first."]
-        : live.length ? [`${live.length} ${live.length === 1 ? "auction" : "auctions"} ending in the next ${hours} hours`, "Soonest first. Every copy passed our photo check."]
-        : none ? ["Nothing ending soon", `${cardLabel}, next ${hours} hours.`]
-        : ["Auctions ending soon", `${cardLabel}, next ${hours} hours.`];
-
-    return <section className={styles.auctions} aria-labelledby="auctions-heading" aria-busy={working}>
+    const working = view === "working";
+    const live = state.auctions.filter(auction => Date.parse(auction.endTime) > now);
+    const ended = state.auctions.length > 0 && !live.length;
+    const found = state.found ?? state.total;
+    const reference = state.market;
+    return <section className={styles.auctions} aria-labelledby="auctions-heading">
         <header className={styles.head}>
             <div>
-                <h2 id="auctions-heading" className={styles.headline} tabIndex={-1}>{headline}</h2>
-                <p className={styles.subline} aria-live="polite">{subline}</p>
+                <h2 id="auctions-heading" tabIndex={-1}>Auctions ending soon</h2>
+                <p>{state.request ? submittedCard(state.request) : cardLabel}</p>
             </div>
             <div className={styles.windows} role="group" aria-label="Ending within">
-                {([10, 12] as const).map(option => <button key={option} type="button" aria-pressed={hours === option} disabled={working && hours === option}
-                    onClick={() => { if (hours !== option || !working) onWindowChange(option); }}>Next {option} hours</button>)}
+                {([10, 12] as const).map(option => <button key={option} type="button" aria-pressed={hours === option}
+                    disabled={working || hours === option} onClick={() => onWindowChange(option)}>Next {option} hours</button>)}
             </div>
         </header>
-        <div className={styles.layout}>
-            <div className={styles.main}>
-                {working && <div className={styles.progress} role="status">
-                    <div className={styles.progressRow}>
-                        <strong>{state.total ? `Checking photos of ${state.total} ${state.total === 1 ? "auction" : "auctions"}` : "Finding auctions on eBay"}</strong>
-                        {state.total > 0 && <span>{state.checked} done</span>}
-                    </div>
-                    <div className={styles.bar}><span style={{ width: `${state.total ? Math.max(4, state.checked / state.total * 100) : 4}%` }} /></div>
-                    <p>Same photo checks as Buy now: exact printing, English, creases and ink. Auctions show up as they pass.</p>
-                </div>}
-                {live.length > 0 && <ul className={styles.grid}>
-                    {live.map(auction => <li key={auction.id}><AuctionTile auction={auction} now={now} actions={renderActions(auction)} /></li>)}
-                </ul>}
-                {working && <div className={styles.grid} aria-hidden="true">
-                    {Array.from({ length: Math.max(1, Math.min(3, state.total - live.length || 3)) }, (_, index) => <div key={index} className={styles.skeleton} />)}
-                </div>}
-                {none && <div className={styles.empty}>
-                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2.5M9 2h6" /></svg>
-                    <h3>{state.total ? `No auction ending in the next ${hours} hours passed our photo check` : `No auctions for this card end in the next ${hours} hours`}</h3>
-                    <p>{state.nextEndTime ? `The next one we found ends ${endsAt(state.nextEndTime, now)}. ` : ""}{hours === 10 ? "You can look a little further out, or buy one now." : "You can buy one now instead."}</p>
-                    <div className={styles.buttons}>
-                        {hours === 10 && <button type="button" className={styles.primary} onClick={() => onWindowChange(12)}>Look 12 hours out</button>}
-                        <button type="button" className={styles.secondary} onClick={onBuyNow}>See Buy now copies</button>
-                    </div>
-                </div>}
-                {(state.status === "error" || limited) && <div className={styles.error} role="alert">
-                    <h3><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>
-                        {state.error?.code === "NO_SEARCHES_LEFT" ? "No searches left right now" : state.error?.code === "EBAY_LIMIT" || state.stopped === "ebay-limit" ? "eBay is limiting listing checks right now" : "The auction check stopped before it finished"}</h3>
-                    <p>{state.error?.message ?? (state.stopped === "ebay-limit" ? "Photos already checked are saved, so trying again later costs less."
-                        : state.stopped === "spending-limit" ? "This search reached its checking limit. Try again in a little while." : "Something on our side stopped the checks. Try again in a moment.")}</p>
-                    {state.error?.code !== "NO_SEARCHES_LEFT" && state.error?.code !== "INPUT" && <button type="button" className={styles.primary} onClick={onRetry}>Try again</button>}
-                </div>}
+        {working && <div className={styles.progress} role="status">
+            <strong>{found ? "Reviewing auction listings" : "Finding auctions on eBay"}</strong>
+            {found > 0 && <span>{found} shortlisted · {live.length} shown so far</span>}
+            <progress aria-label="Checking listings" max={Math.max(1, state.total)} value={state.total ? state.completedSlots ?? 0 : undefined} />
+        </div>}
+        {(view === "error" || view === "stopped") && <div className={styles.warning} role="alert">
+            <h3>{state.error?.code === "NO_SEARCHES_LEFT" ? "No searches left right now"
+                : state.stopped === "ebay-limit" ? "Listing checks reached their limit"
+                : "The auction search stopped early"}</h3>
+            <p>{state.error?.message ?? (state.stopped === "spending-limit" ? "This search reached its checking limit."
+                : "Some listings could not be checked. Try again later.")}</p>
+            {state.error?.code !== "NO_SEARCHES_LEFT" && state.error?.code !== "INPUT" &&
+                <button type="button" className={styles.secondary} onClick={onRetry}>Try again</button>}
+        </div>}
+        {view === "none" && <div className={styles.empty}>
+            <h3>{ended ? "The auctions shown here have ended" : "No matching auctions to show"}</h3>
+            {state.nextEndTime && Date.parse(state.nextEndTime) > now && <p>The next auction we found ends {endsAt(state.nextEndTime, now)}.</p>}
+            <div className={styles.actions}>
+                {hours === 10 && <button type="button" className={styles.primary} onClick={() => onWindowChange(12)}>Look 12 hours out</button>}
+                <button type="button" className={styles.secondary} onClick={onBuyNow}>See Buy now copies</button>
             </div>
-            <aside className={styles.side}>
-                <MarketPanel state={state} />
-                <div className={styles.how}><strong>How we predict the end price</strong>
-                    <p>Recent sales of the same printing in the same condition (or grade), times the usual auction gap. The current bid is shown beside it but never changes the prediction.</p></div>
-            </aside>
-        </div>
+        </div>}
+        {!working && (live.length > 0 || state.status === "done" && found > 0) &&
+            <p className={styles.total} aria-live="polite">{found >= live.length && `${found} shortlisted · `}
+                {state.status === "done" && `${state.checked} photo-checked · `}{live.length} shown{live.length > 1 && " · Soonest first"}</p>}
+        {live.length > 0 && <>
+            <ul className={styles.list}>
+                {live.map(auction => <li key={auction.id}><AuctionTile auction={auction} now={now} actions={renderActions(auction)} /></li>)}
+            </ul>
+            <details className={styles.method}>
+                <summary>About these estimates</summary>
+                <p>We compare sales for the same printing and condition or slab grade. Mint uses the Near Mint sales group. A photo estimate can miss wear.</p>
+                <p>The estimated close is a forecast before shipping, independent of the bid. The range shows model uncertainty. Neither sets the value of an individual copy.</p>
+                {reference && reference.price !== null && reference.price > 0 && <p>Sales reference for {reference.label} · {money(reference.price)} from {reference.salesUsed} {reference.salesUsed === 1 ? "sale" : "sales"}
+                    {reference.windowDays ? ` in the last ${reference.windowDays} days` : ""}.</p>}
+                <p>Bids are snapshots. Confirm the latest amount and shipping on eBay.</p>
+            </details>
+        </>}
     </section>;
 }
 
-function MarketPanel({ state }: { state: AuctionRunState }) {
-    const market = state.market;
-    if (market === undefined) return state.status === "idle" || state.status === "error" ? null : <div className={`${styles.market} ${styles.marketLoading}`} aria-hidden="true" />;
-    if (!market?.price) return <div className={styles.market}>
-        <div className={styles.eyebrow}>Recent eBay sales</div>
-        <p>Too few recent sales of this printing to predict end prices. Auctions still show their current bid.</p>
-    </div>;
-    return <div className={styles.market}>
-        <div className={styles.eyebrow}>Recent eBay sales, {market.label}</div>
-        <div className={styles.marketPrice}>{wholeDollars(market.price)}</div>
-        <p>From {market.salesUsed} {market.salesUsed === 1 ? "sale" : "sales"}{market.windowDays ? ` in the last ${market.windowDays} days` : ""}. Auctions for cards like this end about {GAP_PERCENT}% under that, before shipping.</p>
-        {market.others.length > 0 && <dl className={styles.others}>
-            {market.others.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{wholeDollars(row.price)}</dd></div>)}
-        </dl>}
+function Forecast({ auction, bid }: { auction: AuctionCard; bid: ReturnType<typeof displayBid> }) {
+    const forecast = supportedForecast(auction);
+    const evidence = auction.evidence;
+    const nextLabel = evidence?.nextSource === "calculated" ? "Estimated next bid" : "Next bid";
+    const reason = evidence?.forecast === "printing" ? "Exact printing unconfirmed"
+        : evidence?.forecast === "unlinked" ? "No sales link for this printing"
+        : evidence?.forecast === "lookup-failed" ? "Sales lookup failed"
+        : evidence?.forecast === "insufficient" ? "Too few matching sales" : "Matching price data unavailable";
+    return <div className={styles.forecast}>
+        <span>Estimated close</span>
+        {forecast ? <>
+            <strong className={styles.price}>{wholeDollars(forecast.amount)}</strong>
+            {forecast.range && <span>Range {wholeDollars(forecast.range.low)}–{wholeDollars(forecast.range.high)}</span>}
+            <span>{evidence?.salesUsed} sales{evidence?.windowDays ? ` in ${evidence.windowDays} days` : ""}</span>
+            <span>Before shipping</span>
+            {!bid.status && (bid.next ?? bid.amount ?? 0) > forecast.amount &&
+                <span className={styles.caution}>{bid.next ? nextLabel : bid.label} exceeds forecast</span>}
+        </> : <><strong>No estimate</strong><span>{reason}</span></>}
     </div>;
 }
 
 function AuctionTile({ auction, now, actions }: { auction: AuctionCard; now: number; actions: ReactNode }) {
-    const [imageFailed, setImageFailed] = useState(false);
-    const soon = endingSoon(auction.endTime, now);
-    return <article className={styles.card}>
+    const [failed, setFailed] = useState<string | null>(null);
+    const evidence = auction.evidence;
+    const bid = displayBid(auction, now);
+    const source = evidence?.nextSource;
+    const raw = evidence?.photoCondition ?? (Object.hasOwn(CONDITION_NAMES, auction.grade) ? auction.grade : null);
+    return <article className={styles.card} aria-label={auction.title}>
         <div className={styles.picture}>
-            {auction.image?.startsWith("https://") && !imageFailed
-                ? <img src={auction.image} alt={auction.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />
-                : <span className={styles.placeholder} aria-hidden="true" />}
-            <span className={soon ? `${styles.time} ${styles.soon}` : styles.time}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 2.5" /></svg>
-                {timeLeft(auction.endTime, now)}
-            </span>
-            <span className={styles.grade}>{auction.grade}</span>
+            {auction.image?.startsWith("https://") && failed !== auction.image
+                ? <img src={auction.image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(auction.image)} />
+                : <span>Photo unavailable</span>}
         </div>
-        <div className={styles.body}>
-            <div>
-                <div className={styles.eyebrow}>{auction.predicted === null ? "Next bid" : "Likely to end around"}</div>
-                <div className={styles.priceRow}>
-                    <span className={styles.price}>{auction.predicted === null ? money(auction.nextBid) : wholeDollars(auction.predicted)}</span>
-                    <span>{auction.shipping === null ? "+ shipping not listed" : auction.shipping === 0 ? "Free shipping" : `+ ${money(auction.shipping)} shipping`}</span>
-                </div>
-                {auction.aboveUsual && <p className={styles.note}>The next bid is already above where this usually ends.</p>}
+        <div className={styles.identity}>
+            <div className={styles.meta}>
+                <time dateTime={auction.endTime} className={endingSoon(auction.endTime, now) ? styles.caution : undefined}>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" />
+                    </svg>{timeLeft(auction.endTime, now)}
+                </time>
+                <span>Ends {endsAt(auction.endTime, now)}</span>
             </div>
-            <dl className={styles.facts}>
-                <div><dt>Bid now</dt><dd>{money(auction.currentBid)}</dd></div>
-                <div><dt>Bids</dt><dd>{auction.bids}</dd></div>
-                <div><dt>Shipping</dt><dd>{auction.shipping === null ? "Not listed" : auction.shipping === 0 ? "Free" : money(auction.shipping)}</dd></div>
+            <h3>{auction.title}</h3>
+            <dl className={styles.conditions}>
+                <div><dt>{raw ? "Photo estimate" : "Slab grade"}</dt><dd>{raw ? readableCondition(raw) : auction.grade}</dd></div>
+                {evidence?.sellerCondition && <div><dt>Seller condition</dt><dd>{readableCondition(evidence.sellerCondition)}</dd></div>}
             </dl>
-            <p className={styles.meta}>Ends {endsAt(auction.endTime, now)}{auction.seller ? ` · ${auction.seller}${auction.sellerFeedback !== null ? ` (${auction.sellerFeedback}%)` : ""}` : ""}</p>
-            <div className={styles.actions}>{actions}</div>
+            {auction.seller && <p>{auction.seller}{auction.sellerFeedback !== null ? ` · ${auction.sellerFeedback}% feedback` : ""}</p>}
         </div>
+        <div className={styles.quote}>
+            <span>{bid.label}</span>
+            <strong className={bid.amount === null ? undefined : styles.price}>{bid.amount === null ? "Unavailable" : money(bid.amount)}</strong>
+            <span>{bid.count !== null ? `${bid.count} ${bid.count === 1 ? "bid" : "bids"}` : "Bid count unknown"}</span>
+            {bid.next !== null && <span>{source === "listing" ? "Next bid" : "Est. next bid"} {money(bid.next)}</span>}
+            <span>Shipping <b>{auction.shipping === null ? "Unknown" : auction.shipping === 0 ? "Free" : money(auction.shipping)}</b></span>
+            {bid.status && <span className={styles.caution}>{bid.status}</span>}
+        </div>
+        <Forecast auction={auction} bid={bid} />
+        <div className={styles.actions}>{actions}</div>
     </article>;
 }
 
 /** Open on eBay, and a reminder before the auction ends (the sniper's reminder mode; never a bid). */
 export function DefaultActions({ auction }: { auction: AuctionCard }) {
     const [reminder, setReminder] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+    const reminderLabel = { idle: "Remind me", saving: "Saving…", saved: "Reminder set", failed: "Try again" }[reminder];
     async function remind() {
         setReminder("saving");
         try {
@@ -155,9 +168,10 @@ export function DefaultActions({ auction }: { auction: AuctionCard }) {
         } catch { setReminder("failed"); }
     }
     return <>
-        <a className={styles.primary} href={auction.url} target="_blank" rel="noopener noreferrer">Open on eBay</a>
-        <button type="button" className={styles.secondary} onClick={remind} disabled={reminder === "saving" || reminder === "saved"} aria-live="polite">
-            {reminder === "saving" ? "Saving…" : reminder === "saved" ? "Reminder set" : reminder === "failed" ? "Try again" : "Remind me"}
+        <a className={styles.primary} href={auction.url} target="_blank" rel="noopener noreferrer" aria-label={`Open on eBay · ${auction.title}`}>Open on eBay</a>
+        <button type="button" className={styles.secondary} onClick={remind} disabled={reminder === "saving" || reminder === "saved"} aria-live="polite"
+            aria-label={`${reminderLabel} · ${auction.title}`}>
+            {reminderLabel}
         </button>
     </>;
 }

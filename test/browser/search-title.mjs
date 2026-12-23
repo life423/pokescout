@@ -206,7 +206,7 @@ test("auctions belong to the search that found them, and a picked card survives 
         if (url.pathname === "/api/auctions/run") {
             runs.push(route.request().postDataJSON());
             return route.fulfill({ contentType: "application/x-ndjson", body: [{ type: "started", searchId: "offline", found: 0 }, { type: "market", market: null },
-                { type: "done", checked: 0, passed: 0, nextEndTime: null, stopped: null }].map(event => JSON.stringify(event) + "\n").join("") });
+                { type: "done", checked: 0, shown: 0, nextEndTime: null, stopped: null }].map(event => JSON.stringify(event) + "\n").join("") });
         }
         if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: false, searches: null, account: null, available: true } });
         if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
@@ -219,7 +219,7 @@ test("auctions belong to the search that found them, and a picked card survives 
         createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
     });
     const box = page.locator("#card-name"), auctions = page.locator('section[aria-labelledby="auctions-heading"]');
-    const run = async use => { const reply = page.waitForResponse("**/api/auctions/run"); await use(); await reply; await auctions.getByText("Nothing ending soon").waitFor(); };
+    const run = async use => { const reply = page.waitForResponse("**/api/auctions/run"); await use(); await reply; await auctions.getByRole("heading", { name: "No matching auctions to show" }).waitFor(); };
     await page.getByText("Auctions", { exact: true }).first().click();
     await box.fill("1999 Charizard holo");
     await run(() => box.press("Enter"));

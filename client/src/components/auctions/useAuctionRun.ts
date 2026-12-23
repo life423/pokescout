@@ -6,7 +6,11 @@ import { streamAuctions } from "./api.ts";
 export interface AuctionRunState {
     status: "idle" | "finding" | "checking" | "done" | "error";
     request: AuctionRequest | null;
+    /** The initial, capped shortlist can differ from the later count of scheduled checks. */
+    found?: number;
     total: number;
+    /** Progress counts completed slots. The final server-reported check count has a different scope. */
+    completedSlots?: number;
     checked: number;
     /** Undefined until the server has looked up recent sales. */
     market: AuctionMarket | null | undefined;
@@ -21,12 +25,12 @@ const IDLE: AuctionRunState = { status: "idle", request: null, total: 0, checked
 
 export function reduceAuctionEvent(state: AuctionRunState, event: AuctionEvent): AuctionRunState {
     switch (event.type) {
-        case "started": return { ...state, total: event.found, status: event.found ? "checking" : state.status };
+        case "started": return { ...state, found: event.found, total: event.found, status: event.found ? "checking" : state.status };
         case "market": return { ...state, market: event.market };
-        case "checking": return { ...state, total: event.total, checked: event.done };
+        case "checking": return { ...state, total: event.total, completedSlots: event.done };
         case "auction": {
             const auctions = [...state.auctions.filter(row => row.id !== event.auction.id), event.auction]
-                .sort((a, b) => Date.parse(a.endTime) - Date.parse(b.endTime));
+                .sort((a, b) => Date.parse(a.endTime) - Date.parse(b.endTime) || a.id.localeCompare(b.id));
             return { ...state, auctions };
         }
         case "done": return { ...state, status: "done", checked: event.checked, nextEndTime: event.nextEndTime, stopped: event.stopped };

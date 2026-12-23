@@ -369,3 +369,33 @@ test("a saved bid is not shown over a newer search result: it is read once more,
     assert.equal((await run([summary], { async refresh() { refreshes++; return summary; } })).shown[0]!.currentBid, 210);
     assert.equal(refreshes, 0, "matching evidence costs no extra call");
 });
+
+test("the screen receives the restatement time and an accurate count after a deep-only photo read", async () => {
+    const fresh = details(1, minutes(60)), old = { ...fresh, retrievedAt: minutes(-20) };
+    let refreshes = 0;
+    const { shown, done } = await run([fresh], {
+        async details() { return old; }, async refresh() { refreshes++; return fresh; },
+        async review(entry) {
+            const look = review(entry.listingId);
+            return entry.mode === "initial" ? { ...look, photos: [], analysisOutcome: "no-usable-photos" } : look;
+        },
+    });
+    assert.deepEqual([shown[0]?.evidence?.quoteAt, shown[0]?.currentBid, done.checked, done.shown, refreshes],
+        [fresh.retrievedAt, fresh.auctionBids!.currentBid, 1, 1, 0]);
+});
+
+test("a quote crossing five minutes before emission needs current evidence", async () => {
+    const row = details(1, minutes(60));
+    let now = new Date(NOW.getTime() + 299_999);
+    const result = await run([row], { now: () => now, passes() { now = new Date(NOW.getTime() + 300_001); return true; } });
+    assert.deepEqual([result.done.checked, result.done.shown], [1, 0]);
+});
+
+test("a missing count cannot put the next bid over a user's maximum", async () => {
+    const current = details(1, minutes(60), 50, { shipping: 0, bids: 0, bidCountKnown: false, auctionBids: { currentBid: 50, minimumBid: null } });
+    for (const [maxPrice, shown] of [[50, 0], [51, 1]] as const) {
+        const result = await run([current], {}, { ...request, criteria: { ...request.criteria, maxPrice } });
+        assert.equal(result.shown.length, shown);
+        if (shown) assert.deepEqual([result.shown[0]!.nextBid, result.shown[0]!.evidence?.bidCountKnown], [51, false]);
+    }
+});

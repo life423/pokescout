@@ -102,6 +102,8 @@ export interface ListingDetails {
     shipping: number | null;
     buyingOption: BuyingOption;
     bids: number;
+    /** Older snapshots stored an omitted bid count as zero. New auction reads preserve its provenance. */
+    bidCountKnown?: boolean;
     endTime: string | null;
     seller: Seller | null;
     authenticityGuarantee?: boolean;
@@ -200,6 +202,7 @@ function priceDetails(item: EbayItem) {
         buyingOption,
         bestOffer: item.buyingOptions?.includes("BEST_OFFER") ?? false,
         bids: item.bidCount ?? 0,
+        ...(isAuction && { bidCountKnown: Number.isSafeInteger(item.bidCount) && item.bidCount! >= 0 }),
         // Fixed-price listings usually have no end date.
         endTime: item.itemEndDate ?? null,
     };
@@ -470,7 +473,7 @@ export async function rememberSearchSummaries(items: readonly unknown[] | undefi
             const prior = held[id];
             if (prior && validRecovery(next.details, prior.details, configuredShippingZip()) &&
                 (next.details.shipping == null || next.details.shipping === prior.details.shipping)) added[id] = prior;
-            else if (prior?.details.fromSearchSummary && prior.details.shipping != null && next.details.shipping == null &&
+            else if (next.details.buyingOption === "FIXED_PRICE" && prior?.details.fromSearchSummary && prior.details.shipping != null && next.details.shipping == null &&
                 prior.details.shippingDestination === next.details.shippingDestination && prior.details.price === next.details.price &&
                 prior.details.availability === next.details.availability && prior.details.buyingOption === next.details.buyingOption &&
                 prior.details.itemGroupType === next.details.itemGroupType && at - prior.at <= SUMMARY_MAX_AGE_MS &&
