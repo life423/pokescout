@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import express from "express";
-import { bestCards, cardFlips } from "../../shared/calculators/market.ts";
+import { bestCards, cardFlips, FLIP_DEFAULTS } from "../../shared/calculators/market.ts";
 import type { CardPrinting, CardValue } from "../../shared/market-value.ts";
 import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
@@ -162,6 +162,15 @@ test("a copy with no stated condition is shown only once its listing and photos 
     const dear = market(1, { browse: titles(100) });
     assert.deepEqual((await findFlips("test set", SEARCH, undefined, dear.dependencies)).cards[0]!.listings.map(listing => listing.itemCents), [11_000]);
     assert.equal(dear.calls.photos.length, 0);
+});
+
+test("looser goals never turn a copy nobody looked at into a flip", async () => {
+    const { cards } = await findFlips("test set", SEARCH, undefined, market(1, { browse: async () => ({ itemSummaries: [item("Pikachu 1/200 Test Set NM", 78), item("Pikachu 1/200 Test Set NM", 110)] }) }).dependencies);
+    const loose = { costs: { ...FLIP_DEFAULTS.costs, purchaseTaxRate: 0 }, targets: { ...FLIP_DEFAULTS.targets, minProfitCents: 100, minReturn: .01 } };
+    assert.deepEqual(cards[0]!.listings.map(({ unchecked }) => unchecked), [true, true]);
+    assert.equal(cardFlips({ ...cards[0]!, listings: cards[0]!.listings.map(listing => ({ ...listing, unchecked: false })) }, loose).best?.copy.itemCents, 7800);
+    const entry = cardFlips(cards[0]!, loose);
+    assert.deepEqual([entry.best, entry.card.listings.map(listing => listing.itemCents)], [null, [11_000]]);
 });
 
 test("the seller's own condition counts, and photos are only read when there is one", async () => {

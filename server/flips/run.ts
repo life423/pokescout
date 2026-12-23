@@ -122,7 +122,7 @@ async function checkFlips(priced: ReadonlyMap<Group, ResaleResult>, target: Flip
             if (found.condition === "DMG") return;
             const key = found.condition && order.indexOf(found.condition) > order.indexOf(copy.key) ? found.condition : copy.key;
             const listing = { ...match.listing, itemCents: found.itemCents, shippingCents: found.shippingCents ?? match.listing.shippingCents };
-            copy.group.copies.set(key, [...copy.group.copies.get(key) ?? [], { ...match, stated: true, condition: key === "slab" ? null : key, listing }]);
+            copy.group.copies.set(key, [...copy.group.copies.get(key) ?? [], { ...match, stated: true, checked: true, condition: key === "slab" ? null : key, listing }]);
         }));
     }
     // A copy whose condition nobody has stated or checked says nothing about what this card costs.
@@ -192,7 +192,7 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
                 name: printing.name, set: printing.set, number: printing.number, imageUrl: price?.image ?? (editions ? null : printing.image) ?? copies[0]!.image,
                 condition: target.kind === "graded" ? { kind: "graded", grader: target.grader, grade: target.grade } : { kind: "raw", label: CONDITION_NAMES[key as ConditionCode] },
                 resale: price?.prices[key] ?? null,
-                listings: copies.map(({ listing }) => listing),
+                listings: copies.map(({ listing, checked }) => checked ? listing : { ...listing, unchecked: true }),
             }];
         }));
         return { label, cards: found, ...(next && { next }), ...(failures.length > 0 && { partial: true }) };

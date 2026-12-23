@@ -29,7 +29,7 @@ export interface FlipPrinting { printing: CardPrinting; guide: Partial<Record<Co
 /** What a search is for: raw copies in the condition each title states, or one exact slab. */
 export type FlipKind = { kind: "raw" } | Extract<ValueTarget, { kind: "graded" }>;
 /** `stated` is false when the title gives no condition: the copy is taken as Near Mint only until its listing and photos are checked. */
-export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; stated: boolean; image: string | null; listing: FlipListing }
+export interface MatchedListing { printing: CardPrinting; condition: ConditionCode | null; stated: boolean; /** Its photos passed. */ checked?: boolean; image: string | null; listing: FlipListing }
 
 /** Damaged copies are never offered: titles say too little about how bad the damage is. */
 export const FLIP_CONDITIONS = ["NM", "LP", "MP", "HP"] as const satisfies readonly ConditionCode[];

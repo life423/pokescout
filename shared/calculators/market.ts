@@ -16,6 +16,8 @@ export interface FlipListing {
     acceptsOffers: boolean;
     /** When the seller listed it. */
     listedAt?: string;
+    /** True when nobody has looked at its photos, so it can't be called a flip. */
+    unchecked?: boolean;
 }
 
 /** One exact card in one condition or grade, with its matching copies for sale. */
@@ -69,7 +71,14 @@ export const isFlip = (f: Flip): boolean => f.verdict === "buy" || f.verdict ===
 export const kindOf = (card: FlipCard): CardKind => card.condition.kind;
 const deliveredCents = (listing: FlipListing, costs: FlipCosts): Cents => listing.itemCents + (listing.shippingCents ?? costs.unquotedShippingCents) + (listing.importCents ?? 0);
 
-export function cardFlips(card: FlipCard, { costs, targets }: FlipSettings = FLIP_DEFAULTS): CardFlips {
+/** A copy that meets these goals but whose photos weren't checked is left out: loosened goals must not turn an unseen copy into a flip.
+ * Each one left out shortens the queue ahead of the others, so the rest are worked out again. */
+export function cardFlips(card: FlipCard, settings: FlipSettings = FLIP_DEFAULTS): CardFlips {
+    const entry = priceCopies(card, settings);
+    const unseen = new Set(entry.flips.filter(isFlip).map(({ copy }) => copy.itemId).filter(id => card.listings.some(listing => listing.itemId === id && listing.unchecked)));
+    return unseen.size ? cardFlips({ ...card, listings: card.listings.filter(({ itemId }) => !unseen.has(itemId)) }, settings) : entry;
+}
+function priceCopies(card: FlipCard, { costs, targets }: FlipSettings): CardFlips {
     const { resale, listings } = card, kind = kindOf(card);
     if (!resale) return { card, flips: [], best: null, limitCents: null, breakEvenCents: null, room: 0, estimated: false, daysToSell: null };
     const room = roomFor(kind, resale.sales);
