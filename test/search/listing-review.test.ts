@@ -219,6 +219,15 @@ test("special printings, low seller feedback and multiple cards cannot become li
     assert.equal(reconcileListingReading(reading(), details, parseCardSearch({ name: "Mewtwo" }), photos, at).verdict, "unclear");
 });
 
+test("a seller's stamp word holds a copy back only until the photos show the stamp area", () => {
+    const stamped = { ...details, title: details.title + " stamped" };
+    const seen = (value: "absent" | "present" | "unreadable", confidence: "high" | "low" = "high") => ({ ...reading(), printingAssessment: { ...originalPrinting(), confidence,
+        observations: [...originalPrinting().observations, { ...clearStampArea().observations[0]!, value, evidence: value === "present" ? "PRERELEASE on the artwork" : "The stamp area" }] } });
+    assert.equal(reconcileListingReading(seen("absent"), stamped, criteria, photos, at).verdict, "likely-match");
+    for (const blocked of [seen("present"), seen("unreadable"), seen("absent", "low"), reading()])
+        assert.notEqual(reconcileListingReading(blocked, stamped, criteria, photos, at).verdict, "likely-match");
+});
+
 test("citations must refer to a real supplied photo or exact seller quotation", () => {
     for (const observation of [{ ...photo("name", "Mewtwo"), photoIndex: 4 }, photo("year", "1999"), title("finish", "holo", "Imaginary citation"),
         title("number", "4/102", "10/102"), { ...title("name", "Mewtwo"), photoIndex: 1 }])

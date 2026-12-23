@@ -8,7 +8,7 @@ import type { ObservedAsk } from "../value/ask-evidence.ts";
 import { conditionCode } from "../../shared/photo-grade.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
+import { photosShowNoStamp, type ListingReview } from "../../shared/listing-review.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedReview, unresolvedRefreshReasons,
     type DealEvaluation, type DealRecommendation, type MarketComparison, type MarketSale } from "../../shared/deals.ts";
@@ -154,7 +154,7 @@ export function passesPhotoChecks(details: ListingDetails, review: ListingReview
         if (sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes)) return false;
     }
     if (!supportedReview(review, criteria, true) || details.id !== review.listingId) return false;
-    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity);
+    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
     return !checked.excluded && !unresolvedRefreshReasons(review, checked.reasons).some(reason =>
         /below 95|disagree|special printing|qualifier|premium grading|availability|printing is not confirmed|requested year is not confirmed/i.test(reason));
 }

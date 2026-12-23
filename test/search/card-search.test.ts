@@ -407,6 +407,23 @@ test("a slab label that settled the set and finish outranks seller special-print
     assert.equal(special(inspectDetailsForReview(listing, wanted, at.getTime(), label.filter(item => item.field !== "finish"))), true);
 });
 
+test("on a raw card, clear photos answer the seller's stamp and foil words, and only those", () => {
+    const special = (words: string, set: string, finish: "holo" | "non-holo" | null, noStampSeen: boolean) => {
+        const wanted = parseCardSearch({ name: "Lugia", number: "9/111", set, finish: finish ?? "holo", edition: "any" });
+        const listing = details(0, { title: `Lugia 9/111 ${set} ${words}`, aspects: { "Card Name": "Lugia", "Card Number": "9/111", Set: set } });
+        const seen = [resolved("name", "Lugia"), resolved("number", "9/111"), ...(finish ? [resolved("finish", finish)] : [])];
+        return inspectDetailsForReview(listing, wanted, at.getTime(), seen, noStampSeen).reasons.some(reason => /special printing/.test(reason));
+    };
+    for (const [words, set, finish, noStampSeen, held] of [
+        ["Stamped", "Neo Genesis", "holo", true, false], ["Stamped", "Neo Genesis", "holo", false, true],
+        ["Prerelease Staff", "Lost Origin", "holo", true, false], ["Pokemon Center", "Lost Origin", "holo", false, true],
+        ["Cosmos", "Neo Genesis", "holo", false, false], ["Cosmos", "Neo Genesis", null, true, true],
+        ["Cosmos", "Lost Origin", "holo", true, true], ["Cosmos", "Lost Origin", "non-holo", false, false],
+        ["Master Ball", "Lost Origin", "holo", true, true], ["Master Ball", "Lost Origin", "non-holo", true, false],
+        ["Stamped Signed", "Neo Genesis", "holo", true, true], ["Misprint", "Neo Genesis", "non-holo", true, true],
+    ] as const) assert.equal(special(words, set, finish, noStampSeen), held, `${words} / ${set} / ${finish} / ${noStampSeen}`);
+});
+
 test("wrong or conflicting photographed identity cannot override the requested card", () => {
     for (const [field, value] of [["name", "Charizard"], ["number", "51/102"], ["set", "Base Set"], ["language", "Japanese"], ["finish", "holo"], ["edition", "first-edition"], ["grader", "PSA"]] as const)
         assert.equal(inspectDetailsForReview(details(0), request, at.getTime(), [resolved(field, value)]).excluded, true, field);

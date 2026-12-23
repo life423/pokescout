@@ -3,7 +3,7 @@
 // restated here, and the scorer cross-checks the verdict against passesPhotoChecks.
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import { supportedQuality, hasUnresolvedIdentityConflict, supportedReview, unresolvedRefreshReasons } from "../../shared/deals.ts";
-import { variantStampState, type ListingReview } from "../../shared/listing-review.ts";
+import { photosShowNoStamp, variantStampState, type ListingReview } from "../../shared/listing-review.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { listedAsDamaged, sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape,
     sellerDisclosesDamagedCondition, sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../../server/ebay/card-damage.ts";
@@ -63,7 +63,7 @@ export function photoCheckReason(details: ListingDetails, review: ListingReview,
     const unsupported = unsupportedReason(review, criteria);
     if (unsupported) return unsupported;
     if (details.id !== review.listingId) return "details belong to another listing";
-    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity);
+    const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));
     if (checked.excluded) return `listing check: ${checked.reasons[0] ?? "excluded"}`;
     const blocking = unresolvedRefreshReasons(review, checked.reasons).find(reason =>
         /below 95|disagree|special printing|qualifier|premium grading|availability|printing is not confirmed|requested year is not confirmed/i.test(reason));

@@ -214,7 +214,7 @@ export function inspectListingPreflight(details: ListingDetails, request: Requir
 /** Only call with server-derived evidence from this unchanged listing version.
  * Seller corrections do not change the original listing or its fingerprint. */
 export function inspectDetailsForReview(details: ListingDetails, request: Required<CardSearchRequest>, now: number,
-    resolvedIdentity: ResolvedListingIdentity[] = []): { excluded: boolean; reasons: string[] } {
+    resolvedIdentity: ResolvedListingIdentity[] = [], noStampSeen = false): { excluded: boolean; reasons: string[] } {
     const resolved = new Map<IdentityField, string>();
     for (const identity of resolvedIdentity) {
         if (!identity.value.trim() || !identity.evidence.trim() || !identity.photoIndices.length || identity.photoIndices.some(index => !Number.isInteger(index) || index < 1) ||
@@ -223,14 +223,14 @@ export function inspectDetailsForReview(details: ListingDetails, request: Requir
         if (prior !== undefined && plainText(prior) !== plainText(identity.value)) return { excluded: true, reasons: ["The photo evidence conflicts about the card identity."] };
         resolved.set(identity.field, identity.value);
     }
-    return inspectListingEvidence(details, request, now, resolved);
+    return inspectListingEvidence(details, request, now, resolved, false, noStampSeen);
 }
 
 /** Buy It Now, except inside the auctions search (server/auctions), which checks auctions the same way. */
 const wantedBuyingOption = () => getProviderContext().listingType === "auction" ? "AUCTION" : "FIXED_PRICE";
 
 function inspectListingEvidence(details: ListingDetails, request: Required<CardSearchRequest>, now: number,
-    resolved?: Map<IdentityField, string>, preflight = false): { excluded: boolean; reasons: string[] } {
+    resolved?: Map<IdentityField, string>, preflight = false, noStampSeen = false): { excluded: boolean; reasons: string[] } {
     const has = (field: IdentityField) => preflight || resolved?.has(field) === true;
     const identity = (field: IdentityField, ...names: string[]) => resolved?.get(field) ?? aspect(details, ...names);
     const reasons: string[] = [];
@@ -328,8 +328,15 @@ function inspectListingEvidence(details: ListingDetails, request: Required<CardS
     // A slab label that settled the set and finish outranks seller wording ("Cosmos Holo" on a plain holo).
     const labelSettled = request.grader !== "raw" && resolved?.has("set") === true && resolved.has("finish");
     if (labelSettled) return { excluded: false, reasons };
-    if (/\b(?:stamped|staff|prerelease|pokemon center|cosmos|cosmic|cracked ice|master ball|pokeball|poke ball|misprint|autograph|autographed|signed)\b/i.test(plainText(printing)) ||
-        !has("set") && /\b(?:anniversary|celebrations|reprint|reproduction)\b/i.test(plainText(printing)) || /^(?:yes|true)$/i.test(aspect(details, "Autographed") ?? "")) reasons.push("This special printing needs a separate comparison.");
+    const words = plainText(printing);
+    // On a raw card the photos answer some of these words. A clear view with no stamp answers the stamp words. A card
+    // photographed as non-holo has no foil pattern, and cosmos foil is the ordinary holo on these older sets.
+    const seenFinish = request.grader === "raw" && has("finish") ? declaredFinish : null;
+    if (!(request.grader === "raw" && noStampSeen) && /\b(?:stamped|staff|prerelease|pokemon center)\b/i.test(words) ||
+        !(seenFinish === "non-holo" || seenFinish === "holo" && vintage) && /\b(?:cosmos|cosmic)\b/i.test(words) ||
+        seenFinish !== "non-holo" && /\b(?:cracked ice|master ball|pokeball|poke ball)\b/i.test(words) ||
+        /\b(?:misprint|autograph|autographed|signed)\b/i.test(words) ||
+        !has("set") && /\b(?:anniversary|celebrations|reprint|reproduction)\b/i.test(words) || /^(?:yes|true)$/i.test(aspect(details, "Autographed") ?? "")) reasons.push("This special printing needs a separate comparison.");
     return { excluded: false, reasons };
 }
 

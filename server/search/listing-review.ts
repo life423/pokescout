@@ -5,7 +5,7 @@ import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-ass
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
-import { CONDITION_OUTSIDE_SEARCH, isAddedStamp, variantStampState } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, isAddedStamp, photosShowNoStamp, variantStampState } from "../../shared/listing-review.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -636,7 +636,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         }
     }
     const effectiveObservations = observations.filter(item => !item.supersededByPhoto && !item.supersededByCatalog);
-    const inspected = inspectDetailsForReview(details, criteria, Date.parse(at), resolvedIdentity);
+    const inspected = inspectDetailsForReview(details, criteria, Date.parse(at), resolvedIdentity, photosShowNoStamp(reading.printingAssessment, photos));
     const fieldConflicts = FIELDS.filter(field => {
         const values = effectiveObservations.filter(item => item.field === field);
         return values.some(item => item.relation === "conflicts") || values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));
@@ -793,7 +793,8 @@ export function createOfferRefresher({ details: readDetails = getCurrentOfferDet
             const saved = await readSaved(searchId, listingId);
             const sameCriteria = saved && JSON.stringify(parseCardSearch(saved.criteria)) === JSON.stringify(criteria);
             const unchanged = sameCriteria && saved.review.sourceFingerprint === sourceFingerprint;
-            const inspected = inspectDetailsForReview(details, criteria, now().getTime(), unchanged ? saved.review.resolvedIdentity : []);
+            const inspected = inspectDetailsForReview(details, criteria, now().getTime(), unchanged ? saved.review.resolvedIdentity : [],
+                unchanged ? photosShowNoStamp(saved.review.printingAssessment, saved.review.photos) : false);
             const terms = currentTerms(details, now().toISOString(), configuredShippingZip());
             const inRange = terms.total !== null && (criteria.minPrice === null || terms.total >= criteria.minPrice) && (criteria.maxPrice === null || terms.total <= criteria.maxPrice);
             const reasons = [...inspected.reasons];

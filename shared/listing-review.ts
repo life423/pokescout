@@ -167,3 +167,6 @@ export function variantStampState(assessment: PrintingAssessment | undefined, ph
     return marks.some(item => item.value !== "unreadable" && item.evidence.trim() && item.photoIndices.length &&
         item.photoIndices.every(index => photos.some(photo => photo.index === index))) ? "absent" : "unreadable";
 }
+/** The photos show the stamp area clearly and nothing is stamped there, whatever the seller's words say. */
+export const photosShowNoStamp = (assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) =>
+    assessment !== undefined && assessment.confidence !== "low" && variantStampState(assessment, photos) === "absent";
