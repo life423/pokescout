@@ -9,7 +9,9 @@ import { priceResearchSummary } from "../pricing/research-budget.ts";
 import { pkmnCatalogImage } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, type PhotoLabel } from "../search/catalog-photo-edition.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
-import { isTwoEditionSet, printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts";
+import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts";
+import { rowEdition } from "../../shared/movers/photo.ts";
+export { rowEdition };
 import { nameWords, TCGDEX_IMAGE, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
@@ -129,13 +131,6 @@ export function pkmnPricesImageLookup(get: (path: string, maxAgeHours?: number) 
         if (!row || String(row.tcg_player_id) !== id) return null;
         return pkmnCatalogImage(row.image_url) ?? null;
     };
-}
-
-/** The edition a row's printing is, for a set printed in more than one; null otherwise. */
-export function rowEdition(row: Pick<MoverRow, "set" | "printing">): PhotoEdition | null {
-    if (!isTwoEditionSet(row.set)) return null;
-    if (/\b(?:1st|first)\s+edition\b/i.test(row.printing)) return "first-edition";
-    return /\bshadowless\b/i.test(row.set) ? "shadowless" : "unlimited";
 }
 
 /**

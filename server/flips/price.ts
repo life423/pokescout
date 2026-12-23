@@ -2,7 +2,7 @@ import type { ResaleEstimate } from "../../shared/calculators/flip.ts";
 import type { CardPrinting, CardValue } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
-import { daysBetween } from "../value/clean.ts";
+import { daysBetween } from "../../shared/sale-price.ts";
 import { valueCard, ValueInputError } from "../value/service.ts";
 import type { FlipKind } from "./match.ts";
 

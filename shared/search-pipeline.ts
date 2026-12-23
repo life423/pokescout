@@ -13,6 +13,8 @@ export type WorkflowStatus = "complete" | "partial" | "limited" | "needs-selecti
 export interface PrintingGroup { key: string; card: CatalogChoice; criteria: CardSearchRequest; listingIds: string[] }
 export interface WorkflowOutcome {
     build?: string;
+    /** Partial coverage with no safely repeatable work left. Older partial runs can still continue. */
+    canContinue?: false;
     status: WorkflowStatus; note: string; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry>;
     groups: PrintingGroup[]; evaluation: DealEvaluation | null;
 }
@@ -72,7 +74,9 @@ export async function autoReviewListings(items: SearchListing[], review: (item: 
     return completed;
 }
 
-export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; error?: string };
+export type ReviewEntry = { result?: ListingReview; offerChecked?: boolean; error?: string;
+    /** Admitted before interruption, without a matching receipt for this stage. */
+    unresolvedStage?: "initial" | "deep" };
 
 export function excludedReview(review: ListingReview | undefined): boolean {
     if (review?.analysisOutcome === "invalid-response" || review?.analysisOutcome === "no-usable-photos") return false;
@@ -116,7 +120,7 @@ export function rankOffers(result: CardSearchResponse, reviews: Record<string, R
     });
     const current = rows.filter(item => {
         const entry = reviews[item.id], review = entry?.result, terms = review?.refreshedTerms;
-        if (!review || review.listingId !== item.id ||
+        if (entry?.unresolvedStage || !review || review.listingId !== item.id ||
             item.sourceFingerprint && item.sourceFingerprint !== review.sourceFingerprint ||
             (requireFreshOffer && !entry.offerChecked) || !terms || terms.availability !== "ACTIVE" || terms.shippingDestination !== result.shippingDestination ||
             terms.price === null || terms.shipping === null || !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || terms.price <= 0 || terms.shipping < 0 ||
@@ -184,7 +188,7 @@ export function groupIdentifiedPrintings(reviews: Record<string, ReviewEntry>, c
     const groups = new Map<string, PrintingGroup>();
     for (const [id, entry] of Object.entries(reviews)) {
         const review = entry.result, card = review?.identifiedCard, resolved = review?.resolvedCriteria;
-        if (!review || review.preflightExcluded || review.identityTriage === "rejected" ||
+        if (entry.unresolvedStage || !review || review.preflightExcluded || review.identityTriage === "rejected" ||
             review.identityStatus === "conflicting" || review.verdict === "conflicting-evidence" ||
             (review.identityStatus !== "confirmed" && review.identityTriage !== "plausible") || !card || !resolved?.set || !resolved.number) continue;
         const key = JSON.stringify([normalize(card.name), normalize(card.set), normalizeCardNumber(card.number), resolved.finish ?? "any"]);

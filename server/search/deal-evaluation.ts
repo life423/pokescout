@@ -274,6 +274,13 @@ function undisputedTie(leader: Candidate, peers: Candidate[], criteria: Required
     return ties.sort((x, y) => x.details.id.localeCompare(y.details.id))[0];
 }
 
+/** The seller calls this copy heavily played or damaged, but its photos were graded lightly played
+ * or better. One step apart is within the photo grade's normal error, so that is no dispute. */
+function sellerDisputesGrade({ details, review }: Candidate): boolean {
+    return conditionOrder[review.conditionAssessment!.condition!] >= conditionOrder["lightly-played"] &&
+        sellerDamageWarning(details.title, details.cardCondition);
+}
+
 function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
     const a = leader.review.conditionAssessment!, edition = photographedEdition(leader.review);
     const cgc = cgcGradeOf(leader);
@@ -815,6 +822,20 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                 if (alternate) {
                     const index = verified.findIndex(pick => pick.listingId === alternate.details.id);
                     [verified[0], verified[index]] = [verified[index], verified[0]];
+                }
+            }
+            // A copy its own seller calls heavily played or damaged stays in the picks, but another leads.
+            // Decided here because the search page often says only "Ungraded"; the final read has the real label.
+            if (criteria.grader === "raw" && verified.length > 1 && sellerDisputesGrade(checkedOffers.get(verified[0]!.listingId)!)) {
+                // A copy the photos call that worn is no better a lead, so it doesn't take over.
+                const others = verified.map(pick => checkedOffers.get(pick.listingId)!)
+                    .filter(row => !sellerDamageWarning(row.details.title, row.details.cardCondition) &&
+                        conditionOrder[row.review.conditionAssessment!.condition!] > conditionOrder["heavily-played"]);
+                const next = others[0];
+                if (next) {
+                    const leader = (!deterministic && valueChallenger(next, others, criteria)) || next;
+                    const index = verified.findIndex(pick => pick.listingId === leader.details.id);
+                    verified.unshift(...verified.splice(index, 1));
                 }
             }
             result.recommendations = verified

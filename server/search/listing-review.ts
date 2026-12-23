@@ -1,16 +1,17 @@
 import { matchesRawCondition } from "../../shared/card-search.ts";
+import { UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { backBorderRisk } from "./back-border.ts";
 import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-assessment.ts";
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
-import { variantStampState } from "../../shared/listing-review.ts";
+import { isAddedStamp, variantStampState } from "../../shared/listing-review.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { lookupFinishPrinting } from "./catalog.ts";
 import { createHash } from "node:crypto";
-import { normalizeCardNumber } from "../../shared/card-number.ts";
+import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts";
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
@@ -329,6 +330,17 @@ function validConcern(concern: unknown, photos: number): boolean {
         concern.photoIndices.every(index => Number.isInteger(index) && index >= 1 && index <= photos);
 }
 
+const NUMBER_WORDS = new Set(("title listing seller says say states state shows show reads lists gives is has while whereas but and the a as in on of at photo photos photographed photograph " +
+    "pictured visible printed front card number collector").split(" "));
+/** "Title says 005/132, the card reads 5/132" names one number written two ways, so it is no concern.
+ * Any word that could be about something else keeps the concern. */
+function sameNumberTwice({ kind, evidence }: NonNullable<ListingReview["conditionConcerns"]>[number]): boolean {
+    if (kind !== "different-card" && kind !== "different-release") return false;
+    const fraction = /[a-z]*\d+[a-z]*\s*\/\s*[a-z]*\d+[a-z]*/gi, numbers = evidence.match(fraction) ?? [];
+    return numbers.length > 1 && numbers.every(number => sameCardNumber(number, numbers[0])) &&
+        norm(evidence.replace(fraction, " ")).split(" ").every(word => NUMBER_WORDS.has(word));
+}
+
 export function validateConditionReading(value: unknown, photos: number): { assessment: ConditionAssessment; concerns: NonNullable<ListingReview["conditionConcerns"]> } {
     if (!object(value) || Object.keys(value).length !== 2 || !validConditionShape(value.conditionAssessment, photos) ||
         !Array.isArray(value.identityConcerns) || value.identityConcerns.length > 8) return fail();
@@ -344,7 +356,7 @@ export function validateConditionReading(value: unknown, photos: number): { asse
         concern.photoIndices.every(index => !used.has(index)) &&
         /\b(?:promotional|contact|advertising) (?:graphic|slide|banner)\b/i.test(concern.evidence) &&
         /\b(?:not a card view|no card (?:is )?shown)\b/i.test(concern.evidence) &&
-        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)));
+        !/\b(?:stock|catalog|placeholder|render|replica)\b/i.test(concern.evidence)) && !sameNumberTwice(concern));
     const issues = concerns.flatMap(concern => concern.kind === "stock-photo" ? ["stock-photo"] : concern.kind === "multiple-copies" ? ["multiple-cards"] : []);
     return { assessment: validateConditionAssessment(value.conditionAssessment, photos, issues, "search"), concerns };
 }
@@ -428,6 +440,12 @@ export function currentTerms(details: ListingDetails, at: string, destination: s
         authenticityGuarantee: details.authenticityGuarantee, availability: details.availability ?? "UNKNOWN" };
 }
 
+/** The reader flags a special printing for the stamp it saw. When that stamp is only the set code, the flag goes with it. */
+function printingIssues({ issues, printingAssessment }: Extraction): Extraction["issues"] {
+    const stamps = printingAssessment?.observations.filter(item => item.feature === "variant-stamp" && item.value === "present") ?? [];
+    const explained = stamps.length > 0 && !stamps.some(isAddedStamp) && anniversaryMarkState(printingAssessment!) === "absent";
+    return explained ? issues.filter(issue => issue !== "special-printing") : issues;
+}
 /** Team Rocket's symbol is a letter R, and photo notes often describe it without the set's name. */
 const ROCKET_SYMBOL = /\b(?:rocket r|(?:rocket|r) (?:expansion |set )?symbol)\b/;
 function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"], card: CatalogChoice | undefined): number[] {
@@ -528,7 +546,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     // The public reader does not know the user's target, so it flags a visible
     // anniversary/reprint mark even when that exact known release was requested.
     // Resolve only that generic flag; other copy and explicit offer concerns stay.
-    const effectiveIssues = reading.issues.filter(issue => issue !== "special-printing" || !matchingKnownReprint);
+    const effectiveIssues = printingIssues(reading).filter(issue => issue !== "special-printing" || !matchingKnownReprint);
     const setEditions: Reading[] = stated.flatMap(item => {
         const edition = item.field === "set" ? explicitBaseSetEdition(item.value) : null;
         return edition ? [{ ...item, field: "edition" as const, value: edition }] : [];
@@ -837,16 +855,17 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
         finishPrinting: overrides.read ? async () => undefined : lookupFinishPrinting,
         readSaved: overrides.read && !overrides.readSaved ? async () => null : readReviewContext,
         now: () => new Date(), save: saveReviewContext, ...overrides };
-    // Only an already accepted but unusable provider answer is a local analysis
-    // failure. Budget, persistence, transport and cancellation errors still stop.
-    const readAccepted: Dependencies["read"] = async (request, signal) => {
-        try { return await dependencies.read(request, signal); }
-        catch (error) { if (error instanceof StructuredAiResponseError) return null; throw error; }
-    };
     /** secondLook: the graded queue's one extra label read of a copy whose first
      * reading was unsure. It never reuses the saved reading. */
-    const review = async (input: unknown, signal?: AbortSignal, { secondLook }: { secondLook?: NonNullable<ListingReview["labelUnsure"]> } = {}): Promise<ListingReview> => {
+    const review = async (input: unknown, signal?: AbortSignal, { secondLook, receiptOnly }: { secondLook?: NonNullable<ListingReview["labelUnsure"]>; receiptOnly?: boolean } = {}): Promise<ListingReview> => {
         const { criteria, listingId, searchId, mode } = reviewInput(input);
+        // Re-scoping a recovered reading may use the same evidence but cannot buy
+        // another answer. Budget, persistence, transport and cancellation errors propagate.
+        const readAccepted: Dependencies["read"] = async (request, signal) => {
+            if (receiptOnly) throw new UnresolvedPhotoCheck(mode === "deep" ? "deep" : "initial");
+            try { return await dependencies.read(request, signal); }
+            catch (error) { if (error instanceof StructuredAiResponseError) return null; throw error; }
+        };
         signal?.throwIfAborted();
         return withReviewCost(() => withShippingDestination(() => withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: criteria.grader === "raw" }, async () => {
             await dependencies.ready(); signal?.throwIfAborted();
@@ -1001,7 +1020,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 const invalidConcerns = !Array.isArray(output.identityConcerns) || identityConcerns.length !== output.identityConcerns.length;
                 const { assessment: fresh, concerns } = validateConditionReading({ conditionAssessment, identityConcerns }, images.length);
                 const printing = reading.printingAssessment;
-                const stamp = printing?.observations.find(item => item.feature === "variant-stamp" && item.value === "present");
+                const stamp = printing?.observations.find(isAddedStamp);
                 if (stamp) concerns.push({ kind: "different-release", photoIndices: stamp.photoIndices, evidence: stamp.evidence });
                 const uncertain = incomplete || second.printingStatus === "unresolved";
                 if (!conflict && !uncertain && !concerns.length && !validGrade) return graded;
@@ -1153,7 +1172,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             const photographicProof = (review: ListingReview, reading: Extraction) => review.printingStatus === "conflicting" ||
                 review.resolvedIdentity?.some(item => item.source === "catalog" && item.field === "finish" && criteria.finish !== "any" && conflicts("finish", item.value, criteria.finish)) ||
                 review.observations.some(item => item.source === "photo" && item.relation === "conflicts") ||
-                reading.issues.some(issue => ["multiple-cards", "stock-photo"].includes(issue) || issue === "special-printing" &&
+                printingIssues(reading).some(issue => ["multiple-cards", "stock-photo"].includes(issue) || issue === "special-printing" &&
                     !(review.printingStatus === "supported" && ["celebrations", "base-set-2", "evolutions"].includes(reading.printingAssessment?.release ?? "")) &&
                     // An isolated flag on a catalog-confirmed finish still needs
                     // the full stamp-area inspection before it can rule a copy out.

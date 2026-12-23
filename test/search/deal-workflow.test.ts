@@ -6,6 +6,10 @@ import { runDealWorkflow, rawPriceCeilingReached, prioritizeRawListings, RAW_REV
 import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
 import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
+import { createSearchRuns } from "../../server/search/search-run.ts";
+import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
+import type { ListingReviewRequest } from "../../shared/listing-review.ts";
+import { setTimeout as delay } from "node:timers/promises";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -1592,4 +1596,61 @@ test("an unresolved Dark Arbok edge mark cannot defer another copy", () => {
     assert.equal(rawPriceCeilingReached(next, rows, reviews, criteria), true);
     last.condition = "Heavily played (Poor)";
     assert.equal(rawPriceCeilingReached(next, rows, reviews, criteria), false);
+});
+
+test("edition-first discovery pays for broader coverage only when the opening photo sample needs it", { timeout: 15000 }, async t => {
+    const squirtle = card({ name: "Squirtle", number: "63/102", set: "Base Set", year: 1999, finishes: ["non-holo"] });
+    const target = parseCardSearch({ ...exact(squirtle), edition: "first-edition", condition: "mint-or-near-mint" });
+    async function sample(named: number, staged: boolean) {
+        const f = harness(Array.from({ length: 36 }, () => squirtle));
+        const items = f.rows.map((row, i): SearchItem => {
+            row.title = `Squirtle 63/102 Base Set${i < named ? " 1st Edition" : ""}`;
+            row.price = row.total = 20;
+            return { itemId: row.id, title: row.title, buyingOptions: ["FIXED_PRICE"], price: { value: "20", currency: "USD" } };
+        });
+        const queries: URLSearchParams[] = [], paid: string[] = [];
+        const runs = createSearchRuns({
+            workers: 1, admit: async () => {}, record: () => false, replay: () => "off",
+            search: async (_criteria, signal, batch, options) => runCardSearch(staged ? target : { ...target, edition: "any" }, {
+                now: () => new Date(at), searchId: () => f.data.searchId, destination: () => zip, quoteShipping: () => 0,
+                shouldBroaden: options?.shouldBroaden,
+                search: async query => {
+                    queries.push(query); await delay(3);
+                    const rows = query.get("q")!.includes("(1st,first) edition") ? items.slice(0, named) : items;
+                    return { total: rows.length, itemSummaries: rows };
+                },
+            }, signal, batch),
+            review: async body => {
+                const { listingId, mode } = body as ListingReviewRequest;
+                paid.push(`${mode}:${listingId}`); await delay(3);
+                const index = f.rows.findIndex(row => row.id === listingId);
+                const report = identity(f.rows[index]!, squirtle, target, mode === "deep");
+                if (index >= 6) Object.assign(report, { identityTriage: "rejected", printingStatus: "conflicting", verdict: "conflicting-evidence" });
+                report.listingSnapshot = f.rows[index];
+                f.completed[listingId] = { result: report };
+                return report;
+            },
+            refresh: async (body, signal) => f.services.refresh(f.rows.find(row => row.id === (body as ListingReviewRequest).listingId)!, target, signal!),
+            compare: async (body, signal) => f.services.compare(target, (body as { listingIds: string[] }).listingIds, signal!)!,
+        });
+        const before = performance.now(), events: SearchRunEvent[] = [];
+        await runs.start(f.data.searchId, { kind: "new", criteria: target });
+        await runs.watch(f.data.searchId, event => events.push(event))!.done;
+        const elapsed = Math.round(performance.now() - before), end = events.at(-1);
+        assert.ok(end?.type === "outcome" && end.outcome.status === "complete", end?.type === "outcome" ? end.outcome.note : end?.type);
+        const checked = end.outcome.evaluation!.evaluatedListingIds;
+        assert.equal(new Set(paid).size, paid.length);
+        assert.ok(queries.every(query => query.get("offset") === "0"), "the broader query starts from its first page");
+        const scanned = events.filter(e => e.type === "batch").at(-1)!.data.searched;
+        t.diagnostic(`${named} titles declare edition, ${staged ? "edition-first" : "broad"}: ${scanned} candidates, ${checked.length}/6 matching copies, ${queries.length} Browse calls, ${paid.length} simulated paid photo calls, ${elapsed} ms`);
+        return { paid, checked, queries, rows: f.rows };
+    }
+    const baseline = await sample(5, false);
+    const focused = await sample(5, true);
+    assert.deepEqual([baseline.paid.length, focused.paid.length, focused.checked.length, focused.queries.length], [42, 10, 5, 1]);
+    for (const named of [2, 0]) {
+        const broad = await sample(named, true);
+        assert.deepEqual([broad.paid.length, broad.queries.length, broad.checked.length], [42, 2, 6]);
+        assert.ok(broad.checked.includes(broad.rows[5]!.id), "the photos admit a genuine copy whose title omits the edition");
+    }
 });

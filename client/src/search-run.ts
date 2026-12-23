@@ -63,7 +63,13 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
             buffer = done ? "" : lines.pop()!;
             for (const line of lines) {
                 if (!line.trim()) continue;
-                const event: SearchRunEvent = JSON.parse(line);
+                let event: SearchRunEvent;
+                try { event = JSON.parse(line); }
+                catch (error) {
+                    // A connection lost mid-line is an interruption, not a broken search.
+                    if (done) throw new SearchInterrupted();
+                    throw error;
+                }
                 switch (event.type) {
                     case "batch": rememberSearch(event.data.searchId); handlers.batch(event.data, event.criteria); break;
                     case "phase": handlers.phase(event.phase, event.total); break;
@@ -72,7 +78,7 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
                     case "resolved": handlers.resolved(event.group); break;
                     case "preview": handlers.preview(event.evaluation); break;
                     case "outcome":
-                        if (event.outcome.status !== "partial") rememberSearch(null);
+                        if (event.outcome.status !== "partial" || event.outcome.canContinue === false) rememberSearch(null);
                         return { kind: "outcome", outcome: event.outcome };
                     case "stopped": return { kind: "stopped" };
                     case "error": throw new Error(event.message);

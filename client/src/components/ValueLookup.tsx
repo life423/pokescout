@@ -72,7 +72,6 @@ export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
     const reading = scanned?.reading;
     const found = typed?.phase === "done" ? typed.result : null;
     const scanSuggestions: ValueSuggestion[] = scanned?.target ? [{ label: `From photo · ${targetLabel(scanned.target)}`, target: scanned.target }] : [];
-    const typedSuggestions: ValueSuggestion[] = found?.target ? [{ label: `You typed · ${targetLabel(found.target)}`, target: found.target }] : [];
     const idle = !typed && !scan;
     return <section className={styles.lookup} aria-labelledby="value-title">
         <input ref={fileInput} type="file" accept="image/*" hidden onChange={event => { void picked(event.target.files); event.target.value = ""; }} />
@@ -99,7 +98,7 @@ export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
             {found.options.length
-                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} suggestions={typedSuggestions} more={found.truncated} />
+                ? <CardValueLookup key={typed!.phase === "done" ? typed!.id : 0} card={{ name: found.input }} preset={found.options} target={found.target ?? undefined} more={found.truncated} />
                 : <p className={styles.hint}>No card in the price catalog matches “{typed!.text}”. Try the name with its set, like “Lugia Neo Genesis”, or the number from the bottom corner, like 4/102.</p>}
         </>}
 

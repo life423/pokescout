@@ -281,3 +281,10 @@ test("live-run rows sharing an app search ID survive the migration, the index an
     const note = { table: "search_runs", data: { kind: "live-run", costUsd: null, cost: { usd: 0.1 } } };
     assert.equal(stageCost(note), note);
 });
+
+test("a job's version is read as hex by way of binary, the only form its write accepts", async () => {
+    // SQL Server turns a rowversion straight into raw bytes, and then every cost update fails.
+    const { readSql, applySql } = await import("../../server/db/cost-reconciliation.ts");
+    assert.match(readSql, /CONVERT\(varchar\(18\),CONVERT\(binary\(8\),j\.generation\),1\) AS token/);
+    assert.match(applySql, /j\.generation=CONVERT\(binary\(8\),p\.token,1\)/);
+});

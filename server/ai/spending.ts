@@ -1,7 +1,7 @@
 import { digest, observe, recordCharge } from "../db/observations.ts";
 import { requireSpendingLeaseAsync } from "../lib/spending-lease.ts";
 import { centralDay } from "../accounts/balance.ts";
-import { allocateDaily, type Allocate } from "../db/ai-budget.ts";
+import { allocateDaily, releaseDaily, type Allocate, type Release } from "../db/ai-budget.ts";
 import { dailyPool } from "./daily-pool.ts";
 import { aiLimitsOff, dailyAiLimit } from "../accounts/provider-budget.ts";
 import { withFileLease } from "../lib/file-lease.ts";
@@ -216,8 +216,9 @@ export function chargeBasis(model: string, result: any, bounded: boolean) {
 
 export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
     allocate = process.env.NODE_TEST_CONTEXT ? undefined : allocateDaily, holdWaitMs = HOLD_WAIT_MS,
-}: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate } = {}) {
-    const pool = allocate && dailyPool(allocate, now);
+    release = allocate === allocateDaily ? releaseDaily : undefined, idleMs,
+}: { directory?: string; now?: () => number; holdWaitMs?: number; allocate?: Allocate; release?: Release; idleMs?: number } = {}) {
+    const pool = allocate && dailyPool(allocate, now, release, idleMs);
     const unavailable = (error: unknown) => accounting("Shared AI spending could not be verified. No paid request was sent.", error);
     const controlFile = path.join(directory, "ai-spending.json"), bookFile = path.join(directory, "ai-spending-v2.json");
     const serial = createLimiter(1);
@@ -396,6 +397,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
     }
     return {
         useOpeningSearches(lookup: typeof openingSearches) { openingSearches = lookup; },
+        /** A stopping app returns what it was granted from the day's shared budget and never used. */
+        async returnUnused() { await pool?.giveBack(); },
         async sharedDailyBudget() {
             const daily = await dailyBudget(await book());
             const global = pool ? await pool.committed(daily.day).catch(unavailable) : 0;

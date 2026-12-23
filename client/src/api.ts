@@ -68,6 +68,28 @@ export class ApiRequestError extends Error {
     constructor(message: string, readonly code?: string) { super(message); }
 }
 
+/** Azure answered instead of the app, or nothing did: usually an update replacing the app for a few seconds. */
+class AppUnreachable extends ApiRequestError {}
+const UPDATE_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 8_000];
+/** Repeats a lookup that an app update cut off. Only for reads that are safe to send twice. */
+async function throughUpdates<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    for (const wait of UPDATE_WAITS_MS) {
+        try { return await read(); }
+        catch (error) { if (signal?.aborted || !(error instanceof AppUnreachable)) throw error; }
+        await new Promise(resolve => setTimeout(resolve, wait));
+        signal?.throwIfAborted();
+    }
+    return read();
+}
+/** The app's own words for a refused request. An error page that isn't the app's JSON came from Azure. */
+async function refusal(response: Response, signal?: AbortSignal | null): Promise<ApiRequestError> {
+    const body = await response.json().catch(() => { signal?.throwIfAborted(); return null; });
+    if (body?.error) return new ApiRequestError(body.error, body.code);
+    if (response.status === 401) return new ApiRequestError("Your sign-in is being renewed. Try again in a moment.", body?.code);
+    if ([502, 503, 504].includes(response.status)) return new AppUnreachable("The app is being updated. Try again in a minute.", body?.code);
+    return new ApiRequestError(`Request failed (${response.status})`, body?.code);
+}
+
 async function reach(url: string, init?: RequestInit): Promise<Response> {
     try {
         const headers = new Headers(init?.headers);
@@ -75,23 +97,17 @@ async function reach(url: string, init?: RequestInit): Promise<Response> {
         return await fetch(url, { ...init, headers });
     } catch (error) {
         if (init?.signal?.aborted) throw error;
-        throw new ApiRequestError("The app connection was interrupted. Reconnect to continue.");
+        throw new AppUnreachable("The app connection was interrupted. Reconnect to continue.");
     }
 }
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await reach(url, init);
-    const body = await response.json().catch(() => {
+    if (!response.ok) throw await refusal(response, init?.signal);
+    return await response.json().catch(() => {
         init?.signal?.throwIfAborted();
         return null;
-    });
-
-    if (!response.ok) {
-        throw new ApiRequestError(body?.error ?? (response.status === 401 ? "Your sign-in is being renewed. Try again in a moment."
-            : `Request failed (${response.status})`), body?.code);
-    }
-
-    return body as T;
+    }) as T;
 }
 
 /** A private image under /api, which needs the app's marker header. */
@@ -115,13 +131,13 @@ export function savePhotoGradeCorrection(id: string, correction: PhotoGradeCorre
 
 export type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume };
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: "holo" | "reverse-holo" | "non-holo"; firstEdition: boolean; edition: "unlimited" | "first-edition" | "shadowless" | null; image: string | null }
-export async function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+export function fetchCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
+    return throughUpdates(() => readCardValue(input, signal, onPrimary), signal);
+}
+async function readCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
     const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         body: JSON.stringify(input), signal, cache: "no-store" });
-    if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new ApiRequestError(body?.error ?? "The value could not be loaded.", body?.code);
-    }
+    if (!response.ok) throw await refusal(response, signal);
     if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "", primary: CardValue | undefined;
@@ -140,21 +156,22 @@ export async function fetchCardValue(input: { catalogId: string; finish?: string
             if (chunk.done) break;
         }
     } catch (error) {
-        if (!primary || signal?.aborted) throw error;
+        if (signal?.aborted) throw error;
+        if (!primary) throw new AppUnreachable("The value response was interrupted. Try again.");
     } finally { reader.releaseLock(); }
     if (primary) return primary;
-    throw new ApiRequestError("The value response was interrupted. Try again.");
+    throw new AppUnreachable("The value response was interrupted. Try again.");
 }
 export function fetchPrintingOptions(card: { name: string; number?: string | null; set?: string | null }, signal?: AbortSignal): Promise<{ options: PrintingOption[] }> {
-    return request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal, cache: "no-store" });
+    return throughUpdates(() => request("/api/value/printings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(card), signal, cache: "no-store" }), signal);
 }
 /** Free text read the way Find a card reads it: the printings it could be, and a grade or condition if one was typed. */
 export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
 export function findCardForValue(input: string, signal?: AbortSignal): Promise<CardFind> {
-    return request("/api/value/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input }), signal, cache: "no-store" });
+    return throughUpdates(() => request("/api/value/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input }), signal, cache: "no-store" }), signal);
 }
 export function fetchCardPrices(input: { catalogId: string; finish?: string; firstEdition?: boolean }, signal?: AbortSignal): Promise<CardPrices> {
-    return request(`/api/value/prices?${new URLSearchParams({ catalogId: input.catalogId, ...input.finish && { finish: input.finish }, firstEdition: String(input.firstEdition ?? false) })}`, { signal, cache: "no-store" });
+    return throughUpdates(() => request(`/api/value/prices?${new URLSearchParams({ catalogId: input.catalogId, ...input.finish && { finish: input.finish }, firstEdition: String(input.firstEdition ?? false) })}`, { signal, cache: "no-store" }), signal);
 }
 export function fetchConditionHistory(catalogId: string, finish: string, condition: string, days: number, signal?: AbortSignal, firstEdition = false): Promise<{ days: DailyPrice[] }> {
     return request(`/api/value/history?${new URLSearchParams({ catalogId, finish, condition, days: String(days), firstEdition: String(firstEdition) })}`, { signal, cache: "no-store" });

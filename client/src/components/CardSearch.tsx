@@ -1,6 +1,7 @@
 import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import { rawConditionFilters, type RawConditionFilter } from "../../../shared/card-search.ts";
-import { catalogPhotosForEdition, isLibraryImage, isVerifiedCatalogPhoto } from "../../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isLibraryImage, isVerifiedCatalogPhoto, referenceEdition } from "../../../shared/catalog-photo.ts";
+import { StockPhoto, useStockPhoto } from "./StockPhoto.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../api";
 import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./ShippingDestination";
@@ -72,20 +73,21 @@ function catalogPhoto(value: string | undefined): string | null {
         return url.protocol === "https:" && ["images.pkmnprices.com", "assets.tcgdex.net"].includes(url.hostname) && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null;
     } catch { return null; }
 }
-function thumbnail(card: CatalogChoice, edition: string, finish: string) {
-    return catalogPhotosForEdition(card, edition, finish).map(catalogPhoto).find(Boolean) ?? null;
-}
-function CatalogArtwork({ card, edition, finish, pulled = false }: { card: CatalogChoice; edition: string; finish: string; pulled?: boolean }) {
-    // Catalog artwork is a reference. Seller photos determine the actual printing.
+function catalogArtwork(card: CatalogChoice, edition: string, finish: string) {
     const sources = catalogPhotosForEdition(card, edition, finish).map(catalogPhoto).filter((url): url is string => Boolean(url))
         .flatMap(url => url.startsWith("https://assets.tcgdex.net/") && url.endsWith("/low.webp")
             ? [url.replace("/low.webp", "/high.webp"), url] : [url]);
-    const [attempt, setAttempt] = useState(0);
-    useEffect(() => setAttempt(0), [card.catalogId, card.image, card.fallbackImage, card.referenceImage?.url, edition, finish]);
-    const image = sources[attempt];
+    const printing = { catalogId: card.catalogId, name: card.name, set: card.set, number: card.number || null,
+        edition: referenceEdition(card.set, edition, card.edition) ?? null,
+        finish: finish === "any" ? (card.finishes.length === 1 ? card.finishes[0]! : null) : finish };
+    return { printing, sources };
+}
+function CatalogArtwork({ card, edition, finish, pulled = false }: { card: CatalogChoice; edition: string; finish: string; pulled?: boolean }) {
+    const { printing, sources } = catalogArtwork(card, edition, finish);
+    const { src: image, onError } = useStockPhoto(printing, "find", sources);
     return <figure className={`${styles.referenceArtwork} ${pulled ? styles.pulled : ""}`}>
         {pulled && <span className={styles.sparks} aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <i key={index} style={{ "--k": index } as CSSProperties} />)}</span>}
-        <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={() => setAttempt(value => value + 1)} />
+        <div>{image ? <img key={image} src={image} width="245" height="337" alt={`${card.name}, ${card.set} ${card.number} — catalog reference`} decoding="async" referrerPolicy="no-referrer" onError={onError} />
             : <span className={styles.cardTile} aria-label={`${card.name}, ${card.set} ${card.number}`}><strong>{card.name}</strong><small>{card.set}</small><small className={styles.number}>{card.number}</small></span>}</div>
         {image && <figcaption>{isLibraryImage(image)
             ? <span className={styles.checkedScan}><span aria-hidden="true">✓</span> Verified scan</span>
@@ -140,6 +142,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
     const [completion, setCompletion] = useState<WorkflowStatus | null>(null);
+    const [canContinue, setCanContinue] = useState(true);
     const [searchBuild, setSearchBuild] = useState<string>();
     const [searchCost, setSearchCost] = useState<{ costUsd: number; ebayCalls: number | null } | null>(null);
     const [revealId, setRevealId] = useState<string | null>(null);
@@ -164,7 +167,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [submitted, setSubmitted] = useState("");
     const [candidatesOpen, setCandidatesOpen] = useState(false);
     const [shownCandidates, setShownCandidates] = useState(6);
-    const [reviewStates, setReviewStates] = useState<Record<string, ReviewState & { offerChecked?: boolean }>>({});
+    const [reviewStates, setReviewStates] = useState<Record<string, ReviewState & ReviewEntry>>({});
     const [reviewBusyIds, setReviewBusyIds] = useState<string[]>([]);
     const [, setReviewMode] = useState<ListingReviewMode>("initial");
     const [printingGroups, setPrintingGroups] = useState<PrintingGroup[]>([]);
@@ -274,6 +277,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     function clearReviews() {
         // Auctions found for the last card, filters or ZIP never stay under changed ones.
         auctions.reset();
+        setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null);
         setReviewBusyIds([]); setReviewStates({}); setResultCriteria(null); workflow.current = null; setPrintingGroups([]);
@@ -344,7 +348,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
         if (!selection && knownZip.current === null && !shippingError && !skippedZip.current) { setZipPrompt("search"); return; }
-        clearReviews(); setCompletion(null); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
+        clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
         const request = new AbortController(); controller.current = request;
@@ -504,7 +508,17 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             } },
             reviewed: (id, entry) => { if (active() && workflow.current) {
                 setReviewStates(previous => ({ ...previous, [id]: entry }));
-                setCheckedPhotos(previous => previous.map(photo => photo.id === id ? { ...photo, ...photoCheckNote(entry) } : photo));
+                const source = workflow.current.data;
+                const listing = entry.result?.listingSnapshot ?? [...source.verified, ...source.candidates].find(row => row.id === id);
+                setCheckedPhotos(previous => {
+                    const verdict = photoCheckNote(entry);
+                    if (previous.some(photo => photo.id === id))
+                        return previous.map(photo => photo.id === id ? { ...photo, ...verdict } : photo);
+                    // A resumed search replays its saved checks without a "started" event.
+                    if (!listing?.image) return previous;
+                    return [...previous, { id, image: listing.image, title: listing.title,
+                        look: entry.result?.reviewStage === "condition" ? "condition" : "identity", ...verdict }];
+                });
                 const snapshot = entry.result?.listingSnapshot, searchId = workflow.current.data.searchId;
                 if (snapshot) setResult(previous => previous?.searchId === searchId ? applyListingSnapshot(previous, snapshot) : previous);
                 setReviewBusyIds(previous => previous.filter(value => value !== id));
@@ -524,7 +538,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         };
         setInterruptedId(null);
         const result = await streamSearchRun(route, body, handlers, request.signal, onResponse).catch(cause => {
-            if (active() && cause instanceof SearchInterrupted && workflow.current) {
+            if (active() && workflow.current && (cause instanceof SearchInterrupted || pendingSearch() === workflow.current.data.searchId)) {
                 setInterruptedId(workflow.current.data.searchId);
                 setReviewBusyIds([]);
             }
@@ -539,6 +553,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         setReviewStates(outcome.reviews); setReviewBusyIds([]); setPrintingGroups(outcome.groups);
         void fetchSearchCost(searchId).then(cost => { if (active()) setSearchCost(cost); }, () => {});
         setSearchBuild(outcome.build);
+        setCanContinue(outcome.canContinue !== false);
         setCompletion(outcome.status); setAutoReviewNote(outcome.note); setDealEvaluation(outcome.evaluation);
         const fields = fieldsFor(outcome.criteria);
         setResultCriteria({ ...fields, year: outcome.criteria.year ?? 0 });
@@ -647,7 +662,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     // makes this a graded search on screen: stage labels, card type and headline.
     const slab = form.grader !== "raw" ? { grader: form.grader, grade: form.grade } : busy ? typedGrade : null;
     const graded = slab !== null;
-    const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped);
+    const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
     const comparedForDisplay = ranked?.compared ?? [];
     const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
     // Keep graded alternatives in delivered-price order after label and quote checks.
@@ -671,19 +686,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const editionLabel = editionLabels[form.edition] ?? form.edition;
     const priceValue = form.minPrice && form.maxPrice ? `$${form.minPrice}–$${form.maxPrice}` : form.minPrice ? `From $${form.minPrice}` : form.maxPrice ? `Up to $${form.maxPrice}` : "Any";
     // A chip you have set is filled and carries a small picture; a chip left on Any stays a quiet outline.
-    const optionChips: { key: OptionKey; label: string; value: string; set?: boolean; thumb?: string | null; swatch?: string; meter?: number }[] = [
+    const selectedArt = selectedCard && catalogArtwork(selectedCard, form.edition, form.finish);
+    const optionChips: { key: OptionKey; label: string; value: string; set?: boolean; swatch?: string; meter?: number }[] = [
         { key: "card", label: "Card type", value: !slab ? "Ungraded" : `${slab.grader} ${slab.grade}`, set: Boolean(slab) },
         ...(!slab ? [{ key: "condition" as const, label: "Condition", value: form.condition === "any" ? "Any" : conditionLabel,
             set: form.condition !== "any", meter: form.condition.includes("mint") ? 4 : form.condition === "lightly-played" ? 3 : form.condition === "moderately-played" ? 2 : form.condition === "heavily-played" ? 1 : undefined }] : []),
         { key: "price", label: "Price", value: priceValue, set: priceValue !== "Any" },
         { key: "printing", label: "Printing", value: selectedCard && !choicesOpen ? `${selectedCard.set} ${selectedCard.number}` : [form.set, form.number].filter(Boolean).join(" ") || "Any",
-            set: Boolean(selectedCard && !choicesOpen || form.set || form.number), thumb: selectedCard && !choicesOpen ? thumbnail(selectedCard, form.edition, form.finish) : null },
+            set: Boolean(selectedCard && !choicesOpen || form.set || form.number) },
         { key: "finish", label: "Finish", value: form.finish === "any" ? "Any" : finishLabels[form.finish as keyof typeof finishLabels] ?? form.finish, set: form.finish !== "any", swatch: form.finish },
         { key: "edition", label: "Edition", value: form.edition === "any" ? "Any" : editionLabel, set: form.edition !== "any" },
     ];
     const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
     const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
-    const summaryThumb = selectedCard ? thumbnail(selectedCard, form.edition, form.finish) : null;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
     const folded = busy || Boolean(result);
     // Progress sits above the results; a finished summary comes after them in the page (beside them on wide screens).
@@ -693,7 +708,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 matched={matchedCount} assessed={assessedCount} photos={checkedPhotos} listings={railListings} hasPicks={showingProgressPicks} onStop={cancel} />
                 : result && displayedCompletion && freshResults ? <>
                     <div className={styles.summaryCard}>
-                        {summaryThumb && <img src={summaryThumb} alt="" />}
+                        {selectedArt && <StockPhoto {...selectedArt} where="find" alt="" />}
                         <div><strong>{selectedCard?.name ?? result.query}</strong>{selectedCard && <span>{[selectedCard.set, selectedCard.number, form.finish !== "any" && finishLabels[form.finish as keyof typeof finishLabels]].filter(Boolean).join(" · ")}</span>}</div>
                     </div>
                     <div className={styles.summaryStages} data-done={displayedCompletion === "complete" || displayedCompletion === "partial" || undefined} data-success={displayedCompletion === "complete" && recommendations[0]?.listing.total != null || undefined} aria-hidden="true"><i /><i /><i /><i /><i /></div>
@@ -742,7 +757,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                         else if (event.detail === 0) focusOption(chip.key);
                         else setOpenOption(chip.key);
                     }}>
-                    {chip.set && chip.thumb && <img className={styles.chipThumb} src={chip.thumb} alt="" />}
+                    {chip.key === "printing" && !choicesOpen && selectedArt && <StockPhoto {...selectedArt} where="find" className={styles.chipThumb} alt="" />}
                     {chip.set && chip.swatch && <span className={styles.chipSwatch} data-finish={chip.swatch} aria-hidden="true" />}
                     {chip.set && chip.meter && <span className={styles.chipMeter} aria-hidden="true">{[1, 2, 3, 4].map(step => <i key={step} data-on={step <= chip.meter! || undefined} />)}</span>}
                     <span className={styles.chipLabel}>{chip.label}</span><span className={styles.chipValue}>{chip.value}</span>
@@ -802,7 +817,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
             {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
-            {thumbnail(selectedCard, form.edition, form.finish) && <img className={styles.artGlow} src={thumbnail(selectedCard, form.edition, form.finish)!} alt="" aria-hidden="true" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
+            {selectedArt && <StockPhoto {...selectedArt} where="find" className={styles.artGlow} alt="" aria-hidden="true" referrerPolicy="no-referrer" />}
             <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} finish={form.finish} pulled={pulledCard === selectedCard.catalogId} />
             <div key={`info-${selectedCard.catalogId}`} className={`${styles.yourCardInfo} ${pulledCard === selectedCard.catalogId ? styles.rolledIn : ""}`}>
                 <p className={styles.matched}>The card you're after</p>
@@ -816,7 +831,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <div className={styles.lookingFor}><span>Looking for</span>{!slab ? <><span className={styles.pill}>Ungraded</span><span className={styles.pill}>{conditionLabel}</span></> : <SlabLabel grader={slab.grader} grade={slab.grade} size="sm" />}<span className={styles.pill}>{editionLabel}</span></div>
                 <div className={styles.notThis}><span>Not this card?</span>
                     {plan.choices.filter(card => card.catalogId !== selectedCard.catalogId).slice(0, 3).map(card => <button key={card.catalogId} type="button" className={styles.altCard} {...orbitHandlers} onClick={() => { setPulledCard(card.catalogId); chooseCard(card); }}>
-                        {thumbnail(card, form.edition, form.finish) && <span className={styles.peek} aria-hidden="true"><img src={thumbnail(card, form.edition, form.finish)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
+                        <StockPhoto {...catalogArtwork(card, form.edition, form.finish)} where="find" wrapperClass={styles.peek} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" />
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
@@ -837,12 +852,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
             <p>{plan.truncated ? "Showing some matches. Add the set or card number if yours is missing." : plan.choices.length ? `We found ${plan.choices.length === 1 ? "a match" : `${plan.choices.length} matches`}. Pick yours to start comparing listings.` : graded ? "Add the set and card number. Graded copies are compared for one exact printing." : "Add a set or card number to narrow these results."}</p>
             {plan.choices.length > 0 && <div className={styles.catalogChoices}>{plan.choices.map(card => <button key={card.catalogId} type="button" onClick={() => chooseCard(card)} aria-pressed={selectedCatalogId === card.catalogId}>
-                {thumbnail(card, form.edition, form.finish) && <span className={styles.choiceThumb} aria-hidden="true"><img src={thumbnail(card, form.edition, form.finish)!} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true; }} /></span>}
+                <StockPhoto {...catalogArtwork(card, form.edition, form.finish)} where="find" wrapperClass={styles.choiceThumb} alt="" width="54" height="75" decoding="async" referrerPolicy="no-referrer" />
                 <span className={styles.choiceText}><strong>{card.name} · {card.number}</strong><span>{card.set}{card.year ? ` · ${card.year}` : ""}{card.finishes.length ? ` · ${card.finishes.map(finish => finishLabels[finish]).join(" / ")}` : ""}</span></span>
                 <span className={styles.choiceGo} aria-hidden="true">Select →</span>
             </button>)}</div>}
         </section>}
-        {!busy && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
+        {!busy && !error && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
             <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
         {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
@@ -864,12 +879,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {/* The deal is called only once the search finishes; then the rail crowns it. */}
         {!busy && freshResults && displayedCompletion === "complete" && recommendations[0] && checkedPhotos.length > 0 && railListings.length > 1 &&
             <div className={styles.finishedRail}><PriceRail listings={railListings} photos={checkedPhotos} bestId={recommendations[0].listing.id} finished remaining={0} /></div>}
-        {!busy && freshResults && (completion === "partial" && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
+        {!busy && freshResults && (completion === "partial" && canContinue && (graded || !dealEvaluation?.recommendations.length) || searchStopped) && workflow.current && <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void continueWorkflow()}>Finish checking</button>}
         {searchStopped && <p className={styles.notice} role="status">Search stopped. Completed analysis is retained; continue or start a new search.</p>}
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
-                onClick={() => void (canReattach ? continueWorkflow() : search())}>{canReattach ? "Resume search" : "Try search again"}</button>}
+                onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? "Resume search" : "Try search again"}</button>}
         </div>}
         {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
@@ -904,7 +919,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </details>}
             {!busy && remaining.length > 0 && <div className={styles.candidates}><button type="button" className={styles.candidateToggle} aria-expanded={candidatesOpen} aria-controls="candidate-listings" onClick={() => setCandidatesOpen(!candidatesOpen)}><span>{remaining.length} other checked {remaining.length === 1 ? "copy" : "copies"}</span><span aria-hidden="true">{candidatesOpen ? "−" : "+"}</span></button>{candidatesOpen && <div id="candidate-listings" className={styles.otherListings}>{remaining.slice(0, shownCandidates).map(item => <ListingCard key={item.id} listing={item} discovery={result.mode === "discovery"} recommendation={null} review={reviewControls(item)} onRefineSearch={refineSearch} onAsk={(question, history) => askAboutListing(item, question, history)} chatDisabled={!freshResults || !listingChatReady(item, reviewStates[item.id], busy)} chatDisabledReason="Chat becomes available after automatic photo identification." />)}</div>}</div>}
             {!busy && graded && setAside.length > 0 && <details className={styles.searchCoverage}><summary>{setAside.length} {setAside.length === 1 ? "listing" : "listings"} set aside</summary><p>These listings lacked a usable label, did not match the printing or fell outside your search settings.</p><ul>{setAside.map(item => <li key={item.id}><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>{reviewStates[item.id]?.result?.warnings[0] && <p>{reviewStates[item.id]!.result!.warnings[0]}</p>}</li>)}</ul></details>}
-            {!busy && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
+            {!busy && !incompleteRaw && !recommendations.length && !remaining.length && <div className={styles.noResults}><span className={styles.noResultsIcon}><SearchIcon /></span><p>{graded ? "Try the card name with its set and printed number." : result.priceRange ? "Try widening the price range or changing the condition to see more listings." : "Check the selected printing and condition, or search a shorter card name."}</p><button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => searchField.current?.focus()}>Edit the search</button></div>}
             {candidatesOpen && remaining.length > shownCandidates && <button type="button" className={styles.textButton} onClick={() => setShownCandidates(value => value + 6)}>Show more listings ({shownCandidates} of {remaining.length} shown)</button>}
         </section>}
         </div>

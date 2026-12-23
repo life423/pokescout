@@ -63,11 +63,10 @@
 .graphBox svg:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 4px; }
 .graphWait { height: 16rem; border-radius: var(--radius-card); background: var(--surface-panel); animation: pulse 1.2s ease-in-out infinite alternate; }
 .guide { stroke: var(--text-soft); stroke-width: 1; }
-.bar { fill: var(--border-control); }
-.bar[data-on] { fill: var(--text-soft); }
-.grid, .baseline { stroke: var(--border-soft); stroke-width: 1; }
+.grid { stroke: var(--border-soft); stroke-width: 1; }
 .axis { fill: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-/* TCGplayer uses cyan, eBay uses gold, and Pokescout's estimate uses violet. */
+/* TCGplayer uses cyan, eBay uses gold (Buy It Now when auctions are split out in pink), and Pokescout's estimate uses violet. */
+.auctionLine { fill: none; stroke: var(--foil-pink); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .line { fill: none; stroke: var(--foil-cyan); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .ebayLine { fill: none; stroke: var(--foil-gold); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .pokescoutLine { fill: none; stroke: var(--line-pokescout); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
@@ -90,14 +89,19 @@
     .tipHint { display: grid; place-content: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-control); color: var(--text-muted); font-size: var(--text-sm); }
 }
 @media (max-width: 40rem) { .tip[data-side], .tipHint { min-height: 11rem; } }
-.lineName { fill: var(--text-soft); stroke: var(--bg); stroke-width: 4; paint-order: stroke; font-size: 12.5px; font-weight: 650; }
+.lineName { --name: var(--foil-gold); }
+.lineName[data-line="tcgplayer"] { --name: var(--foil-cyan); }
+.lineName[data-line="auction"] { --name: var(--foil-pink); }
+.lineName[data-line="pokescout"] { --name: var(--foil-lavender); }
+.lineName tspan + tspan { fill: var(--text); font-weight: 750; font-variant-numeric: tabular-nums; }
+.lineName { fill: var(--name); stroke: var(--bg); stroke-width: 4; paint-order: stroke; font-size: 12.5px; font-weight: 650; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); color: var(--text-muted); font-size: var(--text-xs); }
 .legend > span { display: inline-flex; align-items: center; }
-.keyLine, .keyBar, .keyEbay, .keyPokescout { display: inline-block; vertical-align: middle; margin-right: 6px; flex: none; }
+.keyLine, .keyEbay, .keyAuction, .keyPokescout { display: inline-block; vertical-align: middle; margin-right: 6px; flex: none; }
 .keyLine { width: 14px; height: 3px; border-radius: 2px; background: var(--foil-cyan); }
 .keyEbay { width: 14px; height: 3px; border-radius: 2px; background: var(--foil-gold); }
 .keyPokescout { width: 14px; height: 3px; border-radius: 2px; background: var(--line-pokescout); }
-.keyBar { width: 6px; height: 10px; background: var(--border-control); }
+.keyAuction { width: 14px; height: 3px; border-radius: 2px; background: var(--foil-pink); }
 .graphNote { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.5; }
 
 /* The two sources as tabs: TCGplayer and eBay sales. */
@@ -178,3 +182,19 @@
     .marketActivity { display: grid; grid-template-columns: auto 1fr; min-height: 3em; }
     .marketActivity strong { grid-row: 1 / span 2; }
 }
+
+/* Market price, or auctions against Buy It Now. */
+.views { display: flex; justify-self: start; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--surface-panel); }
+.views button { min-height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
+.views button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text); }
+.views button:hover { background: var(--surface-hover); }
+.views button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 30rem) { .views { justify-self: stretch; } .views button { flex: auto; padding: 0 var(--space-3); } }
+.sentence { margin: 0; min-height: 1.5em; color: var(--text-soft); line-height: 1.5; }
+@media (max-width: 40rem) { .sentence { font-size: var(--text-sm); } .graphBox[data-short] :is(.tip, .tipHint) { min-height: 7rem; } }
+.pickCondition { display: grid; place-content: center; min-height: 240px; margin: 0; padding: var(--space-5); color: var(--text-soft); text-align: center; }
+/* Auction or Buy It Now on each sale: an icon and a word, in its line's color. */
+.saleTitle .saleDetail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: 4px; }
+.typeTag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px; border: 1px solid color-mix(in oklab, currentColor 45%, transparent); border-radius: var(--radius-pill); color: var(--foil-gold); font-weight: 650; white-space: nowrap; }
+.typeTag[data-auction] { color: var(--foil-pink); }
+.typeTag svg { width: 13px; height: 13px; flex: none; }

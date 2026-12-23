@@ -1,18 +1,47 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import sql from "mssql";
 import sharp from "sharp";
+import { reviewedSource, reviewQueue } from "./catalog-candidates.ts";
 import { dbSettings } from "../server/db/config.ts";
 import { getPool, closePool } from "../server/db/pool.ts";
 import { validFront, type CatalogFront } from "../server/db/catalog-images.ts";
+import { decodePhoto, shrink } from "../server/training/images.ts";
+import { detectItems, warpQuad, type Quad } from "../server/training/detect.ts";
 
 // Operator-only, outside the web app. A reviewed local front, never a URL.
-// preview <review.json> <front.jpg> | publish <review.json> <front.jpg> <preview SHA-256> | revoke <SHA-256>
+// queue lists metadata-only candidates. For reviewed SQL fronts use "stored" instead of a path.
+// preview <review.json> <front.jpg|stored> [output.webp] | publish <review.json> <front.jpg|stored> <preview SHA-256>
 type Review = Omit<CatalogFront,"digest"|"width"|"height"> & {
     sourceHash: string; frontVerified: boolean; permission: "owner-approved" | "licensed";
+    /** Corners in the upright source, clockwise from top left, or detect one whole card. */
+    frame?: Quad | "detect";
 };
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+async function frameCard(original: Buffer, frame: NonNullable<Review["frame"]>) {
+    const source = await decodePhoto(original);
+    let corners = frame;
+    if (corners === "detect") {
+        const { image, scale } = await shrink(source, 900);
+        const items = await detectItems(image);
+        if (items.length !== 1 || items[0]!.kind !== "card") throw Error("Specify the four outer corners of the card.");
+        corners = items[0]!.quad.map(p => ({ x: p.x / scale, y: p.y / scale })) as Quad;
+    }
+    if (!Array.isArray(corners) || corners.length !== 4 || corners.some(p => !p || !Number.isFinite(p.x) ||
+        !Number.isFinite(p.y) || p.x < 0 || p.y < 0 || p.x >= source.width || p.y >= source.height)) throw Error("Corners outside the source.");
+    const quad = corners;
+    for (let i = 0; i < 4; i++) {
+        const a = quad[i]!, b = quad[(i + 1) % 4]!, c = quad[(i + 2) % 4]!;
+        if ((b.x - a.x) * (c.y - b.y) <= (b.y - a.y) * (c.x - b.x)) throw Error("Corners must form a clockwise card outline.");
+    }
+    const { data, width, height } = await warpQuad(source, quad);
+    if (width / height < 0.5 || width / height > 0.92) throw Error("Check full-card framing.");
+    // Restore the physical 63 by 88 mm proportions after correcting perspective.
+    const w = Math.min(1575, width, Math.round(height * 63 / 88));
+    return sharp(data, { raw: { width, height, channels: 3 } }).resize(w, Math.round(w * 88 / 63), { fit: "fill" });
+}
 export async function prepareFront(original: Buffer, review: Review) {
     if (original.length > 12_000_000 || review.frontVerified !== true ||
         !["owner-approved","licensed"].includes(review.permission) || review.sourceHash !== sha(original))
@@ -21,9 +50,9 @@ export async function prepareFront(original: Buffer, review: Review) {
     const m = await input.metadata();
     if (!["jpeg","png","webp"].includes(m.format) || (m.pages ?? 1) !== 1)
         throw Error("Use one reviewed still front.");
-    // No generative fill or retouching. Strip source metadata, preserve card borders.
-    const { data:bytes, info } = await input.autoOrient().resize(1600,2200,{fit:"inside",withoutEnlargement:true})
-        .webp({lossless:true}).toBuffer({resolveWithObject:true});
+    const prepared = review.frame === undefined ? input.autoOrient().resize(1600,2200,{fit:"inside",withoutEnlargement:true})
+        : await frameCard(original, review.frame);
+    const { data:bytes, info } = await prepared.webp({lossless:true}).toBuffer({resolveWithObject:true});
     const {catalogId,language,name,set,number,edition,finish} = review;
     const photo = {catalogId,language,name,set,number,edition,finish,digest:sha(bytes),width:info.width,height:info.height};
     if (!validFront(photo) || bytes.length > 2_097_152 || info.width/info.height < 0.65 || info.width/info.height > 0.8)
@@ -54,6 +83,10 @@ export async function publishFront(pool:sql.ConnectionPool, review:Review, origi
 
 async function main([mode, manifest, input, digest]:string[]) {
     const settings = dbSettings();
+    if (mode === "queue" && settings) {
+        console.log(JSON.stringify(await reviewQueue(await getPool(settings)),null,2));
+        return;
+    }
     if (mode === "revoke" && settings && /^[a-f0-9]{64}$/.test(manifest)) {
         const pool = await getPool(settings);
         const result = await pool.request().input("hash",sql.Char(64),manifest)
@@ -63,9 +96,11 @@ async function main([mode, manifest, input, digest]:string[]) {
     }
     if (!manifest || !input || !["preview","publish"].includes(mode)) throw Error("Supply preview or publish, review file and photo.");
     const review = JSON.parse(await readFile(manifest,"utf8")) as Review;
-    const original = await readFile(input);
+    if (input === "stored" && !settings) throw Error("No catalog database.");
+    const original = input === "stored" ? await reviewedSource(await getPool(settings!),review.sourceHash) : await readFile(input);
     if (mode === "preview") {
         const {photo,bytes} = await prepareFront(original,review);
+        if (digest) await writeFile(digest, bytes, { flag: "wx" });
         console.log({photo,size:bytes.length});
         return;
     }

@@ -100,6 +100,20 @@ export function observedSetName(value: string): string {
     return knownExpansionName(value) ?? value;
 }
 
+const CODE_NOTE = new Set(("a an the and is are at in of on by to near beside next with or its small tiny black dark white boxed box distinct separate visible visibly clear clearly printed print appears shown " +
+    "reads reading mark marks marking stamp code set prerelease lower bottom left right corner edge side area card front collector number english language regulation").split(" "));
+/** Whether a note about a mark on a card describes only the set code printed beside the number. Prismatic Evolutions prints
+ * "PRE EN" there, which reads like a prerelease stamp. The printed word PRERELEASE, or anything else in the note, keeps it a stamp. */
+export function describesSetCode(note: string): boolean {
+    let codes = 0;
+    const rest = note.replace(/[“”"‘’']/g, " ").replace(/\d+\s*\/\s*\d+/g, " ").replace(/\b([A-Z][A-Z0-9]{2})(?: EN)?\b/g, (text, code: string) => {
+        if (!SET_CODES.has(code.toLowerCase())) return text;
+        codes++;
+        return " ";
+    });
+    return codes > 0 && !/\bPRE[ -]?RELEASE\b/.test(rest) && (rest.match(/[\p{L}\p{N}]+/gu) ?? []).every(word => /^[A-Z]$/.test(word) || CODE_NOTE.has(word.toLowerCase()));
+}
+
 // Cards that came in a set's packs with numbers of their own (RC32/RC32, GG70/GG70).
 const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer gallery|shiny vault)$/i;
 /** Whether two names can both be right for one card. The card shows only its main set's symbol, so "Generations" and "Radiant

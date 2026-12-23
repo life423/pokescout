@@ -12,9 +12,6 @@ import { decidePrintings } from "./printing.ts";
 // Each raw sale also gets its condition: the title's own words, else the title read, else unknown.
 // Outliers and the window are decided where the value is computed (estimate.ts).
 
-const DAY = 86_400_000;
-export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / DAY);
-
 /** Sellers abroad are left out only when US sellers alone give this many sales. */
 export const US_SALES_ENOUGH = 20;
 

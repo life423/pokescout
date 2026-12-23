@@ -1,5 +1,6 @@
 import type { CardSearchRequest, SearchListing } from "./card-search.ts";
 import type { CatalogChoice } from "./search-plan.ts";
+import { describesSetCode } from "./sets.ts";
 
 export type IdentityField = "name" | "number" | "set" | "language" | "finish" | "edition" | "year" | "grader" | "grade";
 /** verify: a second, more careful grade check of an already graded copy (used for the top picks). */
@@ -153,11 +154,14 @@ export interface ListingOfferRefresh {
     reasons: string[];
 }
 
+/** A stamp added to the card, not the set code every copy has beside its number. */
+export const isAddedStamp = ({ feature, value, evidence }: PrintingAssessment["observations"][number]) =>
+    feature === "variant-stamp" && value === "present" && !describesSetCode(evidence);
 /** One legible close-up can clear glare in another view. A positive stamp
  * always wins, including on a resumed or previously ranked review. */
 export function variantStampState(assessment: PrintingAssessment | undefined, photos: ListingReview["photos"]) {
     const marks = assessment?.observations.filter(item => item.feature === "variant-stamp") ?? [];
-    if (marks.some(item => item.value === "present")) return "present";
-    return marks.some(item => item.value === "absent" && item.evidence.trim() && item.photoIndices.length &&
+    if (marks.some(isAddedStamp)) return "present";
+    return marks.some(item => item.value !== "unreadable" && item.evidence.trim() && item.photoIndices.length &&
         item.photoIndices.every(index => photos.some(photo => photo.index === index))) ? "absent" : "unreadable";
 }

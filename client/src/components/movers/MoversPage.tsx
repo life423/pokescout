@@ -198,7 +198,7 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
                             <button type="button" className={styles.row} data-top={index < 3 ? index + 1 : undefined} data-card={key} data-selected={isOpen || undefined}
                                 aria-expanded={isOpen} aria-controls={isOpen ? `mover-${key}` : undefined} onClick={() => toggle(row)} aria-label={`No. ${index + 1}. ${label(row)}`}>
                                 <span className={styles.rank}>{index + 1}</span>
-                                <Thumb key={row.imageUrl} className={styles.thumb} src={row.imageUrl} />
+                                <Thumb className={styles.thumb} row={row} />
                                 <span className={styles.cardText}>
                                     <strong title={cardName(row)}>{cardName(row)}</strong>
                                     <span className={styles.muted} title={detailText(row)}>{detailText(row)}</span>
@@ -225,7 +225,7 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
                     <ol className={styles.dollarList}>
                         {dollarMoves(rows, direction).map(row => <li key={row.tcgplayerId + row.printing}>
                             <button type="button" className={styles.dollarRow} onClick={() => toggle(row, true)} aria-label={`${cardName(row)}: ${dollars(row.changeUsd)}, now ${money(row.price)}. Show in the list`}>
-                                <Thumb key={row.imageUrl} className={styles.dollarThumb} src={row.imageUrl} />
+                                <Thumb className={styles.dollarThumb} row={row} />
                                 <span className={styles.cardText}><strong title={cardName(row)}>{cardName(row)}</strong><span className={styles.muted}>{money(row.price)}</span></span>
                                 <strong className={styles.change}>{dollars(row.changeUsd)}</strong>
                             </button>

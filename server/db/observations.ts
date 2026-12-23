@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import sql from "mssql";
 import type { ListingDetails } from "../ebay/listings.ts";
 import { identifiers } from "../ebay/deletion-notice.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import type { PhotoGradeResult } from "../../shared/photo-grade.ts";
 import { dbSettings } from "./config.ts";
 import { startDatabase } from "./index.ts";
@@ -30,11 +30,16 @@ export function printing(card?: { name?: string | null; set?: string | null; num
     return { name, set, number, catalogId, edition, finish, firstEdition };
 }
 
-export function gradeRow(owner: string, result: PhotoGradeResult, notes: string | null, photos: string[]): Observation {
+/** `answer` is the grader's own reply, before our wear limits (search/listing-condition.ts). Its grades and rated
+ * findings are kept beside the grade shown, so a wrong grade can be traced to the reading or to the limits. */
+export function gradeRow(owner: string, result: PhotoGradeResult, notes: string | null, photos: string[], answer?: unknown): Observation {
+    const reading = (answer as { conditionAssessment?: Partial<ConditionAssessment> } | null | undefined)?.conditionAssessment;
     const { id, status, card, condition, psa, cgc, areas, summary, noteAnswers, retake, reused } = result;
     return { table: "grade_results", key: digest(id), search: id, data: { owner: digest(owner), photoHashes: photos.map(digest),
         photoCount: photos.length, costUsd: reused ? 0 : null,
-        status, card, condition, psa, cgc, areas, summary, notes, noteAnswers, retake, reused } };
+        status, card, condition, psa, cgc, areas, summary, notes, noteAnswers, retake, reused,
+        ...(reading && { reading: { psa: reading.grade, cgc: reading.cgcGrade, condition: reading.condition, confidence: reading.confidence,
+            coverage: reading.coverage, findings: reading.findings } }) } };
 }
 
 export function listingRows(details: ListingDetails, review: ListingReview, photos: { hash: string }[], model: string, search: string): Observation[] {

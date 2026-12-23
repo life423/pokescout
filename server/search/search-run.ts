@@ -138,7 +138,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         return run;
     }
 
-    function services(searchId: string, admission: number[], review: number[]): WorkflowServices {
+    function services(searchId: string, admission: number[], review: number[], restored: boolean): WorkflowServices {
         return {
             ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
                 try {
@@ -153,14 +153,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 }
             } }),
             graded: (_data, emit, signal) => deps.graded(searchId, emit, signal),
-            review: async (listing, criteria, mode, signal) => {
+            review: async (listing, criteria, mode, signal, receiptOnly) => {
                 const body = { listingId: listing.id, searchId, criteria, mode };
                 try {
                     const start = performance.now();
-                    await deps.admit(body, signal);
+                    await deps.admit(body, signal, restored && !receiptOnly);
                     const admitted = performance.now();
                     admission.push(admitted - start);
-                    try { return await deps.review(body, signal); }
+                    try { return await deps.review(body, signal, { receiptOnly }); }
                     finally { review.push(performance.now() - admitted); }
                 }
                 catch (error) { signal.throwIfAborted(); throw reviewFailure(error); }
@@ -177,10 +177,10 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     }
 
     /** Batches arrive while reviews already run on the first page. */
-    function retrieve(criteria: unknown, searchId: string, signal: AbortSignal, search: typeof searchCards = deps.search) {
+    function retrieve(criteria: unknown, searchId: string, signal: AbortSignal, search: typeof searchCards = deps.search, shouldBroaden?: () => Promise<boolean>) {
         const queue: CardSearchResponse[] = [];
         let finished = false, failure: unknown, wake = () => {};
-        const retrieval = search(criteria, signal, async batch => { queue.push(batch); wake(); }, { searchId })
+        const retrieval = search(criteria, signal, async batch => { queue.push(batch); wake(); }, { searchId, shouldBroaden })
             .then(result => { queue.push(result); }, error => { failure = error; })
             .finally(() => { finished = true; wake(); });
         const next = async () => {
@@ -247,6 +247,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         const signal = run.controller.signal;
         let incoming: AsyncIterable<CardSearchResponse> | undefined, retrieval: Promise<void> | undefined;
         let selected: PrintingGroup | undefined;
+        let restored = false;
+        let decideBroadening: ((needed: boolean) => void) | undefined;
         const replay = deps.replay!();
         const version = process.env.POKESCOUT_VERSION;
         const build = version && /^[a-f0-9]{7,64}$/i.test(version) ? version.slice(0, 7) : undefined;
@@ -273,7 +275,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const raw = job.criteria as Record<string, unknown>;
             console.info("search-start", { build: build ?? "dev", minType: typeof raw.minPrice, maxType: typeof raw.maxPrice,
                 minimum: criteria.minPrice, maximum: criteria.maxPrice, zipSet: !!configuredShippingZip(), zipSource: shippingSource() });
-            const source = retrieve(criteria, run.searchId, signal, search);
+            const editionPage = criteria.edition === "first-edition" && criteria.grader === "raw" && replay === "off"
+                ? new Promise<boolean>(resolve => { decideBroadening = resolve; }) : undefined;
+            const source = retrieve(criteria, run.searchId, signal, search, editionPage && (() => editionPage));
             retrieval = source.retrieval;
             const first = await source.next();
             if (!first) throw source.failure() ?? new Error("The search returned no result.");
@@ -285,22 +289,30 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 if (source.failure() && !signal.aborted) console.error("Listing retrieval stopped early", { searchId: run.searchId });
             })();
         } else {
-            if (!run.data || !run.criteria) {
-                const saved = await deps.inventory(run.searchId).catch(error => {
+            if (!run.data || !run.criteria || run.criteria.grader === "raw") {
+                const saved = await deps.inventory(run.searchId, run.criteria).catch(error => {
                     if (error instanceof SearchInputError || error instanceof StorageUnavailableError) throw error;
                     throw new SearchInputError("This search has expired. Run it again.");
                 });
-                run.data = saved.data; run.criteria = saved.criteria;
                 if (saved.criteria.grader === "raw") {
                     if (!("seed" in saved) || !saved.seed) throw new SearchInputError("This search cannot safely resume without its completed photo checks.");
                     run.reviews = saved.seed;
-                    run.groups = groupIdentifiedPrintings(run.reviews, run.criteria);
+                    run.groups = groupIdentifiedPrintings(run.reviews, saved.criteria);
+                    restored = true;
                 }
+                run.data = saved.data; run.criteria = saved.criteria;
             }
             if (run.criteria.grader === "raw" && (run.data.shippingDestination ?? null) !== configuredShippingZip())
                 throw new SearchInputError("Your delivery destination changed. Search again for current prices.");
             // A watcher that reattaches after a refresh starts from these listings.
             emit(run, { type: "batch", data: run.data, criteria: run.criteria });
+            if (restored) {
+                let completed = 0;
+                for (const [listingId, entry] of Object.entries(run.reviews)) {
+                    if (entry.result) completed++;
+                    emit(run, { type: "reviewed", listingId, entry, completed });
+                }
+            }
             selected = job.selected ? run.groups.find(group => group.key === job.selected) : undefined;
             if (job.selected && !selected) throw new SearchInputError("Choose one of the printings found in this search.");
         }
@@ -314,11 +326,11 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
         };
         const admission: number[] = [], review: number[] = [];
-        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
-            { seed: run.reviews, selected, incoming, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
+        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review, restored), events, signal,
+            { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
                 Object.assign(run.metrics, { slots, skipped, timedOut, limited });
                 run.benchmark?.record("review-limits", () => ({ slots, skipped, timedOut, limited }));
-            } });
+            } }).finally(() => decideBroadening?.(false));
         await retrieval;
         if (run.criteria?.grader === "raw" && review.length) {
             const stats = (times: number[]) => {
@@ -432,7 +444,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         /** Whether reattaching can simply watch: the run is working, or finished with a final outcome. */
         replayable(searchId: string) {
             const run = currentRun(searchId), last = run?.events.at(-1);
-            return Boolean(run && (!run.done || last?.type === "outcome" && last.outcome.status !== "partial"));
+            return Boolean(run && (!run.done || last?.type === "outcome" && (last.outcome.status !== "partial" || last.outcome.canContinue === false)));
         },
         stop(searchId: string) { runs.get(searchId)?.controller.abort(); },
     };

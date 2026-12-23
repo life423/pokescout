@@ -2,7 +2,7 @@ import { unresolvedEdgeMark, listedAsDamaged, sellerDisclosesCardCrease, sellerD
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
 import { supportedReview, type DealEvaluation } from "../../shared/deals.ts";
-import { SearchRequestFailure } from "../../shared/search-failure.ts";
+import { SearchRequestFailure, UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
 import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../shared/graded-queue.ts";
@@ -20,6 +20,7 @@ export function rawPriceCeilingReached(listing: SearchListing, all: readonly Sea
     let stronger = 0, cheapest = Infinity;
     for (const other of all) {
         if (other.id === listing.id || other.total == null || !Number.isFinite(other.total) || !(other.total < listing.total)) continue;
+        if (reviews[other.id]?.unresolvedStage) continue;
         const review = reviews[other.id]?.result;
         const terms = review?.refreshedTerms;
         // A grade may still be useful with incomplete coverage, but it must
@@ -74,8 +75,8 @@ function byTotal(a: SearchListing, b: SearchListing) {
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
-// Discovery deliberately leaves the edition out of Browse. Give explicit
-// early-print titles a head start without requiring one or trusting it as proof.
+// Broad discovery also brings back titles without the requested edition.
+// Give explicit early-print titles a head start without treating them as proof.
 function editionHint(row: SearchListing, criteria: CardSearchRequest): boolean {
     if (criteria.grader && criteria.grader !== "raw") return false;
     if (criteria.edition !== "first-edition" && criteria.edition !== "shadowless") return false;
@@ -144,7 +145,7 @@ export const RAW_REVIEW_WINDOW_MS = 75_000;
 export interface WorkflowServices {
     recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
-    review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal): Promise<ListingReview>;
+    review(listing: SearchListing, criteria: CardSearchRequest, mode: ListingReviewMode, signal: AbortSignal, receiptOnly?: boolean): Promise<ListingReview>;
     refresh(listing: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
     compare(criteria: CardSearchRequest, ids: string[], signal: AbortSignal): Promise<DealEvaluation | null>;
 }
@@ -161,7 +162,8 @@ export interface WorkflowEvents {
  */
 export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
     services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
-    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; incoming?: AsyncIterable<CardSearchResponse>; workers?: number; reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
+    options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; restored?: boolean; incoming?: AsyncIterable<CardSearchResponse>; decideBroadening?: (needed: boolean) => void;
+        workers?: number; reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
     const workers = Math.max(1, Math.min(options.workers ?? 4,
         !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_REVIEW_WORKERS : SEARCH_REVIEW_WORKERS));
@@ -185,6 +187,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     }
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
+        if (error instanceof UnresolvedPhotoCheck) {
+            reviews[listing.id] = { ...reviews[listing.id], unresolvedStage: error.stage, offerChecked: false };
+            events.reviewed(listing.id, reviews[listing.id]!, completed);
+            return;
+        }
         if (error instanceof SearchRequestFailure && error.scope === "limit") {
             reviewLimited = true;
             events.reviewed(listing.id, reviews[listing.id] ?? {}, completed);
@@ -243,12 +250,17 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 : waitForPhotoProgress ? "Photo checks paused while waiting for the next assessment. Choose Finish checking to resume this search."
                 : "The search reached its time limit without a qualifying deal. Try a narrower search.";
         }
+        const unresolved = Object.values(reviews).filter(entry => entry.unresolvedStage).length;
+        if (unresolved && (status === "complete" || status === "no-eligible"))
+            return { status: "partial", canContinue: false, note: evaluation?.recommendations.length
+                ? "These picks compare the completed photo checks." : "The completed photo checks yielded no qualifying deal.",
+                groups, criteria, reviews, evaluation };
         return { status, note, groups, criteria, reviews, evaluation };
     };
     let all = [...data.verified, ...data.candidates];
     if (!graded && !all.length && !options.incoming) return outcome("no-listings", "No listings met this search and price range. Try another printing or adjust your filters.");
-    const reviewPhoto = async (listing: SearchListing, mode: ListingReviewMode) => {
-        const report = await services.review(listing, criteria, mode, signal);
+    const reviewPhoto = async (listing: SearchListing, mode: ListingReviewMode, receiptOnly = false) => {
+        const report = await services.review(listing, criteria, mode, signal, receiptOnly);
         // A selective condition may first match late in the finite listing queue.
         // Only a newly returned assessment extends admission. Replaying saved
         // entries, failed reads and a response after expiry cannot reopen it.
@@ -257,11 +269,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         return report;
     };
     const identify = async (queue: SearchListing[], rescope = false) => {
-        await autoReviewListings(queue, async listing => {
+        await autoReviewListings(queue.filter(listing => !reviews[listing.id]?.unresolvedStage), async listing => {
             const saved = reviews[listing.id]?.result;
             return !rescope && saved?.analysisOutcome === "assessed" && saved.sourceFingerprint && saved.sourceFingerprint === listing.sourceFingerprint &&
                 reviews[listing.id]?.offerChecked !== false
-                ? saved : reviewPhoto(listing, "initial");
+                ? saved : reviewPhoto(listing, "initial", rescope && Boolean(options.restored));
         }, (listing, report, completed) => {
             trackAssessmentOutcome(report);
             reviews[listing.id] = { result: report };
@@ -278,7 +290,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
         const pending = [...queue].sort(byTotal).filter(listing => {
-            if (failedListings.has(listing.id)) return false;
+            if (failedListings.has(listing.id) || reviews[listing.id]?.unresolvedStage ||
+                options.restored && options.seed?.[listing.id]?.result?.mode === "deep") return false;
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
             const saved = reviews[listing.id]?.result;
             return !(saved?.mode === "deep" && saved.reviewStatus === "complete" && saved.identityAnalysis === "full-photo-assessment" &&
@@ -314,6 +327,14 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             [sellerDisclosesCardCrease, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesCardPeel]
                 .some(check => check([row.title]));
         let producerDone = !options.incoming, active = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
+        let decideBroadening = options.decideBroadening;
+        const considerBroadPage = () => {
+            if (!decideBroadening) return;
+            const qualifying = rankOffers(data, reviews, criteria, false).provisional.filter(row =>
+                supportedReview(reviews[row.id]!.result!, criteria, true));
+            decideBroadening(!criteria.set || !criteria.number || qualifying.length < 5);
+            decideBroadening = undefined;
+        };
         const quoteAvailable = () => metrics.attempted + pendingProbes < quoteLimit - (producerDone ? 0 : 1);
         const waiters = new Set<() => void>();
         const wake = () => { for (const notify of waiters) notify(); waiters.clear(); };
@@ -321,7 +342,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const append = (batch: CardSearchResponse) => {
             const prior = seen.size;
             data = batch; all = [...batch.verified, ...batch.candidates];
-            for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) { seen.add(listing.id); identities.push(listing); }
+            for (const listing of reviewCandidates(batch)) if (!seen.has(listing.id)) {
+                seen.add(listing.id);
+                if (reviews[listing.id]?.unresolvedStage) continue;
+                const receipt = options.restored ? options.seed?.[listing.id]?.result : undefined;
+                if (!receipt || plausibleIdentity(receipt)) identities.push(listing);
+            }
             // Reorder only waiting work when another page arrives. Keep both title groups in price order.
             if (seen.size > prior && criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
             if (seen.size > prior) {
@@ -366,7 +392,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             }
             events.received?.(batch); wake();
         };
-        append(data); events.phase("reviewing", identities.length);
+        append(data); events.phase("reviewing", seen.size);
         signal.addEventListener("abort", wake);
         const producer = (async () => {
             try { if (options.incoming) for await (const batch of options.incoming) { signal.throwIfAborted(); append(batch); } }
@@ -388,6 +414,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 const condition = conditions.length > 0 && (nextCondition || index < 0);
                 const listing = condition ? conditions.shift() : index < 0 ? undefined : identities.splice(index, 1)[0];
                 if (!listing) {
+                    if (!active) considerBroadPage();
                     if (producerDone && !active) break;
                     await new Promise<void>(resolve => waiters.add(resolve)); continue;
                 }
@@ -407,8 +434,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         const saved = reviews[listing.id]?.result;
                         // Defer expensive first looks until the ordinary queue finishes.
                         if (!saved && criteria.set && criteria.number && ceilingReached(listing)) { ceilingSkippedFirstLook.add(listing.id); continue; }
-                        events.started(listing.id);
-                        const reuse = saved?.analysisOutcome === "assessed" && saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint);
+                        // Restoration already checked the fingerprint, including for legacy
+                        // inventories that carried it only in the stored Browse summary.
+                        const reuse = saved?.analysisOutcome === "assessed" && (options.restored && options.seed?.[listing.id]?.result === saved ||
+                            saved.sourceFingerprint === (listing.sourceFingerprint ?? saved.listingSnapshot?.sourceFingerprint));
+                        if (!reuse) events.started(listing.id);
                         if (!reuse) {
                             metrics.initial++;
                             if (listing.total == null) metrics.unpriced++;
@@ -446,10 +476,17 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byTotal); }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
-                finally { if (reserved) pendingProbes--; active--; wake(); }
+                finally {
+                    if (reserved) pendingProbes--;
+                    active--;
+                    // On a crowded or misleading focused page, open broad discovery after
+                    // one worker-pool's worth of first looks, while review is still running.
+                    if (!reviewLimited && !reviewTimedOut && !fatal && completed >= RAW_REVIEW_WORKERS) considerBroadPage();
+                    wake();
+                }
             }
         };
-        try { await Promise.all(Array.from({ length: workers }, worker)); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
+        try { await Promise.all(Array.from({ length: workers }, worker)); decideBroadening?.(false); await producer; signal.throwIfAborted(); if (fatal) throw fatal; }
         finally { signal.removeEventListener("abort", wake); wakeForTimeLimit = () => {}; }
     };
     const checkOffers = async (rows: SearchListing[], check: (row: SearchListing) => Promise<void>) => {

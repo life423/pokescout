@@ -55,11 +55,13 @@ FROM jobs j LEFT JOIN (
 ) c ON c.search_id=j.search_id
 GROUP BY j.search_id`;
 
-const readSql = `
+// A rowversion only turns into hex text by way of binary(8). Converted directly,
+// SQL Server returns its raw bytes and the matching write below fails.
+export const readSql = `
 SELECT TOP (32) search_id,generation INTO #cost_page FROM dbo.cost_jobs ORDER BY generation;
 ;WITH jobs AS (SELECT * FROM #cost_page),
 totals AS (${totalsSql})
-SELECT t.*, CONVERT(varchar(18),j.generation,1) AS token,
+SELECT t.*, CONVERT(varchar(18),CONVERT(binary(8),j.generation),1) AS token,
     CASE WHEN g.row_key IS NULL THEN 0 ELSE 1 END AS grade,
     JSON_VALUE(g.payload,'$.reused') AS reused,
     JSON_VALUE(r.payload,'$.status') AS outcome,

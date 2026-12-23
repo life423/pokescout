@@ -13,10 +13,12 @@ import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
-import { resolveCatalog } from "../search/catalog.ts";
+import { resolveCatalog, type CatalogResolution } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
-import { planSearch, SearchInterpretationError } from "../search/interpret.ts";
-import { tidyCardText } from "../../shared/card-text.ts";
+import { planSearch, requestedYear, SearchInterpretationError } from "../search/interpret.ts";
+import { SearchInputError } from "../search/card-search.ts";
+import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, priceQuery, valueCatalog } from "./dated-catalog.ts";
+import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
@@ -219,7 +221,7 @@ function memoryStore() {
 
 export interface PrintingOption { catalogId: string; name: string; number: string; set: string; finish: Finish; firstEdition: boolean; edition: CardPrinting["edition"]; image: string | null }
 
-type CardQuery = { name: string; number?: string | null; set?: string | null };
+type CardQuery = { name: string; number?: string | null; set?: string | null; datedChoice?: CatalogChoice };
 /** "004/102" and "4" are the same card; "TG13/TG30" is "tg13". */
 const localNumber = (number: string) => number.split("/")[0]!.trim().toLowerCase().replace(/^0+(?=\w)/, "");
 
@@ -275,6 +277,12 @@ export async function printingsFromChoices(choices: readonly CatalogChoice[], ge
 // Find a card's own reading of free text (nicknames, misspellings, then one checked AI read of the
 // wording) and its catalog match. Check value skips only the catalog photo check, which it doesn't show.
 const optionEdition = (option: PrintingOption) => option.firstEdition ? "first-edition" : option.edition ?? catalogEdition(option.set) ?? "unlimited";
+
+function checkDatedCatalog(status?: CatalogResolution["status"]) {
+    if (status === "unavailable")
+        throw new SearchInterpretationError("The card catalog is temporarily unavailable. Try again shortly.", "CATALOG_UNAVAILABLE", 503);
+}
+
 const planValueSearch = createSearchPlanner({
     photoEditions: async choices => choices,
     interpret: async (...args) => {
@@ -284,7 +292,7 @@ const planValueSearch = createSearchPlanner({
     },
     catalog: async (...args) => {
         const start = performance.now();
-        try { return await resolveCatalog(...args); }
+        try { return await valueCatalog(...args); }
         finally { console.info("value-timing-ms", JSON.stringify({ catalog: Math.round(performance.now() - start) })); }
     },
 });
@@ -308,17 +316,22 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
         signal?.throwIfAborted();
         const catalogDone = performance.now();
         const criteria = { ...plan.criteria, edition: explicit ?? plan.criteria.edition };
-        let options = await printingsFromChoices(plan.choices, deps.get);
+        const year = numberedPromo(criteria) ? null : plan.year;
+        const dated = year != null;
+        if (dated) checkDatedCatalog(plan.catalogStatus);
+        const choices = dated ? plan.choices.filter(choice => matchesRequest(criteria, choice, year)) : plan.choices;
+        let options = await printingsFromChoices(choices, deps.get);
         // A match only TCGdex knew (no price record yet in hand) is looked up in the price catalog by name and number.
-        if (!options.length) for (const choice of plan.choices.slice(0, 4)) {
-            const found = await deps.printings({ name: choice.name, number: choice.number, set: null }, signal);
+        if (!options.length) for (const choice of choices.slice(0, 4)) {
+            const found = await deps.printings({ name: choice.name, number: dated ? criteria.number || choice.number : choice.number,
+                ...(dated ? { set: choice.set, datedChoice: choice } : { set: null }) }, signal);
             options.push(...found.filter(item => !options.some(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition)));
         }
-        if (!options.length) options = await deps.printings({ name: criteria.name, number: criteria.number || null, set: criteria.set || null }, signal);
-        if (!options.length && /^machamp$/i.test(criteria.name) && /^base set$/i.test(criteria.set ?? "") && (!criteria.number || /^0*8(?:\/102)?$/.test(criteria.number)))
+        if (!dated && !options.length) options = await deps.printings({ name: criteria.name, number: criteria.number || null, set: criteria.set || null }, signal);
+        if (!dated && !options.length && /^machamp$/i.test(criteria.name) && /^base set$/i.test(criteria.set ?? "") && (!criteria.number || /^0*8(?:\/102)?$/.test(criteria.number)))
             options = await deps.printings({ name: "Machamp", number: "8/102", set: null }, signal);
         // "Charizard 151": the set printed only a Charizard ex. The catalog wants the full printed name, so try the usual endings.
-        if (!options.length && criteria.set && !/\b(?:ex|v|vmax|vstar|gx)\b/i.test(criteria.name))
+        if (!dated && !options.length && criteria.set && !/\b(?:ex|v|vmax|vstar|gx)\b/i.test(criteria.name))
             for (const ending of ["ex", "V", "VMAX", "VSTAR", "GX"]) {
                 options = await deps.printings({ name: `${criteria.name} ${ending}`, number: criteria.number || null, set: criteria.set }, signal);
                 if (options.length) break;
@@ -328,19 +341,31 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
         const edition = criteria.edition;
         if (edition && edition !== "any") {
             const wanted = (option: PrintingOption) => optionEdition(option) === edition;
-            if (!options.some(wanted)) {
+            if ((!dated || choices.length) && !options.some(wanted)) {
                 const known = options[0];
-                const base = /^base set(?: \(shadowless\))?$/i.test(known?.set || criteria.set || "");
-                const more = base && edition !== "unlimited"
-                    ? await deps.printings({ name: known?.name ?? criteria.name, number: null, set: "Base Set (Shadowless)" }, signal)
-                    : known ? await deps.printings({ name: known.name, number: known.number, set: null }, signal) : [];
+                const base = /^base(?: set)?(?: \(shadowless\))?$/i.test(known?.set || criteria.set || "");
+                const shadow = base && edition !== "unlimited";
+                const reference = dated && (known ? choices.find(item => matchesDatedCard(item, known))
+                    : choices.length === 1 ? choices[0] : undefined);
+                let more: PrintingOption[] = [];
+                if (reference && (shadow || known)) {
+                    more = await deps.printings({ name: reference.name, number: reference.number,
+                        set: shadow ? "Base Set (Shadowless)" : reference.set, datedChoice: reference }, signal);
+                } else if (!dated && shadow) {
+                    more = await deps.printings({ name: known?.name ?? criteria.name, number: null, set: "Base Set (Shadowless)" }, signal);
+                } else if (!dated && known) {
+                    more = await deps.printings({ name: known.name, number: known.number, set: null }, signal);
+                }
                 const number = known?.number || criteria.number;
                 options = more.filter(option => (!number || localNumber(option.number) === localNumber(number))
                     && (base ? /^base set(?: \(shadowless\))?$/i.test(option.set) : !known || option.set === known.set));
             }
             options = options.filter(wanted);
         }
-        if (criteria.finish && criteria.finish !== "any" && options.some(o => o.finish === criteria.finish))
+        if (dated) options = options.filter(option => choices.some(reference => matchesDatedOption(reference, option, criteria.number)));
+        // A finish the collector typed must match. One filled in from the catalog is only a preference.
+        const typedFinish = dated && /\b(?:holo|reverse|foil)/i.test(input);
+        if (criteria.finish && criteria.finish !== "any" && (typedFinish || options.some(o => o.finish === criteria.finish)))
             options = options.filter(o => o.finish === criteria.finish);
         const band = valueConditionForFilter(criteria.condition);
         const target: ValueTarget | null = criteria.grader && criteria.grader !== "raw" && criteria.grade ? { kind: "graded", grader: criteria.grader, grade: criteria.grade, qualifier: null }
@@ -355,12 +380,31 @@ const SLAB = /\b(PSA|CGC|BGS|SGC)\s*(?:grade\s*)?(10|[1-9](?:\.5)?)\b/i;
 const RARITY = /\b(?:special illustration(?: rare)?|illustration rare|secret rare|ultra rare|hyper rare|full art|alt(?:ernate)? art|sir|ir|rare holo|rare)\b/gi;
 /** The words alone, read in code: the catalog's name, number and set search, with a slab grade pulled out first. */
 async function findByWords(input: string, signal: AbortSignal | undefined, printings: typeof printingOptions): Promise<CardFind> {
-    const tidied = tidyCardText(input);
+    const tidied = tidyCardText(input.replace(/[０-９＃／]/g, character => character.normalize("NFKC")));
     const slab = SLAB.exec(tidied.text);
-    const words = tidied.text.replace(SLAB, " ").replace(RARITY, " ").replace(/\s+/g, " ").trim();
-    const fraction = words.match(/\b([a-z]*\d+[a-z]*)\s*\/\s*([a-z]*\d+[a-z]*)\b/i);
-    const name = (fraction ? words.replace(fraction[0], " ") : words).replace(/\s+/g, " ").trim();
-    const options = name ? await printings({ name, number: fraction ? `${fraction[1]}/${fraction[2]}` : null, set: null }, signal) : [];
+    const plain = tidied.text.replace(SLAB, " ").replace(RARITY, " ").replace(/\s+/g, " ").trim();
+    // "SWSH260" is a card's own number only beside "Promo". Elsewhere such a code can name a set.
+    const words = /\bpromos?\b/i.test(plain) ? plain.replace(/(?<!#)\b((?:swsh|sm|xy|bw|dp|hgss|svp)\d+)\b/i, "#$1") : plain;
+    // Keep the same markers as Find. A genuinely printed "No. 1 Trainer"
+    // is part of the name, and a marked 2016 is never the release year.
+    const token = /(?:#|\bno\.(?!\s*\d+\s+trainer\b)|\bnumber\b)\s*([a-z]{0,5}\d+[a-z]?(?:\s*\/\s*[a-z]{0,5}\d+[a-z]?)?)\b|\b([a-z]{0,5}\d+[a-z]?\s*\/\s*[a-z]{0,5}\d+[a-z]?|(?:tg|gg)\d+)\b/i;
+    // Find already rejected conflicting numbers. Ignore a labeled score in
+    // either position only if a separate collector number survives.
+    const cleaned = words.replace(/\b(?:\d|10)\s*\/\s*10\s+(?:condition|centering)\b/gi,
+        (rating, at) => /(?:#|\bno\.|\bnumber)\s*$/i.test(words.slice(0, at)) ? rating : " ");
+    const description = token.test(cleaned) ? cleaned : words;
+    const collector = token.exec(description);
+    // In "2003 Charizard 100/97 EX Dragon", the number separates the
+    // printed name from the series. Keep any real ex before the number.
+    const before = collector ? description.slice(0, collector.index).trim() : description;
+    const after = collector ? description.slice(collector.index + collector[0].length).trim() : "";
+    // Move only a contiguous set phrase. Keep the year and finish in
+    // the text sent to printingOptions even when they follow the set.
+    const suffix = after.replace(NOISE, " ").trim();
+    const set = suffix && before.replace(NOISE, " ").trim() && after.includes(suffix) && /\b(?:19|20)\d{2}\b/.test(before + " " + after) ? suffix : null;
+    const name = [before, set ? after.replace(set, " ") : after].join(" ").replace(/\s+/g, " ").trim();
+    const number = (collector?.[1] ?? collector?.[2])?.replace(/\s/g, "") ?? null;
+    const options = name ? await printings({ name, number, set }, signal) : [];
     const grader = slab?.[1]!.toUpperCase() as "PSA" | undefined;
     return { input: tidied.text, options, target: slab ? { kind: "graded", grader: grader!, grade: slab[2]!, qualifier: null } : null, notes: tidied.notes, truncated: false };
 }
@@ -368,6 +412,25 @@ async function findByWords(input: string, signal: AbortSignal | undefined, print
 const setWords = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 /** Whether every typed word is in the catalog's words: "151" in "SV: Scarlet & Violet 151", "base" in "Base Set". */
 const setNames = (catalogSet: string, typed: string) => { const have = new Set(setWords(catalogSet)); return setWords(typed).every(word => have.has(word) || word === "set"); };
+
+// Fallback for unsupported slab labels. Separate a known species plus
+// printed suffix from the set without abandoning any remaining words.
+const speciesNames = new Set(POKEMON_NAMES.map(name => name.toLowerCase()));
+function datedWords(text: string) {
+    // Owner names and trainer titles can precede this full set label without a number separator.
+    const classic = /^(.+?)\s+(Celebrations\s*:?\s+Classic Collection)$/i.exec(text);
+    if (classic) return { name: classic[1]!, set: classic[2] };
+    const words = text.split(" ");
+    const start = /^(?:mega|m)$/i.test(words[0]!) ? 1 : 0;
+    for (let length = Math.min(start + 4, words.length); length > start; length--) {
+        if (!speciesNames.has(words.slice(start, length).join(" ").toLowerCase())) continue;
+        if (start && /^[xy]$/i.test(words[length] ?? "") && /^ex$/i.test(words[length + 1] ?? "")) length++;
+        if (/^(?:ex|gx|v|vmax|vstar|v-union|lv\.x)$/i.test(words[length] ?? "")) length++;
+        if (/^\(delta species\)$/i.test(words.slice(length, length + 2).join(" "))) length += 2;
+        return { name: words.slice(0, length).join(" "), set: words.slice(length).join(" ") || undefined };
+    }
+    return { name: text, set: undefined };
+}
 
 /** The printings a scanned or typed card could be: one per catalog record and finish. */
 export async function printingOptions(card: CardQuery, signal?: AbortSignal, resolve = resolvePkmnPricesCatalog, resolveYear = resolveCatalog, get = pkmnPricesGet): Promise<PrintingOption[]> {
@@ -377,20 +440,38 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
     const options = (choices: CatalogChoice[]) => printingsFromChoices(choices, get);
     return scoped(signal, CREDIT_CAPS.find, async () => {
         // "1999 Charizard holo": only TCGdex knows release years. Find the printing there, then its PKMNPrices record.
-        const year = !card.number && !card.set ? Number(card.name.match(/\b(?:19[89]\d|20[0-4]\d)\b/)?.[0]) || null : null;
+        const words = card.name.normalize("NFKC");
+        let year: number | null;
+        try { year = card.datedChoice?.year ?? (numberedPromo(card) ? null : requestedYear(words)); }
+        catch (error) {
+            if (error instanceof SearchInputError) throw new ValueInputError(error.message);
+            throw error;
+        }
         if (year) {
-            const name = card.name.replace(NOISE, " ").replace(/\s+/g, " ").trim();
-            const finish = /\breverse\b/i.test(card.name) ? "reverse-holo" : /\bnon[\s-]?holo\b/i.test(card.name) ? "non-holo" : /\bholo/i.test(card.name) ? "holo" : undefined;
-            const dated = name ? await resolveYear({ name, year, ...(finish && { finish }) }, { signal }).catch(() => null) : null;
+            const cleaned = words.replace(NOISE, " ").replace(/\s+/g, " ").trim();
+            const split = !card.set && !card.datedChoice ? datedWords(cleaned) : null;
+            const name = card.datedChoice?.name ?? split?.name ?? cleaned;
+            const set = card.set || split?.set;
+            const finish = /\breverse\b/i.test(words) ? "reverse-holo" : /\bnon[\s-]?holo\b/i.test(words) ? "non-holo" : /\bholo/i.test(words) ? "holo" : undefined;
+            // Reuse the planner's dated evidence. A miss must not fan out into
+            // looser name-only lookups or an unrelated card's detail reads.
+            const dated = card.datedChoice || !name ? null : await valueCatalog({ name, year, ...(finish && { finish }),
+                ...(card.number && { number: card.number }), ...(set && { set }) }, { signal }, resolveYear);
+            checkDatedCatalog(dated?.status);
             const found: PrintingOption[] = [];
-            for (const choice of dated?.candidates.slice(0, 4) ?? []) {
-                const record = choice.catalogId.startsWith("pkmnprices-") ? { candidates: [choice] } : await resolve({ name: choice.name, number: choice.number }, signal);
-                found.push(...await options((record?.candidates ?? []).filter(item => item.number && localNumber(item.number) === localNumber(choice.number))));
+            for (const choice of card.datedChoice ? [card.datedChoice] : dated?.candidates.slice(0, 4) ?? []) {
+                if (!matchesRequest({ name, set, number: card.number }, choice, year)) continue;
+                const record = !card.datedChoice && choice.catalogId.startsWith("pkmnprices-") ? { candidates: [choice] }
+                    : await resolve(priceQuery(choice, set || choice.set, card.number), signal);
+                const matching = (record?.candidates ?? []).filter(item => (item.year == null || item.year === year) && matchesDatedCard(choice, item));
+                found.push(...(await options(matching)).filter(option =>
+                    (!finish || option.finish === finish) && matchesDatedOption(choice, option, card.number)));
             }
             const unique = found.filter((item, index) => found.findIndex(other => other.catalogId === item.catalogId && other.finish === item.finish && other.firstEdition === item.firstEdition) === index);
-            if (unique.length) return unique;
+            return unique;
         }
-        for (const query of catalogQueries(card)) {
+        const undated = numberedPromo(card) ? { ...card, name: card.name.replace(NOISE, " ").replace(/\s+/g, " ").trim() || card.name } : card;
+        for (const query of catalogQueries(undated)) {
             const found = await resolve({ name: query.name, ...(query.number && { number: query.number }), ...(query.set && { set: query.set }) }, signal);
             // The catalog matches loosely: every word asked for ("charizard ex" in "151") must be in the card's name or set.
             const candidates = (found?.candidates ?? []).filter(choice => setNames(`${choice.name} ${choice.set}`, `${query.name.replace(NOISE, " ")} ${query.set ?? ""}`));

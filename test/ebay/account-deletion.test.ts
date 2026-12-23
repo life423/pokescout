@@ -94,7 +94,7 @@ test("verified duplicates coalesce, restart drains pending work and stale reads 
     await cache.write("late", listing);
     assert.equal(listing.seller.username, "exampleseller");
     const restarted = sellerPrivacy(directory, Date.now, async () => {});
-    assert.deepEqual(await restarted.sweep(), { files: 3, removed: 5, processed: 1, skipped: 0 });
+    assert.deepEqual(await restarted.sweep(), { files: 3, read: 3, removed: 5, processed: 1, skipped: 0 });
     const remaining = await cache.read("nested", 12);
     assert.deepEqual(remaining.candidates, [{ id: "123", seller: null }, { seller: other }]);
     assert.equal(remaining.review.grade, 9);
@@ -152,7 +152,66 @@ test("an active search can pause expiry, while new deletion notices still scrub 
         assert.equal(urgent.processed, 1);
     } finally { resume.resolve(); }
     assert.equal((await routine).files, 2);
-    assert.deepEqual(await sellerPrivacy(directory).sweep(), { files: 2, removed: 0, processed: 0, skipped: 0 });
+    assert.deepEqual(await sellerPrivacy(directory).sweep(), { files: 2, read: 0, removed: 0, processed: 0, skipped: 0 });
+});
+
+test("routine cleanup reads only new, changed and due files, across restarts, and deletes on the same schedule", async t => {
+    const { directory, privacy, cache, advance } = await fixture(t);
+    const restarted = () => sellerPrivacy(directory, clock, async () => {});
+    let ahead = 0;
+    const clock = () => Date.now() + ahead;
+    const move = (ms: number) => { ahead += ms; advance(ms); };
+    const hour = 3600_000, day = 24 * hour;
+    const saved = async (key: string) => await cache.read(key, 9999);
+    await cache.write("plain", { ai: "saved" });
+    await cache.write("old", { seller: { username: "first" }, price: 1 });
+    move(day);
+    await cache.write("new", { seller: { username: "second" }, price: 2 });
+    assert.equal((await privacy.sweep(hour)).read, 3);
+    // The same version, and the next one, skip everything unchanged.
+    assert.deepEqual(await privacy.sweep(hour), { files: 3, read: 0, removed: 0, processed: 0, skipped: 0 });
+    assert.equal((await restarted().sweep(hour)).read, 0);
+    assert.doesNotMatch(await fs.readFile(path.join(directory, ".seller-scan"), "utf8"), /first|second|username/);
+
+    // A changed file is read again, and so is a file put there by anything else.
+    await cache.write("plain", { ai: "changed", seller: { username: "third" } });
+    await fs.writeFile(path.join(directory, "d".repeat(40) + ".json"), JSON.stringify({ savedAt: new Date(clock()).toISOString(), data: {} }));
+    assert.equal((await restarted().sweep(hour)).read, 2);
+
+    // Each seller goes on the pass one interval before its seven days, no later.
+    move(6 * day - hour - 60_000);
+    assert.equal((await restarted().sweep(hour)).removed, 0);
+    move(2 * 60_000);
+    const due = await restarted().sweep(hour);
+    assert.deepEqual([due.read, due.removed], [1, 1]);
+    assert.deepEqual(await saved("old"), { seller: null, price: 1 });
+    assert.equal((await saved("new")).seller.username, "second");
+
+    // A deletion notice always reads every file, whatever is on record.
+    const next = restarted();
+    await next.accept("notice", { username: "second" });
+    const urgent = await next.sweep(hour);
+    assert.deepEqual([urgent.files, urgent.read, urgent.removed, urgent.processed], [4, 4, 1, 1]);
+    assert.equal((await saved("new")).seller, null);
+
+    // An unusable record means a full read, never a skipped one.
+    await privacy.sweep(hour);
+    await fs.writeFile(path.join(directory, ".seller-scan"), "{");
+    assert.equal((await restarted().sweep(hour)).read, 4);
+});
+
+test("an interrupted cleanup leaves its progress for the next version", async t => {
+    const { directory } = await fixture(t);
+    const entry = JSON.stringify({ savedAt: new Date().toISOString(), data: { seller: { username: "keep" } } });
+    for (let i = 0; i < 40; i++) await fs.writeFile(path.join(directory, i.toString(16).padStart(40, "0") + ".json"), entry);
+    const controller = new AbortController();
+    let turns = 0;
+    await assert.rejects(sellerPrivacy(directory).sweep(3600_000, controller.signal, () => {
+        if (++turns === 20) controller.abort();
+        return undefined;
+    }), { name: "AbortError" });
+    const { read } = await sellerPrivacy(directory).sweep(3600_000);
+    assert.ok(read > 0 && read < 40, `${read} of 40 files read after the interruption`);
 });
 
 test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {

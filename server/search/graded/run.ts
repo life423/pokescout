@@ -177,6 +177,9 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
             signal.throwIfAborted();
             if (fatal(error)) throw error;
             failures.add(row.id);
+            // The page only says it couldn't be checked; the log keeps why, or a search full of these can't be explained.
+            const { name, message, code } = (error instanceof Error ? error : new Error(String(error))) as Error & { code?: string };
+            console.error("Graded listing check failed", JSON.stringify({ searchId: data.searchId, id: row.id, name, code, message: message.slice(0, 160) }));
             emit({ type: "failed", id: row.id, message: limited ? "Search budget reached." : "This listing could not be checked." });
         }
     };

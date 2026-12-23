@@ -4,8 +4,8 @@ import { getPool } from "./pool.ts";
 
 export type Allocate = (day: string, need: number, limit: number) => Promise<{ allocated: number; granted: number }>;
 
-// All processes compete for one row. Do not release unused allocations on
-// restart or retry ambiguous commits. A lost response can only strand credit.
+// All processes compete for one row. Never retry an ambiguous commit: a lost
+// response can only strand credit.
 export const allocateDaily: Allocate = async (day, need, limit) => {
     const settings = dbSettings();
     if (!settings) throw Error("Shared spending database unavailable");
@@ -41,4 +41,20 @@ export const allocateDaily: Allocate = async (day, need, limit) => {
     `);
     const row = result.recordset[0];
     return { allocated: Number(row.allocated), granted: Number(row.granted) };
+};
+
+export type Release = (day: string, amount: number) => Promise<void>;
+
+// Hands back money this process was granted and never set aside for a call. The
+// caller forgets the amount before sending and never sends it twice, so a lost
+// reply leaves it counted as spent. A finished day is left alone.
+export const releaseDaily: Release = async (day, amount) => {
+    const settings = dbSettings();
+    if (!settings) throw Error("Shared spending database unavailable");
+    const pool = await getPool(settings);
+    await pool.request().input("day", sql.VarChar(10), day).input("amount", sql.BigInt, amount).query(`
+        DECLARE @today date = CONVERT(date, SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central Standard Time');
+        UPDATE dbo.ai_daily_budget SET allocated = allocated - @amount
+        WHERE budget_day = @today AND @day = CONVERT(varchar(10), @today, 23) AND @amount > 0 AND allocated >= @amount;
+    `);
 };

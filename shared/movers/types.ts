@@ -38,6 +38,8 @@ export interface MoverRow {
     history?: { start: string; prices: (number | null)[] };
     /** Card picture from PKMNPrices, resolved during the daily scan. Missing: the page keeps its placeholder. */
     imageUrl?: string;
+    /** A reviewed image matched to the complete printing when the snapshot is served. */
+    referencePhotoUrl?: string;
 }
 
 export type MoverLists = Record<MoverListKey, MoverRow[]>;

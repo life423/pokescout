@@ -1,7 +1,7 @@
 import path from "node:path";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { startSpendingLease, requireSpendingLease } from "../../server/lib/spending-lease.ts";
+import { startSpendingLease, requireSpendingLease, spendingLeaseSettled } from "../../server/lib/spending-lease.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
 import { createSearchBrowseBudget, EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { reserveDailyBrowseCall } from "../../server/ebay/daily-budget.ts";
@@ -66,11 +66,11 @@ if (mode === "ephemeral") {
             await assert.rejects(async () => { await reserve(); calls++; }, /SPENDING DISABLED/);
         }
         process.send!({ calls });
-        const timer = setInterval(() => {
-            try { requireSpendingLease(); } catch { return; }
-            clearInterval(timer);
-            process.send!("acquired");
-        }, 100);
+        // A bounded or abandoned wait ends without authorizing anything.
+        await spendingLeaseSettled({ timeoutMs: 300 });
+        await spendingLeaseSettled({ signal: AbortSignal.timeout(300) });
+        assert.throws(requireSpendingLease, /SPENDING DISABLED/);
+        void spendingLeaseSettled().then(() => { requireSpendingLease(); process.send!("acquired"); });
     } else {
         assert.equal(acquired, true);
         requireSpendingLease();
@@ -86,6 +86,10 @@ if (mode === "ephemeral") {
         assert.equal(requests, 0);
         assert.throws(requireSpendingLease, /SPENDING DISABLED/);
         assert.equal(startSpendingLease(), false);
+        // A lost lease never comes back, so nothing waits for it.
+        const asked = Date.now();
+        await spendingLeaseSettled();
+        assert.ok(Date.now() - asked < 1000);
         process.send!("disabled");
     });
 }

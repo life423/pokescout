@@ -152,7 +152,7 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
         !Array.isArray(saved.review.photos) || !Array.isArray(saved.review.observations) || saved.photoEvidence &&
         (saved.photoEvidence.version !== 1 || !Array.isArray(saved.photoEvidence.photos) || !saved.photoEvidence.photos.length ||
             saved.photoEvidence.photos.some(photo => typeof photo.url !== "string" || !/^[a-f0-9]{64}$/.test(photo.hash))))
-        throw new StorageUnavailableError("Saved listing analysis is invalid. Its evidence was retained.");
+        throw new StorageUnavailableError("Saved listing analysis is invalid. Its evidence was retained.", { scope: "listing" });
     return { criteria: saved.criteria, review: normalizeSavedCondition(saved.criteria, saved.review), ...(saved.photoEvidence && { photoEvidence: saved.photoEvidence }) };
 }
 

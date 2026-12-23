@@ -15,6 +15,7 @@ const hosted = Boolean(process.env.CONTAINER_APP_NAME || process.env.POKESCOUT_R
 let started = false;
 type Owner = { check: () => void; checkAsync: () => Promise<void> };
 let owner: Owner | undefined;
+let lost = false;
 const flush = promisify(fs.fsync);
 let warning = false;
 const disabled = "SPENDING DISABLED: no exclusive lease on the shared data directory. No paid request authorized.";
@@ -131,6 +132,15 @@ export function startSpendingLease(): boolean {
     return false;
 }
 
+/** While an update replaces the app, the old copy keeps the lease until it has finished its own work, usually for up to
+ * a minute. A request that arrives in between waits here instead of failing. This authorizes nothing: every paid call
+ * still proves ownership itself, and a lease that was lost never comes back, so it isn't waited for. */
+export async function spendingLeaseSettled({ timeoutMs = 90_000, signal }: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (started && !owner && !lost && !signal?.aborted && Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 250));
+}
+
 export class SpendingLeaseError extends Error {
     constructor() { super(disabled); this.name = "SpendingLeaseError"; }
 }
@@ -157,5 +167,6 @@ function loseLease(): never {
     // Do not reacquire after losing ownership while operations may be in flight.
     if (owner) console.error(disabled, "Lease lost. Restart required.");
     owner = undefined;
+    lost = true;
     throw new SpendingLeaseError();
 }

@@ -29,6 +29,15 @@ export const isVerifiedCatalogPhoto = (url: string) => Object.values(verifiedPho
 
 const EDITIONS = ["first-edition", "unlimited", "shadowless"];
 export type PhotoEdition = NonNullable<CatalogChoice["imageEdition"]>;
+/** The edition key used by our reference library. A modern single-edition card
+ * uses the standard printing; an unspecified vintage edition remains open. */
+export function referenceEdition(set: string, selected?: string | null, record?: PhotoEdition): PhotoEdition | undefined {
+    if (selected && EDITIONS.includes(selected)) return selected as PhotoEdition;
+    if (record) return record;
+    if (/\bshadowless\b/i.test(set)) return "shadowless";
+    if (/\b(?:first|1st)[ -]+edition\b/i.test(set)) return "first-edition";
+    if (/\bunlimited\b/i.test(set) || !isTwoEditionSet(set)) return "unlimited";
+}
 type PhotoCard = { name: string; number: string; set: string };
 const verifiedFor = (card: PhotoCard) => verifiedPhotos[[setKey(card.set), card.name.trim().toLowerCase(), card.number.replace(/^0+(?=\d)/, "")].join("/")];
 
@@ -57,7 +66,7 @@ export const isLibraryImage = (url?: string) => !!url && /^\/catalog\/images\/[a
 export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "number" | "edition" | "set" | "image" | "fallbackImage" | "imageEdition" | "fallbackImageEdition" | "referenceImage"> & Partial<Pick<CatalogChoice, "finishes">>, edition: string, finish?: string): string[] {
     const reference = card.referenceImage;
     const selectedFinish = finish && finish !== "any" ? finish : card.finishes?.length === 1 ? card.finishes[0] : undefined;
-    const local = reference && reference.edition === edition && reference.finish === selectedFinish &&
+    const local = reference && reference.edition === referenceEdition(card.set, edition, card.edition) && reference.finish === selectedFinish &&
         isLibraryImage(reference.url) ? [reference.url] : [];
     const verified = verifiedFor(card);
     const selected = edition === "any" ? card.edition ?? "any" : edition;

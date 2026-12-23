@@ -44,6 +44,8 @@ export interface CheckedSale extends SoldSale {
     conditionFrom: "title" | "read" | null;
     /** The sale's share of the value, 0 to 1; 0 when it was not counted. */
     weight: number;
+    /** How much a counted sale counts before its age (sale-price.ts). */
+    trust?: number;
 }
 
 export type ValueTarget =

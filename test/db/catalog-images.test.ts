@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { loadSchemaFiles } from "../../server/db/migrate.ts";
 import { createCatalogLibrary, referenceForChoice } from "../../server/db/catalog-images.ts";
 import { catalogPhotosForEdition, isLibraryImage } from "../../shared/catalog-photo.ts";
+import { moverPhotoPrinting } from "../../shared/movers/photo.ts";
 import { prepareFront } from "../../scripts/catalog-images.ts";
 import { withCatalogPhotoEditions, photoForPrinting } from "../../server/search/catalog-photo-edition.ts";
 
@@ -58,6 +59,26 @@ test("a confirmed printing bypasses optional paid checks in Find and Value, and 
     assert.ok(isLibraryImage(url));
     for(const bad of ["https://evil.invalid"+url,"/"+url,url+"?q=1",url+"/..",url+"\n"]) assert.ok(!isLibraryImage(bad));
 });
+
+test("preparing a stock photo rectifies the reviewed corners and rejects a crossed or clipped outline", async () => {
+    const frame = [{x:12,y:10},{x:340,y:14},{x:345,y:480},{x:18,y:483}];
+    const a = await prepareFront(blank,{...review,frame});
+    const b = await prepareFront(blank,{...review,frame});
+    assert.equal(a.photo.digest,b.photo.digest);
+    assert.ok(Math.abs(a.photo.width / a.photo.height - 63/88) < .002);
+    await assert.rejects(prepareFront(blank,{...review,frame:[frame[0],frame[2],frame[1],frame[3]]}),/clockwise/);
+    await assert.rejects(prepareFront(blank,{...review,frame:[{x:-1,y:0},...frame.slice(1)]}),/outside/);
+});
+
+test("a single-edition printing with a known finish can use its standard library photo",async()=>{
+    const single = {...row,set:"Modern Set",edition:"unlimited"};
+    const lib = createCatalogLibrary(async()=>[single],async()=>asset);
+    await lib.refresh();
+    const card = {...choice,set:single.set};
+    const decorated = referenceForChoice(card,"any","any",lib);
+    assert.equal(catalogPhotosForEdition(decorated,"any","any")[0],url);
+    assert.equal(await photoForPrinting({...card,finish:"non-holo"},null,{library:lib}),url);
+});
 test("read-only API projects approved fields, checks image digest, coalesces loads and honors revocation",async t=>{
     let active=true, now=0, reads=0, loads=0, bad=false;
     const lib=createCatalogLibrary(async()=>{loads++;return active?[row]:[];}, async()=>{reads++;return bad?blank:asset;},()=>now);
@@ -95,4 +116,20 @@ test("unavailable SQL does not delay Find, return a different printing or crash"
     const lib=createCatalogLibrary(async()=>{throw Error("SQL offline")},async()=>null);
     await lib.refresh();
     assert.equal(referenceForChoice(choice,"first-edition","non-holo",lib),choice);
+});
+
+test("Movers resolves a reviewed library image only for one unambiguous complete printing", async () => {
+    let rows = [row], now = 1;
+    const lib = createCatalogLibrary(async () => rows, async () => asset, () => now);
+    await lib.refresh();
+    const moving = { name: "Example (50)", set: "Base Set", number: "050/102", printing: "1st Edition Normal", tcgplayerId: "314" };
+    const printing = moverPhotoPrinting(moving);
+    assert.equal(lib.lookupPrinting(printing), url);
+    for (const change of [{ number: "50" }, { number: "50/100" }, { edition: "shadowless" }, { name: "Other" }, { finish: null }])
+        assert.equal(lib.lookupPrinting({ ...printing, ...change }), undefined);
+    assert.equal(moverPhotoPrinting({ ...moving, printing: "Cosmos Holofoil" }).finish, null);
+    rows = [row, { ...row, catalogId: "pkmnprices-248" }];
+    now += 300_000;
+    await lib.refresh();
+    assert.equal(lib.lookupPrinting(printing), undefined);
 });

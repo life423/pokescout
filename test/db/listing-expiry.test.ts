@@ -120,6 +120,28 @@ test("the file sweep removes nested stale copies on disk and remains idempotent"
     for (const file of await fs.readdir(directory))
         assert.doesNotMatch(await fs.readFile(path.join(directory, file), "utf8"), /123456789012|private-title|synthetic-seller/);
 });
+test("a routine sweep skips an unchanged listing copy until it is due, then removes it, across restarts", async () => {
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    const { sellerPrivacy } = await import("../../server/ebay/seller-privacy.ts");
+    const directory = await fs.mkdtemp(path.join(isolatedDataDir, "cleanup-due-"));
+    let time = start;
+    const cache = createCacheStore({ directory, backend: () => "file", now: () => time });
+    const sweep = () => sellerPrivacy(directory, () => time).sweep();
+    await cache.write(key, context());
+    await cache.write("browse-page:no-seller", { itemSummaries: [{ itemId: id }], retrievedAt: iso(start) });
+    // A record written before listing copies had an expiry must not hide them.
+    const names = (await fs.readdir(directory)).filter(name => name.endsWith(".json"));
+    const stats = await Promise.all(names.map(name => fs.stat(path.join(directory, name))));
+    await fs.writeFile(path.join(directory, ".seller-scan"), JSON.stringify({ version: 1,
+        files: Object.fromEntries(names.map((name, i) => [name, [stats[i]!.mtimeMs, stats[i]!.size, null]])) }));
+    assert.equal((await sweep()).read, 2);
+    time = start + 6 * hour - 1;
+    assert.equal((await sweep()).read, 0);
+    time++;
+    assert.equal((await sweep()).read, 2);
+    for (const name of names) assert.doesNotMatch(await fs.readFile(path.join(directory, name), "utf8"), /123456789012|private-title/);
+});
 test("replay cannot resurrect expired eBay cache copies but unrelated data keeps its policy", async () => {
     const { cache, advance } = fixture();
     const keys = ["ebay:item:" + id, "browse-page:test", "raw-search-summaries:v1:test", "private-search-work:v1:test"];
@@ -268,10 +290,12 @@ test("cleanup leaves newly saved decisions alone and still finds legacy listing 
     for (const row of decisions) add("search_decisions", row);
     add("search_decisions", { ...other, key: "legacy", item: id });
     add("search_decisions", { ...other, key: "unknown", data: { ...other.data, title: "private" } });
-    // Adapt only SQL Server's JSON table syntax.
-    const where = cleanup.match(/FROM dbo\.search_decisions d LEFT JOIN[^\n]*\n\s*(WHERE [\s\S]*?);/)![1]!
-        .replaceAll("OPENJSON(", "json_each(").replaceAll("j.[type] IN (4,5)", "j.type IN ('array','object')");
-    assert.deepEqual(db.prepare(`SELECT row_key FROM dbo.search_decisions d ${where} ORDER BY row_key`).all().map(row => row.row_key), ["legacy", "unknown"]);
+    add("search_decisions", { ...other, key: "finding", item: id, data: { kind: "live-finding", note: "saved on request" } });
+    // Adapt only SQL Server's row limit and JSON table syntax. The first search uses the
+    // item index. The second reads every payload once, after the first finds nothing.
+    const searches = [...cleanup.matchAll(/INSERT #decisions (SELECT [\s\S]*?);/g)].map(match => match[1]!
+        .replace(/TOP \(\d+\) /, "").replaceAll("OPENJSON(", "json_each(").replaceAll("j.[type] IN (4,5)", "j.type IN ('array','object')"));
+    assert.deepEqual(searches.map(sql => db.prepare(sql).all().map(row => row.row_key)), [["legacy"], ["unknown"]]);
     db.close();
 });
 

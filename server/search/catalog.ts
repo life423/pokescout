@@ -322,7 +322,11 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
     // from the photographed listings instead of a forced catalog choice.
     const nameOnly = !query.year && !query.set && !query.number;
     if (!validQuery(query)) return empty("not-found");
-    const key = scope ? cacheKey(query) + ":sets:" + scope.join(",") : cacheKey(query);
+    // TCGdex searches the literal English label. A normalized "sun moon"
+    // misses "Sun & Moon"; do not reuse a cached miss from that spelling.
+    const literalSet = query.year && query.set?.includes("&") ? query.set : undefined;
+    const key = cacheKey(query) + (scope ? ":sets:" + scope.join(",") : "") +
+        (literalSet ? ":set-label:" + literalSet.toLowerCase() : "");
     // Cache/storage errors deliberately escape. An unavailable owner database must
     // never be treated as a cache miss followed by replacement provider work.
     const saved = await dependencies.read(key, CACHE_HOURS);
@@ -341,7 +345,8 @@ async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<Catalo
         if (query.year || query.set) {
             const filters: Record<string, string> = {};
             if (query.year) filters.releaseDate = String(query.year);
-            if (query.set) filters.name = knownExpansionName(query.set)?.replace(/^EX /, "").toLowerCase() ?? setKey(query.set);
+            // A known set is asked for by its own label, which already keeps the "&".
+            if (query.set) filters.name = knownExpansionName(query.set)?.replace(/^EX /, "").toLowerCase() ?? literalSet ?? setKey(query.set);
             const sets = list(await dependencies.fetch(page("sets", filters, SET_PAGE), signal));
             truncated = sets.length >= SET_PAGE;
             setIds = sets.slice(0, SET_PAGE).filter(set => !query.set || setKey(query.set) === setKey(set.name)).map(set => set.id);

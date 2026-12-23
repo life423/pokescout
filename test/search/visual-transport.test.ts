@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { after } from "node:test";
+import test, { after, type TestContext } from "node:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -47,12 +47,26 @@ test("catalog edition checks count their image before reserving the preparation 
     assert.deepEqual(calls, ["https://api.openai.com/v1/responses/input_tokens", "https://api.openai.com/v1/responses"]);
 });
 
+/** Photo requests first ask OpenAI's free counter for their size. These tests are about the paid call that follows. */
+const paidCalls = (t: TestContext, answer: (url: any, options: any) => Promise<Response>) => t.mock.method(globalThis, "fetch",
+    async (url: any, options: any) => String(url).endsWith("/input_tokens") ? Response.json({ object: "response.input_tokens", input_tokens: 1200 }) : answer(url, options));
+
+test("every photo call reserves its counted size, not the model's whole context", async t => {
+    const counts: unknown[] = [];
+    t.mock.method(aiSpending, "reserve", async (_body, _context, stage, _signal, tokens) => { counts.push([stage, tokens]); return reserve; });
+    t.mock.method(aiSpending, "settle", async () => {});
+    paidCalls(t, async () => reply());
+    await runVisualStructured({ ...base, prompt: "graded label count fixture", images: [image] }, undefined, "Check listing photo");
+    await runTextStructured({ ...base, prompt: "text needs no count" });
+    assert.deepEqual(counts, [["review", 1200], ["prepare", null]]);
+});
+
 test("photo transport reserves exact inline payload, settles and reuses identical bytes", async t => {
     const sent: any[] = [], reserved: any[] = [];
     let settlements = 0;
     t.mock.method(aiSpending, "reserve", async body => { reserved.push(body); return reserve; });
     t.mock.method(aiSpending, "settle", async () => { settlements++; });
-    t.mock.method(globalThis, "fetch", async (url, options) => {
+    paidCalls(t, async (url, options) => {
         assert.equal(url, "https://api.openai.com/v1/responses");
         assert.equal(options.redirect, "error");
         sent.push(JSON.parse(options.body)); return reply();
@@ -76,7 +90,7 @@ test("text transport retains the original request body and cache identity", asyn
     let calls = 0;
     t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => {});
-    t.mock.method(globalThis, "fetch", async (_url, options) => {
+    paidCalls(t, async (_url, options) => {
         calls++;
         assert.deepEqual(JSON.parse(options.body), {
             model: "gpt-5.4-mini", service_tier: "default", prompt_cache_key: "pokescout:Interpret card search", store: false, max_output_tokens: 900, reasoning: { effort: "none" },
@@ -94,7 +108,7 @@ test("the request reading and the graded photo check go straight to the standard
     const tiers: string[] = [];
     const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => {});
-    t.mock.method(globalThis, "fetch", async (_url, options) => { tiers.push(JSON.parse(options.body).service_tier); return reply(); });
+    paidCalls(t, async (_url, options) => { tiers.push(JSON.parse(options.body).service_tier); return reply(); });
     await runTextStructured({ ...base, prompt: "standard tier fixture" });
     await runVisualStructured({ ...base, prompt: "graded photo fixture", images: [image] }, undefined, "Check listing photo");
     assert.deepEqual(tiers, ["default", "default"]);
@@ -106,7 +120,7 @@ test("busy flex tier falls back once to the normal tier with the original body",
     const tiers: string[] = [];
     const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => {});
-    t.mock.method(globalThis, "fetch", async (_url, options) => {
+    paidCalls(t, async (_url, options) => {
         const body = JSON.parse(options.body); tiers.push(body.service_tier);
         return body.service_tier === "flex" ? new Response(JSON.stringify({ error: { type: "rate_limit_exceeded" } }), { status: 429 }) : reply();
     });
@@ -119,7 +133,7 @@ test("a confirmed unbilled Flex capacity refusal uses one reservation for the st
     const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
     const settlements = t.mock.method(aiSpending, "settle", async () => {});
     const calls: string[] = [];
-    t.mock.method(globalThis, "fetch", async (_url, options) => {
+    paidCalls(t, async (_url, options) => {
         const tier = JSON.parse(options.body).service_tier;
         calls.push(tier);
         return tier === "flex" ? Response.json({ error: { code: "resource_unavailable" } }, { status: 429 }) : reply();
@@ -136,7 +150,7 @@ test("fast mode sends every call once at the priority tier and holds and prices 
     t.after(() => { process.env.POKESCOUT_AI_TIER = "flex"; });
     const reservations = t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => {});
-    t.mock.method(globalThis, "fetch", async (_url, options) => { tiers.push(JSON.parse(options.body).service_tier); return reply(); });
+    paidCalls(t, async (_url, options) => { tiers.push(JSON.parse(options.body).service_tier); return reply(); });
     await runVisualStructured({ ...base, prompt: "fast tier fixture", images: [image] }, undefined, "Review listing condition");
     assert.deepEqual(tiers, ["priority"]);
     assert.equal(reservations.mock.callCount(), 1);
@@ -160,7 +174,7 @@ test("flex answers are priced at half the standard rate", () => {
 test("photo transport rejects mutable, empty, excessive and oversized input before accounting", async t => {
     let calls = 0;
     t.mock.method(aiSpending, "reserve", async () => { calls++; return reserve; });
-    t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call"); });
+    paidCalls(t, async () => { throw new Error("must not call"); });
     for (const images of [[], ["https://i.ebayimg.com/test.jpg"], [image, image, image, image], ["data:image/svg+xml;base64,AAAA"],
         [`data:image/jpeg;base64,${Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64")}`]])
         await assert.rejects(runVisualStructured({ ...base, images }), /bounded inline/);
@@ -171,7 +185,7 @@ test("a malformed paid photo answer is retained rather than purchased again", as
     let calls = 0;
     t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => {});
-    t.mock.method(globalThis, "fetch", async () => { calls++; return reply("incomplete JSON"); });
+    paidCalls(t, async () => { calls++; return reply("incomplete JSON"); });
     const request = { ...base, prompt: "malformed fixture", images: [image] };
     await assert.rejects(runVisualStructured(request), /incomplete JSON/);
     assert.equal(await runVisualStructured(request), null);
@@ -184,7 +198,7 @@ test("browser cancellation does not stop accepted photo-response settlement and 
     let calls = 0, settlements = 0;
     t.mock.method(aiSpending, "reserve", async () => reserve);
     t.mock.method(aiSpending, "settle", async () => { assert.equal(getAiDispatchSignal(), undefined); settlements++; });
-    t.mock.method(globalThis, "fetch", async () => { calls++; announce(); return new Promise<Response>(resolve => { accept = resolve; }); });
+    paidCalls(t, async () => { calls++; announce(); return new Promise<Response>(resolve => { accept = resolve; }); });
     const controller = new AbortController();
     const request = { ...base, prompt: "cancellation fixture", images: [image] };
     const pending = runVisualStructured(request, controller.signal);

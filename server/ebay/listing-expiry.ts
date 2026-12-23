@@ -35,21 +35,36 @@ export function retainReview(data: unknown, previous: unknown, now: number) {
     return reviewExpired(copy, now) ? { firstCheckedAt, knownEnd: copy.knownEnd } : copy;
 }
 
-function reviewExpired(copy: ReviewCopy, now: number) {
+// When a review stops being usable, whatever the clock says now: 0 when it never was.
+function reviewEnds(copy: ReviewCopy) {
     const review = copy.review, terms = review?.refreshedTerms, snapshot = review?.listingSnapshot;
     if (!review || terms?.availability !== "ACTIVE" ||
-        snapshot && (snapshot.id !== review.listingId || snapshot.detailStatus === "unavailable")) return true;
-    const first = Date.parse(copy.firstCheckedAt ?? review.checkedAt), checked = Date.parse(terms.checkedAt);
-    return !(first <= now && checked <= now && now < Math.min(first + 24 * hour,
-        checked + listingFreshness, copy.knownEnd ?? Infinity, knownEnd(copy)));
+        snapshot && (snapshot.id !== review.listingId || snapshot.detailStatus === "unavailable")) return 0;
+    return Math.min(Date.parse(copy.firstCheckedAt ?? review.checkedAt) + 24 * hour,
+        Date.parse(terms.checkedAt) + listingFreshness, copy.knownEnd ?? Infinity, knownEnd(copy)) || 0;
+}
+
+function reviewExpired(copy: ReviewCopy, now: number) {
+    const checks = [copy.firstCheckedAt ?? copy.review?.checkedAt, copy.review?.refreshedTerms?.checkedAt];
+    return now >= reviewEnds(copy) || !checks.every(at => Date.parse(at ?? "") <= now);
+}
+
+function savedListingAt(data: unknown, savedAt: string) {
+    const row = data as { retrievedAt?: string; firstCheckedAt?: string };
+    return Date.parse(row.retrievedAt ?? row.firstCheckedAt ?? savedAt);
+}
+
+/** When a saved copy is due to expire, or Infinity when it holds no listing. */
+export function listingCopyEnds(key: string | undefined, data: unknown, savedAt: string) {
+    if (!key || !data || !listingCacheKeyPattern.test(key)) return Infinity;
+    if (key.startsWith("private-listing-review:")) return (data as ReviewCopy).review ? reviewEnds(data as ReviewCopy) : Infinity;
+    return Math.min(savedListingAt(data, savedAt) + listingFreshness, knownEnd(data)) || 0;
 }
 
 export function expiredListingCopy(key: string, data: unknown, savedAt: string, now: number) {
     if (!data || !listingCacheKeyPattern.test(key)) return false;
     if (key.startsWith("private-listing-review:")) return reviewExpired(data as ReviewCopy, now);
-    const row = data as { retrievedAt?: string; firstCheckedAt?: string };
-    const at = Date.parse(row.retrievedAt ?? row.firstCheckedAt ?? savedAt);
-    return !(at <= now && now < at + listingFreshness && now < knownEnd(data));
+    return now >= listingCopyEnds(key, data, savedAt) || !(savedListingAt(data, savedAt) <= now);
 }
 
 // A terminal detail can arrive after separate inventory and review writes.

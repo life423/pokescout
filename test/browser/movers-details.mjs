@@ -12,12 +12,16 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     t.after(() => browser.close());
     const origin = server.resolvedUrls.local[0];
     const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
-    const errors = [], apiCalls = [];
+    const errors = [], apiCalls = [], gapBatches = [];
     page.on("pageerror", error => errors.push(error.message));
     page.setDefaultTimeout(7000);
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/api/catalog/photo-gaps") {
+            gapBatches.push(route.request().postDataJSON());
+            return route.fulfill({ status: 204 });
+        }
         if (url.pathname.startsWith("/api/")) { apiCalls.push(url.pathname); return route.abort(); }
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1400px;margin:auto;padding:16px"></main>' });
         return route.continue();
@@ -144,6 +148,7 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     assert.match(await page.getByRole("region", { name: "Card 7 details" }).innerText(), /24-hour change\s*\+3\.5%/);
     assert.deepEqual(await statsFilled(), { count: 3, filled: true });
 
-    assert.deepEqual(apiCalls, [], "opening details makes no requests");
+    assert.deepEqual(apiCalls, [], "opening details makes no data or provider requests");
+    assert.ok(gapBatches.some(batch => batch.length > 1 && batch.every(gap => gap.where === "movers" && gap.reason === "no-source")));
     assert.deepEqual(errors, []);
 });

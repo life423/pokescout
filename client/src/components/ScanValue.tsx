@@ -2,7 +2,9 @@ import { saveScanChoice } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
+import type { ValueTarget } from "../../../shared/market-value.ts";
 import styles from "./ScanValue.module.css";
+import { StockPhoto } from "./StockPhoto.tsx";
 
 // A card's value from what we know of it (name, number, set): find its exact printing in the
 // price catalog, asking when that can't be settled, then show the value. Used after a photo
@@ -31,9 +33,10 @@ const cardKey = (option: PrintingOption) => JSON.stringify([option.name.toLowerC
 const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowless|1st edition|unlimited)\)\s*$/i, "");
 
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
+ * `target`: the condition or grade someone typed; it opens on that, and the condition buttons already show it.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ scanId, card, finish, suggestions = [], preset, more = false, editionFromPhoto = false }: {
-    card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[];
+export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false }: {
+    card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
     scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean;
 }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
@@ -84,7 +87,9 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], preset
                 const first = group[0]!, editionsHere = EDITIONS.filter(([edition]) => group.some(option => editionOf(option) === edition)).map(([, label]) => label);
                 return <button key={cardKey(first)} type="button" className={styles.option}
                     aria-pressed={chosen ? group.some(option => optionKey(option) === optionKey(chosen)) : false} onClick={() => { select(first); setPicking(false); }}>
-                    {first.image ? <img src={first.image} alt="" loading="lazy" /> : <span className={styles.noArt} aria-hidden="true" />}
+                    <StockPhoto where="check-value" printing={{ catalogId: first.catalogId, name: first.name, set: first.set,
+                        number: first.number || null, edition: editionOf(first), finish: first.finish }} sources={[first.image]}
+                        alt="" loading="lazy" fallback={<span className={styles.noArt} aria-hidden="true" />} />
                     <span className={styles.optionText}><strong>{first.name}</strong><span>{setName(first)}</span>
                         <small>{first.number} · {FINISH_NAMES[first.finish]}{group.length > 1 ? ` · ${editionsHere.join(", ")}` : first.firstEdition ? " · 1st Edition" : ""}</small></span>
                 </button>;
@@ -103,6 +108,6 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], preset
         </div>}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
             card={chosen} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
-            initialTarget={suggestions[0]?.target} suggestions={suggestions} />}
+            initialTarget={target ?? suggestions[0]?.target} suggestions={suggestions} />}
     </div>;
 }
