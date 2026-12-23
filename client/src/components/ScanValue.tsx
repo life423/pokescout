@@ -2,6 +2,7 @@ import { saveScanChoice } from "../api";
 import { useEffect, useMemo, useState } from "react";
 import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from "../api";
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
+import type { ValueTarget } from "../../../shared/market-value.ts";
 import styles from "./ScanValue.module.css";
 import { StockPhoto } from "./StockPhoto.tsx";
 
@@ -32,9 +33,10 @@ const cardKey = (option: PrintingOption) => JSON.stringify([option.name.toLowerC
 const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowless|1st edition|unlimited)\)\s*$/i, "");
 
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
+ * `target`: the condition or grade someone typed; it opens on that, and the condition buttons already show it.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ scanId, card, finish, suggestions = [], preset, more = false, editionFromPhoto = false }: {
-    card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[];
+export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false }: {
+    card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
     scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean;
 }) {
     const [options, setOptions] = useState<PrintingOption[] | null>(null);
@@ -106,6 +108,6 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], preset
         </div>}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
             card={chosen} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
-            initialTarget={suggestions[0]?.target} suggestions={suggestions} />}
+            initialTarget={target ?? suggestions[0]?.target} suggestions={suggestions} />}
     </div>;
 }

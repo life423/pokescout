@@ -26,6 +26,7 @@ test("Value scan shows no condition and lets the edition be switched", async t =
         if (url.origin !== new URL(origin).origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1080px;margin:auto;padding:16px"></main>' });
         if (url.pathname === "/api/value/scan") return route.fulfill({ json: scan });
+        if (url.pathname === "/api/value/find") return route.fulfill({ json: { input: "charizard base set nm", options: [option("Base Set")], target: { kind: "raw", condition: "NM" }, notes: [], truncated: false } });
         const printing = id => ({ catalogId: id, name: "Charizard", set: id === "pkmnprices-2" ? "Base Set (Shadowless)" : "Base Set", number: "4/102", finish: "holo" });
         if (url.pathname === "/api/value/prices") return route.fulfill({ json: { printing: printing(url.searchParams.get("catalogId")), tcgplayer: [{ condition: "NM", price: 410 }] } });
         if (url.pathname === "/api/value") {
@@ -74,6 +75,14 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await page.waitForFunction(() => document.body.innerText.includes("1st Edition · 4/102"));
     assert.deepEqual(valued.map(body => [body.catalogId, body.firstEdition]), [["pkmnprices-2", false], ["pkmnprices-1", false], ["pkmnprices-2", true]]);
     await audit("switched");
+
+    // A typed card opens on the condition typed. The condition buttons already say so, so there is no row repeating it.
+    await page.getByRole("combobox", { name: "Card" }).fill("charizard base set nm");
+    await page.getByRole("combobox", { name: "Card" }).press("Enter");
+    await page.getByRole("button", { name: "Near Mint", exact: true, pressed: true }).waitFor();
+    assert.deepEqual(valued.at(-1).target, { kind: "raw", condition: "NM" });
+    assert.equal(await page.getByText(/You typed|From your scan/).count(), 0);
+    await audit("typed");
     assert.deepEqual(errors, []);
 });
 
