@@ -432,16 +432,16 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
     const admitted = new Set(ids);
     const candidates = summaries.filter(item => admitted.has(item.id));
     const benchmark = benchmarkEvidence();
-    if (benchmark) {
+    benchmark?.record("admission", () => {
         const byId = new Map(summaries.map(listing => [listing.id, listing]));
-        benchmark.record("admission", { byCardNumber, checkedAt, matches: Math.max(all.length, totalFound),
+        return { byCardNumber, checkedAt, matches: Math.max(all.length, totalFound),
             retrieved: all.length, candidates: candidates.length, partial, rows: all.map(item => {
                 const summary = byId.get(item.itemId);
                 const reason = !summary ? summaryExclusion(item, at.getTime()) : admitted.has(item.itemId) ? "candidate"
                     : meetsSellerFeedbackFloor(summary) ? "candidate-limit" : "seller-feedback-floor";
                 return { listingId: item.itemId, reason, candidateTotal: summary?.total ?? null };
-            }) });
-    }
+            }) };
+    });
     // Return discovery immediately so review can overlap later pages.
     // Unknown/stale summary quotes and missing thumbnails cannot discard a copy.
     const notice = [
@@ -507,15 +507,14 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
         finish(stage);
         pages++;
         const items = (response.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE);
-        const benchmark = benchmarkEvidence();
-        if (benchmark) {
+        benchmarkEvidence()?.record("browse-page", () => {
             const destination = dependencies.destination();
-            benchmark.record("browse-page", { byCardNumber, page: page + 1, query: pageParameters.get("q"),
+            return { byCardNumber, page: page + 1, query: pageParameters.get("q"),
                 source: response.benchmarkOrigin?.source ?? "unknown", retrievedAt: response.benchmarkOrigin?.retrievedAt ?? null,
                 reportedMatches: response.total ?? null, destination, currency: "USD", rows: items.map(item => ({
                     listingId: item.itemId, title: item.title, price: amount(item.price), shipping: shippingQuote(item, destination),
-                    photos: [item.image?.imageUrl, ...(item.additionalImages ?? []).map(i => i.imageUrl)].filter(Boolean) })) });
-        }
+                    photos: [item.image?.imageUrl, ...(item.additionalImages ?? []).map(i => i.imageUrl)].filter(Boolean) })) };
+        });
         if (dependencies.quoteShipping === quotedShipping) {
             const stats = pageQuoteStats(items, dependencies.destination());
             console.info("browse-quotes", { page: pages, ...stats });

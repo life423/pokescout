@@ -306,7 +306,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review), events, signal,
             { seed: run.reviews, selected, incoming, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
                 Object.assign(run.metrics, { slots, skipped, timedOut, limited });
-                run.benchmark?.record("review-limits", { slots, skipped, timedOut, limited });
+                run.benchmark?.record("review-limits", () => ({ slots, skipped, timedOut, limited }));
             } });
         await retrieval;
         if (run.criteria?.grader === "raw" && review.length) {
@@ -362,7 +362,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 const criteria = job.kind === "new" ? job.criteria as CardSearchRequest | null : run.criteria;
                 if (criteria && (criteria.grader ?? "raw") === "raw") {
                     run.benchmark = localBenchmarkEvidence(searchId, job.kind, deps.replay!());
-                    run.benchmark?.record("request", { criteria: { ...criteria }, parent: job.kind === "continue" ? previous?.benchmark?.segment ?? null : null });
+                    run.benchmark?.record("request", () => ({ criteria, parent: job.kind === "continue" ? previous?.benchmark?.segment ?? null : null }));
                 }
             }
             runs.set(searchId, run);

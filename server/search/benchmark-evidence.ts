@@ -1,4 +1,5 @@
 // Opt-in local observer for the raw first-pick benchmark. Never feeds data back to a search.
+// Facts are read inside guard(), so an unexpected value costs a record, never the search.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -63,17 +64,26 @@ export class BenchmarkEvidence {
         return record.sequence;
     }
 
-    record(kind: string, facts: unknown) {
-        try {
-            const snapshot = JSON.stringify(facts);
+    private guard<T>(work: () => T): T | undefined {
+        try { return work(); } catch { this.errors++; return undefined; }
+    }
+
+    /** The facts are read and copied before this returns; later changes to them are not recorded. */
+    record(kind: string, facts: () => object): number {
+        return this.guard(() => {
+            const snapshot = JSON.stringify(facts());
             return this.save(kind, () => snapshot);
-        } catch { this.errors++; return 0; }
+        }) ?? 0;
     }
 
     gallery(listingId: string, mode: string, fingerprint: string, images: ListingImage[]) {
+        this.guard(() => this.saveGallery(listingId, mode, fingerprint, images));
+    }
+
+    private saveGallery(listingId: string, mode: string, fingerprint: string, images: ListingImage[]) {
         const size = images.reduce((n, i) => n + i.dataUrl.length, 0);
         if (this.pendingPhotoChars + size > MAX_PENDING_PHOTO_CHARS) {
-            this.record("gallery", { listingId, mode, fingerprint, photos: [], missing: "archive-backlog" });
+            this.record("gallery", () => ({ listingId, mode, fingerprint, photos: [], missing: "archive-backlog" }));
             return;
         }
         const frozen = images.map(i => ({ url: i.url, dataUrl: i.dataUrl }));
@@ -99,37 +109,37 @@ export class BenchmarkEvidence {
     }
 
     async compare(work: () => Promise<DealEvaluation>) {
-        const id = this.record("comparison", {});
+        const id = this.record("comparison", () => ({}));
         const result = await comparison.run(id, work);
-        this.comparisons.set(result, id);
+        this.guard(() => this.comparisons.set(result, id));
         return result;
     }
 
     receipt(listingId: string, details: ListingDetails, source: "getItem" | "reused-getItem", stage: "finalist" | "quote-recovery") {
         // A recovered item keeps its provider clock. Neither a summary nor an undated receipt
         // can be converted into a fresh item response by the time it reached this observer.
-        this.record(stage, { listingId, returnedId: details.id, comparison: comparison.getStore() ?? null,
+        this.record(stage, () => ({ listingId, returnedId: details.id, comparison: comparison.getStore() ?? null,
             source: details.fromSearchSummary ? "search-summary" : source, retrievedAt: details.retrievedAt ?? null,
             price: details.price, shipping: details.shipping, availability: details.availability ?? null,
-            destination: details.shippingDestination ?? null });
+            destination: details.shippingDestination ?? null }));
     }
 
     failedFinalist(listingId: string, status: number | null) {
-        this.record("finalist-error", { listingId, comparison: comparison.getStore() ?? null, status });
+        this.record("finalist-error", () => ({ listingId, comparison: comparison.getStore() ?? null, status }));
     }
 
     event(event: SearchRunEvent) {
-        if (event.type === "reviewed") this.record("review", { listingId: event.listingId, ...assessment(event.entry) });
-        if (event.type === "outcome") {
+        if (event.type === "reviewed") this.record("review", () => ({ listingId: event.listingId, ...assessment(event.entry) }));
+        if (event.type === "outcome") this.record("decision", () => {
             const { status, criteria, evaluation, reviews, note } = event.outcome;
-            this.record("decision", { status, criteria: { ...criteria }, note, decidedAt: now(),
+            return { status, criteria: { ...criteria }, note, decidedAt: now(),
                 comparison: evaluation && this.comparisons.get(evaluation) || null, checkedAt: evaluation?.checkedAt ?? null,
                 destination: evaluation?.shippingDestination ?? null,
                 picks: evaluation?.recommendations.map(p => ({ listingId: p.listingId, total: p.total, fingerprint: p.sourceFingerprint })) ?? [],
                 evaluated: evaluation?.evaluatedListingIds.slice() ?? [], excluded: evaluation?.excludedListingIds.slice() ?? [],
-                reviews: Object.fromEntries(Object.entries(reviews).map(([id, entry]) => [id, assessment(entry)])) });
-        }
-        if (event.type === "error" || event.type === "stopped") this.record("terminal", { status: event.type, decidedAt: now() });
+                reviews: Object.fromEntries(Object.entries(reviews).map(([id, entry]) => [id, assessment(entry)])) };
+        });
+        if (event.type === "error" || event.type === "stopped") this.record("terminal", () => ({ status: event.type, decidedAt: now() }));
     }
 
     async finish() {
@@ -151,6 +161,8 @@ export class BenchmarkEvidence {
 
 export function localBenchmarkEvidence(searchId: string, job: "new" | "continue", replay: string) {
     if (process.env.POKESCOUT_BENCHMARK_EVIDENCE !== "1" || !isDevelopmentProcess() || replay !== "off") return;
-    const localData = process.env.NODE_TEST_CONTEXT ? DATA_DIR : path.join(ROOT, "data");
-    return new BenchmarkEvidence(searchId, job, path.join(localData, "benchmark-evidence"));
+    try {
+        const localData = process.env.NODE_TEST_CONTEXT ? DATA_DIR : path.join(ROOT, "data");
+        return new BenchmarkEvidence(searchId, job, path.join(localData, "benchmark-evidence"));
+    } catch { console.warn("Local benchmark evidence could not be started."); }
 }

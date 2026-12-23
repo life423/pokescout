@@ -10,6 +10,7 @@ import { createSearchRuns } from "../../server/search/search-run.ts";
 import { DATA_DIR } from "../../server/lib/paths.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
 
 async function archive(folder: string) {
@@ -124,4 +125,70 @@ test("archive failure is isolated from completed comparison and replay does not 
     await cap.finish();
     assert.equal(warn.mock.callCount(), 1);
     assert.equal(localBenchmarkEvidence("offline", "new", "events"), undefined);
+});
+
+test("a malformed review costs its record, never the search", async t => {
+    const id = randomUUID(), root = path.join(DATA_DIR, "benchmark-evidence");
+    const original = process.env.POKESCOUT_BENCHMARK_EVIDENCE;
+    t.after(() => { if (original === undefined) delete process.env.POKESCOUT_BENCHMARK_EVIDENCE; else process.env.POKESCOUT_BENCHMARK_EVIDENCE = original; });
+    const warn = t.mock.method(console, "warn", () => {});
+    const item: SearchItem = { itemId: "v1|120000000001|0", title: "Eevee Jungle 51/64", buyingOptions: ["FIXED_PRICE"],
+        price: { value: "20", currency: "USD" }, shippingOptions: [{ shippingCost: { value: "0", currency: "USD" } }] };
+    let captured: BenchmarkEvidence | undefined;
+    async function search(enabled: boolean) {
+        process.env.POKESCOUT_BENCHMARK_EVIDENCE = enabled ? "1" : "0";
+        let unreadable = 0;
+        const runs = createSearchRuns({
+            search: (input, signal, onBatch) => runCardSearch(parseCardSearch(input), {
+                search: async () => { captured = benchmarkEvidence(); return { total: 1, itemSummaries: [item] }; },
+                destination: () => null, now: () => new Date("2026-01-01T00:00:00Z"), searchId: () => id, quoteShipping: () => 0,
+            }, signal, onBatch),
+            admit: async () => {},
+            // Only the recorder reads this summary, so the search itself has no trouble with the review.
+            review: async () => ({ listingId: item.itemId, identityStatus: "conflicting", verdict: "conflicting-evidence", warnings: [],
+                conditionAssessment: Object.defineProperty({ grade: null, findings: [] }, "summary", { get() { unreadable++; throw new Error("malformed review"); } }),
+            }) as unknown as ListingReview,
+            workers: 1, replay: () => "off",
+        });
+        await runs.start(id, { kind: "new", criteria: { name: "Eevee", set: "Jungle", number: "51/64" } });
+        const events: SearchRunEvent[] = [];
+        await runs.watch(id, event => events.push(event))!.done;
+        const outcome = events.find(event => event.type === "outcome");
+        assert.ok(outcome, "the search still finishes");
+        return { types: events.map(event => event.type), status: outcome.outcome.status, reviewed: Object.keys(outcome.outcome.reviews), unreadable };
+    }
+    const off = await search(false);
+    assert.equal(captured, undefined);
+    assert.equal(off.unreadable, 0);
+    const { unreadable, ...on } = await search(true);
+    assert.ok(unreadable > 0, "the recorder met the malformed review");
+    assert.deepEqual({ ...on, unreadable: 0 }, off);
+    const manifest = JSON.parse(await fs.readFile(path.join(root, captured!.segment, "manifest.json"), "utf8"));
+    assert.ok(manifest.errors > 0);
+    assert.ok(manifest.records.some((row: { kind: string }) => row.kind === "admission"));
+    assert.ok(warn.mock.calls.some(call => /could not be saved completely/.test(String(call.arguments[0]))));
+});
+
+test("no recorder entry point throws, now or later, on values it cannot read", async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "benchmark-malformed-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    t.mock.method(console, "warn", () => {});
+    const late: unknown[] = [], onLate = (error: unknown) => { late.push(error); };
+    process.on("unhandledRejection", onLate);
+    t.after(() => { process.off("unhandledRejection", onLate); });
+    const capture = new BenchmarkEvidence("offline", "new", root);
+    capture.event({ type: "reviewed", listingId: "a", entry: undefined, completed: 1 } as unknown as SearchRunEvent);
+    capture.event({ type: "outcome", outcome: { status: "complete", reviews: { a: null } } } as unknown as SearchRunEvent);
+    capture.event({ type: "outcome" } as unknown as SearchRunEvent);
+    capture.gallery("a", "initial", "v1", [{ url: "x" }] as never);
+    capture.gallery("a", "initial", "v1", [{ url: "x", dataUrl: { length: 1 } }] as never); // Fails later, while saving.
+    capture.receipt("a", undefined as unknown as ListingDetails, "getItem", "finalist");
+    capture.record("unreadable", () => { throw new Error("malformed"); });
+    assert.equal(await capture.compare(async () => null as unknown as DealEvaluation), null);
+    await assert.rejects(capture.compare(async () => { throw new Error("the comparison's own failure"); }), /own failure/);
+    await capture.finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(late, []);
+    const manifest = JSON.parse(await fs.readFile(path.join(root, capture.segment, "manifest.json"), "utf8"));
+    assert.equal(manifest.errors, 8);
 });
