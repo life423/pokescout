@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { catalogSetName, namesAnotherExpansion, sellerSetName } from "../../shared/sets.ts";
+import { parseCardSearch } from "../../server/search/card-search.ts";
 import { conflicts, same } from "../../server/search/identity-values.ts";
 
 test("seller set codes, era names and base-set aliases identify whole expansions", () => {
@@ -35,4 +36,13 @@ test("a symbol note counts against a set only when it names a different one", ()
     for (const [note, set] of [["Fossil claw", "Fossil"], ["A flower symbol", "Fossil"], ["Fossil symbol, not Jungle", "Fossil"], ["Expedition symbol", "Expedition Base Set"], ["Dragon symbol", "EX Dragon"],
         ["Sun & Moon: Team Up symbol", "Team Up"], ["Celebrations symbol", "Celebrations: Classic Collection"], ["Silver Tempest symbol", "Silver Tempest Trainer Gallery"]] as const)
         assert.equal(namesAnotherExpansion(note, set), false, note);
+});
+
+test("a catalog's artwork label is not part of the card's printed name", () => {
+    for (const [filed, printed] of [["Sylveon EX (Full Art)", "Sylveon EX"], ["Glaceon V (Alternate Full Art)", "Glaceon V"], ["Umbreon VMAX (Alternate Art Secret)", "Umbreon VMAX"]] as const) {
+        assert.equal(parseCardSearch({ name: filed, number: "72/83" }).name, printed);
+        assert.equal(parseCardSearch({ name: filed }).name, filed, "without a number the label is the only sign of which printing");
+        assert.ok(same("name", printed, filed));
+    }
+    for (const [filed, printed] of [["Pikachu (Prerelease)", "Pikachu"], ["Sylveon EX (Full Art)", "Sylveon"], ["Dark Raichu (Secret)", "Raichu"]] as const) assert.ok(conflicts("name", printed, filed), filed);
 });
