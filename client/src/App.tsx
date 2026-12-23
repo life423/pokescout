@@ -12,6 +12,7 @@ import { ValueLookup } from "./components/ValueLookup";
 import { MoversPage } from "./components/movers/MoversPage.tsx";
 import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
+import { entryState, pushEntry } from "./back.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
@@ -26,6 +27,9 @@ const PAGES = [
     { view: "movers", label: "Movers", short: "Movers", icon: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></> },
     { view: "grade", label: "Grade a card", short: "Grade", icon: <><rect x="3" y="6.5" width="18" height="13" rx="2.5" /><path d="M8.5 6.5 10 4h4l1.5 2.5" /><circle cx="12" cy="13" r="3.5" /></> },
 ] as const;
+const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "admin", "training"] as const;
+type View = typeof VIEWS[number];
+const savedView = () => VIEWS.find(view => view === entryState().view);
 function takePendingSearch(): string | null {
     try { const value = sessionStorage.getItem(PENDING_SEARCH); sessionStorage.removeItem(PENDING_SEARCH); return value; }
     catch { return null; }
@@ -44,13 +48,29 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
     // A card Movers opened in Check value; any nav click clears it.
-    const [valueSearch, setValueSearch] = useState<string | undefined>();
+    const [valueSearch, setValueSearch] = useState<string | undefined>(() => entryState().value);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
     const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
-    const [view, setView] = useState<"search" | "value" | "flip" | "movers" | "grade" | "auctions" | "admin" | "training">(() => {
+    const [view, setView] = useState<View>(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
-        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "training" ? "training" : "search";
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "training" ? "training" : savedView() ?? "search";
     });
+    /** Opens a page as a step Back can undo. `value` is a card for Check value to look up. */
+    function openPage(next: View, value?: string) {
+        const url = new URL(window.location.href);
+        for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
+        if (next !== view) pushEntry(url, { view: next, value });
+        else if (value !== valueSearch) window.history.replaceState({ ...entryState(), value }, "", url);
+        setValueSearch(value); setView(next);
+        window.scrollTo({ top: 0 });
+    }
+    useEffect(() => {
+        if (!savedView()) window.history.replaceState({ ...entryState(), view }, "");
+        const back = () => { setValueSearch(entryState().value); setView(savedView() ?? "search"); };
+        window.addEventListener("popstate", back);
+        return () => window.removeEventListener("popstate", back);
+        // The first page is written down once; openPage writes every later one.
+    }, []);
     const refreshAccount = useCallback((signal?: AbortSignal) => fetchAccount(signal).then(setAccount,
         () => { if (!signal?.aborted) setAccount(previous => previous ?? { signInRequired: true, available: false, account: null, searches: null }); }), []);
     useEffect(() => {
@@ -68,6 +88,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const pages = PAGES.filter(item => item.view !== "flip" || canFlip);
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip;
     const page = signedOut || barred ? "search" : view;
+    // Once opened, the grader stays, so switching pages never loses the photos taken for a grade.
+    const [graderOpened, setGraderOpened] = useState(false);
+    useEffect(() => { if (signedOut) setGraderOpened(false); else if (page === "grade") setGraderOpened(true); }, [page, signedOut]);
     // The active nav item's pill slides to it and takes its section's color (App.module.css).
     const navRef = useRef<HTMLElement>(null);
     useLayoutEffect(() => {
@@ -116,14 +139,14 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             <nav ref={navRef} className={styles.nav} aria-label="Workspace" data-section={pages.some(item => item.view === page) ? page : undefined}>
                 <span className={styles.navIndicator} aria-hidden="true" />
                 {pages.map(item => <button key={item.view} type="button" className={styles.navButton} aria-current={page === item.view ? "page" : undefined}
-                    onClick={() => { setValueSearch(undefined); setView(item.view); window.scrollTo({ top: 0 }); }}>
+                    onClick={() => openPage(item.view)}>
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
             {account.account && <AccountMenu account={account.account} balanceLine={balanceText(account.searches)}
-                items={[{ label: "Sniper", current: page === "auctions", onSelect: () => setView("auctions") },
-                    ...account.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => setView("training") },
-                        { label: "Admin", current: page === "admin", onSelect: () => setView("admin") }] : [],
+                items={[{ label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") },
+                    ...account.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => openPage("training") },
+                        { label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
                     { label: "Settings", onSelect: () => setSettingsOpen(true) }]}
                 onSignOut={() => { void signOut().then(setAccount); }} />}
         </>}</header>
@@ -138,9 +161,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                 <div hidden={page !== "search"}><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></div>
                 {page === "value" && <ValueLookup key={valueSearch ?? ""} initialQuery={valueSearch} />}
                 {page === "flip" && <Suspense fallback={null}><FlipPage /></Suspense>}
-                {page === "movers" && <MoversPage onOpenCard={(_id, row) => { setValueSearch(valueQuery(row)); setView("value"); window.scrollTo({ top: 0 }); }}
-                    onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); setView("search"); window.scrollTo({ top: 0 }); }} />}
-                {page === "grade" && <PhotoGrader />}
+                {page === "movers" && <MoversPage onOpenCard={(_id, row) => openPage("value", valueQuery(row))}
+                    onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
+                {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PhotoGrader active={page === "grade"} /></div>}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}

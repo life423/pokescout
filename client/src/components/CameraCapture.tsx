@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useBack } from "../back.ts";
 import { checkFrame, sampleFrame, toPhoto, videoCrop, guideRect, type CardPhoto, type FrameCheck } from "../photo-capture.ts";
 import { BLANK_POSTER } from "./scanner/video-poster.ts";
 import styles from "./CameraCapture.module.css";
@@ -42,6 +43,7 @@ export function CameraCapture({ side, onCapture, onCancel, onUpload, auto = fals
         const timer = setInterval(() => setTip(index => (index + 1) % tips.length), 3200);
         return () => clearInterval(timer);
     }, [tips.length]);
+    useBack(true, onCancel);
     useEffect(() => {
         const key = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
         window.addEventListener("keydown", key);

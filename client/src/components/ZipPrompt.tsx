@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useBack } from "../back.ts";
 import { persistShippingZip } from "./ShippingDestination";
 import styles from "./ZipPrompt.module.css";
 
@@ -23,6 +24,7 @@ export function ZipPrompt({ current, onSaved, onSkip, onClose }: { current: stri
     const [state, setState] = useState<"idle" | "locating" | "saving" | "saved" | "error" | "noLocation">("idle");
     const [place, setPlace] = useState<ZipPlace | null>(null);
     useEffect(() => { input.current?.focus(); }, []);
+    useBack(true, onClose);
     useEffect(() => {
         const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
         document.addEventListener("keydown", key);

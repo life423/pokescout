@@ -14,6 +14,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Button;
 import android.webkit.CookieManager;
+import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -26,6 +28,21 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(GoogleSignIn.class);
         super.onCreate(savedInstanceState);
         showLoading();
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() { goBack(); }
+        });
+    }
+
+    /** The page closes what's open or goes back a page (client/src/back.ts). With nothing left to go
+     * back to, the app moves to the background instead of closing, so it reopens where it was. */
+    private void goBack() {
+        WebView web = getBridge() == null ? null : getBridge().getWebView();
+        if (web == null || loading != null) { moveTaskToBack(true); return; }
+        web.evaluateJavascript("window.__pokescoutBack ? window.__pokescoutBack() : null", answer -> {
+            if ("true".equals(answer)) return;
+            // Terms and Privacy are plain pages without the app's own Back.
+            if (!"false".equals(answer) && web.canGoBack()) web.goBack(); else moveTaskToBack(true);
+        });
     }
 
     /** The hosted app may need time to wake. Keep a clear native status on

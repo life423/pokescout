@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useBack } from "../../back.ts";
 import { canScanCards, liveCameraAvailable } from "../../photo-capture.ts";
 import { captureReducer, initialCapture, resumeCapture, buildBundle, type CaptureState } from "../../../../shared/scanner/capture-session.ts";
 import type { CaptureBundle, CapturedShot } from "../../../../shared/scanner/capture-bundle.ts";
@@ -58,6 +59,7 @@ export function GuidedCapture({ holder = "none", holo = false, startAt, shots, g
     const back = useCallback(() => {
         if (state.screen !== "shoot" || startAt && !state.reviewed && !Object.keys(state.shots).length) onCancel(state.shots); else dispatch({ type: "back" });
     }, [state.screen, state.reviewed, state.shots, startAt, onCancel]);
+    useBack(true, back);
     useEffect(() => {
         const key = (event: KeyboardEvent) => {
             if (event.key === "Escape") { event.preventDefault(); back(); }

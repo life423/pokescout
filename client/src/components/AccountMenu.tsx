@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useBack } from "../back.ts";
 import type { AccountState } from "../api";
 import styles from "./AccountMenu.module.css";
 
@@ -7,6 +8,7 @@ export interface MenuItem { label: string; onSelect: () => void; current?: boole
 export function AccountMenu({ account, balanceLine, items = [], onSignOut }: { account: NonNullable<AccountState["account"]>; balanceLine: string | null; items?: MenuItem[]; onSignOut: () => void }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
+    useBack(open, () => setOpen(false));
     useEffect(() => {
         if (!open) return;
         const close = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === "Escape" : !root.current?.contains(event.target as Node)) setOpen(false); };

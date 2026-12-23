@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useBack } from "../back.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { canScanCards, imageFiles } from "../photo-capture.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
@@ -41,13 +42,18 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
 type Shots = Partial<Record<ShotKind, CapturedShot>>;
 const orderedShots = (shots: Shots) => GUIDE_STEPS.flatMap(kind => shots[kind] ?? []);
 const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GUIDE_STEPS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
-export function PhotoGrader() {
+/** Stays mounted while another page is open (`active` false), so photos taken for a grade and a grade in progress are kept. */
+export function PhotoGrader({ active = true }: { active?: boolean }) {
     const [shots, setShots] = useState<Shots>({});
     const [rejected, setRejected] = useState<CapturedShot>();
     const [unresolved, setUnresolved] = useState<GradeReview["unresolved"]>();
     const [notes, setNotes] = useState("");
     const [phase, setPhase] = useState<"setup" | "grading" | "history" | "result">("setup");
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
+    /** The result on screen was opened from My grades, so Back returns there. */
+    const [saved, setSaved] = useState(false);
+    useBack(active && phase === "history", () => setPhase(result && !saved ? "result" : "setup"));
+    useBack(active && phase === "result" && saved, () => setPhase("history"));
     const [preview, setPreview] = useState<string | null>(null);
     const [camera, setCamera] = useState<ShotKind | null>(null);
     // A new object each time, so repeating the same message brings it back into view.
@@ -73,10 +79,10 @@ export function PhotoGrader() {
     }, []);
     // The message sits by the Grade button, far below the top of the page on a phone. Take the person to it.
     useEffect(() => {
-        if (!error) return;
+        if (!error || !active) return;
         alert.current?.focus({ preventScroll: true });
         alert.current?.scrollIntoView({ block: "center" });
-    }, [error]);
+    }, [error, active]);
     async function place(files: File[], kind?: ShotKind) {
         if (loading.current) return;
         const first = kind ?? pending?.kind;
@@ -113,7 +119,7 @@ export function PhotoGrader() {
         finally { loading.current = false; setReading(false); }
     }
     useEffect(() => {
-        if (phase !== "setup" || camera) return;
+        if (!active || phase !== "setup" || camera) return;
         const paste = (event: ClipboardEvent) => {
             if ((event.target as HTMLElement)?.closest("textarea,input,[contenteditable]")) return;
             const files = imageFiles(event.clipboardData?.items);
@@ -160,19 +166,20 @@ export function PhotoGrader() {
             if (controller.signal.aborted) return;
             setRejected(undefined);
             setUnresolved(graded.status !== "graded" && !graded.retake ? { shots: submitted, reason: graded.summary } : undefined);
-            setResult(graded); setPreview(front); setPhase("result");
+            setResult(graded); setSaved(false); setPreview(front); setPhase("result");
             if (graded.allowance) setAllowance(graded.allowance);
         } catch (e) {
             if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : "Try grading again."); setPhase("setup"); }
         } finally { if (abort.current === controller) abort.current = null; }
     }
     const mine = () => setPhase("history");
-    if (phase === "history") return <GradeHistory onNew={reset} onOpen={(saved, url) => {
-        setResult(saved); setPreview(url); setPhase("result");
+    if (phase === "history") return <GradeHistory onNew={reset} onOpen={(opened, url) => {
+        setResult(opened); setSaved(true); setPreview(url); setPhase("result");
     }} />;
     if (phase === "grading") return <div className={styles.grader}><Grading photo={photos.front} count={ordered.length}
         onCancel={() => { abort.current?.abort(); setPhase("setup"); }} /></div>;
-    if (camera) return <GuidedCapture startAt={camera} shots={ordered} holo
+    // The camera never runs behind another page.
+    if (camera && active) return <GuidedCapture startAt={camera} shots={ordered} holo
         grade={{ notes, onNotes: setNotes, allowance: allowanceText(allowance), replace: rejected, unresolved }}
         onCancel={draft => { setShots(draft); setCamera(null); }}
         onSend={bundle => {

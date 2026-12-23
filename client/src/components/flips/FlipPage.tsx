@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { cardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { isNewQuery, NEW_QUERY, POPULAR_QUERY } from "../../../../shared/flips.ts";
+import { entryState, pushEntry } from "../../back.ts";
 import { closeKeyboard } from "../../keyboard.ts";
 import { Drawer } from "../Drawer";
 import { FlipCardView } from "./FlipCardView.tsx";
@@ -85,7 +86,7 @@ export function FlipPage({ load = loadFlips }: {
         return () => window.removeEventListener("popstate", back);
     }, [show]);
     function go(next: Place) {
-        window.history.pushState(null, "", urlFor(next));
+        pushEntry(urlFor(next), { view: "flip" });
         show(next);
         window.scrollTo({ top: 0 });
     }
@@ -104,7 +105,7 @@ export function FlipPage({ load = loadFlips }: {
     function closeCard() {
         if (opened.current) { window.history.back(); return; }
         const next = { query: place.query, card: null };
-        window.history.replaceState(null, "", urlFor(next));
+        window.history.replaceState(entryState(), "", urlFor(next));
         show(next);
     }
 

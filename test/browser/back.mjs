@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "./fixture-server.mjs";
+
+const saved = { id: "one", title: null, card: { name: "Poliwag", number: "59/102", set: "Base Set" }, status: "graded", psa: 5, cgc: 5.5, condition: "MP",
+    gradedAt: "2026-12-23T18:00:00Z", thumbnailUrl: null };
+
+test("Back closes what's open, then goes back a page, and photos taken for a grade are kept", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/my-grades") return route.fulfill({ json: [saved] });
+        if (url.pathname === "/api/my-grades/one") return route.fulfill({ json: { ...saved, confidence: "medium", areas: [], summary: "Edge wear.", costUsd: null } });
+        if (url.pathname.startsWith("/api/value") || url.pathname.startsWith("/api/movers")) return route.fulfill({ status: 503, json: { error: "Not in this test." } });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, isAdmin: true, searches: null, available: true, costUsd: 0,
+            account: { email: "tester@example.com", name: "Tester", picture: null }, gradesLeft: 2, unlimited: true } });
+        return route.continue();
+    });
+    const start = async () => {
+        await page.goto(origin);
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { App } = await import("/client/src/App.tsx");
+            createRoot(document.getElementById("root")).render(React.createElement(App));
+        });
+    };
+    await start();
+    const tabs = page.getByRole("navigation", { name: "Workspace" }), tab = name => tabs.getByRole("button", { name });
+    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor(); };
+    // What MainActivity.java asks on the phone's Back button.
+    const back = async () => { const answer = await page.evaluate(() => window.__pokescoutBack()); await page.waitForTimeout(150); return answer; };
+
+    await on("Find");
+    assert.equal(await back(), false, "the first page has nothing behind it, so the app goes to the background");
+    await tab("Value").click(); await on("Value");
+    await tab("Movers").click(); await on("Movers");
+    assert.equal(await back(), true); await on("Value");
+    await page.goBack(); await on("Find");
+    assert.equal(await back(), false);
+    await page.goForward(); await on("Value");
+
+    // A drawer closes first and the page behind it stays.
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    assert.equal(await back(), true);
+    assert.equal(await page.getByRole("button", { name: "Menu", exact: true }).getAttribute("aria-expanded"), "false");
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByText("Settings", { exact: true }).first().click();
+    const drawer = page.getByRole("dialog", { name: "Settings" });
+    await drawer.waitFor();
+    assert.equal(await back(), true);
+    await drawer.waitFor({ state: "hidden" }); await on("Value");
+
+    // Photos taken for a grade survive another page and My grades.
+    await tab("Grade").click(); await on("Grade");
+    const photo = await page.evaluate(() => { const canvas = document.createElement("canvas"); canvas.width = 600; canvas.height = 840;
+        const ctx = canvas.getContext("2d"); ctx.fillStyle = "#ddd"; ctx.fillRect(0, 0, 600, 840); ctx.fillStyle = "#333"; for (let y = 40; y < 800; y += 40) ctx.fillRect(40, y, 520, 15);
+        return canvas.toDataURL("image/jpeg").split(",")[1]; });
+    await page.locator("input[type=file][multiple]").setInputFiles({ name: "front.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo, "base64") });
+    const taken = page.locator('main img[src^="data:image"]');
+    await taken.first().waitFor();
+    const count = await taken.count();
+    await tab("Movers").click(); await on("Movers");
+    assert.equal(await taken.first().isVisible(), false);
+    assert.equal(await back(), true); await on("Grade");
+    assert.equal(await taken.count(), count); assert.equal(await taken.first().isVisible(), true, "the photo is still there");
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().click();
+    await page.getByText("Estimated grade", { exact: true }).waitFor();
+    assert.equal(await back(), true);
+    await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    assert.equal(await back(), true);
+    await taken.first().waitFor(); await on("Grade");
+    assert.equal(await back(), true); await on("Value");
+
+    // A refresh stays on the page, with the same way back.
+    await start(); await on("Value");
+    assert.equal(await back(), true);
+    assert.deepEqual(errors, []);
+});

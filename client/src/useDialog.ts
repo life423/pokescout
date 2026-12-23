@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { useBack } from "./back.ts";
 let scrollLocks = 0;
 let previousOverflow = "";
 const dialogs: { element: HTMLElement; modal: { current: boolean } }[] = [];
@@ -9,6 +10,7 @@ export function useDialog(open: boolean, panel: RefObject<HTMLElement | null>, o
     { modal = true, returnFocus }: { modal?: boolean; returnFocus?: RefObject<HTMLElement | null> } = {}) {
     const close = useRef(onClose);
     close.current = onClose;
+    useBack(open, () => close.current());
     const mode = useRef(modal);
     mode.current = modal;
     const focusTarget = useRef(returnFocus);

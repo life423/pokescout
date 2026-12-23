@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pushEntry } from "../../back.ts";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
 import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
@@ -108,7 +109,7 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
         const key = cardKey(row);
         if (key === openKey) { closeDetails(); return; }
         if (openKey) window.history.replaceState(window.history.state, "", urlWith(key));
-        else { window.history.pushState(window.history.state, "", urlWith(key)); pushed.current = true; }
+        else { pushEntry(urlWith(key)); pushed.current = true; }
         setOpenKey(key);
         if (fromRail) requestAnimationFrame(() => document.querySelector(`[data-card="${key}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
     };
