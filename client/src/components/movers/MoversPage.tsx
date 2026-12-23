@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { pushEntry } from "../../back.ts";
+import { entryState, pushEntry } from "../../back.ts";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
 import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
@@ -50,17 +50,17 @@ function Spark({ values, className }: { values?: number[]; className: string }) 
     </svg>;
 }
 
-export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
-    /** Opens Check value for a row: its TCGplayer id, and the row for a typed search. */
-    onOpenCard: (tcgplayerId: string, row: MoverRow) => void;
+export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
+    /** Opens Check value on a row's card. The details stay open behind it, for Back. */
+    onCheckValue: (row: MoverRow) => void;
     /** Starts a Find search for a row's card. Only the "Buy on eBay" action calls it. */
     onFindCard?: (row: MoverRow) => void;
     /** Injectable for tests and screenshots. */
     load?: (query: MoversQuery, signal?: AbortSignal) => Promise<MoversResponse>;
 }) {
-    const [direction, setDirection] = useState<MoverDirection>("up");
-    const [period, setPeriod] = useState<MoverWindow>("7d");
-    const [minPrice, setMinPrice] = useState(20);
+    const [direction, setDirection] = useState<MoverDirection>(entryState().movers?.direction ?? "up");
+    const [period, setPeriod] = useState<MoverWindow>(entryState().movers?.window ?? "7d");
+    const [minPrice, setMinPrice] = useState(entryState().movers?.minPrice ?? 20);
     const [showAll, setShowAll] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState<Load>({ state: "loading" });
@@ -70,6 +70,8 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
     /** A link's card is scrolled into view once, when the list first shows it. */
     const scrolled = useRef(false);
 
+    // The page remembers its list, so Back from Check value returns to the one the card was opened in.
+    useEffect(() => { window.history.replaceState({ ...entryState(), movers: { window: period, direction, minPrice } }, ""); }, [period, direction, minPrice]);
     useEffect(() => {
         const controller = new AbortController();
         setResult({ state: "loading" });
@@ -97,12 +99,12 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
         scrolled.current = true;
         requestAnimationFrame(() => document.querySelector(`[data-card="${openKey}"]`)?.scrollIntoView({ block: "center" }));
     }, [openIndex, openKey, shown.length]);
-    const closeDetails = useCallback((focusRow = true) => {
+    const closeDetails = useCallback(() => {
         const key = openKey;
         if (pushed.current) { pushed.current = false; window.history.back(); }
         else window.history.replaceState(window.history.state, "", urlWith(null));
         setOpenKey(null);
-        if (focusRow) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card="${key}"]`)?.focus());
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card="${key}"]`)?.focus());
     }, [openKey]);
     /** Tapping a row opens it under the row; tapping the open row again closes it. One open at a time. */
     const toggle = (row: MoverRow, fromRail = false) => {
@@ -210,8 +212,7 @@ export function MoversPage({ onOpenCard, onFindCard, load = fetchMovers }: {
                                 <span className={styles.colSales}>{salesFor(row, period)}</span>
                             </button>
                             {isOpen && <CardDetails key={key} id={`mover-${key}`} row={row} listWindow={period} generatedAt={data.generatedAt} onClose={() => closeDetails()}
-                                onRecentSales={row => { closeDetails(false); onOpenCard(row.tcgplayerId, row); }}
-                                onBuy={onFindCard && (row => { closeDetails(false); onFindCard(row); })} />}
+                                onCheckValue={onCheckValue} onBuy={onFindCard} />}
                         </li>; })}
                     </ol>
                     {!showAll && rows.length > 50 && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show 51 to {Math.min(100, rows.length)}</button>}

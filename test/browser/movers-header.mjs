@@ -29,7 +29,7 @@ test("Movers header controls switch direction, period and price at every width; 
             price: query.minPrice + 100 - n, previousPrice: 50, changePct: (query.direction === "up" ? 1 : -1) * (60 - n), changeUsd: query.direction === "up" ? 10 : -10, sales7d: 9, sales30d: 30 });
         const load = async query => { window.queries.push(query); return { status: "ready", generatedAt: "2026-12-21T13:03:00Z", window: query.window, direction: query.direction, minPrice: query.minPrice,
             rows: Array.from({ length: 12 }, (_, i) => row(i + 1, query)) }; };
-        createRoot(document.querySelector("main")).render(React.createElement(MoversPage, { onOpenCard() {}, load }));
+        createRoot(document.querySelector("main")).render(React.createElement(MoversPage, { onCheckValue() {}, load }));
     });
     const last = () => page.evaluate(() => window.queries.at(-1));
     const list = page.getByRole("list", { name: "Top movers" });

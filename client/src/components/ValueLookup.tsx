@@ -8,6 +8,7 @@ import { closeKeyboard } from "../keyboard.ts";
 import { CameraCapture } from "./CameraCapture";
 import { CardValueLookup } from "./ScanValue";
 import type { ValueSuggestion } from "./CardValue";
+import type { ListedCard } from "../../../shared/movers/types.ts";
 import styles from "./ValueLookup.module.css";
 import { ValueLoading } from "./ValueLoading";
 
@@ -20,8 +21,8 @@ export { canScanCards };
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string };
 
-/** initialQuery opens straight to that search, as when Movers opens a card. */
-export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
+/** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means. */
+export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: string; initialCard?: ListedCard } = {}) {
     const [text, setText] = useState(initialQuery ?? "");
     const [typed, setTyped] = useState<Typed | null>(null);
     const [camera, setCamera] = useState(false);
@@ -32,7 +33,7 @@ export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
     const searches = useRef(0);
     useEffect(() => () => abort.current?.abort(), []);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once for the query it opened with
-    useEffect(() => { if (initialQuery) void find(initialQuery); }, []);
+    useEffect(() => { if (initialQuery) void find(initialQuery, initialCard); }, []);
 
     function restart() {
         abort.current?.abort();
@@ -40,13 +41,13 @@ export function ValueLookup({ initialQuery }: { initialQuery?: string } = {}) {
         abort.current = controller;
         return controller;
     }
-    async function find(input: string) {
+    async function find(input: string, card?: ListedCard) {
         const query = input.trim();
         if (!query) return;
         const controller = restart();
         setScan(null);
         setTyped({ phase: "finding", text: query });
-        try { setTyped({ phase: "done", text: query, result: await findCardForValue(query, controller.signal), id: ++searches.current }); }
+        try { setTyped({ phase: "done", text: query, result: await findCardForValue(query, controller.signal, card), id: ++searches.current }); }
         catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
     }
     function startScan() {

@@ -42,6 +42,9 @@ export interface MoverRow {
     referencePhotoUrl?: string;
 }
 
+/** A card as the price list names it: Check value opens on exactly this printing. */
+export type ListedCard = Pick<MoverRow, "tcgplayerId" | "printing">;
+
 export type MoverLists = Record<MoverListKey, MoverRow[]>;
 
 export interface MoversSnapshot {

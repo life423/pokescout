@@ -78,14 +78,14 @@ function PriceChart({ history, shade, up }: { history: NonNullable<MoverRow["his
  * 7 days or 30 days, a 30-day price chart, the figures the snapshot has, and two small actions.
  * Nothing here calls a provider; only the two actions leave the page.
  */
-export function CardDetails({ row, listWindow, generatedAt, id, onClose, onRecentSales, onBuy }: {
+export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheckValue, onBuy }: {
     row: MoverRow;
     listWindow: MoverWindow;
     generatedAt: string | null;
     /** The region's id, for the row's aria-controls. */
     id: string;
     onClose: () => void;
-    onRecentSales: (row: MoverRow) => void;
+    onCheckValue: (row: MoverRow) => void;
     onBuy?: (row: MoverRow) => void;
 }) {
     const [window, setWindow] = useState<MoverWindow>(listWindow);
@@ -126,7 +126,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onRecen
             </div>
 
             <div className={styles.actions}>
-                <button type="button" onClick={() => onRecentSales(row)}><Icon path="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z M8.5 8.5h.01" size={16} />Recent sales<Icon path="m9 6 6 6-6 6" size={14} /></button>
+                <button type="button" onClick={() => onCheckValue(row)}><Icon path="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z M8.5 8.5h.01" size={16} />Check value<Icon path="m9 6 6 6-6 6" size={14} /></button>
                 {onBuy && <button type="button" onClick={() => onBuy(row)}><Icon path="M11 17.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z m5-1.5 4.5 4.5" size={16} />Buy on eBay<Icon path="m9 6 6 6-6 6" size={14} /></button>}
                 </div>
 

@@ -1,10 +1,13 @@
 import { useEffect, useRef, type RefObject } from "react";
+import type { ListedCard } from "../../shared/movers/types.ts";
+import type { MoversQuery } from "./components/movers/api.ts";
 
 // Back, in the browser and on Android. Pages (and Flip's and Movers' cards) are history entries, each knowing how
 // many of ours lie behind it. Things opened over a page (a drawer, a photo, the camera) aren't: they wait in
 // `layers`, and the Android app asks here first, so its Back button closes the top one before it changes page.
 
-export interface EntryState { depth?: number; view?: string; value?: string }
+/** `value` and `card`: what Check value looks up on opening. `movers`: the list Movers was showing. */
+export interface EntryState { depth?: number; view?: string; value?: string; card?: ListedCard; movers?: MoversQuery }
 const layers: { current: () => void; shown: () => boolean }[] = [];
 export const entryState = (): EntryState => (window.history.state ?? {}) as EntryState;
 

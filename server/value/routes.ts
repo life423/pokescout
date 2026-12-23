@@ -8,13 +8,14 @@ import { PricingProviderError } from "../pricing/errors.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardValue, ValueTarget } from "../../shared/market-value.ts";
-import { cardPrices, cardVolume, conditionHistory, findCardForValue, printingOptions, valueCard, ValueInputError } from "./service.ts";
+import type { ListedCard } from "../../shared/movers/types.ts";
+import { cardPrices, cardVolume, conditionHistory, findCardForValue, findListedCard, printingOptions, valueCard, ValueInputError } from "./service.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
 
 // POST /api/value             { catalogId, finish?, firstEdition?, target }   one card's value and every sale behind it
 // GET  /api/value/prices      ?catalogId&finish&firstEdition                TCGplayer's prices alone, at once, while the sales are read
-// POST /api/value/find        { input }                                    free text read the way Find a card reads it: the printings it could be
+// POST /api/value/find        { input, card? }                             free text read the way Find a card reads it, or the exact card Movers listed
 // POST /api/value/printings   { name, number?, set? }                      the printings a card could be
 // POST /api/value/scan         { photo }                                    one front photo read for the card and its printings (no condition call)
 // GET  /api/value/volume      ?catalogId&finish&graded&days              daily sale counts for the trend graph
@@ -33,6 +34,11 @@ export function parseTarget(input: unknown): ValueTarget | null {
     const qualifier = value.qualifier == null ? null : value.qualifier;
     if (qualifier !== null && !(grade === "10" && ((qualifier === "Pristine" && value.grader === "CGC") || (qualifier === "Black Label" && value.grader === "BGS")))) return null;
     return { kind: "graded", grader: value.grader as "PSA", grade, qualifier: qualifier as "Pristine" | null };
+}
+
+function listedCard(input: unknown): ListedCard | null {
+    const { tcgplayerId, printing } = (input ?? {}) as Record<string, unknown>;
+    return typeof tcgplayerId === "string" && /^\d{1,16}$/.test(tcgplayerId) && typeof printing === "string" && printing.length <= 80 ? { tcgplayerId, printing } : null;
 }
 
 function failure(res: Response, error: unknown, signal: AbortSignal) {
@@ -58,7 +64,7 @@ export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers,
 // The per-lookup limit still applies to everyone, including on a sales backfill.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
-export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
+export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
     router.use(async (_req, res, next) => {
@@ -105,7 +111,10 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const input = req.body?.input;
         if (typeof input !== "string" || !input.trim() || input.length > 240) { res.status(400).json({ error: "Type the card, in 240 characters or fewer." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.find(input, signal)); }
+        try {
+            const card = listedCard(req.body?.card);
+            res.json(card && await deps.listed(card, input, signal) || await deps.find(input, signal));
+        }
         catch (error) {
             if (!signal.aborted && error instanceof SearchInputError) { res.status(422).json({ error: error.message }); return; }
             if (!signal.aborted && error instanceof SearchInterpretationError) { res.status(error.status).json({ error: error.message }); return; }

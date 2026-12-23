@@ -1,5 +1,5 @@
 import { digest, observe, printing as projectPrinting } from "../db/observations.ts";
-import { finishesOf, variantFor } from "../pricing/printing-variants.ts";
+import { finishesOf, priceVariants, variantFor } from "../pricing/printing-variants.ts";
 export { finishesOf, variantFor };
 import { titleEdition } from "./printing.ts";
 import { justTcgSource, soldSummaries } from "./sold.ts";
@@ -10,7 +10,7 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
 import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
-import { catalogEdition, pkmnCatalogImage, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
+import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { resolveCatalog, type CatalogResolution } from "../search/catalog.ts";
@@ -20,6 +20,7 @@ import { SearchInputError } from "../search/card-search.ts";
 import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, priceQuery, valueCatalog } from "./dated-catalog.ts";
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
+import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
@@ -372,6 +373,28 @@ export async function findCardForValue(input: string, signal?: AbortSignal, deps
             : band ? { kind: "raw", condition: band } : null;
         console.info("value-timing-ms", JSON.stringify({ printings: Math.round(performance.now() - catalogDone) }));
         return { input: plan.input, options, target, notes: plan.notes.filter(note => note.startsWith("Read “")), truncated: Boolean(plan.truncated) };
+    });
+}
+
+/** The exact card a price list named, by TCGplayer id, so nothing is read from text and no AI is used. Its printing comes
+ * first, with that finish's other editions behind it; a printing the record doesn't name leaves its finishes to choose from.
+ * It opens on Near Mint, the price those lists show. Null when the catalog has no record under that id. */
+export async function findListedCard({ tcgplayerId, printing }: ListedCard, input: string, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardFind | null> {
+    return scoped(signal, CREDIT_CAPS.find, async () => {
+        // The same request the Movers pictures make, so its week-long cache usually answers.
+        const listed = await get("/cards?" + new URLSearchParams({ tcg_player_id: tcgplayerId, per_page: "1", page: "1" }), 24 * 7);
+        const row = object(listed) && Array.isArray(listed.data) ? listed.data[0] : null;
+        if (!object(row) || String(row.tcg_player_id) !== tcgplayerId || !Number.isSafeInteger(row.id)) return null;
+        const detail = await get(`/cards/${row.id}?currency=usd`, 24), finishes = finishesOf(detail);
+        if (!finishes.length) return null;
+        const { catalogId, number, set, image } = printingFrom(detail, finishes[0]!);
+        const options = await printingsFromChoices([{ catalogId, name: printedCatalogName(detail as Json), number, set, edition: catalogEdition(set), year: null, finishes,
+            ...(image && { image }), sourceUrl: `https://api.pkmnprices.com/v1/cards/${row.id}` }], get);
+        const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        const variants = priceVariants(detail), named = variants.find(variant => plain(variant.label) === plain(printing)) ?? (variants.length === 1 ? variants[0] : undefined);
+        const asked = named && options.find(option => option.finish === named.finish && option.firstEdition === named.first);
+        return { input, options: asked ? [asked, ...options.filter(option => option !== asked && option.finish === asked.finish)] : options,
+            target: { kind: "raw", condition: "NM" }, notes: [], truncated: false };
     });
 }
 
