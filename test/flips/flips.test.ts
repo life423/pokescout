@@ -36,7 +36,7 @@ test("a title must name the exact card, printing and condition", () => {
     const right = ["Charizard 4/102 Base Set Holo NM", "Pokemon Charizard Base Set #4 Lightly Played", "1999 Charizard 004/102 Near Mint", "Pokemon Base Set 4/102 Charizard MP"];
     assert.deepEqual(match(right, [charizard]).map(row => row?.condition), ["NM", "LP", "NM", "MP"]);
     const wrong = ["Charizard 4/102 Base Set Holo", "Dark Charizard 4/82 Team Rocket NM", "Charizard Base Set 2 4/130 NM", "Charizard 4/102 Celebrations Classic Collection NM",
-        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard Holofoil [CCC - 4/102] LP", "Charizard [4/102] NM Holofoil", "Charizard Base Set 2 4/102 NM", "Charizard Base Set Two 4/102 NM", "Charizard Gold Foil Pokemon Card 4/102 1999 NM", "Charizard 4/102 Base Set Portugese NM", "Charizard 4/102 creased", "Charizard 4/102 Base Set NM please read", "Blastoise 2/102 Base Set NM"];
+        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard Holofoil [CCC - 4/102] LP", "Charizard [4/102] NM Holofoil", "Charizard Base Set 2 4/102 NM", "Charizard Base Set Two 4/102 NM", "Charizard Gold Foil Pokemon Card 4/102 1999 NM", "Charizard 4/102 Base Set Portugese NM", "Charizard 4/102 Base Set NM リザードン", "Charizard 4/102 Base Set SV2a NM", "Charizard s12a 4/102 Base Set NM", "Charizard 4/102 creased", "Charizard 4/102 Base Set NM please read", "Blastoise 2/102 Base Set NM"];
     match(wrong, [charizard]).forEach((row, index) => assert.equal(row, undefined, wrong[index]));
     assert.equal(match(["Charizard G Lv.X 143/147 Supreme Victors LP"], [card("Charizard G LV.X", "143/147", "Supreme Victors")])[0]?.condition, "LP");
 });
@@ -142,6 +142,12 @@ test("every would-be flip has its photos checked first: worse copies move down, 
     const some = await findFlips("test set", SEARCH, undefined, many.dependencies);
     assert.equal(many.calls.photos.length, PHOTO_CHECKS);
     assert.equal(some.cards[0]!.listings.length, PHOTO_CHECKS);
+    // Every copy of the most profitable card is bad, and the other card still gets its checks.
+    const asked: string[] = [];
+    const shared = await findFlips("test set", SEARCH, undefined, market(2, { browse: copies(20), photos: async printing => { asked.push(printing.number); return printing.number === "2/200" ? null : { condition: "NM", itemCents: 5000, shippingCents: 500 }; },
+        prices: async printing => ({ prices: { NM: { cents: printing.number === "2/200" ? 20_000 : 12_000, source: "pokescout", sales: 400, windowDays: 30 } }, image: null }) }).dependencies);
+    assert.equal(asked.filter(number => number === "1/200").length, PHOTO_CHECKS / 2);
+    assert.equal(shared.cards.find(entry => entry.number === "1/200")?.listings.length, PHOTO_CHECKS / 2);
 });
 
 test("when nothing is cheap, only the nearest few cards are priced", async () => {

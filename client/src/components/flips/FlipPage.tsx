@@ -133,7 +133,7 @@ export function FlipPage({ load = loadFlips }: {
                 <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>
             </div>}
             {market && !entries.length && <div className={styles.empty}>
-                <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : "Check the spelling, or search the set's name."}</p>
+                <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
             </div>}
             {market && entries.length > 0 && (card
                 ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : market.label === "popular cards" ? "All flips" : `${market.label} flips`} onBack={closeCard} onGoals={openGoals} />
