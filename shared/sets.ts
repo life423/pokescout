@@ -72,6 +72,34 @@ function writtenKey(name: string): string {
         .trim());
 }
 
+// The code printed beside the number on newer cards ("MEW EN"), and the short codes stores write for older sets.
+// Source: PokemonTCG/pokemon-tcg-data sets/en.json. Codes that also mean an era, a promo or a subset are left out.
+const SET_CODES = new Map(Object.entries({
+    JU: "Jungle", FO: "Fossil", TR: "Team Rocket", G1: "Gym Heroes", G2: "Gym Challenge", N1: "Neo Genesis", N2: "Neo Discovery", N3: "Neo Revelation", N4: "Neo Destiny",
+    LC: "Legendary Collection", TRR: "Team Rocket Returns", BLW: "Black & White", EPO: "Emerging Powers", NVI: "Noble Victories", NXD: "Next Destinies", DEX: "Dark Explorers",
+    DRX: "Dragons Exalted", DRV: "Dragon Vault", BCR: "Boundaries Crossed", PLS: "Plasma Storm", PLF: "Plasma Freeze", PLB: "Plasma Blast", LTR: "Legendary Treasures",
+    FLF: "Flashfire", FFI: "Furious Fists", PHF: "Phantom Forces", PRC: "Primal Clash", DCR: "Double Crisis", ROS: "Roaring Skies", AOR: "Ancient Origins", BKT: "BREAKthrough",
+    BKP: "BREAKpoint", GEN: "Generations", FCO: "Fates Collide", STS: "Steam Siege", EVO: "Evolutions", SUM: "Sun & Moon", GRI: "Guardians Rising", BUS: "Burning Shadows",
+    SLG: "Shining Legends", CIN: "Crimson Invasion", UPR: "Ultra Prism", FLI: "Forbidden Light", CES: "Celestial Storm", DRM: "Dragon Majesty", LOT: "Lost Thunder", TEU: "Team Up",
+    DET: "Detective Pikachu", UNB: "Unbroken Bonds", UNM: "Unified Minds", HIF: "Hidden Fates", CEC: "Cosmic Eclipse", SSH: "Sword & Shield", RCL: "Rebel Clash",
+    DAA: "Darkness Ablaze", CPA: "Champion's Path", VIV: "Vivid Voltage", SHF: "Shining Fates", BST: "Battle Styles", CRE: "Chilling Reign", EVS: "Evolving Skies", FST: "Fusion Strike",
+    BRS: "Brilliant Stars", ASR: "Astral Radiance", PGO: "Pokémon GO", LOR: "Lost Origin", SIT: "Silver Tempest", CRZ: "Crown Zenith", SVI: "Scarlet & Violet", PAL: "Paldea Evolved",
+    OBF: "Obsidian Flames", MEW: "151", PAR: "Paradox Rift", PAF: "Paldean Fates", TEF: "Temporal Forces", TWM: "Twilight Masquerade", SFA: "Shrouded Fable", SCR: "Stellar Crown",
+    SSP: "Surging Sparks", PRE: "Prismatic Evolutions", JTG: "Journey Together", DRI: "Destined Rivals", BLK: "Black Bolt", WHT: "White Flare", MEG: "Mega Evolution",
+    PFL: "Phantasmal Flames", ASC: "Ascended Heroes", POR: "Perfect Order", CRI: "Chaos Rising", PBL: "Pitch Black", DLR: "Delta Reign",
+}).map(([code, name]) => [code.toLowerCase(), name]));
+const comparable = (name: string) => plainText(knownExpansionName(name) ?? name).replace(/^(?:sv )?(?:scarlet violet )?151$/, "151");
+/** A set read from a card or listing: "OBF EN" and "Obsidian Flames (OBF)" are Obsidian Flames. A code beside another set's
+ * name is left as written. Only for a value known to be a set, because "Mew" and "Gen" are ordinary words anywhere else. */
+export function observedSetName(value: string): string {
+    const text = plainText(value);
+    for (const [, before, code, after] of [/^()(\S+)(?: en)?(?: (.+))?$/, /^(.+) (\S+)(?: en)?()$/].map(form => form.exec(text) ?? [])) {
+        const name = SET_CODES.get(code ?? ""), rest = before || after;
+        if (name && (!rest || comparable(rest) === comparable(name))) return name;
+    }
+    return knownExpansionName(value) ?? value;
+}
+
 // Cards that came in a set's packs with numbers of their own (RC32/RC32, GG70/GG70).
 const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer gallery|shiny vault)$/i;
 /** Whether two names can both be right for one card. The card shows only its main set's symbol, so "Generations" and "Radiant
@@ -79,7 +107,8 @@ const SUBSET = /^(.+?)\s*(?::\s*|\s)(radiant collection|galarian gallery|trainer
  * number, and so does that era alone ("SM"). The card's number is compared separately, and tells those apart. */
 export function setsAgree(a: string, b: string): boolean {
     // A code paired with another set's title ("SWSH02: Fusion Strike") stays a different name.
-    const whole = (name: string) => plainText(knownExpansionName(name) ?? name);
+    const whole = (name: string) => comparable(observedSetName(name));
+    if (whole(a) === whole(b)) return true;
     const halves = [a, b].map(name => SUBSET.exec(name.trim())?.slice(1).map(whole) ?? null);
     if (halves[0] && halves[1]) return halves[0].every((half, index) => half === halves[1]![index]);
     if (halves[0] ? halves[0].includes(whole(b)) : halves[1]?.includes(whole(a))) return true;

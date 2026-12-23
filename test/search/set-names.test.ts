@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { catalogSetName, namesAnotherExpansion, sellerSetName } from "../../shared/sets.ts";
+import { catalogSetName, knownExpansionName, namesAnotherExpansion, observedSetName, sellerSetName, setSearchNames } from "../../shared/sets.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { conflicts, same } from "../../server/search/identity-values.ts";
 
@@ -59,4 +59,18 @@ test("the catalog's names agree with what the card and its seller say", () => {
         ["Generations: Radiant Collection", "Evolutions"], ["SWSH12: Silver Tempest Trainer Gallery", "Lost Origin"], ["SM Promos", "SWSH Black Star Promos"], ["SM Promos", "Wizards Black Star Promos"],
         ["Celebrations: Classic Collection", "Celebrations"], ["ME: 30th Celebration", "30th Celebration: Classic Collection"], ["SV: Scarlet & Violet Promo Cards", "Black Star Promo"], ["Fates Collide", "Promo"], ["SM Promos", "SWSH"], ["SM - Team Up", "SM Black Star Promos"]] as const)
         assert.ok(conflicts("set", filed, seen), `${filed} / ${seen}`);
+});
+
+test("a set's own short code is that set, and only where a set is named", () => {
+    for (const [written, set] of [["OBF", "Obsidian Flames"], ["OBF EN", "SV03: Obsidian Flames"], ["Obsidian Flames (OBF)", "Obsidian Flames"], ["MEW", "151"], ["MEW (151)", "151"], ["MEW EN-151", "SV: Scarlet & Violet 151"],
+        ["Scarlet & Violet 151 (MEW)", "Scarlet & Violet 151"], ["TR", "Team Rocket"], ["G2", "Gym Challenge"], ["SVI", "SV01: Scarlet & Violet Base Set"], ["LOR", "Lost Origin Trainer Gallery"]] as const) {
+        assert.ok(same("set", written, set), `${written} / ${set}`);
+        assert.ok(same("set", set, written), `${set} / ${written}`);
+    }
+    for (const [written, set] of [["OBF", "Paldea Evolved"], ["OBF (Paldea Evolved)", "Obsidian Flames"], ["OBF (Paldea Evolved)", "Paldea Evolved"], ["MEW", "Obsidian Flames"], ["TR", "Team Rocket Returns"], ["G2", "Gym Heroes"],
+        ["Mew", "SV Promos"], ["EVO", "Prismatic Evolutions"], ["CEL", "Celebrations: Classic Collection"]] as const) assert.ok(conflicts("set", written, set), `${written} / ${set}`);
+    // Someone typing a card's name is not naming a set.
+    assert.equal(knownExpansionName("Mew"), undefined);
+    assert.deepEqual(setSearchNames("Mew"), ["mew"]);
+    assert.equal(observedSetName("MEW EN"), "151");
 });

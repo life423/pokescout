@@ -427,6 +427,8 @@ export function currentTerms(details: ListingDetails, at: string, destination: s
         authenticityGuarantee: details.authenticityGuarantee, availability: details.availability ?? "UNKNOWN" };
 }
 
+/** Team Rocket's symbol is a letter R, and photo notes often describe it without the set's name. */
+const ROCKET_SYMBOL = /\b(?:rocket r|(?:rocket|r) (?:expansion |set )?symbol)\b/;
 function catalogFrontViews(reading: Extraction, photos: ListingReview["photos"], card: CatalogChoice | undefined): number[] {
     if (!card || !card.exclusiveFinish || card.finishes.length !== 1 || card.finishes[0] !== card.exclusiveFinish ||
         card.sourceUrl !== `https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(card.catalogId)}` || !normalizeCardNumber(card.number)?.total) return [];
@@ -550,7 +552,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const photographedFinish = resolvedIdentity.find(item => item.field === "finish");
     const marks = reading.printingAssessment;
     const setName = normalizedValue("set", finishCard?.set ?? "").replace(/^ex /, "");
-    const namesSet = (item: PrintingAssessment["observations"][number]) => (" " + norm(item.evidence) + " ").includes(" " + setName + " ") && !/\b(?:no|not|without)\b/i.test(item.evidence);
+    const namesSet = (item: PrintingAssessment["observations"][number]) => ((" " + norm(item.evidence) + " ").includes(" " + setName + " ") || setName === "team rocket" && ROCKET_SYMBOL.test(norm(item.evidence))) && !/\b(?:no|not|without)\b/i.test(item.evidence);
     const symbols = marks?.observations.filter(item => item.feature === "expansion-symbol" && item.value === "present") ?? [];
     // A symbol that names a different set means the gallery shows another card, so no finish can be attached.
     const otherSet = finishCard && symbols.some(item => namesAnotherExpansion(item.evidence, finishCard.set));

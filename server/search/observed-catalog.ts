@@ -1,7 +1,7 @@
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { PrintingAssessment } from "../../shared/listing-review.ts";
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
-import { knownExpansionName, setKey } from "../../shared/sets.ts";
+import { knownExpansionName, observedSetName, setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { resolveCatalog, type CatalogResolution } from "./catalog.ts";
 import { observedBaseSetEdition, printingGateForSet } from "./listing-printing.ts";
@@ -58,8 +58,8 @@ export async function resolveObservedIdentity(input: ObservedCardInput, options:
     const printing = input.printingAssessment;
     const releaseSet = printing && releaseSets[printing.release];
     const supportedRelease = releaseSet && printingGateForSet(printing, releaseSet, "any")?.supported ? releaseSet : undefined;
-    if (input.set && supportedRelease && !sameSet(input.set, supportedRelease)) return empty();
-    const observedSet = input.set ? knownExpansionName(input.set) ?? input.set : supportedRelease;
+    if (input.set && supportedRelease && !sameSet(observedSetName(input.set), supportedRelease)) return empty();
+    const observedSet = input.set ? observedSetName(input.set) : supportedRelease;
     // A local ID shared by unrelated sets needs an independently observed set.
     if (number.total === null && !observedSet) return empty("ambiguous");
     const edition = normalizeObservedEdition(supportedRelease === "Base Set" && printing ? observedBaseSetEdition(printing) ?? input.edition : input.edition);
