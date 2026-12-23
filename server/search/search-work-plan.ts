@@ -13,6 +13,7 @@ import { searchSummaryDetails } from "../ebay/listings.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 
 interface SearchWorkPlan {
+    firstCheckedAt?: string;
     version: 1;
     searchId: string;
     criteria: Required<CardSearchRequest>;
@@ -53,7 +54,7 @@ export function createSearchWorkPlans(store: Store = {
         if (!validSearchId(result.searchId)) throw new SearchInputError("The search did not return a valid work plan.");
         const ids = result.identityCandidateIds ?? [];
         const listingIds = new Set([...result.verified, ...result.candidates].map(listing => listing.id));
-        const plan: SearchWorkPlan = { version: 1, searchId: result.searchId, criteria: parseCardSearch(criteria),
+        const plan: SearchWorkPlan = { version: 1, firstCheckedAt: new Date().toISOString(), searchId: result.searchId, criteria: parseCardSearch(criteria),
             identityCandidateIds: ids, identityAdmittedIds: [], conditionAdmittedIds: [] };
         checked(plan, result.searchId);
         if (ids.some(id => !listingIds.has(id))) throw new SearchInputError("The search work plan contains an unavailable listing.");

@@ -60,6 +60,7 @@ export interface SearchListing {
     detailStatus?: "summary" | "refreshed" | "timed-out" | "unavailable";
     /** Before a label check, the offer must be active with a destination quote. */
     gradedQuote?: "available" | "unavailable";
+    endTime?: string | null;
     detailsCheckedAt?: string | null;
     /** Public seller evidence version; excludes price, destination and user criteria. */
     sourceFingerprint?: string;

@@ -3,6 +3,7 @@ import { referenceForChoice } from "../db/catalog-images.ts";
 import { SpendingLeaseError } from "../lib/spending-lease.ts";
 import { recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
+import { activeEnds, knownEnd } from "../ebay/listing-expiry.ts";
 import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
@@ -48,6 +49,7 @@ interface Run {
     done: boolean;
     /** Only an original, prepared Buy now run may have duplicate viewers. */
     preparedDestination?: string | null;
+    expiresAt?: number;
     data?: CardSearchResponse;
     criteria?: CardSearchRequest;
     reviews: Record<string, ReviewEntry>;
@@ -127,6 +129,14 @@ const rethrow = (wrap: (error: unknown) => Error) => (error: unknown): never => 
 export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = {}, shutdownSignal?: AbortSignal) {
     const deps = { ...defaults, ...dependencies };
     const runs = new Map<string, Run>();
+    function currentRun(searchId: string) {
+        const run = runs.get(searchId);
+        if (run?.expiresAt !== undefined && (Date.now() >= run.expiresAt || activeEnds.blocked(run.data, Date.now()))) {
+            runs.delete(searchId);
+            return undefined;
+        }
+        return run;
+    }
 
     function services(searchId: string, admission: number[], review: number[]): WorkflowServices {
         return {
@@ -348,7 +358,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     return {
         /** Start a search or continue one. Duplicate continue requests share the active run. */
         async start(searchId: string, job: SearchRunJob): Promise<void> {
-            const previous = runs.get(searchId);
+            const previous = currentRun(searchId);
             if (previous && !previous.done && job.kind === "continue") return;
             if (previous && !previous.done) { previous.controller.abort(); await previous.finished; }
             const controller = new AbortController();
@@ -383,12 +393,14 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 if (!run.replaySource) void auditSearch(run).catch(() => {});
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));
                 shutdownSignal?.removeEventListener("abort", stop);
-                setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, KEEP_FINISHED_MS).unref?.();
+                const now = Date.now();
+                run.expiresAt = Math.min(now + KEEP_FINISHED_MS, knownEnd(run.data), knownEnd(run.reviews));
+                setTimeout(() => { if (runs.get(searchId) === run) runs.delete(searchId); }, Math.max(0, run.expiresAt - now)).unref?.();
                 return run.benchmark?.finish();
             });
         },
         async redactSellers(searchId: string) {
-            const run = runs.get(searchId);
+            const run = currentRun(searchId);
             if (run) await activeSellerPrivacy.redactLive([run.events, run.data, run.reviews, run.groups]);
         },
         /** Check again at attachment, after the asynchronous privacy read.
@@ -402,7 +414,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         },
         /** Replay this run's events, then follow it until it ends. Returns null when no run is known. */
         watch(searchId: string, listener: (event: SearchRunEvent) => void): { done: Promise<void>; close: () => void } | null {
-            const run = runs.get(searchId);
+            const run = currentRun(searchId);
             if (!run) return null;
             // Each batch supersedes the earlier growing inventory. On reattach,
             // send the latest inventory once before replaying the review events.
@@ -419,7 +431,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
         },
         /** Whether reattaching can simply watch: the run is working, or finished with a final outcome. */
         replayable(searchId: string) {
-            const run = runs.get(searchId), last = run?.events.at(-1);
+            const run = currentRun(searchId), last = run?.events.at(-1);
             return Boolean(run && (!run.done || last?.type === "outcome" && last.outcome.status !== "partial"));
         },
         stop(searchId: string) { runs.get(searchId)?.controller.abort(); },

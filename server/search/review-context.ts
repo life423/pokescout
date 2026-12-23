@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
+import { knownEnd } from "../ebay/listing-expiry.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
@@ -72,6 +73,11 @@ function identityFacts(review: ListingReview): string {
 /** Owner-scoped cache, deliberately outside the cross-user public analysis namespace. */
 export async function saveReviewContext(searchId: string, criteria: CardSearchRequest, review: ListingReview, photoEvidence?: ReviewPhotoEvidence): Promise<ListingReview> {
     return locked(key(searchId, review.listingId), async () => {
+        // Terminal evidence wins even if an earlier grade was stronger.
+        if (review.refreshedTerms?.availability !== "ACTIVE" || knownEnd(review) <= Date.now()) {
+            await writeCache(key(searchId, review.listingId), { review });
+            return review;
+        }
         const previous = await readReviewContext(searchId, review.listingId);
         // Recheck under the write lock in case an older deep read finishes
         // after the verification that rejected this same evidence.

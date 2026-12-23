@@ -157,7 +157,8 @@ test("failed initial sampled photos try only untouched seller views before concl
 });
 
 
-test("a stronger supported identity remains authoritative over later ordinary uncertainty of unchanged evidence", async () => {
+test("a stronger supported identity remains authoritative over later ordinary uncertainty of unchanged evidence", async t => {
+    t.mock.method(Date, "now", () => Date.parse("2026-11-28T00:00:00.000Z"));
     const searchId = "e23e726a-0323-442a-bd36-e57d5bed6015";
     const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:00:00.000Z"), read: async () => identity() });
     const confirmed = { ...await reviewer({ ...input, searchId }), identityAnalysis: "full-photo-reasoning" as const };
@@ -188,8 +189,9 @@ test("a stronger supported identity remains authoritative over later ordinary un
 });
 
 
-test("a newer complete condition report with stronger identity keeps its updated grade and findings", async () => {
-    const searchId = "c13e726a-0323-442a-bd36-e57d5bed6015";
+test("a newer complete condition report with stronger identity keeps its updated grade and findings", async t => {
+    t.mock.method(Date, "now", () => Date.parse("2026-11-28T00:00:00.000Z"));
+    const searchId = "c13e726a-0323-442a-bd36-e57d5bed6999";
     const reviewer = createListingReviewer({ ...base, now: () => new Date("2026-11-27T23:40:00.000Z"), read: async request =>
         JSON.parse(request.prompt).analysisStage === "identity" ? identity() : fullOutput() });
     const ordinary = { ...await reviewer({ ...input, searchId, mode: "deep" }), identityAnalysis: "standard" as const };
@@ -665,7 +667,8 @@ test("concrete full-photo concerns invalidate triage and cannot be erased by ano
     assert.equal((await reviewer({ ...local, mode: "deep" })).identityTriage, "rejected"); assert.equal(cache.calls.length, calls);
 });
 
-test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async () => {
+test("same-URL changed bytes invalidate a saved full grade, unchanged bytes reuse it, and no identity work is repurchased", async t => {
+    t.mock.method(Date, "now", () => Date.parse("2026-11-28T00:00:00.000Z"));
     const local = { ...input, searchId: "a63e726a-0323-442a-bd36-e57d5bed6015" };
     const cache = analysisCache(), receipts = receiptStore();
     let revision = 1, at = "2026-11-27T23:00:00.000Z";
@@ -873,7 +876,8 @@ test("unknown availability preserves the photographic assessment without inventi
     assert.equal(result.refreshedTerms?.availability, "UNKNOWN");
 });
 
-test("verify mode cannot keep a matching grade over fresh conflicting photo evidence", async () => {
+test("verify mode cannot keep a matching grade over fresh conflicting photo evidence", async t => {
+    t.mock.method(Date, "now", () => Date.parse("2026-12-01T01:01:00.000Z"));
     const examples = ["number", "name", "finish", "anniversary", "stamp", "special", "unreadable-stamp", "same",
         "number-bad-grade", "finish-bad-concerns", "bad-grade-only", "valid-concern-bad-grade", "possible-fold",
         "mixed-concerns", "creased-bad-concerns", "number-changed-photo", "number-price-change", "finish-suffix"] as const;

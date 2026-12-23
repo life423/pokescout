@@ -424,7 +424,7 @@ export function currentTerms(details: ListingDetails, at: string, destination: s
     const price = typeof details.price === "number" && Number.isSafeInteger(cents(details.price)) && details.price > 0 ? money(details.price) : null;
     const shipping = details.shippingDestination === destination && typeof details.shipping === "number" && Number.isSafeInteger(cents(details.shipping)) && details.shipping >= 0 ? money(details.shipping) : null;
     return { price, shipping, total: price !== null && shipping !== null && Number.isSafeInteger(cents(price) + cents(shipping)) ? money(price + shipping) : null,
-        shippingDestination: details.shippingDestination ?? null, checkedAt: details.retrievedAt ?? at, seller: details.seller,
+        shippingDestination: details.shippingDestination ?? null, checkedAt: details.retrievedAt ?? at, endTime: details.endTime, seller: details.seller,
         authenticityGuarantee: details.authenticityGuarantee, availability: details.availability ?? "UNKNOWN" };
 }
 

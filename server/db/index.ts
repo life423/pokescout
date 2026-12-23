@@ -7,6 +7,23 @@ import { createSqlSalesRepository } from "./sql-sales-repository.ts";
 
 export type { SalesRepository, SoldSale, StoredSale, SaleCheck, StoredSaleCheck } from "./sales-repository.ts";
 
+// One short transaction per turn, outside startup and request latency. Retry
+// interruptions without waking an idle database once the backlog is empty.
+let expiryTimer: NodeJS.Timeout | undefined;
+function scheduleExpiry(pool: Awaited<ReturnType<typeof getPool>>, delay = 1000) {
+    expiryTimer = setTimeout(async () => {
+        try {
+            const result = await pool.request().execute<{ changed: number }>("dbo.expire_listing_copies");
+            if (expiryTimer && result.recordset[0]?.changed) scheduleExpiry(pool);
+        } catch {
+            if (expiryTimer) {
+                console.warn("Listing cleanup incomplete. Retrying in one minute.");
+                scheduleExpiry(pool, 60_000);
+            }
+        }
+    }, delay).unref();
+}
+
 let ready: Promise<MigrationResult | undefined> | undefined;
 
 /**
@@ -26,6 +43,7 @@ export function startDatabase(signal?: AbortSignal): Promise<MigrationResult | u
                 onRetry: (_error, attempt, delay) => console.log(`Database ${settings.database} not reachable yet (it may be waking up); retry ${attempt} in ${Math.round(delay / 1000)}s.`),
             });
             console.log(`Database connected: ${settings.database} on ${settings.server}, schema version ${result.version}${result.applied.length ? ` (applied ${result.applied.join(", ")})` : " (up to date)"}.`);
+            if (!signal?.aborted) scheduleExpiry(await getPool(settings));
             return result;
         } catch (error) {
             console.error(`Database ${settings.database} could not be prepared; the app keeps running without it. ${describe(error)}`);
@@ -53,6 +71,8 @@ export function getSalesRepository(): SalesRepository | undefined {
 }
 
 export async function stopDatabase(): Promise<void> {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
     ready = undefined;
     repository = undefined;
     await closePool();

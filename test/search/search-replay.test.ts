@@ -125,7 +125,7 @@ test("a search with no recording says so and sends nothing", async () => {
     assert.match(last.message, /Lugia/);
 });
 
-test("replay serves saved answers whatever their age; a zero lifetime still means never reuse", async () => {
+test("replay cannot override listing expiry or a zero lifetime", async () => {
     const directory = temporary();
     let clock = Date.parse("2026-12-01T00:00:00Z"), replaying = false;
     const cache = createCacheStore({ directory, backend: () => "file", now: () => clock, ignoreAge: () => replaying });
@@ -133,7 +133,7 @@ test("replay serves saved answers whatever their age; a zero lifetime still mean
     clock += 30 * 24 * 3600_000;
     assert.equal(await cache.read("ebay:item:v1|123456789012|0", 1), null);
     replaying = true;
-    assert.deepEqual(await cache.read("ebay:item:v1|123456789012|0", 1), { title: "Lugia" });
+    assert.equal(await cache.read("ebay:item:v1|123456789012|0", 1), null);
     assert.equal(await cache.read("ebay:item:v1|123456789012|0", 0), null);
 });
 

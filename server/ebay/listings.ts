@@ -7,6 +7,7 @@ import { AsyncResource } from "node:async_hooks";
 import { configuredShippingZip, ebayGet, EbayError } from "./api.ts";
 import { getProviderContext } from "../lib/provider-context.ts";
 import { withShippingDestination } from "./shipping-destination.ts";
+import { activeEnds } from "./listing-expiry.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { replayIgnoresCacheAge } from "../lib/dev-replay.ts";
 import { ebayUsage, EbayBudgetError } from "./usage.ts";
@@ -321,8 +322,7 @@ async function getListingDetailsAtDestination(
         try { details = await fetchListingDetails(itemId, keepReserve, workSignal); }
         catch (error) {
             if (error instanceof EbayError && [404, 410].includes(error.status)) {
-                const previous = await readCache<ListingDetails>(key, DETAILS_MAX_AGE_HOURS);
-                if (previous) await writeCache(key, { ...previous, availability: "UNAVAILABLE" }).catch(() => {});
+                await writeCache(key, { id: itemId, availability: "UNAVAILABLE" }).catch(() => {});
             }
             throw error;
         }
@@ -500,7 +500,13 @@ export async function searchSummaryDetails(itemId: string): Promise<ListingDetai
         await load;
         entry = searchSummaries.get(key);
     }
-    if (!entry || Date.now() - entry.at > SUMMARY_MAX_AGE_MS) return null;
+    if (!entry) return null;
+    const now = Date.now();
+    if (activeEnds.blocked(itemId, now) || now - entry.at >= SUMMARY_MAX_AGE_MS || entry.details.availability === "UNAVAILABLE" ||
+        entry.details.endTime != null && !(now < Date.parse(entry.details.endTime))) {
+        searchSummaries.delete(key);
+        return null;
+    }
     return entry.details;
 }
 
@@ -513,7 +519,8 @@ export function ambiguousGalleryIds(): Set<string> {
     const prefix = summaryKey(scope, ""), now = Date.now();
     const first = new Map<string, string>();
     for (const [key, { at, details }] of searchSummaries) {
-        if (!key.startsWith(prefix) || now - at > SUMMARY_MAX_AGE_MS || details.availability === "UNAVAILABLE") continue;
+        if (!key.startsWith(prefix) || now - at >= SUMMARY_MAX_AGE_MS || details.availability === "UNAVAILABLE" ||
+            details.endTime != null && !(now < Date.parse(details.endTime))) continue;
         const photos = [...new Set(details.images.map(normalizedPhoto))];
         if (photos.length < 2) continue;
         const gallery = JSON.stringify(photos.sort());

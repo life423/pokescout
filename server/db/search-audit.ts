@@ -121,16 +121,27 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
         conditionChecks: Object.values(reviews).filter(e => e.result?.reviewStage === "condition").length,
         ...(criteria?.grader === "raw" && picks.length && evaluation ? marketAuditFields(evaluation) : {}),
         timing: metrics.timing, slots: metrics.slots } }];
+    // No durable offer detail, even for currently active picks. A retry replaces
+    // the same ordinal without deriving its key from a marketplace identifier.
+    for (const [index, pick] of picks.entries()) {
+        if (!pick.listingId) continue;
+        const report = reviews[pick.listingId]?.result;
+        const at = Date.parse(evaluation?.checkedAt ?? data?.checkedAt ?? "");
+        rows.push({ table: "search_decisions", key: digest(JSON.stringify(["pick", search, index])),
+            data: { catalogId: report?.identifiedCard?.catalogId ?? null, grade: report?.conditionAssessment?.grade ?? null,
+                pickFound: true, date: new Date(Number.isFinite(at) ? at : Date.now()).toISOString().slice(0, 10) } });
+    }
+    let ordinal = 0;
     for (const [item, listing] of list) {
+        if (picks.some(p => p.listingId === item)) continue;
         const report = reviews[item]?.result;
         const seller = sellerKey(listing.seller);
         if (!seller) continue;
-        const rank = picks.findIndex(p => p.listingId === item) + 1;
         const skip = skipped.has(item) ? "ceiling" : reviews[item]?.error ? "review-error" :
             !report && metrics.timedOut ? "timeout" : !report && metrics.limited ? "budget" : undefined;
         const assessment = report?.conditionAssessment;
-        rows.push({ table: "search_decisions", key: digest(key + item), search, item, seller, data: {
-            revision, run: key, rank: rank || null, reason: rank ? "pick" : decision(report, dropped?.includes(item) ?? false, skip),
+        rows.push({ table: "search_decisions", key: digest(JSON.stringify(["decision", search, ordinal++])), search, seller, data: {
+            revision, run: key, rank: null, reason: decision(report, dropped?.includes(item) ?? false, skip),
             grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition } });
     }
     return rows;

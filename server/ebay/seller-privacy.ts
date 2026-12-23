@@ -1,3 +1,4 @@
+import { activeEnds, expiredListingCopy, listingCacheKeyPattern, retainReview } from "./listing-expiry.ts";
 import { purgeObservations } from "../db/observations.ts";
 import { identifiers, notice, validNotice, type Notice } from "./deletion-notice.ts";
 import fs from "node:fs/promises";
@@ -13,8 +14,8 @@ import { StorageUnavailableError } from "../storage/config.ts";
 
 const week = 7 * 86400_000;
 const locked = createKeyedLock();
-type Entry = { savedAt: string; data: unknown; sellerExpiresAt?: number };
-type Receipt = { id: string; identifiers: string[]; received: number; pending: boolean };
+type Entry = { key?: string; savedAt: string; data: unknown; sellerExpiresAt?: number };
+type Receipt = { id: string; identifiers: string[]; received: number; pending: boolean; purgeConfirmed?: true };
 type Fields = Record<string, unknown>;
 const expiry = new WeakMap<object, number>();
 const writes = queuedWrites<{ file: string; entry: Entry; clock: () => number; failure?: { error: unknown } }>(16);
@@ -47,7 +48,7 @@ function scrub(entry: Entry, blocked: Set<string>, now: number, parents = seller
 }
 const blockedKeys = (rows: Receipt[]) => new Set(rows.flatMap(row => row.identifiers));
 
-export function sellerPrivacy(directory: string, now = Date.now) {
+export function sellerPrivacy(directory: string, now = Date.now, purge = purgeObservations) {
     const journal = path.join(directory, ".ebay-deletions");
     const lease = <T>(work: () => Promise<T>) => locked(journal, () => withFileLease(journal, work, {
         timeoutError: () => new StorageUnavailableError("Seller privacy storage is busy."),
@@ -95,7 +96,12 @@ export function sellerPrivacy(directory: string, now = Date.now) {
         },
         async write(file: string, entry: Entry) {
             const parents = sellerParents(entry.data);
-            if (!parents.length) return writeJsonAtomic(file, entry);
+            // The expiry sweep rechecks under this lease. Include sellerless
+            // copies so it cannot overwrite a concurrent inventory refresh.
+            if (!parents.length) {
+                if (!entry.key || !listingCacheKeyPattern.test(entry.key)) return writeJsonAtomic(file, entry);
+                return exclusive(() => writeJsonAtomic(file, entry.data === null ? { savedAt: entry.savedAt, data: null } : entry));
+            }
             // Reusing a previously read seller in a fresh cache wrapper must
             // not extend its retention. Do not mutate the caller's objects.
             const sellerExpiresAt = parents.reduce((end, parent) =>
@@ -118,8 +124,12 @@ export function sellerPrivacy(directory: string, now = Date.now) {
         async sweep(lookAheadMs = 0, signal?: AbortSignal, yieldIfBusy?: () => Promise<void> | undefined) {
             signal?.throwIfAborted();
             const rows = await receipts(), blocked = blockedKeys(rows), start = now();
-            const pending = new Set(rows.filter(row => row.pending).map(row => row.id));
-            if (pending.size) await purgeObservations([...blocked]);
+            // Older workers marked receipts complete even when SQL was missing.
+            // Recheck surviving receipts once before trusting or aging them out.
+            const pending = new Set(rows.filter(row => row.pending || row.purgeConfirmed !== true).map(row => row.id));
+            // A missing database cannot certify erasure. Still scrub local copies
+            // during outages, then propagate the failure before completing receipts.
+            const [sql] = pending.size ? await Promise.allSettled([purge([...blocked])]) : [];
             // A routine pass may share the network directory with hundreds of
             // foreground writes. Never wait under a lock or defer a pending notice.
             const pause = pending.size ? undefined : yieldIfBusy;
@@ -149,17 +159,28 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                 corrupt.push(name);
                 return null;
             }
+            function expired(entry: Entry) {
+                if (!entry.key || !entry.data) return false;
+                if (entry.key.startsWith("private-listing-review:") && !(entry.data as { review?: unknown }).review) return false;
+                return expiredListingCopy(entry.key, entry.data, entry.savedAt, start) ||
+                    listingCacheKeyPattern.test(entry.key) && activeEnds.blocked(entry.data, start);
+            }
             async function clean(name: string) {
                 const file = path.join(directory, name);
                 try {
                     const raw = await fs.readFile(file, "utf8");
-                    if (!raw.includes('"seller"')) return;
+                    if (!raw.includes('"seller"') && !/"key"\s*:\s*"(?:private-listing-review|private-search-work|ebay:item|browse-page|raw-search-summaries|listing-identity-receipt):/.test(raw)) return;
                     const entry = parsed(raw, name);
-                    if (!entry || !scrub(entry, blocked, cutoff)) return;
+                    if (!entry || (!expired(entry) && !scrub(entry, blocked, cutoff))) return;
                     // Re-read under the writers' lease so a concurrent refresh
                     // cannot be replaced by an older listing or paid assessment.
                     await exclusive(async () => {
                         const entry = parsed(await fs.readFile(file, "utf8"), name);
+                        if (entry && expired(entry)) {
+                            const data = entry.key?.startsWith("private-listing-review:") && !activeEnds.blocked(entry.data, start) ? retainReview(entry.data, null, start) : null;
+                            await writeJsonAtomic(file, { savedAt: entry.savedAt, data });
+                            return;
+                        }
                         const count = entry ? scrub(entry, blocked, cutoff) : 0;
                         if (count) await writeJsonAtomic(file, entry);
                         removed += count;
@@ -182,11 +203,16 @@ export function sellerPrivacy(directory: string, now = Date.now) {
             // scan must never clear receipts. The successor scans on startup.
             signal?.throwIfAborted();
             if (corrupt.length) console.error(`Seller cleanup skipped ${corrupt.length} unreadable cache file(s): ${corrupt.slice(0, 5).join(", ")}${corrupt.length > 5 ? ", ..." : ""}`);
-            if (failures) throw new StorageUnavailableError("Seller cleanup incomplete. Pending notifications retained for retry.");
-            if (rows.some(row => row.pending || row.received + week <= start)) {
+            if (sql?.status === "rejected") throw sql.reason;
+            if (failures || (pending.size && corrupt.length))
+                throw new StorageUnavailableError("Seller cleanup incomplete. Pending notifications retained for retry.");
+            if (pending.size || rows.some(row => row.received + week <= start)) {
                 await exclusive(async () => {
                     const current = await receipts();
-                    for (const row of current) if (pending.has(row.id)) row.pending = false;
+                    for (const row of current) if (pending.has(row.id)) {
+                        row.pending = false;
+                        row.purgeConfirmed = true;
+                    }
                     await writeJsonAtomic(journal, current.filter(row => row.pending || row.received + week > start));
                 });
             }

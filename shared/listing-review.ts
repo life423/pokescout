@@ -138,6 +138,7 @@ export interface ListingReview {
         total: number | null;
         shippingDestination: string | null;
         checkedAt: string;
+        endTime?: string | null;
         availability: "ACTIVE" | "UNAVAILABLE" | "UNKNOWN";
         seller?: import("./types.ts").Seller | null;
         authenticityGuarantee?: boolean;

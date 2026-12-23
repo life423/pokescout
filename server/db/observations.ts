@@ -1,6 +1,6 @@
 import { stageCost, wakeCostWorker } from "./cost-reconciliation.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import sql from "mssql";
 import type { ListingDetails } from "../ebay/listings.ts";
 import { identifiers } from "../ebay/deletion-notice.ts";
@@ -23,7 +23,6 @@ export interface Observation {
     table: Table; key: string; search?: string; item?: string; seller?: string; data: Record<string, unknown>;
 }
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-export const historyEnabled = (value: string | undefined) => value === "true";
 export const sellerKey = (seller?: { username: string | null } | null) => seller?.username ? identifiers({ username: seller.username })[0] : undefined;
 export function printing(card?: { name?: string | null; set?: string | null; number?: string | null; catalogId?: string; edition?: string | null; finish?: string | null; firstEdition?: boolean | null } | null) {
     if (!card) return null;
@@ -38,29 +37,17 @@ export function gradeRow(owner: string, result: PhotoGradeResult, notes: string 
         status, card, condition, psa, cgc, areas, summary, notes, noteAnswers, retake, reused } };
 }
 
-export function listingRows(details: ListingDetails, review: ListingReview, photos: { hash: string }[], model: string, search: string,
-    history = historyEnabled(process.env.STORE_EBAY_LISTING_HISTORY)): Observation[] {
-    const seller = sellerKey(details.seller), item = details.id;
-    if (!seller) return [];
-    const rows: Observation[] = [];
-    const { checkedAt, reviewStage, verdict, printingStatus, conditionAssessment: assessment } = review;
-    if (photos.length && review.analysisOutcome !== "invalid-response") {
-        const usage = costs.getStore();
-        const hashes = photos.map(p => p.hash);
-        const photoHash = digest(JSON.stringify(hashes));
-        rows.push({ table: "listing_verdicts", key: digest(JSON.stringify([item, photoHash, model, reviewStage, review.sourceFingerprint, search])),
-            seller, item, search, data: { hashes, photoHash, checkedAt, reviewStage, model: usage?.models.size ? [...usage.models].join(",") : model,
-                costUsd: usage?.usd ?? 0, verdict, printingStatus,
-                printing: printing(review.identifiedCard), identity: review.resolvedIdentity?.filter(r => r.source === "photo").map(({ field, value }) => ({ field, value })),
-                grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition, coverage: assessment?.coverage,
-                findings: assessment?.findings, confidence: assessment?.confidence } });
-    }
-    if (history) {
-        const { title, price, shipping, buyingOption, endTime } = details;
-        rows.push({ table: "ebay_listing_history", key: digest(JSON.stringify([item, search, checkedAt])), seller, item, search,
-            data: { title, price, shipping, buyingOption, endTime, sellerId: details.seller!.username, checkedAt } });
-    }
-    return rows;
+export function listingRows(details: ListingDetails, review: ListingReview, photos: { hash: string }[], model: string, search: string): Observation[] {
+    const seller = sellerKey(details.seller);
+    if (!seller || !photos.length || review.analysisOutcome === "invalid-response") return [];
+    const { reviewStage, verdict, printingStatus, conditionAssessment: assessment } = review;
+    const usage = costs.getStore();
+    // The analytics mirror needs the charge and our determinations only. Never
+    // retain item-derived keys, photo fingerprints, free text or offer history.
+    return [{ table: "listing_verdicts", key: digest(randomUUID()), seller, search,
+        data: { reviewStage, model: usage?.models.size ? [...usage.models].join(",") : model,
+            costUsd: usage?.usd ?? 0, verdict, printingStatus, catalogId: review.identifiedCard?.catalogId,
+            grade: assessment?.grade, cgcGrade: assessment?.cgcGrade, condition: assessment?.condition } }];
 }
 
 export function decision(review: ListingReview | undefined, dropped: boolean, skip?: string) {
@@ -108,7 +95,10 @@ export function mergeStatement(t: Table) {
     const ordered = t === "search_runs" || t === "search_decisions";
     const revision = (prefix: string) => `COALESCE(TRY_CONVERT(bigint,JSON_VALUE(${prefix}payload,'$.revision')),0)`;
     const order = ordered ? `${revision("")} DESC, seq DESC` : t === "shared_assessments" ? "seq ASC" : "seq DESC";
-    const newer = ordered ? ` AND ${revision("s.")} > ${revision("target.")}` : "";
+    // Anonymous picks carry no search ID or revision, so their last write wins.
+    const newer = t === "search_decisions" ? ` AND (s.search_id IS NULL OR ${revision("s.")} > ${revision("target.")})` :
+        ordered ? ` AND ${revision("s.")} > ${revision("target.")}` : "";
+    const unlink = t === "search_decisions" || t === "listing_verdicts" ? ",item_id=NULL,search_id=s.search_id" : "";
     // Match legacy random keys by search ID. Move the key only when a newer run
     // replaces the legacy snapshot, so previous decision joins stay intact.
     const keyUpdate = t === "search_runs" ? "row_key=s.row_key, " : "";
@@ -119,13 +109,14 @@ export function mergeStatement(t: Table) {
     MERGE dbo.${t} AS target USING
     (SELECT * FROM src WHERE rn=1 AND NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=src.seller_key)
        ${t === "grade_results" ? "AND NOT EXISTS(SELECT 1 FROM dbo.grade_erasure WHERE grade_key=src.row_key)" : ""}
-       ${t === "search_decisions" ? `AND EXISTS(SELECT 1 FROM dbo.search_runs r WHERE r.search_id=src.search_id AND ${revision("r.")}=${revision("src.")})` : ""}) AS s
+       ${t === "search_decisions" ? `AND (src.search_id IS NULL OR EXISTS(SELECT 1 FROM dbo.search_runs r WHERE r.search_id=src.search_id AND ${revision("r.")}=${revision("src.")}))` : ""}) AS s
     ON ${match}
-    ${t === "shared_assessments" || t === "ai_costs" ? "" : `WHEN MATCHED${newer} THEN UPDATE SET ${keyUpdate}payload=s.payload, recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key`}
+    ${t === "shared_assessments" || t === "ai_costs" ? "" : `WHEN MATCHED${newer} THEN UPDATE SET ${keyUpdate}payload=s.payload, recorded_at=SYSUTCDATETIME(),seller_key=s.seller_key${unlink}`}
     WHEN NOT MATCHED THEN INSERT (row_key,search_id,item_id,seller_key,payload) VALUES(s.row_key,s.search_id,s.item_id,s.seller_key,s.payload);`;
 }
 
 export async function persist(rows: Observation[]) {
+    rows = rows.filter(row => row.table !== "ebay_listing_history");
     const selected = tables.filter(t => rows.some(r => r.table === t));
     if (!selected.length) return;
     const pool = await connection();
@@ -179,7 +170,7 @@ export function observe(project: () => Observation | Observation[]) {
 // Purges deliberately propagate failures to the durable deletion worker so it
 // retries instead of acknowledging an incomplete marketplace deletion.
 export async function purgeObservations(keys: string[]) {
-    if (!keys.length || !dbSettings()) return;
+    if (!keys.length) return;
     const pool = await connection();
     await pool.request().input("keys", sql.NVarChar(sql.MAX), JSON.stringify(keys)).query(`${lock}
     INSERT dbo.seller_erasure(fingerprint) SELECT DISTINCT value FROM OPENJSON(@keys)

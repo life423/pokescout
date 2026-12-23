@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { batchWriter, withReviewCost, recordCharge, correctScan, listingRows, gradeRow, decision, historyEnabled, type Observation } from "../../server/db/observations.ts";
+import { batchWriter, withReviewCost, recordCharge, correctScan, listingRows, gradeRow, decision, type Observation } from "../../server/db/observations.ts";
 import { identifiers } from "../../server/ebay/deletion-notice.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
@@ -12,26 +12,26 @@ const review = { listingId: details.id, reviewStage: "condition", checkedAt: "20
     listingSnapshot: details, conditionAssessment: { condition: "lightly-played", grade: 6, cgcGrade: 6.5,
     findings: [{ detail: "Corner nick", photoIndices: [1] }] }, observations: [{ source: "title", evidence: details.title }] } as unknown as ListingReview;
 const photos = [{ hash: "a".repeat(64), url: "PRIVATE_PHOTO" }];
-const rows = (history = false, listing = details) => listingRows(listing, review, photos, "model", "search", history);
+const rows = (listing = details) => listingRows(listing, review, photos, "model", "search");
 test("off by default, seller is purgeable but no listing terms or destination accompany the photo verdict", () => {
-    for (const value of [undefined, "false", "1", "yes", "TRUE"]) assert.equal(historyEnabled(value), false);
-    assert.equal(historyEnabled("true"), true);
     const result = rows();
     assert.deepEqual(result.map(r => r.table), ["listing_verdicts"]);
     assert.doesNotMatch(JSON.stringify(result), /PrivateSeller|PRIVATE_|shipping|price/i);
     assert.equal(result[0]!.seller, identifiers(details.seller! as any)[0]);
     assert.equal(result[0]!.data.grade, 6);
     assert.equal(result[0]!.data.cgcGrade, 6.5);
-    assert.match(JSON.stringify(result), /Corner nick/);
-    assert.notEqual(result[0]!.key, listingRows(details, review, [{ hash: "b".repeat(64) }], "model", "search", false)[0]!.key);
-    assert.equal(rows(true, { ...details, seller: null }).length, 0);
+    assert.doesNotMatch(JSON.stringify(result), /Corner nick|123456789012|photoHash/);
+    assert.notEqual(result[0]!.key, listingRows(details, review, [{ hash: "b".repeat(64) }], "model", "search")[0]!.key);
+    assert.equal(rows({ ...details, seller: null }).length, 0);
 });
-test("opted-in listing history preserves unknown versus free shipping and excludes destination", () => {
-    for (const shipping of [null, 0, 1.25]) {
-        const history = rows(true, { ...details, shipping }).find(r => r.table === "ebay_listing_history")!;
-        assert.equal(history.data.shipping, shipping);
-        assert.equal(history.data.sellerId, details.seller!.username);
-        assert.doesNotMatch(JSON.stringify(history), /PRIVATE_DEST|PRIVATE_PHOTO/);
+test("a legacy enable flag cannot write listing history", () => {
+    const before = process.env.STORE_EBAY_LISTING_HISTORY;
+    try {
+        process.env.STORE_EBAY_LISTING_HISTORY = "true";
+        assert.deepEqual(rows().map(row => row.table), ["listing_verdicts"]);
+    } finally {
+        if (before === undefined) delete process.env.STORE_EBAY_LISTING_HISTORY;
+        else process.env.STORE_EBAY_LISTING_HISTORY = before;
     }
 });
 test("Grade records keep the two hashes, note and answers without user ID or image bytes", () => {

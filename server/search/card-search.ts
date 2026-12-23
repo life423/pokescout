@@ -350,7 +350,7 @@ function fromSummary(item: SearchItem, checkedAt: string, quoteShipping: SearchD
     return { id: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, image: images[0] ?? null, images,
         price, shipping, total: price !== null && shipping !== null ? money(price + shipping) : null, condition: item.condition ?? null,
         seller: item.seller ? { username: item.seller.username ?? null, feedbackPercentage: item.seller.feedbackPercentage?.trim() && Number.isFinite(Number(item.seller.feedbackPercentage)) ? Number(item.seller.feedbackPercentage) : null, feedbackScore: item.seller.feedbackScore ?? null } : null,
-        checkedAt, detailStatus: "summary", detailsCheckedAt: null, match: "candidate", reasons: ["Listing details have not been refreshed."] };
+        checkedAt, endTime: item.itemEndDate, detailStatus: "summary", detailsCheckedAt: null, match: "candidate", reasons: ["Listing details have not been refreshed."] };
 }
 export function searchListingFromDetails(details: ListingDetails, checkedAt: string, reasons: string[]): SearchListing {
     const price = safePrice(details.price), shipping = safePrice(details.shipping);
@@ -359,7 +359,7 @@ export function searchListingFromDetails(details: ListingDetails, checkedAt: str
     const images = sellerImages(details.images), detailsCheckedAt = details.retrievedAt ?? checkedAt;
     return { id: details.id, title: details.title, url: `https://www.ebay.com/itm/${details.id.split("|")[1]}`, image: images[0] ?? null, images, price, shipping,
         total: price !== null && shipping !== null ? money(price + shipping) : null, condition: details.cardCondition ?? details.condition,
-        seller: details.seller, checkedAt: detailsCheckedAt, detailsCheckedAt, detailStatus: "refreshed", sourceFingerprint: listingSourceFingerprint(details),
+        seller: details.seller, endTime: details.endTime, checkedAt: detailsCheckedAt, detailsCheckedAt, detailStatus: "refreshed", sourceFingerprint: listingSourceFingerprint(details),
         match: reasons.length ? "candidate" : "verified", reasons };
 }
 

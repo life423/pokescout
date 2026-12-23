@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DATA_DIR } from "./paths.ts";
 import { replayIgnoresCacheAge } from "./dev-replay.ts";
+import { activeEnds, createEndGuard, expiredListingCopy, listingCacheKeyPattern, retainReview } from "../ebay/listing-expiry.ts";
 import { sellerPrivacy } from "../ebay/seller-privacy.ts";
 import { storageBackend, readCacheEntry, readCacheEntries, writeCacheEntry, StorageUnavailableError } from "../storage/index.ts";
 
@@ -18,12 +19,13 @@ interface CacheOptions {
     now?: () => number;
     /** Development replay serves saved answers whatever their age. */
     ignoreAge?: () => boolean;
+    ends?: ReturnType<typeof createEndGuard>;
 }
 
 // A confirmed missing/expired entry may need provider work. An unavailable or
 // corrupt store must propagate instead of disguising itself as that cache miss.
 export function createCacheStore({ directory = CACHE_DIR, backend = storageBackend,
-    sql = { readCacheEntry, readCacheEntries, writeCacheEntry }, now = () => Date.now(), ignoreAge = replayIgnoresCacheAge }: CacheOptions = {}) {
+    sql = { readCacheEntry, readCacheEntries, writeCacheEntry }, now = () => Date.now(), ignoreAge = replayIgnoresCacheAge, ends = createEndGuard() }: CacheOptions = {}) {
     const privacy = sellerPrivacy(directory, now);
     function cacheFile(key: string): string {
         const name = createHash("sha1").update(key).digest("hex");
@@ -37,8 +39,10 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
             !Number.isFinite(Date.parse(entry.savedAt)) || !Object.hasOwn(entry, "data")) {
             throw new StorageUnavailableError("Saved API or AI evidence is invalid. Its original record was kept; no replacement provider request is authorized.");
         }
-        const ageHours = (now() - Date.parse(entry.savedAt)) / 3600000;
-        return ageHours >= 0 && (ageHours < maxAgeHours || maxAgeHours > 0 && ignoreAge()) ? entry.data as T : null;
+        const time = now();
+        if (listingCacheKeyPattern.test(key) && (expiredListingCopy(key, entry.data, entry.savedAt, time) || ends.blocked(entry.data, time))) return null;
+        const ageHours = (time - Date.parse(entry.savedAt)) / 3600000;
+        return ageHours >= 0 && (ageHours < maxAgeHours || maxAgeHours > 0 && !listingCacheKeyPattern.test(key) && ignoreAge()) ? entry.data as T : null;
     }
 
     async function sqlBatch(keys: string[]): Promise<(CacheEntry | null)[]> {
@@ -74,21 +78,24 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
         });
     }
 
+    async function load(key: string): Promise<CacheEntry | null> {
+        if (backend() === "azure-sql") return sqlRead(key);
+        try {
+            const entry = JSON.parse(await fs.readFile(cacheFile(key), "utf8"));
+            if (entry === null) throw new SyntaxError("Null cache entry");
+            return entry;
+        }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+            throw new StorageUnavailableError("Saved API or AI evidence could not be read. No replacement provider request is authorized.", { cause: error, ...(error instanceof SyntaxError && { scope: "listing" as const }) });
+        }
+    }
     const store = {
         async read<T = any>(key: string, maxAgeHours: number): Promise<T | null> {
-            let saved: unknown;
-            const selected = backend();
-            if (selected === "azure-sql") saved = await sqlRead(key);
-            else {
-                try { saved = JSON.parse(await fs.readFile(cacheFile(key), "utf8")); }
-                catch (error) {
-                    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-                    throw new StorageUnavailableError("Saved API or AI evidence could not be read. No replacement provider request is authorized.", { cause: error, ...(error instanceof SyntaxError && { scope: "listing" as const }) });
-                }
-            }
-            if (saved === null && selected === "azure-sql") return null;
-            if (selected === "file") await privacy.read(saved as CacheEntry);
-            return value<T>(selected === "azure-sql" ? structuredClone(saved) : saved, key, maxAgeHours);
+            const saved = await load(key);
+            if (saved === null) return null;
+            if (backend() === "file") await privacy.read(saved);
+            return value<T>(backend() === "azure-sql" ? structuredClone(saved) : saved, key, maxAgeHours);
         },
         async readMany<T = any>(keys: string[], maxAgeHours: number): Promise<(T | null)[]> {
             if (!keys.length) return [];
@@ -97,7 +104,16 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
             return entries.map((entry, index) => entry === null ? null : structuredClone(value<T>(entry, keys[index], maxAgeHours)));
         },
         async write(key: string, data: unknown): Promise<void> {
-            const entry = { key, savedAt: new Date(now()).toISOString(), data };
+            const time = now(), savedAt = new Date(time).toISOString();
+            ends.observe(key, data, time);
+            if (key.startsWith("private-listing-review:")) {
+                const previous = await load(key);
+                if (previous) value(previous, key, 0); // Validate even expired wrappers before replacing them.
+                data = retainReview(data, previous?.data, time);
+            }
+            if (listingCacheKeyPattern.test(key) && ends.blocked(data, time)) data = null;
+            else if (!key.startsWith("private-listing-review:") && expiredListingCopy(key, data, savedAt, time)) data = null;
+            const entry = { key, savedAt, data };
             if (backend() === "azure-sql") await sql.writeCacheEntry(entry);
             else await privacy.write(cacheFile(key), entry);
         },
@@ -105,7 +121,7 @@ export function createCacheStore({ directory = CACHE_DIR, backend = storageBacke
     return store;
 }
 
-const cache = createCacheStore();
+const cache = createCacheStore({ ends: activeEnds });
 
 // T is what was saved; the caller knows its shape.
 export async function readCache<T = any>(key: string, maxAgeHours: number): Promise<T | null> {

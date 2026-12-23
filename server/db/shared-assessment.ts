@@ -25,15 +25,15 @@ export function assessmentRow(key: string, details: Details, answer: unknown): O
         Object.keys(data).length !== 3) return;
     const text = JSON.stringify(data).toLowerCase();
     if (text.length > 48000 || /https?:|data:image|[\w.-]+@[\w.-]+\./.test(text) ||
-        [details.title, details.seller?.username].some(s => s && text.includes(s.toLowerCase()))) return;
-    return { table: "shared_assessments", key, seller, item: details.id, data };
+        [details.title, details.seller?.username, details.id, details.id.split("|")[1]].some(s => s && text.includes(s.toLowerCase()))) return;
+    return { table: "shared_assessments", key, seller, data };
 }
 
 async function readBatch(keys: string[]): Promise<Map<string, Row>> {
     const settings = dbSettings();
     if (!settings || !await startDatabase()) return new Map();
     const rows = await (await getPool(settings)).request().input("keys", sql.NVarChar(sql.MAX), JSON.stringify(keys))
-        .query(`SELECT row_key,payload FROM dbo.shared_assessments WHERE row_key IN
+        .query(`SELECT row_key,payload FROM dbo.shared_assessments WHERE item_id IS NULL AND row_key IN
             (SELECT CONVERT(char(64),value) FROM OPENJSON(@keys))`);
     return new Map(rows.recordset.map(row => [row.row_key, JSON.parse(row.payload)]));
 }

@@ -4,6 +4,7 @@ import { gzip, gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
+import { activeEnds, knownEnd, listingFreshness } from "../ebay/listing-expiry.ts";
 import { DATA_DIR } from "../lib/paths.ts";
 import { writeJsonAtomic } from "../lib/atomic-json.ts";
 import { parseCardSearch } from "./card-search.ts";
@@ -12,10 +13,16 @@ import type { prepareCardSearch } from "./plan.ts";
 // Development recordings of finished searches, for replay without eBay.
 // A recording keeps what the server retrieved and every event it streamed.
 // Seller usernames are removed before anything is written, and recordings
-// expire after seven days like the eBay listing cache.
+// expire together at the earliest listing deadline.
 
 const pack = promisify(gzip), unpack = promisify(gunzip);
-const KEEP_MS = 7 * 24 * 60 * 60_000;
+function usable(recording: SearchRecording, now: number) {
+    const at = Date.parse(recording.recordedAt);
+    if (!(at <= now && now < at + listingFreshness)) return false;
+    // Retrieval batches, review snapshots and recommendation events duplicate
+    // the same offer. Never replay only part of a stale decision.
+    return now < knownEnd(recording) && !activeEnds.blocked(recording, now);
+}
 
 export type RecordedJob = { kind: "new" } | { kind: "continue"; selected?: string };
 export interface RecordedSegment { job: RecordedJob; events: { t: number; event: SearchRunEvent }[] }
@@ -59,13 +66,20 @@ export function createSearchRecordings(directory = path.join(DATA_DIR, "dev-repl
     const files = new Map<string, string>();
     const metaFile = (file: string) => file.replace(/\.json\.gz$/, ".meta.json");
 
-    async function load(file: string): Promise<SearchRecording> {
+    async function discard(file: string) {
+        if (path.basename(file) !== file || !file.endsWith(".json.gz")) throw new Error("Invalid recording path.");
+        await fs.rm(path.join(directory, file), { force: true });
+        await fs.rm(path.join(directory, metaFile(file)), { force: true });
+    }
+    async function load(file: string): Promise<SearchRecording | null> {
         const recording = JSON.parse(String(await unpack(await fs.readFile(path.join(directory, file))))) as SearchRecording;
         if (recording?.version !== 1 || !Array.isArray(recording.segments) || !recording.retrieval?.result) throw new Error("This replay recording is not readable.");
+        if (!usable(recording, now())) { await discard(file); return null; }
         return recording;
     }
     async function write(file: string, recording: SearchRecording) {
         await fs.mkdir(directory, { recursive: true });
+        if (!usable(recording, now())) return discard(file);
         const clean = withoutSellerNames(recording);
         const target = path.join(directory, file), temporary = `${target}.${process.pid}.tmp`;
         await fs.writeFile(temporary, await pack(JSON.stringify(clean)));
@@ -84,12 +98,7 @@ export function createSearchRecordings(directory = path.join(DATA_DIR, "dev-repl
         for (const name of names.filter(item => item.endsWith(".meta.json"))) {
             try {
                 const summary = JSON.parse(await fs.readFile(path.join(directory, name), "utf8")) as RecordingSummary;
-                if (now() - Date.parse(summary.recordedAt) > KEEP_MS) {
-                    await fs.rm(path.join(directory, summary.file), { force: true });
-                    await fs.rm(path.join(directory, name), { force: true });
-                    continue;
-                }
-                summaries.push(summary);
+                if (metaFile(summary.file) === name && await load(summary.file)) summaries.push(summary);
             } catch { /* a half-written recording is skipped */ }
         }
         return summaries.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
@@ -112,6 +121,7 @@ export function createSearchRecordings(directory = path.join(DATA_DIR, "dev-repl
             const file = files.get(searchId);
             if (!file) return;
             const recording = await load(file);
+            if (!recording) return;
             recording.segments.push(segment);
             await write(file, recording);
         },
@@ -121,7 +131,7 @@ export function createSearchRecordings(directory = path.join(DATA_DIR, "dev-repl
             const match = key ? (await list()).find(item => item.key === key) : undefined;
             if (!match) return null;
             const recording = await load(match.file);
-            return forSearch(recording, recording.searchId, searchId);
+            return recording && forSearch(recording, recording.searchId, searchId);
         },
     };
 }

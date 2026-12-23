@@ -22,7 +22,7 @@ async function fixture(t: TestContext) {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "seller-privacy-"));
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
     let at = Date.now(), lookups = 0, wakes = 0;
-    const now = () => at, privacy = sellerPrivacy(directory, now);
+    const now = () => at, privacy = sellerPrivacy(directory, now, async () => {});
     const cache = createCacheStore({ directory, now, backend: () => "file" });
     const app = deletionReceiver({ endpoint, verificationToken, accept: privacy.accept, wake: () => { wakes++; },
         loadKey: async kid => {
@@ -93,7 +93,7 @@ test("verified duplicates coalesce, restart drains pending work and stale reads 
     assert.deepEqual(memory.candidates[1].seller, other);
     await cache.write("late", listing);
     assert.equal(listing.seller.username, "exampleseller");
-    const restarted = sellerPrivacy(directory);
+    const restarted = sellerPrivacy(directory, Date.now, async () => {});
     assert.deepEqual(await restarted.sweep(), { files: 3, removed: 5, processed: 1, skipped: 0 });
     const remaining = await cache.read("nested", 12);
     assert.deepEqual(remaining.candidates, [{ id: "123", seller: null }, { seller: other }]);
@@ -193,7 +193,7 @@ test("a deployment interrupts background cleanup without acknowledging an unfini
     });
     await assert.rejects(privacy.sweep(3600_000, controller.signal), { name: "AbortError" });
     hook.mock.restore();
-    const restarted = sellerPrivacy(directory);
+    const restarted = sellerPrivacy(directory, Date.now, async () => {});
     const result = await restarted.sweep();
     assert.equal(result.processed, 1);
     assert.equal(result.files, 140);
@@ -214,8 +214,7 @@ test("seven-day cleanup also covers legacy cache entries, expired copies and fai
     assert.deepEqual(await cache.read("expiry", 500), { seller: null, photo: "retain" });
     assert.equal((await privacy.sweep()).removed, 3);
     assert.equal(JSON.parse(await fs.readFile(legacy, "utf8")).data.seller, null);
-    // An unreadable file is retried; a corrupt one is skipped and logged so
-    // it cannot stall cleanup of everything else.
+    // Continue cleaning readable entries but keep explicit requests pending until repair.
     const blocked = path.join(directory, "b".repeat(40) + ".json");
     await fs.writeFile(blocked, JSON.stringify({ savedAt: new Date().toISOString(), data: { seller } }));
     // Simulate a permission failure on every platform (Windows ignores chmod 0o000).
@@ -230,11 +229,12 @@ test("seven-day cleanup also covers legacy cache entries, expired copies and fai
     await fs.writeFile(legacy, '{"seller":');
     await fs.writeFile(path.join(directory, "c".repeat(40) + ".json"), JSON.stringify({ savedAt: "never", data: { seller } }));
     const errors = t.mock.method(console, "error", () => {});
-    const result = await privacy.sweep();
-    assert.deepEqual([result.processed, result.skipped], [1, 2]);
+    await assert.rejects(privacy.sweep(), /incomplete/);
     assert.match(String(errors.mock.calls[0].arguments[0]), /skipped 2 unreadable/);
     assert.doesNotMatch(String(errors.mock.calls[0].arguments[0]), /expires/);
     await fs.unlink(legacy);
+    await fs.unlink(path.join(directory, "c".repeat(40) + ".json"));
+    assert.equal((await privacy.sweep()).processed, 1);
     advance(8 * 86400_000);
     await privacy.sweep();
     assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ".ebay-deletions"), "utf8")), []);

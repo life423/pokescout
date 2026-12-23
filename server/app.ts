@@ -7,6 +7,7 @@ import path from "node:path";
 import express from "express";
 import { CLIENT_ROOT } from "./lib/paths.ts";
 import { startDeletionPolling } from "./ebay/deletion-queue.ts";
+import { scheduleProviderExpiry } from "./storage/listing-cleanup.ts";
 import { scheduleSellerCleanup } from "./ebay/seller-privacy.ts";
 import { storageBackend } from "./storage/config.ts";
 import { localApi } from "./lib/local-api.ts";
@@ -273,7 +274,7 @@ server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {
         scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0);
         void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));
-    }
+    } else if (!process.env.NODE_TEST_CONTEXT && !replaying) scheduleProviderExpiry(shutdown.signal);
     const address = server.address();
     console.log(`Server listening on http://localhost:${typeof address === "object" && address ? address.port : PORT}`);
     if (replaying) console.log(`Replay mode (${replayStatus().mode}, ${replayStatus().ai} AI): no eBay API calls will be made.`);
