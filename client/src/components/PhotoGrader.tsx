@@ -201,7 +201,7 @@ export function PhotoGrader() {
             onUpload={() => upload()} onFiles={files => void place(files)} onGrade={() => void grade(shots)} busy={reading}
             onRemove={kind => { setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}
             allowance={allowanceText(allowance)} message={<>
-                {error && <p role="alert" tabIndex={-1} ref={alert}>{error.text}</p>}
+                {error && <p role="alert" tabIndex={-1} ref={alert}><strong className={styles.error}><span aria-hidden="true">✕</span> {error.text}</strong></p>}
                 {ordered.filter(s => s.quality.issues.length).map(s => <p key={s.kind}>{shotName(s)} · {SCAN_ISSUE_TEXT[s.quality.issues[0]!]}</p>)}
                 <p>Photos you grade are kept to improve Pokescout's grading.</p>
             </>} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}
