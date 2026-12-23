@@ -9,4 +9,6 @@ export interface CardPeek extends Pick<CatalogChoice, "catalogId" | "name" | "se
     photos: Partial<Record<PhotoEdition, string[]>>;
     /** Our own reviewed pictures, each of one exact edition and finish. */
     scans: { edition: PhotoEdition; finish: CatalogChoice["finishes"][number]; url: string }[];
+    /** The catalog record of an edition filed apart from the card itself. */
+    records?: Partial<Record<PhotoEdition, string>>;
 }

@@ -557,14 +557,15 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const panel = page.locator("#search-option-panel");
         await panel.getByText(/PSA 9–10/).waitFor({ timeout: 3000 });
         if (process.env.POKESCOUT_UI_AUDIT === "1") await panel.screenshot({ path: "output/raw-choices-" + width + ".png" });
-        for (const name of ["Mint", "Near mint", "Mint or near mint", "Any but damaged", "Any condition"]) {
+        for (const name of ["Mint", "Near mint", "Mint or near mint", "Any but damaged"]) {
             const option = panel.getByRole("button", { name, exact: true });
             if (width < 500) await option.tap({ timeout: 2000 });
             else await option.press("Enter", { timeout: 2000 });
             assert.equal(await option.getAttribute("aria-pressed"), "true");
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         }
-        await panel.getByRole("button", { name: "Close options" }).click();
+        await panel.getByRole("button", { name: "Any condition", exact: true }).click();
+        assert.equal(await chip.getAttribute("aria-expanded"), "false", "Any condition is an answer, so the choices close");
         // A reattached card's title follows the filters and keeps its year.
         for (const [chip, choice, title] of [["Edition", "1st Edition", "1999 1st Edition Holo"], ["Finish", "Reverse holo", "1999 1st Edition Reverse holo"]]) {
             await page.getByRole("button", { name: new RegExp("^" + chip) }).first().press("Enter", { timeout: 3000 });

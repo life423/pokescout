@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { CardPeek } from "../../shared/card-peek.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { catalogPhotosForEdition, editionsOf, isLibraryImage, isTwoEditionSet } from "../../shared/catalog-photo.ts";
+import { compareCardNumbers } from "../../shared/card-number.ts";
+import { plainText } from "../../shared/text.ts";
 import { referenceForChoice } from "../db/catalog-images.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { backupCatalogPhoto, resolveCatalog } from "./catalog.ts";
@@ -21,36 +23,50 @@ export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalo
         const name = field(input.name, 120), set = field(input.set, 80), number = field(input.number, 25), full = input.full === "1";
         if (!name || !set && !number) return null;
         return withProviderContext({ searchId: randomUUID() }, async () => {
-            const found = await catalog({ name, set, number }, { signal, ...(!full && { preferred: null }) });
-            // Two cards that fit are the picker's question. A picture here would be a guess.
-            if (found.status !== "matched" || found.candidates.length !== 1) return null;
-            let card = found.candidates[0]!;
-            if (isTwoEditionSet(card.set)) {
-                const read = async (url?: string) => url ? await (full ? label : saved)(url, card.set, signal).catch(() => null) ?? undefined : undefined;
+            const records = async (free: boolean) => {
+                const found = await catalog({ name, set, number }, { signal, ...(free && { preferred: null }) });
+                // Two cards that fit are the picker's question. A picture here would be a guess.
+                return !found.truncated && ["matched", "ambiguous"].includes(found.status) && oneCard(found.candidates) ? found.candidates : null;
+            };
+            const cards = full && await records(false) || await records(true);
+            if (!cards) return null;
+            const read = async (url: string | undefined, set: string) => url ? await (full ? label : saved)(url, set, signal).catch(() => null) ?? undefined : undefined;
+            const checked = await Promise.all(cards.map(async card => {
+                if (!isTwoEditionSet(card.set)) return card;
                 const fallbackImage = card.fallbackImage ?? (full ? await backup(card, signal).catch(() => undefined) : undefined);
-                const [imageEdition, fallbackImageEdition] = await Promise.all([card.imageEdition ?? read(card.image), card.fallbackImageEdition ?? read(fallbackImage)]);
-                card = { ...card, imageEdition, fallbackImage, fallbackImageEdition };
-            }
+                const [imageEdition, fallbackImageEdition] = await Promise.all([card.imageEdition ?? read(card.image, card.set), card.fallbackImageEdition ?? read(fallbackImage, card.set)]);
+                return { ...card, imageEdition, fallbackImage, fallbackImageEdition };
+            }));
             signal?.throwIfAborted();
-            return peekOf(card, reference);
+            return peekOf(checked, reference);
         });
     };
 }
 
-function peekOf(card: CatalogChoice, reference: typeof referenceForChoice): CardPeek {
-    const { catalogId, name, set, number, year, finishes, edition } = card;
-    const photos: CardPeek["photos"] = {}, scans: CardPeek["scans"] = [];
+/** PKMNPrices files some printings of one card apart, such as "Base Set" and "Base Set (Shadowless)". */
+function oneCard([first, ...rest]: CatalogChoice[]) {
+    return Boolean(first) && new Set([first, ...rest].map(card => card!.edition)).size === rest.length + 1 && rest.every(card => plainText(card.name) === plainText(first!.name) &&
+        isTwoEditionSet(card.set) && isTwoEditionSet.key(card.set) === isTwoEditionSet.key(first!.set) && compareCardNumbers(card.number, first!.number) === true);
+}
+
+function peekOf(cards: CatalogChoice[], reference: typeof referenceForChoice): CardPeek {
+    // The record that names no edition stands for the card; the others add their own edition's pictures.
+    const main = cards.find(card => !card.edition) ?? cards[0]!, { catalogId, name, set, number, year } = main;
+    const edition = cards.length === 1 ? main.edition : undefined, finishes = [...new Set(cards.flatMap(card => card.finishes))];
+    const photos: CardPeek["photos"] = {}, scans: CardPeek["scans"] = [], records: CardPeek["records"] = {};
     for (const each of edition ? [edition] : editionsOf(set)) {
-        const urls = catalogPhotosForEdition(card, each).filter(url => !isLibraryImage(url));
+        const urls = [...new Set(cards.flatMap(card => catalogPhotosForEdition(card, each)))].filter(url => !isLibraryImage(url));
         if (urls.length) photos[each] = urls;
+        const own = cards.find(card => card.edition === each);
+        if (own && own !== main) records[each] = own.catalogId;
         for (const finish of finishes) {
-            const url = reference(card, each, finish).referenceImage?.url;
+            const url = cards.map(card => reference(card, each, finish).referenceImage?.url).find(Boolean);
             if (url) scans.push({ edition: each, finish, url });
         }
     }
-    const known = Object.entries(photos)[0] as [NonNullable<typeof edition>, string[]] | undefined;
-    const url = card.image ?? card.fallbackImage ?? known?.[1][0];
+    const url = main.image ?? main.fallbackImage ?? Object.values(photos)[0]?.[0];
     const shows = url && Object.entries(photos).find(([, urls]) => urls!.includes(url))?.[0] as typeof edition;
-    return { catalogId, name, set, number, year, finishes, ...(edition && { edition }), ...(url && { art: { url, ...(shows && { edition: shows }) } }), photos, scans };
+    return { catalogId, name, set, number, year, finishes, ...(edition && { edition }), ...(url && { art: { url, ...(shows && { edition: shows }) } }), photos, scans,
+        ...(Object.keys(records).length && { records }) };
 }
 export const cardPeek = createCardPeek();

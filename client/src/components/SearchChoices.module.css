@@ -2,8 +2,8 @@
 .panel { margin-top: 8px; padding: 18px 22px 22px; border-radius: 20px; background: linear-gradient(180deg, var(--surface), var(--surface-panel)); box-shadow: var(--elev-2); }
 .head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--tap); }
 .head p { flex: 1; min-width: 0; color: var(--text); font-size: 1.1875rem; font-weight: 700; }
-.any { min-height: var(--tap); padding: 0 12px; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-muted); font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
-.any[aria-pressed="true"] { color: var(--text); }
+.any { min-height: var(--tap); padding: 0 14px; border: 1px solid var(--border-control); border-radius: var(--radius-control); background: none; color: var(--text-soft); font: inherit; font-size: var(--text-sm); font-weight: 600; cursor: pointer; }
+.any[aria-pressed="true"] { border-color: var(--text); color: var(--text); }
 .any[aria-pressed="true"]::before { content: "✓ " / ""; }
 .close { flex: none; width: var(--tap); height: var(--tap); margin-right: -10px; display: grid; place-items: center; border: 0; border-radius: var(--radius-control); background: none; color: var(--link); cursor: pointer; }
 .any:hover, .close:hover { background: var(--surface-raised); color: var(--text); }
@@ -40,9 +40,11 @@
 .grades button[data-lower] { color: var(--text-soft); font-size: 1.0625rem; }
 .grades button[aria-pressed="true"] { background: var(--foil-lavender); color: var(--bg); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--foil-lavender); }
 
-/* Price: common limits in one row, then exact ones. */
+/* Price: common highest prices in one row, then exact ones. */
 .amounts { display: flex; flex-wrap: wrap; gap: 6px; max-width: 40rem; margin-top: var(--space-2); }
 .amounts button { flex: 1 1 auto; min-width: var(--tap); min-height: var(--tap); padding: 0 4px; border: 0; border-radius: 11px; background: color-mix(in oklab, var(--foil-gold) 14%, var(--surface-raised)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--foil-gold) 55%, var(--border-control)); color: var(--text); font-size: .9375rem; font-weight: 700; cursor: pointer; }
+.amounts small { display: block; color: var(--text-soft); font-size: .75rem; font-weight: 600; line-height: 1.1; }
+.amounts button[aria-pressed="true"] small { color: inherit; }
 .amounts button[aria-pressed="true"] { background: var(--foil-gold); color: var(--bg); box-shadow: none; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); max-width: 40rem; margin-top: var(--space-3); }
 .fields label { display: block; min-width: 0; color: var(--text-muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -59,12 +61,12 @@
 @media (max-width: 40rem) {
     .panel { padding: 6px 14px 14px; border-radius: 18px; scroll-margin-block: var(--space-3) calc(5rem + env(safe-area-inset-bottom, 0px)); }
     .head p { font-size: 1rem; }
-    .tiles, .tiles[data-wear] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: var(--space-1); }
+    .tiles, .tiles[data-wear] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }
     .tile { padding: 7px 7px 0; }
     .caption { margin-inline: -4px; padding: 8px 0 10px; }
     .caption b, .wear b { font-size: .9375rem; }
     .caption small, .wear small { font-size: .8125rem; }
-    .graders { margin-top: 0; }
+    .graders { margin-top: 8px; }
     .tiles[data-wear], .wide { gap: 8px; margin-top: 10px; }
     .wear { gap: 6px; padding: 10px 4px 9px; }
     .wide .wear { padding: 10px 6px; }
@@ -73,7 +75,7 @@
     .grades { flex: 1; grid-template-columns: repeat(auto-fit, minmax(2.75rem, 1fr)); gap: 7px; }
     .grades button { min-height: var(--tap); font-size: 1.0625rem; }
     .grades button[data-lower] { font-size: .875rem; }
-    .amounts { gap: 5px; margin-top: 0; }
+    .amounts { gap: 5px; margin-top: 8px; }
 }
 @media (max-width: 23.5rem) {
     .panel { padding-inline: 12px; }

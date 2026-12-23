@@ -195,6 +195,8 @@ export async function resolveCatalog(query: CatalogQuery, options: Partial<Catal
     }).filter(card => !query.edition || query.edition === "any" || !card.edition || card.edition === query.edition)
         // One card per catalog ID, even when two TCGdex records point at the same printing.
         .filter((card, index, all) => all.findIndex(other => other.catalogId === card.catalogId) === index);
+    // One card left for a named set and number is that card, however many other printings a catalog page left out.
+    if (candidates.length === 1 && query.set && query.number) return { status: "matched", candidates, truncated: false };
     const status = candidates.length !== result.candidates.length ? candidates.length === 1 && !result.truncated ? "matched"
         : candidates.length || result.truncated ? "ambiguous" : "not-found" : result.status;
     return { ...result, status, candidates };

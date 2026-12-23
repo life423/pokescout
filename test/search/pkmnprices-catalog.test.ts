@@ -43,7 +43,7 @@ test("PKMNPrices resolves exact identity and artwork through one accounted scope
     assert.equal(f.calls[0]!.searchParams.get("number"), "10");
     assert.equal(f.calls[0]!.searchParams.get("total_set_number"), "102");
     assert.equal(f.calls[0]!.searchParams.get("language"), "English");
-    assert.equal(f.calls[0]!.searchParams.get("per_page"), "8");
+    assert.equal(f.calls[0]!.searchParams.get("per_page"), "24", "a popular number has more reprints than one short page");
     assert.equal(f.calls[2]!.searchParams.get("currency"), "usd");
 });
 
@@ -151,7 +151,7 @@ test("partial provider pages stay ambiguous and never trigger pagination or dupl
     const result = await resolvePkmnPricesCatalog(query, undefined, f);
     assert.equal(result?.status, "ambiguous"); assert.equal(result?.truncated, true);
     assert.equal(result?.candidates.length, 1); assert.equal(f.calls.length, 3);
-    const oversized = fixture({ briefs: Array.from({ length: 9 }, () => card()) });
+    const oversized = fixture({ briefs: Array.from({ length: 25 }, () => card()) });
     await assert.rejects(resolvePkmnPricesCatalog(query, undefined, oversized), /invalid pagination/);
     assert.equal(oversized.calls.length, 1);
 });

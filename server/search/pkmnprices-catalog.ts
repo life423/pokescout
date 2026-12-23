@@ -11,6 +11,8 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { ProviderError } from "../lib/http.ts";
 
 const MAX_CARDS = 8;
+/** Rows to read when the number is known. Popular cards share it with many reprints: Pikachu 58/102 alone fills a page of 8. */
+const NUMBER_ROWS = 24;
 type RecordValue = Record<string, any>;
 const object = (value: unknown): value is RecordValue => value !== null && typeof value === "object" && !Array.isArray(value);
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
@@ -124,7 +126,7 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
         // page fits: "Lugia" has 56 cards and Neo Genesis is 31st. A holo search with no set
         // or number asks for holo rares first, where the classic printings are.
         const holoFirst = query.finish === "holo" && !query.set && !query.number;
-        const perPage = Math.max(1, Math.floor(MAX_CARDS / buckets.length));
+        const perPage = query.number ? NUMBER_ROWS : Math.max(1, Math.floor(MAX_CARDS / buckets.length));
         for (const setId of buckets) {
             const params = new URLSearchParams({ name: query.name, language: "English", per_page: String(perPage), page: "1" });
             if (setId) params.set("set_id", String(setId));
@@ -149,6 +151,7 @@ export async function resolvePkmnPricesCatalog(query: CatalogQuery, signal?: Abo
                 const number = collectorNumber(brief);
                 if (!number || query.number && !sameNumber(query.number, number)) continue;
                 if (candidates.some(value => value.catalogId === `pkmnprices-${brief.id}`)) continue;
+                if (candidates.length === MAX_CARDS) { truncated = true; break; }
                 let set = setDetails.get(brief.set.id);
                 if (!set) {
                     const fetched = await get(`/sets/${brief.set.id}`);

@@ -37,6 +37,21 @@ test("no card is shown when more than one fits, or when only a name is known", a
     assert.equal(await createCardPeek({ catalog: async () => assert.fail("a name alone isn't looked up") })({ name: "Charizard" }), null);
 });
 
+test("a card filed apart as Shadowless is one card, with each edition's own picture and record", async () => {
+    const base = { ...card, name: "Pikachu", set: "Base Set", number: "058/102", finishes: ["non-holo"], provider: "PKMNPrices" } as CatalogChoice;
+    const pair = [{ ...base, catalogId: "pkmnprices-2", set: "Base Set (Shadowless)", edition: "shadowless", image: "https://images.pkmnprices.com/cards/bare.webp" },
+        { ...base, catalogId: "pkmnprices-1", image: UNLIMITED }] as CatalogChoice[];
+    const found = await createCardPeek({ ...none, catalog: async () => matched(...pair), label: async url => url === UNLIMITED ? "unlimited" : "shadowless" })({ name: "Pikachu", number: "58/102", full: "1" });
+    assert.deepEqual([found!.catalogId, found!.set, found!.edition, found!.records], ["pkmnprices-1", "Base Set", undefined, { shadowless: "pkmnprices-2" }]);
+    assert.deepEqual(found!.photos, { shadowless: ["https://images.pkmnprices.com/cards/bare.webp"], unlimited: [UNLIMITED] });
+});
+
+test("when the fuller lookup can't settle the card, the one found while typing stays", async () => {
+    const found = await createCardPeek({ ...none, label: async () => "first-edition",
+        catalog: async (_query, options) => "preferred" in options! ? matched(card) : matched(card, { ...card, catalogId: "other", set: "Fossil" }) })({ name: "Snorlax", number: "11/64", full: "1" });
+    assert.deepEqual(found!.photos, { "first-edition": [FIRST] });
+});
+
 test("our own reviewed pictures come back with their exact edition and finish", async () => {
     const url = `/catalog/images/${"a".repeat(64)}.webp`;
     const peek = createCardPeek({ ...none, saved: async () => null, catalog: async () => matched({ ...card, finishes: ["holo", "non-holo"] }),

@@ -41,7 +41,7 @@ function useMissingPictures(card: CardPeek | null, ready: boolean, gaps: { editi
     useEffect(() => { for (const gap of list) reportPhotoGap(gap); }, [key]);
 }
 const gapFor = (card: CardPeek, edition: PhotoEdition, finish: Finish | undefined, reason: PhotoGap["reason"], shown: PhotoStandIn): PhotoGap => ({ where: "search-choices", reason, shown,
-    printing: { catalogId: card.catalogId, name: card.name, set: card.set, number: card.number || null, edition, finish: finish ?? (card.finishes.length === 1 ? card.finishes[0]! : null) } });
+    printing: { catalogId: card.records?.[edition] ?? card.catalogId, name: card.name, set: card.set, number: card.number || null, edition, finish: finish ?? (card.finishes.length === 1 ? card.finishes[0]! : null) } });
 
 interface ChoiceProps { shown: SearchInput; card: CardPeek | null; /** The lookup is finished, so a missing picture really is missing. */ settled: boolean; /** `typed` keeps a value being typed in its field; a tapped choice becomes a word in the box. */ choose: (kind: Exclude<ChoiceKind, "type">, changes: Partial<SearchInput>, typed?: boolean) => void }
 
@@ -57,7 +57,8 @@ export function SearchChoices({ panelRef, kind, onClose, budgetError, listingTyp
         : kind === "condition" ? { label: "Any condition", on: shown.grader === "raw" && shown.condition === "any", clear: { condition: "any", grader: "raw" } } : null;
     return <div ref={panelRef} id="search-option-panel" role="group" aria-label={titles[kind]} data-option={kind} className={styles.panel}>
         <div className={styles.head}><p>{titles[kind]}</p>
-            {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => choose(kind as "price", any.clear)}>{any.label}</button>}
+            {/* "Any" is an answer even when it already applies, so it always closes the choices. */}
+            {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => { if (!any.on) choose(kind as "price", any.clear); onClose(); }}>{any.label}</button>}
             <button type="button" className={styles.close} aria-label="Close options" onClick={onClose}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
         {kind === "condition" && <ConditionChoices {...choice} />}
         {kind === "edition" && <EditionChoices {...choice} />}
@@ -143,7 +144,7 @@ function GradeChoices({ shown, card, settled, choose }: ChoiceProps) {
 
 function PriceChoices({ shown, choose, error }: ChoiceProps & { error: string }) {
     return <>
-        <div className={styles.amounts}>{AMOUNTS.map(amount => <button key={amount} type="button" aria-pressed={shown.maxPrice === amount && !shown.minPrice} onClick={() => choose("price", { minPrice: "", maxPrice: amount })}>${Number(amount).toLocaleString("en-US")}</button>)}</div>
+        <div className={styles.amounts}>{AMOUNTS.map(amount => <button key={amount} type="button" aria-pressed={shown.maxPrice === amount && !shown.minPrice} aria-label={`Up to $${Number(amount).toLocaleString("en-US")}`} onClick={() => choose("price", { minPrice: "", maxPrice: amount })}><small>up to</small>${Number(amount).toLocaleString("en-US")}</button>)}</div>
         <div className={styles.fields} data-money="">
             <label htmlFor="card-min-price">From ($)<input id="card-min-price" name="card-min-price" type="number" inputMode="decimal" min="0" step="0.01" placeholder="No minimum" value={shown.minPrice} onChange={event => choose("price", { minPrice: event.target.value }, true)} /></label>
             <label htmlFor="card-max-price">Up to ($)<input id="card-max-price" name="card-max-price" type="number" inputMode="decimal" min="0" step="0.01" placeholder="No maximum" value={shown.maxPrice} aria-invalid={error ? true : undefined} aria-describedby={error ? "price-range-error" : undefined} onChange={event => choose("price", { maxPrice: event.target.value }, true)} /></label>
