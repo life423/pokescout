@@ -42,6 +42,10 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
     user_photo_grade_v1: {
         1: ["0d99755926a76d9c5630593c79eb1bf843cae3c91d6741f08b5a2decd807500b"],
     },
+    // A finer wear scale: "trace" separates barely visible flaws from light wear.
+    user_photo_grade_v3: {
+        1: ["34bd9235c8acf9cceb6b4457f278742f3f0ef969048030c325175c647ddedb67"],
+    },
     // Front, back and up to ten close-ups, with a numbered photo to retake.
     user_photo_grade_v2: {
         1: ["dc581168532d5e38d4366026172af2a3dd1385ba85cfa8a2119d830856035374"],

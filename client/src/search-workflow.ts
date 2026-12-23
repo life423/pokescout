@@ -71,8 +71,8 @@ export function listingChatReady(listing: SearchListing, entry: ReviewEntry | un
     return Boolean(report?.sourceFingerprint && report.listingId === listing.id && report.sourceFingerprint === listing.sourceFingerprint &&
         (!busy || entry?.offerChecked && report.slabLabel && report.eligibleForComparison));
 }
-export const SEVERITY_LABEL = { "none-visible": "Clean", minor: "Minor wear", moderate: "Moderate wear", major: "Heavy wear", unassessable: "Not visible" } as const;
-const SEVERITY_ORDER = ["none-visible", "unassessable", "minor", "moderate", "major"] as const;
+export const SEVERITY_LABEL = { "none-visible": "Clean", trace: "Tiny flaw", minor: "Minor wear", moderate: "Moderate wear", major: "Heavy wear", unassessable: "Not visible" } as const;
+const SEVERITY_ORDER = ["none-visible", "unassessable", "trace", "minor", "moderate", "major"] as const;
 /** The worst AI finding for each area the inspection lens shows, in plain words. */
 function lensFindings(assessment: ConditionAssessment): Partial<Record<InspectedArea, string>> {
     const worst: Partial<Record<InspectedArea, ConditionAssessment["findings"][number]["severity"]>> = {};

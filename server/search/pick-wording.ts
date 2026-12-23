@@ -10,7 +10,7 @@ const areas = {
     surface: ["surface wear", "surface wear"], centering: ["uneven borders", "uneven borders"],
 } as const;
 type Area = keyof typeof areas;
-const levels = { "none-visible": 0, minor: 1, moderate: 2, major: 3 };
+const levels = { "none-visible": 0, trace: 0, minor: 1, moderate: 2, major: 3 };
 const capitalize = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 // Keep only the strongest cited finding per area. Missing coverage isn't evidence of a clean area.

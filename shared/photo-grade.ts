@@ -66,7 +66,7 @@ export function valueConditionForFilter(filter?: RawConditionFilter): ConditionC
     return filter === "mint-or-near-mint" ? "NM" : conditionCode(filter.replace(/-or-better$/, "") as ConditionAssessment["condition"]);
 }
 
-const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "minor", "moderate", "major"];
+const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "trace", "minor", "moderate", "major"];
 /** Findings grouped into the four areas people check. Front and back findings describe the surface of that side. */
 export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[] {
     return GRADE_AREAS.map(area => {

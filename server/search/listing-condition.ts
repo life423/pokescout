@@ -4,6 +4,9 @@ import type { ConditionAssessment } from "../../shared/listing-review.ts";
 export const CONDITION_LABELS = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
 const AREAS = ["front", "back", "corners", "edges", "surface", "centering"] as const;
 const SEVERITIES = ["none-visible", "minor", "moderate", "major", "unassessable"] as const;
+/** The in-person grader's finer scale. "trace" is a flaw found only by looking closely. The listing search
+ * keeps SEVERITIES in its own schema, so its saved photo checks and their grades are unaffected. */
+export const FINE_SEVERITIES = ["none-visible", "trace", "minor", "moderate", "major", "unassessable"] as const;
 /** The longest answer accepted: characters of summary and of each finding, and how many findings. */
 export const CONDITION_LIMITS = { summary: 320, detail: 220, findings: 18 } as const;
 export const CONDITION_SCHEMA = {
@@ -52,7 +55,7 @@ export function validConditionShape(input: unknown, photoCount: number): input i
         Object.keys(input.coverage).length !== 3 || !["front", "back", "surface"].every(key => typeof (input.coverage as Record<string, unknown>)[key] === "boolean") ||
         !Array.isArray(input.findings) || input.findings.length > CONDITION_LIMITS.findings) return false;
     for (const item of input.findings) {
-        if (!record(item) || Object.keys(item).length !== 4 || !AREAS.includes(item.area as any) || !SEVERITIES.includes(item.severity as any) ||
+        if (!record(item) || Object.keys(item).length !== 4 || !AREAS.includes(item.area as any) || !FINE_SEVERITIES.includes(item.severity as any) ||
             !text(item.detail, CONDITION_LIMITS.detail) || !Array.isArray(item.photoIndices) || item.photoIndices.length < 1 && item.severity !== "unassessable" || item.photoIndices.length > photoCount ||
             new Set(item.photoIndices).size !== item.photoIndices.length || item.photoIndices.some(index => !Number.isInteger(index) || index < 1 || index > photoCount)) return false;
     }
@@ -189,13 +192,13 @@ export function unresolvedPhotoFold(assessment: ConditionAssessment): boolean {
 
 /** A positive, cited card crease matters even when its severity is understated. */
 export function observedCrease(finding: ConditionAssessment["findings"][number]): boolean {
-    return ["minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
+    return ["trace", "minor", "moderate", "major"].includes(finding.severity) && finding.photoIndices.length > 0 &&
         photoStructure(finding.detail) === "confirmed";
 }
 const affirmative = (text: string, pattern: RegExp) => text.split(/[.!?;]|\b(?:but|however)\b/i).some(part => pattern.test(part) &&
     !/\b(?:no|not|without|never|possible|possibly|may|might|could|if)\b/i.test(part));
 const observedHoloScratch = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
-    item.severity !== "unassessable" && item.severity !== "none-visible" && ["front", "back", "surface"].includes(item.area) &&
+    ["minor", "moderate", "major"].includes(item.severity) && ["front", "back", "surface"].includes(item.area) &&
     affirmative(item.detail, /\b(?:holo|foil)\w*\b.*\bscratch\w*\b|\bscratch\w*\b.*\b(?:holo|foil)\w*\b/i);
 const severeWear = (item: ConditionAssessment["findings"][number]) => item.photoIndices.length > 0 &&
     item.severity !== "none-visible" && item.severity !== "unassessable" && !/\b(?:sleeve|holder|case|toploader|possibly|uncertain)\b/i.test(item.detail) &&
@@ -215,9 +218,14 @@ function distributedWear(findings: ConditionAssessment["findings"]) {
  * this is an app safeguard, not an official grading-company formula. */
 export function findingsCeiling(findings: ConditionAssessment["findings"]): number {
     const worst = (area: string) => Math.max(-1, ...findings.filter(item => item.area === area && item.severity !== "unassessable")
-        .map(item => ({ "none-visible": 0, minor: 1, moderate: 2, major: 3 } as Record<string, number>)[item.severity]!));
+        .map(item => ({ "none-visible": 0, trace: 0.5, minor: 1, moderate: 2, major: 3 } as Record<string, number>)[item.severity]!));
     const wear = ["corners", "edges", "surface"].map(worst), sides = ["front", "back"].map(worst), centering = worst("centering");
     let ceiling = 10;
+    // Barely visible flaws rule out a perfect card, and several rule out a 9, but they never add up to visible
+    // wear: PSA allows a 9 one minor flaw and an 8 the slightest fraying at a corner or two.
+    const traces = [...wear, ...sides].filter(level => level === 0.5).length;
+    if (traces || centering === 0.5) ceiling = 9;
+    if (wear.filter(level => level === 0.5).length >= 2) ceiling = 8;
     if (wear.some(level => level === 1)) ceiling = 8;
     if (wear.filter(level => level >= 1).length >= 2) ceiling = 7;
     if (wear.every(level => level >= 1)) ceiling = 6;
@@ -238,14 +246,14 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
 /** Raw marketplace condition is based on reported wear, not a conversion from PSA or CGC. */
 export function conditionFromFindings(findings: ConditionAssessment["findings"]): typeof CONDITION_LABELS[number] {
     const wear = findings.filter(item => (["corners", "edges", "surface"].includes(item.area) || observedHoloScratch(item)) && item.photoIndices.length > 0 &&
-        item.severity !== "none-visible" && item.severity !== "unassessable");
+        ["minor", "moderate", "major"].includes(item.severity));
     if (findings.some(observedCrease)) return "damaged";
     if (findings.some(severeWear) || wear.some(item => item.severity === "major")) return "heavily-played";
     if (distributedWear(findings) || wear.some(item => item.severity === "moderate" || item.area === "edges" &&
         affirmative(item.detail, /\b(?:several|multiple|many|both|all)\b.*\bwhiten\w*\b|\bwhiten\w*\b.*\b(?:several|multiple|many|both|all)\b/i) ||
         observedHoloScratch(item))) return "moderately-played";
     if (new Set(wear.map(item => item.area)).size > 1 || wear.some(item => item.area === "edges" && affirmative(item.detail, /\bwhiten\w*\b/i))) return "lightly-played";
-    return wear.length ? "near-mint" : "mint";
+    return wear.length || findings.some(item => item.severity === "trace") ? "near-mint" : "mint";
 }
 function withinFindings(reading: ConditionAssessment, usage: "grade" | "search"): ConditionAssessment {
     if (typeof reading.grade !== "number" && reading.condition !== "mint" && !reading.findings.some(observedCrease)) return reading;

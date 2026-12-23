@@ -22,7 +22,7 @@ import styles from "./PhotoGrader.module.css";
 
 const AREA_NAMES = { corners: "Corners", edges: "Edges", surface: "Surface", centering: "Centering" } as const;
 const SEVERITY: Record<AreaSeverity, { label: string; tone: string }> = {
-    "none-visible": { label: "Clean", tone: "clean" }, minor: { label: "Minor wear", tone: "minor" }, moderate: { label: "Moderate wear", tone: "moderate" },
+    "none-visible": { label: "Clean", tone: "clean" }, trace: { label: "Tiny flaw", tone: "clean" }, minor: { label: "Minor wear", tone: "minor" }, moderate: { label: "Moderate wear", tone: "moderate" },
     major: { label: "Major", tone: "major" }, unassessable: { label: "Limited view", tone: "unknown" },
 };
 const PROBLEM_TEXT: Record<PhotoProblem, string> = {

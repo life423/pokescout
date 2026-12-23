@@ -501,3 +501,22 @@ test("[critical:photoCrease] a crease-like line after a denied scratch still wit
         assert.equal(grade(detail), 8, detail);
     assert.equal(grade("No scratches, crease at the lower corner."), 3);
 });
+
+test("barely visible flaws lower a grade gently and never add up to visible wear", () => {
+    const finding = (area: string, severity: string, detail = `${area} ${severity}`) => ({ area, severity, detail, photoIndices: [1] }) as ConditionAssessment["findings"][number];
+    const all = (severity: string) => ["corners", "edges", "surface", "centering"].map(area => finding(area, severity));
+    assert.equal(findingsCeiling([finding("corners", "trace"), finding("edges", "none-visible")]), 9);
+    assert.equal(findingsCeiling([finding("centering", "trace")]), 9);
+    assert.equal(findingsCeiling(all("trace")), 8, "tiny flaws everywhere can still be an 8");
+    assert.equal(findingsCeiling(all("minor")), 5, "visible wear everywhere keeps its limit");
+    assert.equal(findingsCeiling([finding("corners", "minor"), finding("edges", "trace"), finding("surface", "trace")]), 8, "one visible flaw keeps the same limit beside tiny ones");
+    assert.equal(findingsCeiling([finding("surface", "trace", "A hairline holo scratch shows at one angle.")]), 9);
+    assert.equal(findingsCeiling([finding("front", "trace", "A tiny crease crosses the corner.")]), 3, "a crease is never tiny");
+    const read = (findings: ConditionAssessment["findings"]) => validateConditionAssessment({ ...assessment(), condition: "near-mint", grade: 9, cgcGrade: 9.5,
+        findings: [...findings, finding("front", "none-visible"), finding("back", "none-visible")] }, 4);
+    assert.deepEqual([read(all("trace")).condition, read(all("trace")).grade, read(all("trace")).cgcGrade], ["near-mint", 8, 8.5]);
+});
+
+test("the listing search's own wear scale is unchanged, so saved photo checks still answer", () => {
+    assert.deepEqual(CONDITION_SCHEMA.properties.findings.items.properties.severity.enum, ["none-visible", "minor", "moderate", "major", "unassessable"]);
+});

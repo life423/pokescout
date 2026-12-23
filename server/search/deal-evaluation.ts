@@ -231,7 +231,7 @@ function withinUpgradePremium(upgrade: Candidate, baseline: Candidate): boolean 
 // that could silently move several grades down the scale.
 const PREMIUM_PERCENT = 50;
 const centsOf = (row: Candidate) => Math.round(row.review.refreshedTerms!.total! * 100);
-const wear = { "none-visible": 0, minor: 1, moderate: 2, major: 3, unassessable: Infinity };
+const wear = { "none-visible": 0, trace: 0.5, minor: 1, moderate: 2, major: 3, unassessable: Infinity };
 function visibleWear(row: Pick<Candidate, "review">, area: string) {
     const a = row.review.conditionAssessment!;
     if (area === "surface" && !a.coverage.surface) return Infinity;
@@ -314,7 +314,7 @@ function buyingAdvantage(candidate: Candidate, comparison: Candidate, findingInd
     const higherCondition = condition && otherCondition && conditionOrder[condition] > conditionOrder[otherCondition];
     const sameCondition = condition === otherCondition;
     const finding = Number.isInteger(findingIndex) ? candidate.review.conditionAssessment?.findings[Number(findingIndex)] : undefined;
-    const severity = { "none-visible": 0, minor: 1, moderate: 2, major: 3, unassessable: 4 };
+    const severity = { "none-visible": 0, trace: 0.5, minor: 1, moderate: 2, major: 3, unassessable: 4 };
     const lessWear = grade === otherGrade && sameCondition && finding && finding.severity !== "unassessable" &&
         comparison.review.conditionAssessment?.findings.some(other => other.area === finding.area && other.severity !== "unassessable" && severity[finding.severity] < severity[other.severity]);
     const reference = `another reviewed copy (${qualityLabel(comparison)}, ${dollars(otherTotal)} delivered)`;

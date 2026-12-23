@@ -24,7 +24,7 @@ export interface ConditionAssessment {
     confidence: "high" | "medium" | "low";
     coverage: { front: boolean; back: boolean; surface: boolean };
     findings: { area: "front" | "back" | "corners" | "edges" | "surface" | "centering"; detail: string;
-        photoIndices: number[]; severity: "none-visible" | "minor" | "moderate" | "major" | "unassessable" }[];
+        photoIndices: number[]; severity: "none-visible" | "trace" | "minor" | "moderate" | "major" | "unassessable" }[];
 }
 export interface IdentityObservation {
     field: IdentityField;
