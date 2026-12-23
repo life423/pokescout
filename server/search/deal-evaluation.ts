@@ -254,34 +254,6 @@ export function rawOffer(review: ListingReview, seller = review.refreshedTerms?.
             (a.confidence !== "high" && views <= 2), surface: level("surface"), corners: level("corners"), edges: level("edges") };
 }
 
-// When the final eBay condition field directly contradicts a better photo
-// grade, prefer a matching disclosure only in a verified tie. Seller wording
-// never sets either grade. A title alone cannot trigger a swap.
-function undisputedTie(leader: Candidate, peers: Candidate[], criteria: Required<CardSearchRequest>) {
-    const a = leader.review.conditionAssessment!, cgc = cgcGradeOf(leader);
-    if (!sellerDamageWarning("", leader.details.cardCondition) || !a.condition ||
-        conditionOrder[a.condition] <= conditionOrder["heavily-played"] || cgc === null) return;
-    const ties = strongerOffers(leader, peers, criteria, peers.length, "same").filter(row => {
-        const b = row.review.conditionAssessment!;
-        return gradeOf(row) === gradeOf(leader) && cgcGradeOf(row) === cgc && b.condition === a.condition &&
-            sellerConditionClass(row.details.cardCondition) === b.condition &&
-            !sellerDamageWarning(row.details.title, row.details.cardCondition) &&
-            (a.confidence !== "high" || b.confidence === "high") && !row.review.backBorderRisk &&
-            !b.findings.some(f => f.severity === "major" || observedCrease(f)) &&
-            ["surface", "corners", "edges"].every(area => Number.isFinite(visibleWear(row, area))) &&
-            ["surface", "corners", "edges", "front", "back", "centering"].every(area =>
-                visibleWear(row, area) <= visibleWear(leader, area));
-    });
-    return ties.sort((x, y) => x.details.id.localeCompare(y.details.id))[0];
-}
-
-/** The seller calls this copy heavily played or damaged, but its photos were graded lightly played
- * or better. One step apart is within the photo grade's normal error, so that is no dispute. */
-function sellerDisputesGrade({ details, review }: Candidate): boolean {
-    return conditionOrder[review.conditionAssessment!.condition!] >= conditionOrder["lightly-played"] &&
-        sellerDamageWarning(details.title, details.cardCondition);
-}
-
 function valueChallenger(leader: Candidate, pool: Candidate[], criteria: Required<CardSearchRequest>): Candidate | undefined {
     const a = leader.review.conditionAssessment!, edition = photographedEdition(leader.review);
     const cgc = cgcGradeOf(leader);
@@ -814,29 +786,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         const index = verified.findIndex(pick => pick.listingId === challenger.details.id);
                         verified.unshift(...verified.splice(index, 1));
                     }
-                }
-            }
-            // Swap just the two tied positions, after withdrawals and quote checks.
-            if (verified.length > 1) {
-                const [leader, ...peers] = verified.map(pick => checkedOffers.get(pick.listingId)!);
-                const alternate = undisputedTie(leader, peers, criteria);
-                if (alternate) {
-                    const index = verified.findIndex(pick => pick.listingId === alternate.details.id);
-                    [verified[0], verified[index]] = [verified[index], verified[0]];
-                }
-            }
-            // A copy its own seller calls heavily played or damaged stays in the picks, but another leads.
-            // Decided here because the search page often says only "Ungraded"; the final read has the real label.
-            if (criteria.grader === "raw" && verified.length > 1 && sellerDisputesGrade(checkedOffers.get(verified[0]!.listingId)!)) {
-                // A copy the photos call that worn is no better a lead, so it doesn't take over.
-                const others = verified.map(pick => checkedOffers.get(pick.listingId)!)
-                    .filter(row => !sellerDamageWarning(row.details.title, row.details.cardCondition) &&
-                        conditionOrder[row.review.conditionAssessment!.condition!] > conditionOrder["heavily-played"]);
-                const next = others[0];
-                if (next) {
-                    const leader = (!deterministic && valueChallenger(next, others, criteria)) || next;
-                    const index = verified.findIndex(pick => pick.listingId === leader.details.id);
-                    verified.unshift(...verified.splice(index, 1));
                 }
             }
             result.recommendations = verified

@@ -1774,7 +1774,7 @@ test("raw Find winner records a missing paid page privately without changing pic
     assert.equal(requests, 1);
 });
 
-function disputedTie(labels: string[], order: number[], deterministic = false) {
+function labelledPicks(labels: string[], order: number[], deterministic = false) {
     const rows = labels.map((_,i) => listing(i + 1, 1.49));
     const checked: string[] = [];
     const f = fixture(rows, rows.map(() => 6), {
@@ -1796,85 +1796,29 @@ function disputedTie(labels: string[], order: number[], deterministic = false) {
     return { ...f, checked, run: () => f.evaluate(request(order.map(id))) };
 }
 
-test("Meowth: a verified seller conflict breaks an exact tie without changing either photo grade", async () => {
-    const labels = ["Heavily played (Poor)", "Moderately played (Very Good)", "Moderately played (Very Good)",
-        "Lightly played (Excellent)", "Lightly played (Excellent)"];
-    for (const order of [[1,2,3,4,5],[1,3,2,5,4]]) for (const deterministic of [false,true]) {
-        const f = disputedTie(labels,order,deterministic);
-        const result = await f.run();
-        const picks = result.recommendations;
-        assert.equal(picks[0].listingId,id(4));
-        assert.equal(picks[0].label,"best-overall");
-        assert.equal(picks[0].sellerCondition,labels[3]);
-        assert.equal(picks.find(p => p.listingId === id(1))?.label,"good-deal");
-        assert.deepEqual(f.checked.sort(),order.map(id).sort());
-        assert.deepEqual(picks.map(p => p.listingId).sort(),order.map(id).sort());
-        for (const r of f.reviews.values()) {
-            const a = r.conditionAssessment!;
-            assert.deepEqual([a.condition,a.grade,a.cgcGrade],["lightly-played",6,6.5]);
-        }
-    }
-});
-
-test("a copy its seller calls heavily played never leads another sound pick, even a weaker or dearer one", async () => {
-    for (const change of ["price","grade","cgc","surface","corners","risk","confidence","edition","withdrawn","label","title-only"]) {
-        const labels = ["Heavily played (Poor)", "Lightly played (Excellent)"];
-        const f = disputedTie(labels,[1,2]);
-        const r = f.reviews.get(id(2))!, a = r.conditionAssessment!;
-        if (change === "price") { f.rows[1].price = 1.50; r.refreshedTerms!.price = r.refreshedTerms!.total = 1.50; }
-        if (change === "grade") a.grade = 5;
-        if (change === "cgc") a.cgcGrade = 6;
-        if (change === "surface") a.coverage.surface = false;
-        if (change === "corners") a.findings[1].severity = "moderate";
-        if (change === "risk") r.backBorderRisk = "unresolved";
-        if (change === "confidence") a.confidence = "medium";
-        if (change === "edition") { r.resolvedIdentity = []; r.printingAssessment = undefined; }
-        if (change === "withdrawn") f.rows[1].availability = "OUT_OF_STOCK";
-        if (change === "label") labels[1] = "Moderately played (Very Good)";
-        if (change === "title-only") {
-            labels[0] = labels[1];
-            f.rows[0].title += " HP";
-            f.reviews.get(id(1))!.sourceFingerprint = listingSourceFingerprint(f.rows[0]);
-        }
-        // An unconfirmed printing or a withdrawn offer is no pick at all, so nothing can take over.
-        const alone = change === "withdrawn" || change === "edition";
-        const result = await f.run();
-        assert.equal(result.recommendations[0]?.listingId,id(alone ? 1 : 2),change);
-        assert.equal(result.recommendations.length,alone ? 1 : 2,change);
-    }
-});
-
-test("the seller's own warning moves only the top pick, and only when another pick is free of it", async () => {
+test("the seller's condition words never change the order of the picks", async () => {
     const hp = "Heavily played (Poor)", lp = "Lightly played (Excellent)";
-    const lead = async (labels: string[], change?: (f: ReturnType<typeof disputedTie>) => void) => {
-        const f = disputedTie(labels, labels.map((_, i) => i + 1));
-        // Different prices, so the exact-tie rule can't decide these.
+    const run = async (labels: string[], prices: number[], deterministic: boolean, title = "") => {
+        const f = labelledPicks(labels, labels.map((_, i) => i + 1), deterministic);
         for (const [i, row] of f.rows.entries()) {
-            row.price = 1.49 + i;
-            const terms = f.reviews.get(row.id)!.refreshedTerms!;
-            terms.price = terms.total = row.price;
+            row.price = prices[i]!;
+            if (!i) row.title += title;
+            const saved = f.reviews.get(row.id)!;
+            saved.refreshedTerms!.price = saved.refreshedTerms!.total = row.price;
+            saved.sourceFingerprint = listingSourceFingerprint(row);
         }
-        change?.(f);
-        const result = await f.run();
-        assert.deepEqual(f.checked.sort(), f.rows.map(row => row.id).sort());
-        assert.deepEqual(result.recommendations.map(p => p.label), labels.map((_, i) => i ? "good-deal" : "best-overall"));
-        return result.recommendations.map(p => p.listingId);
+        return (await f.run()).recommendations;
     };
-    assert.deepEqual(await lead([hp, lp, lp]), [id(2), id(1), id(3)]);
-    assert.deepEqual(await lead([hp, hp, lp]), [id(3), id(1), id(2)]);
-    assert.deepEqual(await lead([lp, hp, lp]), [id(1), id(2), id(3)]);
-    // Every pick carries the warning, so the usual order stands.
-    assert.deepEqual(await lead([hp, hp]), [id(1), id(2)]);
-    // Photos that show heavy play are no better a lead than a seller who says so.
-    const worn = (n: number) => (f: ReturnType<typeof disputedTie>) => {
-        Object.assign(f.reviews.get(id(n))!.conditionAssessment!, { condition: "heavily-played", grade: 3, cgcGrade: 3 });
-    };
-    assert.deepEqual(await lead([hp, lp], worn(2)), [id(1), id(2)]);
-    assert.deepEqual(await lead([hp, lp, lp], worn(2)), [id(3), id(1), id(2)]);
-    // Moderately played photos are only one step from the seller, so the cheaper copy keeps the lead.
-    assert.deepEqual(await lead([hp, lp], f => {
-        Object.assign(f.reviews.get(id(1))!.conditionAssessment!, { condition: "moderately-played", grade: 5, cgcGrade: 5 });
-    }), [id(1), id(2)]);
-    // The seller and the photos agree: nothing is disputed.
-    assert.deepEqual(await lead([hp, lp], worn(1)), [id(1), id(2)]);
+    // An exact tie, and a cheaper copy its seller marks down, with the app grading every copy the same.
+    for (const prices of [[1.49, 1.49, 1.49], [1.49, 2.49, 3.49]]) for (const deterministic of [false, true]) {
+        const plain = (await run([lp, lp, lp], prices, deterministic)).map(p => p.listingId);
+        assert.equal(plain.length, 3);
+        for (const labels of [[hp, lp, lp], [lp, hp, lp], [hp, hp, lp]]) {
+            const picks = await run(labels, prices, deterministic);
+            assert.deepEqual(picks.map(p => p.listingId), plain);
+            // The label itself still reaches the page, for reference.
+            for (const pick of picks) assert.equal(pick.sellerCondition, labels[[1, 2, 3].findIndex(n => id(n) === pick.listingId)]);
+        }
+        assert.deepEqual((await run([lp, lp, lp], prices, deterministic, " HP")).map(p => p.listingId), plain);
+    }
 });
