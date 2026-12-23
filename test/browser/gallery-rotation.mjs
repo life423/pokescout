@@ -47,6 +47,9 @@ test("a zoomed slab label stays visible through rotation and Fit restores the wh
                     return el.scrollWidth === el.clientWidth && el.scrollHeight === el.clientHeight;
                 });
                 assert.equal(await fit.innerText(), "Fit");
+                // The Android Back button closes the photo and nothing behind it.
+                assert.equal(await page.evaluate(() => window.__pokescoutBack()), true);
+                await dialog.waitFor({ state: "hidden" });
             } finally { await page.close(); }
         });
     }

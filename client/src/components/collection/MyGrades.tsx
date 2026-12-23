@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useBack } from "../../back.ts";
 import { cardLine, displayName, filterGrades, GRADE_SORTS, MAX_TITLE_LENGTH, renameTitle, SORT_LABELS, type GradeSort, type SavedGrade } from "../../../../shared/collection/saved-grade.ts";
 import { CONDITION_NAMES } from "../../../../shared/photo-grade.ts";
 import { GradePhoto } from "./GradePhoto.tsx";
@@ -157,6 +158,7 @@ function Menu({ name, open, onOpenChange, items }: { name: string; open: boolean
 
 function Confirm({ count, name, busy, onCancel, onConfirm }: { count: number; name: string | null; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
     const dialog = useRef<HTMLDialogElement>(null), id = useId();
+    useBack(true, onCancel);
     useEffect(() => { const node = dialog.current; if (node && !node.open) node.showModal(); return () => node?.close(); }, []);
     return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-t`} onCancel={event => { event.preventDefault(); onCancel(); }}>
         <h2 id={`${id}-t`}>{count === 1 ? `Delete ${name}?` : `Delete ${count} grades?`}</h2>

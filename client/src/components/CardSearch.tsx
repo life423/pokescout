@@ -897,7 +897,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 {dealEvaluation.marketComparisons.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
                     <h3>{comparison.label} · {money(comparison.median)} median</h3>
                     <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
-                    <p>{comparison.sampleSize} recorded sales · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
+                    <p>{comparison.sampleSize} recorded sale{comparison.sampleSize === 1 ? "" : "s"} · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
                     <p>{comparison.note}</p>
                     <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>
                 </section>)}

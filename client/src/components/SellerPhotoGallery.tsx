@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useBack } from "../back.ts";
 import { normalizedPhoto } from "../../../shared/listing-evidence.ts";
 import styles from "./SellerPhotoGallery.module.css";
 import { StatusIcon } from "./StatusIcon";
@@ -74,6 +75,7 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
     const fitHeight = dimensions ? dimensions.height * fitScale : viewportSize.height;
     const choose = (next: number) => { setSelectedUrl(urls[(next + urls.length) % urls.length] ?? null); setZoom(1); };
     const close = () => setOpen(false);
+    useBack(open, close);
     const photoIdentity = urls.map(normalizedPhoto).join("|");
     useEffect(() => {
         if (!openPhoto || handledPhotoRequest.current === openPhoto.requestId) return;
@@ -178,7 +180,8 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
                     <button type="button" onClick={() => setZoom(1)} aria-label="Fit photo to view">{zoom === 1 ? "Fit" : `${Math.round(zoom * 100)}%`}</button>
                     <button type="button" onClick={() => setZoom(value => Math.min(4, value + .5))} disabled={zoom >= 4} aria-label="Zoom in">+</button>
                 </div>{url && <a href={url} target="_blank" rel="noopener noreferrer">Open original ↗</a>}</div>
-                <p className={styles.hint}>{zoom > 1 ? "Drag or Shift + arrow keys to pan. Arrow keys change photos." : "Zoom in to inspect details. Use arrow keys for photos and Escape to close."}</p>
+                <p className={styles.hint}>{window.matchMedia("(pointer: coarse)").matches ? zoom > 1 ? "Drag to move around the photo." : "Zoom in to inspect details."
+                    : zoom > 1 ? "Drag or Shift + arrow keys to pan. Arrow keys change photos." : "Zoom in to inspect details. Use arrow keys for photos and Escape to close."}</p>
             </div>
         </dialog>}
     </div>;
