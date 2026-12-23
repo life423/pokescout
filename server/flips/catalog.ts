@@ -1,0 +1,69 @@
+import { SLAB_TEXT, typedSlab } from "../../shared/card-search.ts";
+import type { ConditionCode } from "../../shared/photo-grade.ts";
+import { catalogSetName, setKey } from "../../shared/sets.ts";
+import { createLimiter } from "../lib/concurrency.ts";
+import { ProviderError } from "../lib/http.ts";
+import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
+import { finishesOf } from "../pricing/printing-variants.ts";
+import { printedCatalogName } from "../search/pkmnprices-catalog.ts";
+import { parseConditionPrices } from "../value/market-data.ts";
+import { findCardForValue, hasFirstEdition, printingFrom } from "../value/service.ts";
+import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
+import { FLIP_CONDITIONS, type FlipKind, type FlipPrinting } from "./match.ts";
+import { byWorth, type FlipCandidate } from "./search.ts";
+
+// What a flip search covers: a set's most valuable cards, or the card that was typed.
+// PKMNPrices charges one credit per row, so a set costs its rows and one record per card.
+
+/** A cheaper card can't clear the smallest useful profit after postage and fees. */
+export const MIN_CARD_PRICE = 20;
+export interface FlipCatalog { label: string; target: FlipKind; cards: FlipCandidate[] }
+export interface CatalogDependencies { get: (path: string, maxAgeHours?: number) => Promise<unknown>; find: typeof findCardForValue }
+
+type Row = Record<string, any>;
+const rows = (body: unknown): Row[] => {
+    const data = (body as { data?: unknown } | null)?.data;
+    if (!Array.isArray(data)) throw new ProviderError("The card catalog returned an unexpected list.");
+    return data.filter(row => row && typeof row === "object" && Number.isSafeInteger(row.id));
+};
+
+/** Every printing of a card the catalog prices, with its price in each condition. */
+export function pricedPrintings(detail: unknown): FlipPrinting[] {
+    return finishesOf(detail).flatMap(finish => [false, ...hasFirstEdition(detail, finish) ? [true] : []].map(first => {
+        const printing = printingFrom(detail, finish, first);
+        printing.name = printedCatalogName({ ...detail as Row, name: printing.name });
+        const guide: Partial<Record<ConditionCode, number>> = {};
+        for (const { condition, price } of parseConditionPrices(detail, printing.variant)) if ((FLIP_CONDITIONS as readonly string[]).includes(condition)) guide[condition] = price;
+        return { printing, guide };
+    })).filter(({ guide }) => Object.values(guide).some(price => price >= MIN_CARD_PRICE));
+}
+
+export async function flipCatalog(query: string, signal?: AbortSignal, { get, find }: CatalogDependencies = { get: pkmnPricesGet, find: findCardForValue }): Promise<FlipCatalog> {
+    const slab = typedSlab(query), text = query.replace(SLAB_TEXT, " ").replace(/\s+/g, " ").trim();
+    let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
+    const key = setKey(catalogSetName(text));
+    const sets = key ? rows(await get("/sets?" + new URLSearchParams({ name: key, language: "English", per_page: "8", page: "1" }), 24 * 7))
+        .filter(set => typeof set.name === "string" && setKey(set.name) === key) : [];
+    signal?.throwIfAborted();
+    let label = query, ids: number[], wanted: ((entry: FlipPrinting) => boolean) | null = null;
+    if (sets.length) {
+        label = String(sets[0]!.name).replace(/^[a-z0-9]+:\s*/i, "");
+        const lists = await Promise.all(sets.map(set => get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
+            condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(EBAY_SEARCH_CALL_CAP), page: "1" }), 24)));
+        ids = lists.flatMap(list => rows(list).map(row => row.id as number));
+    } else {
+        const { options, target: typed } = await find(query, signal);
+        if (typed?.kind === "graded") target = typed;
+        label = options[0]?.name ?? query;
+        ids = options.map(option => Number(option.catalogId.split("-")[1]));
+        wanted = ({ printing }) => options.some(option => option.catalogId === printing.catalogId && option.finish === printing.finish && option.firstEdition === (printing.edition === "first-edition"));
+    }
+    const limit = createLimiter(8);
+    const cards = await Promise.all([...new Set(ids)].map(cardId => limit(async () => {
+        signal?.throwIfAborted();
+        const printings = pricedPrintings(await get(`/cards/${cardId}?currency=usd`, 24));
+        // Printings that weren't asked for stay, so their listings aren't taken for the one that was.
+        return { cardId, printings, ...(wanted && { only: printings.filter(wanted).map(entry => entry.printing.variant) }) };
+    })));
+    return { label, target, cards: byWorth(cards.filter(card => card.printings.length && card.only?.length !== 0)).slice(0, EBAY_SEARCH_CALL_CAP) };
+}

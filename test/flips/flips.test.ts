@@ -1,0 +1,166 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import express from "express";
+import { bestCards, cardFlips } from "../../shared/calculators/market.ts";
+import type { CardPrinting, CardValue } from "../../shared/market-value.ts";
+import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
+import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
+import { flipCatalog, pricedPrintings } from "../../server/flips/catalog.ts";
+import { matchListings, type FlipItem, type FlipPrinting } from "../../server/flips/match.ts";
+import { resalePrices } from "../../server/flips/price.ts";
+import { flipsRouter } from "../../server/flips/router.ts";
+import { findFlips, FLIP_CREDIT_CAP, PRICED_CARDS, type FlipDependencies } from "../../server/flips/run.ts";
+import { flipParameters, flipQuery, type FlipCandidate } from "../../server/flips/search.ts";
+import { getProviderContext } from "../../server/lib/provider-context.ts";
+
+// Every listing here is made up.
+const NOW = new Date("2026-12-22T18:00:00.000Z");
+const SEARCH = "0b0c7e8f-1d2e-4f3a-9b8c-7d6e5f4a3b2c";
+let next = 0;
+const item = (title: string, price = 50, extra: Partial<FlipItem> = {}): FlipItem => ({ itemId: `v1|${200000000000 + ++next}|0`, title,
+    price: { value: String(price), currency: "USD" }, buyingOptions: ["FIXED_PRICE"], ...extra });
+const card = (name: string, number: string, set: string, extra: Partial<CardPrinting> = {}, guide: FlipPrinting["guide"] = { NM: 100, LP: 80 }): FlipPrinting => ({
+    printing: { catalogId: "pkmnprices-7", cardId: 7, name, number, set, finish: "holo", edition: null, variant: "Holofoil", image: null, ...extra }, guide });
+const match = (titles: string[], printings: FlipPrinting[], target: Parameters<typeof matchListings>[2] = { kind: "raw" }) => {
+    const items = titles.map(title => item(title));
+    const found = new Map(matchListings(items, printings, target, NOW, () => 0).map(row => [row.listing.itemId, row]));
+    return items.map(row => found.get(row.itemId));
+};
+
+test("a title must name the exact card, printing and condition", () => {
+    const charizard = card("Charizard", "4/102", "Base Set");
+    const right = ["Charizard 4/102 Base Set Holo NM", "Pokemon Charizard Base Set #4 Lightly Played", "1999 Charizard 004/102 Near Mint"];
+    assert.deepEqual(match(right, [charizard]).map(row => row?.condition), ["NM", "LP", "NM"]);
+    const wrong = ["Charizard 4/102 Base Set Holo", "Dark Charizard 4/82 Team Rocket NM", "Charizard Base Set 2 4/130 NM", "Charizard 4/102 Celebrations Classic Collection NM",
+        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard 4/102 creased", "Blastoise 2/102 Base Set NM"];
+    match(wrong, [charizard]).forEach((row, index) => assert.equal(row, undefined, wrong[index]));
+    assert.equal(match(["Charizard G Lv.X 143/147 Supreme Victors LP"], [card("Charizard G LV.X", "143/147", "Supreme Victors")])[0]?.condition, "LP");
+});
+
+test("only live Buy It Now copies from well-rated sellers count, each once", () => {
+    const title = "Charizard 4/102 Base Set NM", good = item(title, 60, { buyingOptions: ["FIXED_PRICE", "BEST_OFFER"], seller: { feedbackPercentage: "99.8" } });
+    const items = [good, good, item(title, 60, { buyingOptions: ["AUCTION"] }), item(title, 60, { itemGroupType: "SELLER_DEFINED_VARIATIONS" }), item(title, 60, { itemEndDate: "2026-12-22T17:00:00.000Z" }),
+        item(title, 60, { seller: { feedbackPercentage: "91.0" } }), item(title, 60, { price: { value: "60", currency: "CAD" } })];
+    const found = matchListings(items, [card("Charizard", "4/102", "Base Set")], { kind: "raw" }, NOW, () => null);
+    assert.deepEqual(found.map(row => row.listing), [{ itemId: good.itemId, url: `https://www.ebay.com/itm/${good.itemId.split("|")[1]}`, itemCents: 6000, shippingCents: null, acceptsOffers: true }]);
+});
+
+test("printings are told apart, and a silent title counts as the cheaper one", () => {
+    const plain = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "unlimited", variant: "Unlimited" }, { NM: 20 });
+    const first = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "first-edition", variant: "1st Edition" }, { NM: 200 });
+    assert.deepEqual(match(["Pikachu 58/102 NM", "Pikachu 58/102 1st Edition NM"], [first, plain]).map(row => row?.printing.variant), ["Unlimited", "1st Edition"]);
+    const holo = card("Mew", "8/64", "Jungle"), reverse = card("Mew", "8/64", "Jungle", { finish: "reverse-holo", variant: "Reverse Holofoil" }, { NM: 300 });
+    assert.deepEqual(match(["Mew 8/64 NM", "Mew 8/64 Reverse Holo NM"], [reverse, holo]).map(row => row?.printing.finish), ["holo", "reverse-holo"]);
+});
+
+test("a slab search takes only that grader and grade", () => {
+    const rows = match(["Umbreon VMAX 215/203 Evolving Skies PSA 10", "Umbreon VMAX 215/203 Evolving Skies PSA 9", "Umbreon VMAX 215/203 CGC 10", "Umbreon VMAX 215/203 NM"],
+        [card("Umbreon VMAX", "215/203", "Evolving Skies")], { kind: "graded", grader: "PSA", grade: "10", qualifier: null });
+    assert.deepEqual(rows.map(Boolean), [true, false, false, false]);
+});
+
+test("the eBay search names the card once, both ways its number is written, and a price range", () => {
+    const umbreon = card("Umbreon ex", "60/131", "Prismatic Evolutions");
+    assert.equal(flipQuery(umbreon.printing, { kind: "raw" }), "umbreon ex (60/131,060/131,Prismatic Evolutions)");
+    const parameters = flipParameters({ cardId: 7, printings: [umbreon] }, { kind: "raw" });
+    assert.equal(parameters.get("sort"), "price");
+    assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{4000},price:[20..150],priceCurrency:USD");
+});
+
+function market(count: number, overrides: Partial<FlipDependencies> = {}) {
+    const cards: FlipCandidate[] = Array.from({ length: count }, (_, index) => ({ cardId: index + 1, printings: [card("Pikachu", `${index + 1}/200`, "Test Set", { catalogId: `pkmnprices-${index + 1}`, cardId: index + 1 }, { NM: 100 + index })] }));
+    const calls = { browse: [] as string[], priced: [] as string[] };
+    const dependencies: FlipDependencies = {
+        catalog: async () => ({ label: "Test Set", target: { kind: "raw" }, cards }),
+        browse: async parameters => {
+            const number = /\((\d+\/200)/.exec(parameters.get("q")!)![1]!;
+            calls.browse.push(number);
+            return { itemSummaries: [item(`Pikachu ${number} Test Set NM`, 40), item(`Pikachu ${number} Test Set NM`, 110)] };
+        },
+        quoteShipping: () => 5,
+        prices: async printing => { calls.priced.push(printing.number); return { prices: { NM: { cents: 12_000, source: "pokescout", sales: 40, windowDays: 30 } }, image: null }; },
+        now: () => NOW, ...overrides,
+    };
+    return { dependencies, calls };
+}
+
+test("a search reads the most valuable cards first, never past 30 eBay calls, and prices the best few", async () => {
+    const { dependencies, calls } = market(45);
+    let context: unknown;
+    const result = await findFlips("test set", SEARCH, undefined, { ...dependencies, prices: async (...input) => { context = getProviderContext(); return dependencies.prices(...input); } });
+    assert.equal(calls.browse.length, 30);
+    assert.equal(calls.browse[0], "45/200");
+    assert.ok(!calls.browse.includes("15/200"));
+    assert.equal(calls.priced.length, PRICED_CARDS);
+    assert.deepEqual(context, { searchId: SEARCH, creditCap: FLIP_CREDIT_CAP });
+    assert.equal(result.cards.length, 30);
+    assert.equal(result.partial, undefined);
+    const best = bestCards(result.cards.map(entry => cardFlips(entry)));
+    assert.equal(best.length, PRICED_CARDS);
+    assert.equal(best[0]!.best!.copy.itemCents, 4000);
+});
+
+test("a search that hits a limit finishes with what it has; one that found nothing fails", async () => {
+    const capped = market(20);
+    let sent = 0;
+    const result = await findFlips("test set", SEARCH, undefined, { ...capped.dependencies, browse: async parameters => { if (++sent > 3) throw new EbaySearchCapError(); return capped.dependencies.browse(parameters); } });
+    assert.equal(result.cards.length, 3);
+    assert.equal(result.partial, true);
+    assert.ok(sent <= 8, "no new calls start once eBay says stop");
+    await assert.rejects(findFlips("test set", SEARCH, undefined, { ...capped.dependencies, browse: async () => { throw new EbaySearchCapError(); } }), EbaySearchCapError);
+
+    let priced = 0;
+    const credits = await findFlips("test set", SEARCH, undefined, { ...capped.dependencies, prices: async (...input) => { if (++priced > 1) throw new PriceResearchBudgetError("cap", "LIMIT"); return capped.dependencies.prices(...input); } });
+    assert.equal(credits.cards.filter(entry => entry.resale).length, 1);
+    assert.equal(credits.partial, true);
+});
+
+test("cards nobody sells below the usual price aren't priced", async () => {
+    const { dependencies, calls } = market(3, { browse: async parameters => ({ itemSummaries: [item(`Pikachu ${/\((\d+\/200)/.exec(parameters.get("q")!)![1]} NM`, 140)] }) });
+    const result = await findFlips("test set", SEARCH, undefined, dependencies);
+    assert.equal(calls.priced.length, 0);
+    assert.ok(result.cards.every(entry => entry.resale === null));
+});
+
+test("a set name lists its dearest cards; other words go to the card finder", async () => {
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const paths: string[] = [];
+    const get = async (path: string) => {
+        paths.push(path);
+        if (path.startsWith("/sets?")) return { data: path.includes("base+set") ? [{ id: 463, name: "Base Set" }, { id: 9, name: "Base Set 2" }] : [] };
+        return path.startsWith("/cards?") ? { data: [{ id: detail.id }] } : detail;
+    };
+    const find = async () => ({ input: "", options: [{ catalogId: `pkmnprices-${detail.id}`, name: "Charizard", number: "4/102", set: "Base Set", finish: "holo" as const, firstEdition: false, edition: null, image: null }], target: null, notes: [], truncated: false });
+    const set = await flipCatalog("Base Set PSA 9", undefined, { get, find });
+    assert.equal(set.label, "Base Set");
+    assert.deepEqual(set.target, { kind: "graded", grader: "PSA", grade: "9", qualifier: null });
+    assert.equal(paths.filter(path => path.startsWith("/cards?")).length, 1);
+    assert.match(paths[1]!, /set_id=463.*sort=price_desc.*per_page=30/);
+    const one = await flipCatalog("charizard 4/102", undefined, { get, find });
+    assert.equal(one.label, "Charizard");
+    assert.equal(one.cards.length, 1);
+    assert.deepEqual(pricedPrintings(detail)[0]!.guide, { NM: 1000.69, LP: 520.93, MP: 371.21, HP: 270.86 });
+});
+
+test("a condition's sales pace counts only its own recent sales", () => {
+    const sale = (condition: string, soldOn: string, graph = true) => ({ condition, soldOn, graph });
+    const prices = resalePrices({ target: { kind: "raw", condition: "NM" }, conditions: [{ condition: "any", price: 90, windowDays: 30 }, { condition: "NM", price: 100.5, windowDays: 30 }, { condition: "LP", price: null, windowDays: null }],
+        sales: [sale("NM", "2026-12-20"), sale("NM", "2026-10-01"), sale("LP", "2026-12-20"), sale("NM", "2026-12-20", false)] } as unknown as CardValue, "2026-12-22");
+    assert.deepEqual(prices, { NM: { cents: 10050, source: "pokescout", sales: 1, windowDays: 30 } });
+});
+
+test("the route stays off until it's enabled, and checks its input", async t => {
+    let searched = 0;
+    const app = express().use(express.json()).use("/off", flipsRouter({ enabled: false })).use("/on", flipsRouter({ enabled: true, find: async query => { searched++; return { label: query, cards: [] }; } }));
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await new Promise(resolve => server.once("listening", resolve));
+    const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${path}/search`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const off = await post("/off", { query: "Base Set" });
+    assert.equal(off.status, 404);
+    assert.equal((await off.json() as { code: string }).code, "FLIPS_OFF");
+    assert.equal((await post("/on", { query: "x" })).status, 400);
+    assert.deepEqual(await (await post("/on", { query: "  Base   Set " })).json(), { label: "Base Set", cards: [] });
+    assert.equal(searched, 1);
+});

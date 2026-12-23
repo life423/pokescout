@@ -1,0 +1,20 @@
+import { randomUUID } from "node:crypto";
+import { bestCards, cardFlips } from "../shared/calculators/market.ts";
+import { browseSearchAllowance } from "../server/ebay/search-budget.ts";
+import { findFlips } from "../server/flips/run.ts";
+import { withProviderContext } from "../server/lib/provider-context.ts";
+
+// One real flip search from the command line: tsx scripts/check-flips.ts "Evolving Skies".
+// It spends up to 30 eBay calls and 1,000 PKMNPrices credits, and prints what it found.
+const query = process.argv.slice(2).join(" ").trim();
+if (!query) throw new Error("Name a set or card.");
+const searchId = randomUUID(), started = Date.now();
+const market = await findFlips(query, searchId, AbortSignal.timeout(180_000));
+const entries = market.cards.map(card => cardFlips(card));
+const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+console.log(JSON.stringify({ label: market.label, partial: Boolean(market.partial), seconds: Math.round((Date.now() - started) / 1000), groups: entries.length,
+    listings: market.cards.reduce((sum, card) => sum + card.listings.length, 0), priced: market.cards.filter(card => card.resale).length, ebay: await withProviderContext({ searchId }, browseSearchAllowance) }));
+for (const { card, best } of bestCards(entries)) {
+    const copy = card.listings.find(listing => listing.itemId === best!.copy.itemId)!;
+    console.log(`${card.name} ${card.number} ${"label" in card.condition ? card.condition.label : `${card.condition.grader} ${card.condition.grade}`}: buy ${dollars(copy.itemCents)} + ${copy.shippingCents === null ? "?" : dollars(copy.shippingCents)}, resale ${dollars(card.resale!.cents)} from ${card.resale!.sales} sales, ${best!.verdict} ${copy.url}`);
+}

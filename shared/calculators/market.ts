@@ -33,6 +33,8 @@ export interface FlipMarket {
     cards: FlipCard[];
     /** True for made-up prices, which the page says out loud. */
     sample?: boolean;
+    /** True when the search ended before every card was checked. */
+    partial?: boolean;
 }
 
 export interface FlipSettings { costs: FlipCosts; targets: FlipTargets }

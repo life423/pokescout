@@ -109,4 +109,25 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
         }
     }
     assert.deepEqual(errors, []);
+
+    // The page's own loader: real answers carry no sample label, and samples show only while the server has searches off.
+    let answer = { status: 200, json: { label: "Test Set", partial: true, cards: [] } };
+    await page.route("**/api/flips/search", route => route.fulfill(answer));
+    const live = async () => {
+        await page.goto(origin + "?view=flip&q=Delta+Reign");
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { FlipPage } = await import("/client/src/components/flips/FlipPage.tsx");
+            createRoot(document.querySelector("main")).render(React.createElement(FlipPage));
+        });
+    };
+    await live();
+    await page.getByText("Some cards are missing.").waitFor();
+    assert.equal(await page.getByText("Sample prices.").count(), 0);
+    answer = { status: 404, json: { error: "Flip searches are off.", code: "FLIPS_OFF" } };
+    await live();
+    await page.getByText("Sample prices.").waitFor();
+    answer = { status: 502, json: { error: "down" } };
+    await live();
+    await heading("Flips didn't load");
 });

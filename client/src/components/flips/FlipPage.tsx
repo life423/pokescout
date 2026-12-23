@@ -5,7 +5,7 @@ import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipCosts } from "./FlipCosts.tsx";
 import { FlipResults } from "./FlipResults.tsx";
 import { Goals, Icon } from "./parts.tsx";
-import { sampleMarket } from "./sample.ts";
+import { loadFlips } from "./load.ts";
 import { readSettings, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
 
@@ -33,8 +33,8 @@ function urlFor({ query, card }: Place): string {
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; market: FlipMarket };
 
 /** Flip a card: search a set or card, see what to buy now, what it resells for and the most to pay. */
-export function FlipPage({ load = sampleMarket }: {
-    /** Injectable for tests, and where real listings and prices will plug in. */
+export function FlipPage({ load = loadFlips }: {
+    /** Injectable for tests. */
     load?: (query: string, signal: AbortSignal) => Promise<FlipMarket>;
 }) {
     const [place, setPlace] = useState(placeInUrl);
@@ -110,6 +110,7 @@ export function FlipPage({ load = sampleMarket }: {
 
     return <div ref={page} className={styles.page}>
         {market?.sample && <p className={styles.sample}><b>Sample prices.</b> Real eBay listings aren't connected yet.</p>}
+        {market?.partial && <p className={styles.sample}><b>Some cards are missing.</b> This search stopped early. Search again in a few minutes.</p>}
         {!place.query ? <>
             <section className={styles.intro}>
                 <h1>Buy it now.<br />Resell it for more.</h1>
