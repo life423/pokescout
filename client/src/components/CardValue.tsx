@@ -4,7 +4,7 @@ import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type Sa
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
-import { dollars, paceSentence, salesByType, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
+import { dollars, paceSentence, salesByType, saleSample, TYPE_LINE_SALES, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
 import { StockPhoto } from "./StockPhoto.tsx";
 
@@ -179,20 +179,6 @@ function SourceIcon({ source }: { source: "ebay" | "tcgplayer" }) {
             ? <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 7h6m-6 5 2 2 4-4" />
             : <path d="M3 3v17h18M7 14l4-5 4 3 6-7m-5 0h5v5" />}
     </svg>;
-}
-
-// A lookup's maximum window can be months longer than the actual sale history in the saved sample.
-function saleSample(value: CardValue) {
-    const { salesUsed, windowDays } = value.estimate;
-    const count = salesUsed.toLocaleString("en-US") + (salesUsed === 1 ? " sale" : " sales");
-    if (value.salesCoverage?.complete !== false) return windowDays ? count + " · last " + windowDays + " days" : count;
-    const dates = value.sales.filter(sale => sale.counted).map(sale => sale.soldOn).sort();
-    const first = dates[0], last = dates.at(-1);
-    if (!first || !last) return count + " · limited sample";
-    const period = new Intl.DateTimeFormat("en-US", {
-        month: "short", day: "numeric", year: first.slice(0, 4) === value.checkedAt.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
-    }).formatRange(new Date(first), new Date(last));
-    return count + " · " + period + " · limited sample";
 }
 
 function SalesLoading() {
@@ -434,7 +420,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
 
     return <figure className={styles.graph}>
         {head}
-        <div ref={graphRef} className={styles.graphBox} data-short={!estimates || undefined} style={{ minHeight: 240 }}>
+        <div ref={graphRef} className={styles.graphBox} style={{ minHeight: 240 }}>
             {/* Drawn only once its width is known, so it never paints at a guessed size first. */}
             {width > 0 && <svg key={view} viewBox={`0 0 ${W} ${H}`} width="100%" role="img" tabIndex={0} aria-label={`${what} prices since ${dayLabel(start)}. Use the arrow keys to read each day.`} {...slider}
                 onPointerMove={follow} onPointerDown={follow} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={step} onBlur={() => setHover(null)}>
@@ -446,7 +432,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
                 {hover && <line className={styles.guide} x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />}
                 {dates.map((date, index) => <text key={date} className={styles.axis} x={x(date)} y={H - 6} textAnchor={dates.length === 1 ? "middle" : index === 0 ? "start" : index === dates.length - 1 ? "end" : "middle"}>{dayLabel(date)}</text>)}
             </svg>}
-            {hover && <div className={styles.tip} style={{ left: `${x(hover) / W * 100}%` }} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
+            {hover && <div className={styles.tip} style={{ "--day": `${x(hover) / W * 100}%` } as React.CSSProperties} role={slider ? undefined : "status"} aria-hidden={slider ? true : undefined}
                 data-side={x(hover) > pad.left + plotW / 2 ? "left" : "right"}>
                 <strong>{dayLabel(hover)} · {what}</strong>
                 {comparing ? <>
@@ -460,7 +446,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
                     <span><i />{soldText}</span>
                 </>}
             </div>}
-            {!hover && <p className={styles.tipHint}>Touch the chart to read a day.</p>}
+            <p className={styles.tipHint} data-hidden={hover ? true : undefined}>Touch the chart to read a day.</p>
         </div>
         {!comparing && estimates && (single || !pokescoutLine.length) && <p className={styles.legend}><span>{single ? <><span className={styles.keyPokescout} />Pokescout estimate · {dayLabel(single.date)} · {money(single.price)}</>
             : "No Pokescout estimate in this range"}</span></p>}

@@ -38,8 +38,8 @@ function details(n: number, extra: Partial<ListingDetails> = {}): ListingDetails
         shippingDestination: "78701", fromSearchSummary: true, ...extra } as unknown as ListingDetails;
 }
 function review(id: string, extra: Partial<ListingReview> = {}): ListingReview {
-    return { listingId: id, checkedAt: NOW.toISOString(), verdict: "likely-match", summary: "", observations: [], warnings: [], limitations: "",
-        photos: [{ index: 1, url: "", observations: [] }], identityStatus: "confirmed", identityTriage: "plausible",
+    return { listingId: id, checkedAt: NOW.toISOString(), verdict: "likely-match", summary: "", observations: [], warnings: [], photos: [{ index: 1, url: "https://i.ebayimg.com/images/g/x/s-l1600.jpg", observations: [] }], limitations: "",
+        identityStatus: "confirmed", identityTriage: "plausible",
         conditionAssessment: { condition: "near-mint", grade: 7, summary: "", confidence: "medium", coverage: { front: true, back: true, surface: true }, findings: [] },
         ...extra } as unknown as ListingReview;
 }
@@ -283,7 +283,9 @@ test("a throttled lookahead cannot masquerade as a completed empty search", asyn
 });
 
 function checkedAuction(row = details(1), refreshed = row, mp = false, edition = "unlimited") {
-    const { deps, calls } = fakes([row], { passes: passesPhotoChecks }, new Map([[row.id, { ...refreshed, fromSearchSummary: false }]]));
+    // The full read is a second newer than the search result, and the clock has reached it.
+    const later = new Date(NOW.getTime() + 1_000);
+    const { deps, calls } = fakes([row], { passes: passesPhotoChecks, now: () => later }, new Map([[row.id, { ...refreshed, fromSearchSummary: false, retrievedAt: later.toISOString() }]]));
     const base = deps.review;
     deps.review = async (input, signal) => {
         const result = await base(input, signal);

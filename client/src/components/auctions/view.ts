@@ -8,6 +8,6 @@ export function auctionView(state: Pick<AuctionRunState, "status" | "auctions" |
     if (state.status === "idle") return "idle";
     if (state.status === "error") return "error";
     if (state.status !== "done") return "working";
-    if (state.auctions.some(auction => Date.parse(auction.endTime) > now)) return "results";
-    return state.stopped ? "stopped" : "none";
+    if (state.stopped) return "stopped";
+    return state.auctions.some(auction => Date.parse(auction.endTime) > now) ? "results" : "none";
 }

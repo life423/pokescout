@@ -23,7 +23,8 @@
 .navButton { white-space: nowrap; }
 /* Tablets: four long labels don't fit beside the brand, so the nav uses the short ones. */
 @media (min-width: 40.0625rem) and (max-width: 60rem) { .navLong { display: none; } .navShort { display: inline; } .navButton { padding-inline: 12px; } }
-.navButton:hover { color: var(--text); }
+/* A finger leaves its last tap "hovered", which kept a page's button bright after Back. */
+@media (hover: hover) { .navButton:hover { color: var(--text); } }
 .navButton[aria-current] { color: var(--accent); font-weight: 700; }
 .navButton[aria-current] .navIcon { stroke-width: 2.2; animation: navSettle 260ms var(--ease-out); }
 @keyframes navSettle { from { transform: scale(.92); } }

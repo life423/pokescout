@@ -117,7 +117,7 @@ export function SnipesPage({ allowSandbox, returnNotice }: { allowSandbox: boole
                 {!state && !error && <p role="status" className={styles.empty}>Loading snipes…</p>}
                 {state && jobs.length === 0 && <div className={styles.empty}>
                     <p><strong>No snipes yet.</strong></p>
-                    <p>Paste an auction link on the right, or choose <em>Snipe it</em> on an auction in Find a card. Pokescout bids for you in the last seconds, up to your maximum.</p>
+                    <p>Paste an auction link into the box on this page, or choose <em>Snipe it</em> on an auction in Find a card. Pokescout bids for you in the last seconds, up to your maximum.</p>
                 </div>}
                 {jobs.length > 0 && <ul className={styles.list}>{jobs.map(job => {
                     const group = groupOf(job.id);

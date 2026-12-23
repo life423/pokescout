@@ -75,6 +75,22 @@ test("guided capture: bare holo card, every step, skip, retake, Done and send", 
     assert.match(await page.locator("video").getAttribute("poster"), /^data:image\/gif/);
     await page.locator("video[data-playing]").waitFor();
     await audit(page, "2-front");
+    // Held sideways, the advice sits beside the guide and leaves the whole frame clear.
+    for (const [width, height] of [[667, 375], [917, 412]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(400);
+        const covered = await page.evaluate(() => {
+            const guide = document.querySelector("[data-guide=card], [data-guide]").getBoundingClientRect();
+            return [...document.querySelectorAll("[role=dialog] ul[aria-hidden] li")].filter(chip => {
+                const box = chip.getBoundingClientRect();
+                return box.left < guide.right && box.right > guide.left && box.top < guide.bottom && box.bottom > guide.top;
+            }).map(chip => chip.textContent);
+        });
+        await page.screenshot({ path: fileURLToPath(new URL(`2-front-sideways-${width}.png`, OUT)) });
+        assert.ok(await page.locator("[role=dialog] ul[aria-hidden] li").count(), "advice is showing");
+        assert.deepEqual(covered, [], `advice covers the frame at ${width}`);
+    }
+    await page.setViewportSize({ width: 390, height: 780 });
     await shutter.click();
     await page.getByText("Back · 2 of 7").waitFor();
     assert.equal(await page.getByRole("button", { name: "Skip" }).count(), 0, "the back can't be skipped");

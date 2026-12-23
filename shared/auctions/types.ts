@@ -1,4 +1,5 @@
 import type { CardSearchRequest } from "../card-search.ts";
+import type { AiCardCondition } from "../listing-review.ts";
 
 // Auctions ending soon: photo-checked eBay auctions for one card, soonest first, each with
 // the price it is likely to end around. The server does the work; the page shows what it sends.
@@ -13,6 +14,19 @@ export interface AuctionRequest {
     windowHours: AuctionWindow;
     /** The permit from Find's interpretation step, so the search is charged once. */
     preparationId?: string;
+}
+
+/** Presentation only. Never included in the prediction record or the model inputs. */
+export interface AuctionEvidence {
+    photoCondition: AiCardCondition | null;
+    sellerCondition: AiCardCondition | "near-mint-or-better" | null;
+    quoteAt: string | null;
+    bidCountKnown: boolean;
+    hasCurrentBid: boolean;
+    nextSource: "listing" | "calculated" | "unknown";
+    forecast: "supported" | "insufficient" | "printing" | "unavailable" | "unlinked" | "lookup-failed";
+    salesUsed: number | null;
+    windowDays: number | null;
 }
 
 export interface AuctionCard {
@@ -32,12 +46,13 @@ export interface AuctionCard {
     sellerFeedback: number | null;
     /** What the photo check found: "NM", "LP", … for raw cards, "PSA 8" for slabs. */
     grade: string;
-    /** Likely ending item price, whole dollars. Null when there are too few recent sales to say. */
+    /** Raw model output in dollars. Check evidence.forecast before presenting an estimate. */
     predicted: number | null;
     /** The next bid is already above what this card usually sells for at auction. */
     aboveUsual: boolean;
-    /** Where about half of such auctions end (25th to 75th percentile), whole dollars, never under the next bid. Null with no prediction. */
+    /** Model range for the closing item price. Independent of the current and next bids. */
     range: { low: number; high: number } | null;
+    evidence?: AuctionEvidence;
 }
 
 /** Recent eBay sales of this printing, the base of every prediction on the page. */

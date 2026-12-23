@@ -1093,7 +1093,7 @@ test("the lead-photo check screens wrong copies before any quote or label read",
     f.hooks.check = async row => row.id === f.ids[0] || row.id === f.ids[2]
         ? { plausible: false, reason: "The label shows grade 2. You asked for 9." } : { plausible: true };
     const reviewed = f.events.reviewed;
-    f.events.reviewed = (id, entry, completed) => { if (entry.error?.includes("grade 2")) screened.push(id); reviewed(id, entry, completed); };
+    f.events.reviewed = (id, entry, completed) => { if (entry.error?.includes("grade 2") && entry.screened) screened.push(id); reviewed(id, entry, completed); };
     const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
     assert.equal(result.status, "complete", result.note);
     assert.equal(fallbackCalls, 0, "three verified default picks skip the fallback");

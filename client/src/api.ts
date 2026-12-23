@@ -1,3 +1,4 @@
+import type { ListedCard } from "../../shared/movers/types.ts";
 import type { CardPrices, CardValue, ValueTarget, DailyPrice, DailyVolume } from "../../shared/market-value.ts";
 import type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection } from "../../shared/photo-grade.ts";
 export type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection };
@@ -167,8 +168,9 @@ export function fetchPrintingOptions(card: { name: string; number?: string | nul
 }
 /** Free text read the way Find a card reads it: the printings it could be, and a grade or condition if one was typed. */
 export interface CardFind { input: string; options: PrintingOption[]; target: ValueTarget | null; notes: string[]; truncated: boolean }
-export function findCardForValue(input: string, signal?: AbortSignal): Promise<CardFind> {
-    return throughUpdates(() => request("/api/value/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input }), signal, cache: "no-store" }), signal);
+/** `card`: the exact printing Movers listed, looked up by its id instead of reading the text. */
+export function findCardForValue(input: string, signal?: AbortSignal, card?: ListedCard): Promise<CardFind> {
+    return throughUpdates(() => request("/api/value/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input, card }), signal, cache: "no-store" }), signal);
 }
 export function fetchCardPrices(input: { catalogId: string; finish?: string; firstEdition?: boolean }, signal?: AbortSignal): Promise<CardPrices> {
     return throughUpdates(() => request(`/api/value/prices?${new URLSearchParams({ catalogId: input.catalogId, ...input.finish && { finish: input.finish }, firstEdition: String(input.firstEdition ?? false) })}`, { signal, cache: "no-store" }), signal);

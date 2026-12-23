@@ -22,7 +22,7 @@ test("no auctions found keeps the page in its finding state until done", () => {
     assert.equal(reduceAuctionEvent(start, { type: "started", searchId: "s", found: 0 }).status, "finding");
 });
 
-test("time left reads plainly and turns pink inside three hours", () => {
+test("time left reads plainly and flags the final three hours", () => {
     const now = Date.parse("2026-12-21T00:00:00Z");
     assert.equal(timeLeft("2026-12-21T00:00:30Z", now), "Ending now");
     assert.equal(timeLeft("2026-12-21T00:41:00Z", now), "41m left");

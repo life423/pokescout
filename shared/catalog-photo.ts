@@ -7,6 +7,10 @@ const setKey = (value: string) => value.normalize("NFKD").toLowerCase()
 export const isTwoEditionSet = Object.assign((set: string) =>
     /^(?:base|base set|jungle|fossil|team rocket|gym heroes|gym challenge|neo genesis|neo discovery|neo revelation|neo destiny)$/.test(setKey(set)), { key: setKey });
 
+/** A set printed in one edition only. A card or sale from it that names no edition is the ordinary printing.
+ * Some early promos carry a 1st Edition stamp, so a promo set never counts. */
+export const isOneEditionSet = (set: string) => Boolean(set.trim()) && !isTwoEditionSet(set) && !/\bpromos?\b/i.test(set);
+
 // The stamp area and collector number were checked against the full-size scan on
 // https://www.pricecharting.com/game/pokemon-fossil/lapras-10. The other catalog
 // scans for Fossil 10/62 show the 1st Edition stamp, including the TCGdex image.

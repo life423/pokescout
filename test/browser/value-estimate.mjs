@@ -101,6 +101,9 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
         const { page, chart, reading, tip } = await open("full", { hasTouch: true, viewport: { width: 390, height: 844 } });
         await chart.scrollIntoViewIfNeeded();
         const figure = page.locator("figure"), height = (await figure.boundingBox()).height;
+        const hint = page.getByText("Touch the chart to read a day."), hintBox = await hint.boundingBox();
+        assert.ok(hintBox.height < 32, "the hint is one line: " + hintBox.height);
+        const sources = page.getByRole("heading", { name: "Sources" }), place = () => sources.evaluate(element => element.getBoundingClientRect().top + scrollY), before = await place();
         await chart.tap({ position: { x: 60, y: 80 } });
         const first = await reading();
         await chart.tap({ position: { x: 200, y: 80 } });
@@ -109,6 +112,11 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
         assert.equal((await figure.boundingBox()).height, height);
         const [box, tipBox] = [await chart.boundingBox(), await tip.boundingBox()];
         assert.ok(tipBox.y >= box.y + box.height, "the tooltip sits below the chart, clear of the finger");
+        assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 390, "the tooltip stays on the screen");
+        assert.equal(await place(), before, "a reading moves nothing below the chart");
+        await page.locator("figcaption").tap();
+        assert.equal(await tip.count(), 0, "a tap anywhere else puts the reading away");
+        await hint.waitFor({ state: "visible" });
     });
 
     await t.test("sparse and ended histories still give one whole line, and no estimates give none, at every width", async () => {

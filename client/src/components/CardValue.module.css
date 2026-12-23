@@ -71,11 +71,11 @@
 .ebayLine { fill: none; stroke: var(--foil-gold); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .pokescoutLine { fill: none; stroke: var(--line-pokescout); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
 .pokescoutPoint { fill: var(--line-pokescout); stroke: var(--bg); stroke-width: 1.5; }
-.tip { position: absolute; top: 0; transform: translateX(-50%); display: grid; gap: 2px; min-width: 11rem; max-width: 17rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); font-size: var(--text-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
+.tip { position: absolute; top: 0; left: var(--day); transform: translateX(-50%); display: grid; gap: 2px; min-width: 11rem; max-width: 17rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); font-size: var(--text-sm); font-variant-numeric: tabular-nums; pointer-events: none; }
 .tip strong { font-weight: 700; }
 .tip span { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .tip small { color: var(--text-muted); font-size: var(--text-xs); }
-/* With Pokescout's line the tooltip sits beside the day instead of over it. Below a desktop's width it goes under the chart, clear of the finger. */
+/* With Pokescout's line the tooltip sits beside the day instead of over it. Below a desktop's width it opens under the chart, clear of the finger. */
 .tip[data-side] { gap: var(--space-1) var(--space-4); width: max-content; max-width: 22rem; }
 .tip[data-side="right"] { transform: translateX(12px); }
 .tip[data-side="left"] { transform: translateX(calc(-100% - 12px)); }
@@ -84,11 +84,12 @@
 .tip[data-side] small { grid-column: 2; }
 .tipHint { display: none; }
 @media (max-width: 63.99rem) {
-    .tip[data-side], .tipHint { position: static; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-content: start; width: auto; max-width: none; min-height: 7rem; margin-top: var(--space-2); transform: none; }
+    /* One line of hint keeps its place under the chart. A reading opens over what follows, so nothing below it moves. */
+    .tipHint { display: block; margin-top: var(--space-2); text-align: center; color: var(--text-muted); font-size: var(--text-sm); }
+    .tipHint[data-hidden] { visibility: hidden; }
+    .tip[data-side] { top: auto; bottom: 0; left: 0; right: 0; z-index: 2; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); width: auto; max-width: none; transform: translateY(calc(100% - 1lh)); box-shadow: var(--lift); }
     .tip[data-side] strong { grid-column: 1 / -1; }
-    .tipHint { display: grid; place-content: center; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-control); color: var(--text-muted); font-size: var(--text-sm); }
 }
-@media (max-width: 40rem) { .tip[data-side], .tipHint { min-height: 11rem; } }
 .lineName { --name: var(--foil-gold); }
 .lineName[data-line="tcgplayer"] { --name: var(--foil-cyan); }
 .lineName[data-line="auction"] { --name: var(--foil-pink); }
@@ -191,7 +192,7 @@
 .views button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 30rem) { .views { justify-self: stretch; } .views button { flex: auto; padding: 0 var(--space-3); } }
 .sentence { margin: 0; min-height: 1.5em; color: var(--text-soft); line-height: 1.5; }
-@media (max-width: 40rem) { .sentence { font-size: var(--text-sm); } .graphBox[data-short] :is(.tip, .tipHint) { min-height: 7rem; } }
+@media (max-width: 40rem) { .sentence { font-size: var(--text-sm); } }
 .pickCondition { display: grid; place-content: center; min-height: 240px; margin: 0; padding: var(--space-5); color: var(--text-soft); text-align: center; }
 /* Auction or Buy It Now on each sale: an icon and a word, in its line's color. */
 .saleTitle .saleDetail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: 4px; }

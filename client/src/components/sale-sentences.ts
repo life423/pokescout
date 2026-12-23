@@ -1,7 +1,7 @@
-import type { CheckedSale } from "../../../shared/market-value.ts";
+import type { CardValue, CheckedSale } from "../../../shared/market-value.ts";
 import { daysBetween, priceOn } from "../../../shared/sale-price.ts";
 
-// The one-line readings above the Value chart: how auctions compare with Buy It Now, and how often the card sells.
+// The one-line readings on the Value page: what the eBay price rests on, how auctions compare with Buy It Now, and how often the card sells.
 
 /** With fewer sales of a kind than this, its price misses the next sale far more often, so no line is drawn. */
 export const TYPE_LINE_SALES = 5;
@@ -28,4 +28,24 @@ export function paceSentence(days: { date: string; sales: number }[], since: str
     const pace = sales < 3 ? `Sold ${times(sales)} in ${span} days` : sales / span >= 1.5 ? `Sells about ${times(sales / span)} a day`
         : sales / span * 7 >= 0.8 ? `Sells about ${times(sales / span * 7)} a week` : `Sells about ${times(sales / span * 30)} a month`;
     return `${pace}. Last sold ${ago === 0 ? "today" : ago === 1 ? "yesterday" : dayLabel(last)}.`;
+}
+/** Once the newest sale is older than this, its date says more than how far back we looked. */
+const OLD_AFTER_DAYS = 30;
+// A lookup's maximum window can be months longer than the actual sale history in the saved sample.
+export function saleSample(value: Pick<CardValue, "estimate" | "salesCoverage" | "sales" | "checkedAt">): string {
+    const { salesUsed, windowDays } = value.estimate;
+    const count = salesUsed.toLocaleString("en-US") + (salesUsed === 1 ? " sale" : " sales");
+    const dates = value.sales.filter(sale => sale.counted).map(sale => sale.soldOn).sort();
+    const first = dates[0], last = dates.at(-1), today = value.checkedAt.slice(0, 10);
+    if (value.salesCoverage?.complete !== false) {
+        if (last && daysBetween(last, today) > OLD_AFTER_DAYS) return count + " · newest " + new Intl.DateTimeFormat("en-US", {
+            month: "short", day: "numeric", year: last.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
+        }).format(new Date(last));
+        return windowDays ? count + " · last " + windowDays + " days" : count;
+    }
+    if (!first || !last) return count + " · limited sample";
+    const period = new Intl.DateTimeFormat("en-US", {
+        month: "short", day: "numeric", year: first.slice(0, 4) === value.checkedAt.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
+    }).formatRange(new Date(first), new Date(last));
+    return count + " · " + period + " · limited sample";
 }

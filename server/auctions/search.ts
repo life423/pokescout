@@ -29,7 +29,7 @@ export function auctionParameters(request: Required<CardSearchRequest>, now: Dat
 
 export interface AuctionSummary { itemId: string; title?: string; buyingOptions?: string[]; itemGroupType?: string; itemEndDate?: string }
 
-/** Auctions still running inside the window, one per item, soonest first. */
+/** Auctions still running inside the window, one per item, soonest first (then by item ID, so eBay's order never decides). */
 export function auctionsInWindow<T extends AuctionSummary>(items: readonly T[], now: Date, windowHours: number): T[] {
     const start = now.getTime(), end = start + windowHours * 3_600_000, seen = new Set<string>();
     return items.filter(item => {
@@ -38,7 +38,12 @@ export function auctionsInWindow<T extends AuctionSummary>(items: readonly T[], 
             !(ends > start && ends <= end)) return false;
         seen.add(item.itemId);
         return true;
-    }).sort((a, b) => Date.parse(a.itemEndDate!) - Date.parse(b.itemEndDate!));
+    }).sort((a, b) => Date.parse(a.itemEndDate!) - Date.parse(b.itemEndDate!) || a.itemId.localeCompare(b.itemId));
+}
+
+/** Spend the limited photo checks on the most useful auctions first: lower ranks go first, and the order within a rank is kept. */
+export function checkOrder<T>(rows: readonly T[], rank: (row: T) => number): T[] {
+    return rows.map(row => ({ row, rank: rank(row) })).sort((a, b) => a.rank - b.rank).map(entry => entry.row);
 }
 
 const FOREIGN = /\b(?:japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese)\b/i;

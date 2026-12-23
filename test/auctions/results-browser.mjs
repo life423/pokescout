@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "../browser/fixture-server.mjs";
+
+test("separate listing facts, estimates and missing evidence across screen sizes", async t => {
+    const server = await fixtureServer(t);
+    const origin = server.resolvedUrls.local[0];
+    const browser = await chromium.launch({channel: "chrome", args: ["--disable-gpu", "--disable-background-networking"]});
+    t.after(() => browser.close());
+    const page = await browser.newPage({ hasTouch: true, reducedMotion: "reduce", serviceWorkers: "block" });
+    page.setDefaultTimeout(3000);
+    const errors = [], reminders = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+        const url = route.request().url();
+        if (url === origin) return route.fulfill({ contentType:"text/html; charset=utf-8", body:
+            '<meta name="viewport" content="width=device-width, initial-scale=1"><div style="max-width:1280px;margin:auto;padding:16px"><div style="color:var(--link);font-size:14px">Pokescout · Design preview · Sample listings</div><main id="app"></main></div>' });
+        if (url === "https://fixture.invalid/card") return route.fulfill({contentType:"image/svg+xml", body:
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 85 120"><rect width="85" height="120" rx="6" fill="#ffe38d"/><rect x="5" y="6" width="75" height="108" fill="#be5b39"/><path d="M12 21h61v48H12z" fill="#193866"/><path d="M12 69l25-33 10 19 10-9 16 23z" fill="#53b3db"/><path d="M12 14h40m-40 68h61M12 94h56M12 101h40" stroke="#fff0cf" stroke-width="3"/></svg>' });
+        if (url === origin + "api/sniper/preview") return route.fulfill({json: {quote: {url: "https://fixture.invalid/item"}}});
+        if (url === origin + "api/sniper") {
+            const { mode, maxBid } = route.request().postDataJSON();
+            reminders.push([mode, maxBid]);
+            return route.fulfill({json: {job: {}}});
+        }
+        if (url.startsWith(origin) && !url.includes("/api/") && route.request().method() === "GET") return route.continue();
+        errors.push("Unexpected request");
+        return route.abort();
+    });
+    await page.goto(origin);
+    await page.evaluate(() => import("/test/auctions/results-fixture.jsx").then(() => null));
+    const draw = mode => page.evaluate(m => window.draw(m), mode);
+    const cards = page.getByRole("article");
+    await cards.nth(1).waitFor();
+    assert.equal(await page.getByText("Pokescout · Design preview · Sample listings", {exact:true}).count(), 1);
+    const first = cards.first(), second = cards.nth(1);
+    const visible = text => page.getByText(text, {exact:true}).first().waitFor();
+    await visible("15 shortlisted · 12 photo-checked · 2 shown · Soonest first");
+    await visible("Moderately played");
+    await visible("Heavily played");
+    await visible("Lightly played");
+    assert.equal(await page.getByText(/Unsubmitted edit|too few recent sales/i).count(),0);
+    assert.match(await first.innerText(), /\$364/);
+    assert.match(await first.innerText(), /\$325\.00/);
+    assert.match(await second.innerText(), /No estimate/);
+    assert.match(await second.innerText(), /Minimum bid/);
+    assert.match(await second.innerText(), /\$249\.99/);
+    assert.match(await second.innerText(), /Bid count unknown/);
+    assert.doesNotMatch(await second.innerText(), /\$364|Free|\$499\.99|Opening bid/);
+    assert.equal(await first.getByRole("link",{name:/Open on eBay .*Charizard/}).count(),1);
+    assert.equal(await first.getByRole("button",{name:/Remind me .*Charizard/}).count(),1);
+    assert.match(await second.innerText(), /Unknown/);
+    // The second copy has a raw model price that its sales don't support, so its reminder uses the next bid.
+    for (const card of [first, second]) {
+        await card.getByRole("button",{name:/Remind me/}).click();
+        await card.getByRole("button",{name:/Reminder set/}).waitFor();
+    }
+    assert.deepEqual(reminders, [["reminder", 364], ["reminder", 249.99]]);
+    for (const width of [360, 390, 820, 1440, 2560]) {
+        await page.setViewportSize({width, height:width < 800 ? 844 : 960});
+        await first.locator("img").evaluate(img => img.decode());
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert.deepEqual(await page.locator("button,a,summary").evaluateAll(nodes => nodes.filter(node =>
+            node.offsetHeight < 44 || node.offsetWidth < 44 || node.scrollWidth > node.clientWidth + 1).map(node=>node.textContent)),[],String(width));
+        if (process.env.AUCTION_PREVIEW_DIR) await page.screenshot({path:process.env.AUCTION_PREVIEW_DIR+"/auction-"+width+".png", fullPage:true});
+    }
+    const toggle = h => page.getByRole("button",{name:"Next "+h+" hours"});
+    await page.setViewportSize({width:390, height:844});
+    assert.ok(await toggle(10).isDisabled());
+    const current = await toggle(10).boundingBox();
+    await page.touchscreen.tap(current.x + 10, current.y + 10);
+    assert.deepEqual(await page.evaluate(()=>window.actions), []);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Tab");
+    assert.equal(await toggle(12).evaluate(el=>el === document.activeElement && getComputedStyle(el).outlineStyle !== "none"),true);
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await page.evaluate(()=>window.actions), [12]);
+    await page.locator("summary").tap();
+    await page.getByText(/individual copy/).first().waitFor();
+    await draw("working");
+    await page.getByRole("status").waitFor();
+    await draw("interrupted");
+    await page.getByRole("alert").waitFor();
+    assert.equal(await cards.count(), 2);
+    await page.getByRole("button",{name:"Try again"}).tap();
+    assert.deepEqual(await page.evaluate(()=>window.actions), [12,"retry"]);
+    await draw("exhausted");
+    await visible("No searches remain.");
+    assert.equal(await page.getByRole("button",{name:"Try again"}).count(),0);
+    await draw("unpriced");
+    await visible("No estimate");
+    assert.doesNotMatch(await first.innerText(), /Lightly played|too few/i);
+    for (const [cause, label] of [["printing", "Exact printing unconfirmed"], ["unlinked", "No sales link for this printing"],
+        ["lookup-failed", "Sales lookup failed"]]) {
+        await draw(cause);
+        await visible(label);
+        assert.doesNotMatch(await first.innerText(), /\$364|too few/i);
+    }
+    await draw("passed");
+    await visible("Estimated next bid exceeds forecast");
+    await draw("stale");
+    await page.getByText(/Bids may have changed/).first().waitFor();
+    assert.doesNotMatch(await first.innerText(), /\$325\.00/);
+    await visible("Free");
+    await draw("none");
+    await page.getByRole("button",{name:"See Buy now copies"}).waitFor();
+    await draw("end");
+    await first.waitFor();
+    await first.waitFor({state:"detached"});
+    await page.getByText(/shown here have ended/).waitFor();
+    assert.deepEqual(errors,[]);
+});

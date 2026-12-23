@@ -137,7 +137,7 @@ function projectRun(run: AuditRun, elapsedMs: number, revision: number, counts: 
         const report = reviews[item]?.result;
         const seller = sellerKey(listing.seller);
         if (!seller) continue;
-        const skip = skipped.has(item) ? "ceiling" : reviews[item]?.error ? "review-error" :
+        const skip = skipped.has(item) ? "ceiling" : reviews[item]?.screened ? "screened" : reviews[item]?.error ? "review-error" :
             !report && metrics.timedOut ? "timeout" : !report && metrics.limited ? "budget" : undefined;
         const assessment = report?.conditionAssessment;
         rows.push({ table: "search_decisions", key: digest(JSON.stringify(["decision", search, ordinal++])), search, seller, data: {

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useBack } from "../../back.ts";
 
 export interface PickerOption<T extends string | number> { value: T; label: string }
 
@@ -35,6 +36,7 @@ export function Picker<T extends string | number>({ label, value, options, onCha
     }, [open, current]);
 
     const close = (refocus = true) => { setOpen(false); if (refocus) button.current?.focus(); };
+    useBack(open, close);
     const choose = (next: T) => { onChange(next); close(); };
     const move = (from: number, step: number) => items.current[(from + step + options.length) % options.length]?.focus();
 

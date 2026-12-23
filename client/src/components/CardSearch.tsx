@@ -1,6 +1,6 @@
 import { valueConditionForFilter } from "../../../shared/photo-grade.ts";
 import { rawConditionFilters, type RawConditionFilter } from "../../../shared/card-search.ts";
-import { catalogPhotosForEdition, isLibraryImage, isVerifiedCatalogPhoto, referenceEdition } from "../../../shared/catalog-photo.ts";
+import { catalogPhotosForEdition, isLibraryImage, isOneEditionSet, isVerifiedCatalogPhoto, referenceEdition } from "../../../shared/catalog-photo.ts";
 import { StockPhoto, useStockPhoto } from "./StockPhoto.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { fetchSearchCost, fetchShippingDestination } from "../api";
@@ -8,6 +8,7 @@ import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./Shi
 import { ZipPrompt } from "./ZipPrompt";
 import styles from "./CardSearch.module.css";
 import { closeKeyboard } from "../keyboard.ts";
+import { useBack } from "../back.ts";
 import { FavoriteCards } from "./FavoriteCards";
 import type { Favorite } from "../favorites.ts";
 import { orbitHandlers, useSearchOrbit } from "../orbit.ts";
@@ -181,6 +182,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
+    useBack(openOption !== null, closeOption, optionPanel);
     useEffect(() => {
         if (!openOption || !window.matchMedia("(max-width: 40rem)").matches) return;
         // Reveal only as much as needed. A touch should not focus a price
@@ -911,7 +913,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                 <p>{graded ? "Sales are grouped by printing, grading company and grade. Sale prices may exclude shipping." : "Ungraded sales are separate from graded sales. A photo estimate is not a certified grade."}</p>
                 {dealEvaluation.marketComparisons.map(comparison => <section key={JSON.stringify([comparison.identity, comparison.grader, comparison.grade])} aria-label={`${comparison.label}, ${comparison.identity.set}, ${comparison.identity.edition}`}>
                     <h3>{comparison.label} · {money(comparison.median)} median</h3>
-                    <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
+                    <p>{comparison.identity.name} · {comparison.identity.set} · {comparison.identity.number} · {isOneEditionSet(comparison.identity.set) ? "" : `${{ unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" }[comparison.identity.edition]} · `} {{ holo: "Holo", "non-holo": "Non-holo", "reverse-holo": "Reverse holo" }[comparison.identity.finish]}</p>
                     <p>{comparison.sampleSize} recorded sale{comparison.sampleSize === 1 ? "" : "s"} · last {comparison.periodDays} days · checked {time(comparison.checkedAt)}</p>
                     <p>{comparison.note}</p>
                     <ul>{comparison.sales.slice(0, 3).map(sale => <li key={sale.id}><a href={sale.url} target="_blank" rel="noopener noreferrer">{money(sale.price)} · {new Date(sale.soldAt).toLocaleDateString()} · {sale.title}</a></li>)}</ul>

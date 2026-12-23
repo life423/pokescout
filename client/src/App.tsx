@@ -12,7 +12,7 @@ import { ValueLookup } from "./components/ValueLookup";
 import { MoversPage } from "./components/movers/MoversPage.tsx";
 import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
-import { entryState, pushEntry } from "./back.ts";
+import { entryState, pushEntry, type EntryState } from "./back.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
@@ -29,6 +29,9 @@ const PAGES = [
 ] as const;
 const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "admin", "training"] as const;
 type View = typeof VIEWS[number];
+/** What Check value looks up on opening: the search text, and the exact printing when Movers sent it. */
+type ValueStart = Pick<EntryState, "value" | "card">;
+const savedValue = (): ValueStart => { const { value, card } = entryState(); return { value, card }; };
 const savedView = () => VIEWS.find(view => view === entryState().view);
 function takePendingSearch(): string | null {
     try { const value = sessionStorage.getItem(PENDING_SEARCH); sessionStorage.removeItem(PENDING_SEARCH); return value; }
@@ -48,25 +51,25 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const [account, setAccount] = useState<AccountState | null>(null);
     const [resumeQuery, setResumeQuery] = useState<string | null>(null);
     // A card Movers opened in Check value; any nav click clears it.
-    const [valueSearch, setValueSearch] = useState<string | undefined>(() => entryState().value);
+    const [valueSearch, setValueSearch] = useState<ValueStart>(savedValue);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
     const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
     const [view, setView] = useState<View>(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
         return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "training" ? "training" : savedView() ?? "search";
     });
-    /** Opens a page as a step Back can undo. `value` is a card for Check value to look up. */
-    function openPage(next: View, value?: string) {
+    /** Opens a page as a step Back can undo. `value` and `card` are what Check value should look up. */
+    function openPage(next: View, { value, card }: ValueStart = {}) {
         const url = new URL(window.location.href);
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
-        if (next !== view) pushEntry(url, { view: next, value });
-        else if (value !== valueSearch) window.history.replaceState({ ...entryState(), value }, "", url);
-        setValueSearch(value); setView(next);
+        if (next !== view) pushEntry(url, { view: next, value, card, movers: undefined });
+        else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card }, "", url);
+        setValueSearch({ value, card }); setView(next);
         window.scrollTo({ top: 0 });
     }
     useEffect(() => {
         if (!savedView()) window.history.replaceState({ ...entryState(), view }, "");
-        const back = () => { setValueSearch(entryState().value); setView(savedView() ?? "search"); };
+        const back = () => { setValueSearch(savedValue()); setView(savedView() ?? "search"); };
         window.addEventListener("popstate", back);
         return () => window.removeEventListener("popstate", back);
         // The first page is written down once; openPage writes every later one.
@@ -159,9 +162,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
                 <div hidden={page !== "search"}><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></div>
-                {page === "value" && <ValueLookup key={valueSearch ?? ""} initialQuery={valueSearch} />}
+                {page === "value" && <ValueLookup key={valueSearch.value ?? ""} initialQuery={valueSearch.value} initialCard={valueSearch.card} />}
                 {page === "flip" && <Suspense fallback={null}><FlipPage /></Suspense>}
-                {page === "movers" && <MoversPage onOpenCard={(_id, row) => openPage("value", valueQuery(row))}
+                {page === "movers" && <MoversPage onCheckValue={row => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } })}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PhotoGrader active={page === "grade"} /></div>}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}

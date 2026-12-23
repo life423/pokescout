@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import express from "express";
-import { catalogQueries, findCardForValue, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
+import { catalogQueries, findCardForValue, findListedCard, finishesOf, hasFirstEdition, printingFrom, printingOptions, valueCard, ValueInputError, variantFor } from "../../server/value/service.ts";
 import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
 import { valueCatalog } from "../../server/value/dated-catalog.ts";
 import { resolveCatalog, type CatalogQuery } from "../../server/search/catalog.ts";
@@ -723,4 +723,42 @@ test("value lookups pause when today's PKMNPrices credits run low", async () => 
         const response = await fetch(`http://127.0.0.1:${port}/value/printings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) });
         assert.notEqual(response.status, 429);
     } finally { adminServer.close(); if (before === undefined) delete process.env.POKESCOUT_ADMIN_EMAILS; else process.env.POKESCOUT_ADMIN_EMAILS = before; }
+});
+
+test("a card from Movers is found by its id, on the printing listed, without reading any text", async () => {
+    const detail = (variants: string[], set = "Hidden Legends") => ({ id: 77, tcg_player_id: 86550, name: "Jirachi (8)", number: "008", total_set_number: "101", rarity: "Holo Rare", set: { name: set },
+        prices: variants.map(variant => ({ variant, condition: "Near Mint", market_price: 57.59 })) });
+    const find = (record: ReturnType<typeof detail>, printing: string, id = "86550") => findListedCard({ tcgplayerId: id, printing }, "Jirachi 8/101", undefined,
+        async path => path.startsWith("/cards?") ? { data: path.includes("tcg_player_id=86550&") ? [record] : [] } : record);
+    const shape = (found: Awaited<ReturnType<typeof find>>) => found!.options.map(option => [option.finish, option.firstEdition]);
+
+    const holo = await find(detail(["Holofoil", "Reverse Holofoil"]), "Holofoil");
+    assert.deepEqual(shape(holo), [["holo", false]], "the other finish is another card on the list");
+    assert.deepEqual([holo!.options[0]!.catalogId, holo!.options[0]!.name, holo!.options[0]!.number, holo!.target], ["pkmnprices-77", "Jirachi", "8/101", { kind: "raw", condition: "NM" }]);
+    assert.deepEqual(shape(await find(detail(["Holofoil", "Reverse Holofoil"]), "Reverse Holofoil")), [["reverse-holo", false]]);
+    // The listed edition comes first and the other stays one tap away.
+    const both = ["Unlimited Holofoil", "1st Edition Holofoil"];
+    assert.deepEqual(shape(await find(detail(both, "Neo Genesis"), "1st Edition Holofoil")), [["holo", true], ["holo", false]]);
+    assert.deepEqual(shape(await find(detail(both, "Neo Genesis"), "Unlimited Holofoil")), [["holo", false], ["holo", true]]);
+    // A label the record doesn't use never picks a finish for the person, unless there is only one.
+    assert.equal(shape(await find(detail(["Holofoil", "Reverse Holofoil"]), "Cosmos")).length, 2);
+    assert.deepEqual(shape(await find(detail(["Holofoil"]), "Cosmos")), [["holo", false]]);
+    assert.equal(await find(detail(["Holofoil"]), "Holofoil", "1"), null);
+    assert.equal(await find({ ...detail(["Holofoil"]), tcg_player_id: 5 }, "Holofoil"), null, "a record for another id is not this card");
+});
+
+test("the find route opens the listed card, and reads the text only when the catalog lacks it or the card is malformed", async t => {
+    const calls: string[] = [];
+    const app = express(); app.use(express.json());
+    app.use("/api/value", valueRoutes({ creditsLeft: async () => null, find: async () => { calls.push("text"); return { from: "text" }; },
+        listed: async (card: { tcgplayerId: string }) => { calls.push("id " + card.tcgplayerId); return card.tcgplayerId === "404" ? null : { from: "id" }; } } as any));
+    const server = app.listen(0, "127.0.0.1"); t.after(() => server.close());
+    await new Promise(done => server.once("listening", done));
+    const post = async (card?: unknown) => (await (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/value/find`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ input: "Jirachi 8/101", card }) })).json()).from;
+    assert.equal(await post({ tcgplayerId: "86550", printing: "Holofoil" }), "id");
+    assert.equal(await post({ tcgplayerId: "404", printing: "Holofoil" }), "text");
+    assert.equal(await post({ tcgplayerId: "1&per_page=100", printing: "Holofoil" }), "text");
+    assert.equal(await post(), "text");
+    assert.deepEqual(calls, ["id 86550", "id 404", "text", "text", "text"]);
 });

@@ -38,7 +38,7 @@ test("Movers card details open in place: one at a time, close by row, button, Es
         const load = async query => ({ status: "ready", generatedAt: "2026-12-21T13:03:00Z", window: query.window, direction: query.direction, minPrice: query.minPrice,
             rows: Array.from({ length: 60 }, (_, i) => row(i + 1)) });
         createRoot(document.querySelector("main")).render(React.createElement(MoversPage, {
-            load, onOpenCard: id => window.opened.push(id), ...full ? { onFindCard: r => window.found.push(r.tcgplayerId) } : {} }));
+            load, onCheckValue: r => window.opened.push(r.tcgplayerId), ...full ? { onFindCard: r => window.found.push(r.tcgplayerId) } : {} }));
     }, full);
     await page.goto(origin + "?view=movers");
     await mount(true);
@@ -113,7 +113,7 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     assert.equal(await regions.count(), 1);
     await page.getByRole("button", { name: "Close details" }).click();
 
-    // Phone: the same in place, compact; the actions route and close it.
+    // Phone: the same in place, compact; the actions route.
     await page.setViewportSize({ width: 390, height: 844 });
     await rows.nth(1).click();
     const phone = page.getByRole("region", { name: "Card 2 details" });
@@ -121,12 +121,12 @@ test("Movers card details open in place: one at a time, close by row, button, Es
     assert.match(await phone.innerText(), /9 sales this week · 30 in 30 days/);
     assert.equal(await phone.locator("dl").isVisible(), false, "phones show the sales line, not the figures grid");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
-    for (const name of ["Recent sales", "Buy on eBay", "Close details"]) {
+    for (const name of ["Check value", "Buy on eBay", "Close details"]) {
         const box = await phone.getByRole("button", { name }).boundingBox();
         assert.ok(box.height >= 44, `${name} is a 44px target (${box.height})`);
     }
-    await phone.getByRole("button", { name: "Recent sales" }).click();
-    assert.equal(await regions.count(), 0);
+    await phone.getByRole("button", { name: "Check value" }).click();
+    assert.equal(await regions.count(), 1, "the card stays open behind the page it opens, for Back");
     await rows.nth(3).click();
     await page.getByRole("region", { name: "Card 4 details" }).getByRole("button", { name: "Buy on eBay" }).click();
     assert.deepEqual(await page.evaluate(() => [window.opened, window.found]), [["1002"], ["1004"]]);

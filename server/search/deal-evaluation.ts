@@ -15,6 +15,7 @@ import { conditionOrder, dealCriteriaKey, dealEvidenceKey, supportedReview, unre
 import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { MIN_SELLER_FEEDBACK, SEARCH_POOL_SIZE } from "../../shared/search-candidates.ts";
 import { setKey } from "../../shared/sets.ts";
+import { isOneEditionSet } from "../../shared/catalog-photo.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
 import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
@@ -955,7 +956,7 @@ export function parseDealSales(value: unknown, group: SaleGroup, criteria: Requi
             numbers.some((number: string) => compareCardNumbers(number, criteria.number) === false) ||
             /\b(lot|bundle|proxy|replica|custom|reprint|anniversary|celebrations|pristine|black label|qualifier|autograph|signed|stamped)\b/i.test(row.title)) continue;
         const titleEdition = /\b(?:1st|first)[ -]edition\b/i.test(row.title) ? "first-edition" : /\bshadowless\b/i.test(row.title) ? "shadowless" : /\bunlimited\b/i.test(row.title) ? "unlimited" : null;
-        if (titleEdition !== criteria.edition || criteria.year && !new RegExp(`\\b${criteria.year}\\b`).test(row.title)) continue;
+        if ((titleEdition ?? (isOneEditionSet(criteria.set) ? "unlimited" : null)) !== criteria.edition || criteria.year && !new RegExp(`\\b${criteria.year}\\b`).test(row.title)) continue;
         const titleGrades = [...row.title.matchAll(/\b(PSA|CGC|BGS)\s*(?:grade\s*)?(\d{1,2}(?:\.5)?)\b/ig)];
         if (group.grader === "raw" ? titleGrades.length > 0 || /\b(?:psa|cgc|bgs|graded|slab)\b/i.test(row.title) && !/\bungraded\b/i.test(row.title) :
             !titleGrades.length || titleGrades.some(match => match[1]!.toUpperCase() !== group.grader || Number(match[2]) !== Number(group.grade))) continue;
@@ -990,7 +991,9 @@ export function parseDealSales(value: unknown, group: SaleGroup, criteria: Requi
 function marketPrinting(criteria: Required<CardSearchRequest>, review: ListingReview): Required<CardSearchRequest> | null {
     const resolved = (field: "edition" | "finish") => review.resolvedIdentity?.find(value => value.field === field)?.value.toLowerCase().replace(/\s+/g, "-");
     const observedEdition = review.slabLabel?.edition ?? resolved("edition") ?? review.resolvedCriteria?.edition ?? review.printingAssessment?.edition ?? review.identifiedCard?.edition;
-    const edition = criteria.edition !== "any" ? criteria.edition : observedEdition === "1st-edition" ? "first-edition" : observedEdition;
+    const edition = criteria.edition !== "any" ? criteria.edition : observedEdition === "1st-edition" ? "first-edition"
+        // Later sets have one edition, so photos of their cards rarely name it.
+        : observedEdition ?? (isOneEditionSet(criteria.set) ? "unlimited" : undefined);
     const finish = criteria.finish !== "any" ? criteria.finish : review.slabLabel?.finish ?? resolved("finish") ?? review.resolvedCriteria?.finish;
     // The selected exact target and an accepted observation are authoritative.
     // Seller titles and an unrestricted edition are not enough for price joins.
@@ -1037,6 +1040,8 @@ export async function loadDealMarketComparisons(criteria: Required<CardSearchReq
                     !card.finishes.includes(exact.finish as "holo" | "reverse-holo" | "non-holo")) continue;
             } catch (error) { preserveFatalFailure(error); continue; }
             if (exact.finish === "any" || exact.edition === "any") continue;
+            // The catalog prices a 1st Edition after all, so an unnamed edition stays open.
+            if (criteria.edition === "any" && isOneEditionSet(exact.set) && exact.edition === "unlimited" && saleVariant(card, exact.finish, "first-edition")) continue;
             const bound = saleVariant(card, exact.finish, exact.edition);
             // An ambiguous or conflicting provider label must never fall back to generic foil.
             if (bound === null) continue;

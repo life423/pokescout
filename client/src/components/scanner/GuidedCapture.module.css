@@ -168,4 +168,6 @@
     }
     .screen:not(:has(.certRow)) .tip { padding: var(--space-2); }
     .fallback { overflow-y: auto; padding: var(--space-2); gap: var(--space-1); }
+    /* The advice goes beside the guide, not over its bottom edge. */
+    .chips { top: var(--space-3); right: auto; flex-flow: column; justify-content: flex-end; align-items: flex-start; max-width: 30%; }
 }

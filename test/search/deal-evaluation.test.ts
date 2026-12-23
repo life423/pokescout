@@ -737,6 +737,19 @@ test("unresolved finish or edition never triggers catalog or sold research", asy
     assert.deepEqual(await loadDealMarketComparisons({ ...criteria, finish: "any" }, [review(listing())], undefined, deps), []);
 });
 
+test("a card from a one-edition set is priced without its edition being named; an early promo or two-edition set is not", async () => {
+    const run = async (set: string) => {
+        const card = { ...catalogCard(undefined), candidates: [{ ...catalogCard().candidates[0]!, set, edition: undefined }] };
+        const results = await loadDealMarketComparisons({ ...criteria, set, year: 0, edition: "any" }, [{ ...review(listing()), resolvedIdentity: [] }], undefined, {
+            catalog: async query => { assert.equal(query.edition, "unlimited"); return card; }, now: () => new Date(at),
+            get: async () => ({ data: [sale({ grader: null, grade: null, title: `Mewtwo 10/102 ${set} Holo` })] }) });
+        return results.map(row => [row.identity.set, row.identity.edition, row.sampleSize]);
+    };
+    assert.deepEqual(await run("Obsidian Flames"), [["Obsidian Flames", "unlimited", 1]]);
+    assert.deepEqual(await run("Wizards Black Star Promos"), []);
+    assert.deepEqual(await run("Jungle"), []);
+});
+
 test("a raw search never pulls graded sales for its photo estimates", async () => {
     const assessment = review(listing(), 8), calls: string[] = [];
     assessment.conditionAssessment!.cgcGrade = 8.5;

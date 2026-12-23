@@ -80,6 +80,8 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await page.getByRole("combobox", { name: "Card" }).fill("charizard base set nm");
     await page.getByRole("combobox", { name: "Card" }).press("Enter");
     await page.getByRole("button", { name: "Near Mint", exact: true, pressed: true }).waitFor();
+    // The button is pressed a moment before the lookup is sent.
+    for (let tries = 0; valued.length < 4 && tries < 40; tries++) await page.waitForTimeout(50);
     assert.deepEqual(valued.at(-1).target, { kind: "raw", condition: "NM" });
     assert.equal(await page.getByText(/You typed|From your scan/).count(), 0);
     await audit("typed");
