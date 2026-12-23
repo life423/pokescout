@@ -214,6 +214,27 @@ test("an interrupted cleanup leaves its progress for the next version", async t 
     assert.ok(read > 0 && read < 40, `${read} of 40 files read after the interruption`);
 });
 
+test("a new version benefits from a pass the old one is still working through", async t => {
+    const { directory } = await fixture(t);
+    const entry = JSON.stringify({ savedAt: new Date().toISOString(), data: { seller: { username: "keep" } } });
+    for (let i = 0; i < 40; i++) await fs.writeFile(path.join(directory, i.toString(16).padStart(40, "0") + ".json"), entry);
+    const halfway = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    let turns = 0;
+    const old = sellerPrivacy(directory, Date.now, 10).sweep(3600_000, new AbortController().signal, () => {
+        if (++turns < 26) return undefined;
+        halfway.resolve();
+        return resume.promise;
+    });
+    await halfway.promise;
+    try {
+        // The other reader may still be saving when this one pauses.
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const { read } = await sellerPrivacy(directory).sweep(3600_000);
+        assert.ok(read <= 30, `${read} of 40 files read while the old version was still running`);
+    } finally { resume.resolve(); }
+    assert.equal((await old).read, 40);
+});
+
 test("both cleanup readers share a bounded pause and continuous searches cannot starve expiry", async () => {
     const tick = Promise.withResolvers<void>();
     let time = 0, busy = true;

@@ -54,7 +54,7 @@ function scrub(entry: Entry, blocked: Set<string>, now: number, parents = seller
 }
 const blockedKeys = (rows: Receipt[]) => new Set(rows.flatMap(row => row.identifiers));
 
-export function sellerPrivacy(directory: string, now = Date.now) {
+export function sellerPrivacy(directory: string, now = Date.now, saveEvery = 5_000) {
     const journal = path.join(directory, ".ebay-deletions");
     const lease = <T>(work: () => Promise<T>) => locked(journal, () => withFileLease(journal, work, {
         timeoutError: () => new StorageUnavailableError("Seller privacy storage is busy."),
@@ -215,6 +215,12 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                     });
                 } catch { failures++; }
             }
+            // Losing the record only costs a slower pass, so a failed save never fails one.
+            async function save() {
+                learned = 0;
+                await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, files: Object.fromEntries(known) })
+                    .catch(() => console.warn("Seller cleanup could not save its record of checked files."));
+            }
             // Routine expiry leaves filesystem capacity for live searches.
             // Explicit deletion requests still use the full cleanup pool.
             const entries = unread.values();
@@ -225,14 +231,15 @@ export function sellerPrivacy(directory: string, now = Date.now) {
                     if (waiting) await waiting;
                     if (signal?.aborted) break;
                     await clean(entry);
+                    // The next version starts before this one stops, so it only
+                    // benefits from what was already saved along the way.
+                    if (learned >= saveEvery) await save();
                 }
             }));
-            // Save what was learned even when interrupted, so the next version
-            // carries on from here. Losing the record only costs a slower pass.
+            // Save the rest even when interrupted.
             const present = new Set(files);
             for (const name of known.keys()) if (!present.has(name)) { known.delete(name); learned++; }
-            if (learned) await writeJsonAtomic(checkedFile, { version: CHECKED_VERSION, files: Object.fromEntries(known) })
-                .catch(() => console.warn("Seller cleanup could not save its record of checked files."));
+            if (learned) await save();
             // Let in-flight atomic writes settle before shutdown. An interrupted
             // scan must never clear receipts. The successor scans on startup.
             signal?.throwIfAborted();
