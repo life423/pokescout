@@ -125,7 +125,7 @@ export function FlipPage({ load = loadFlips }: {
             </button></li>)}</ul>
         </> : <>
             {(!card || single) && box}
-            {result.state === "loading" && <div className={styles.loading} role="status" aria-label="Finding flips"><span /><span /><span /></div>}
+            {result.state === "loading" && <div className={styles.loading} role="status"><p>Reading what's for sale on eBay. A whole set can take a minute.</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div>}
             {result.state === "error" && <div className={styles.empty} role="alert">
                 <h1>Flips didn't load</h1><p className={styles.lead}>Check your connection and try again.</p>
                 <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>

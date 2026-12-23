@@ -4,7 +4,10 @@ export type { PhotoGradeResult, PhotoGradeAllowance, PhotoGradeCorrection };
 import type { SniperJob, SniperMode, SniperQuote } from "../../shared/sniper.ts";
 import type { BuyerAccount, BuyerEnvironment } from "../../shared/ebay-connection.ts";
 export interface AccountState {
-    isAdmin?: boolean; signInRequired: boolean; available: boolean;
+    isAdmin?: boolean;
+    /** Flip a card is on for this account. */
+    flips?: boolean;
+    signInRequired: boolean; available: boolean;
     account: { email: string; name: string | null; picture?: string | null } | null;
     searches: { freeToday: boolean; paid: number; nextFreeAt: string; unlimited: boolean } | null;
 }

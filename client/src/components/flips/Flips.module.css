@@ -181,8 +181,9 @@ i[data-part="keep"] { background: var(--deal); }
 .nearText .fact { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; padding: 6px 0; border-top: 1px solid var(--border-soft); color: var(--text-muted); }
 .fact b { color: var(--text); font-weight: 680; }
 .loading { display: grid; gap: 14px; margin-top: 36px; }
+.loading p { margin: 0; color: var(--text-muted); }
 .loading span { height: 88px; border-radius: 16px; background: var(--surface-panel); animation: pulse 1.4s var(--ease-in-out) infinite alternate; }
-.loading span:first-child { width: 40%; height: 40px; }
+.loading span:first-of-type { width: 40%; height: 40px; }
 @keyframes pulse { to { opacity: .45; } }
 
 /* Goals and costs */

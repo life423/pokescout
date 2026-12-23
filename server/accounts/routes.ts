@@ -6,6 +6,7 @@ import { createSessionStore, renewalDue, SESSION_LIFETIME_MS, type SessionStore 
 import type { BalanceStore } from "./balance.ts";
 import { cookieValue, DEVICE_COOKIE } from "./cookies.ts";
 import { isAdmin, isUnlimited } from "./unlimited.ts";
+import { flipsEnabled } from "../flips/enabled.ts";
 import { isOwner } from "./owner.ts";
 
 const callbackPath = "/account/google/callback";
@@ -104,7 +105,8 @@ export function accountRoutes(deps: AccountDependencies = defaultAccountDependen
             res.cookie(DEVICE_COOKIE, device, { path: "/", sameSite: "lax", httpOnly: true, secure: req.secure, maxAge: 400 * 24 * 60 * 60_000 });
         }
         const account = await signedIn(req);
-        res.json({ isAdmin: !!account && isAdmin(account.email), signInRequired: true, available: deps.settings() !== null,
+        const admin = !!account && isAdmin(account.email);
+        res.json({ isAdmin: admin, ...(admin && flipsEnabled() && { flips: true }), signInRequired: true, available: deps.settings() !== null,
             account: account && { email: account.email, name: account.name, picture: account.picture ?? null },
             searches: account && deps.balance ? { ...await deps.balance.status(account.id, { ip: req.ip, device }), unlimited: isUnlimited(account.email, undefined, account.unlimited) } : null });
     });

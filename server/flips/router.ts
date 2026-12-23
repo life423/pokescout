@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
+import { flipsEnabled } from "./enabled.ts";
 import { findFlips } from "./run.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { ValueInputError } from "../value/service.ts";
 
 // POST /api/flips/search { query }: what to buy now and what it resells for (shared/calculators/market.ts).
 
-/** Real searches spend eBay calls and price credits, so they stay off until this is set. */
-export const flipsEnabled = (env: NodeJS.ProcessEnv = process.env) => env.FLIPS_ENABLED === "true";
 
 export function flipsRouter({ shutdownSignal, enabled = flipsEnabled(), find = findFlips }: { enabled?: boolean; shutdownSignal?: AbortSignal; find?: typeof findFlips } = {}) {
     const router = Router();
