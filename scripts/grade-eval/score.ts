@@ -9,6 +9,8 @@ export interface Outcome {
     findings: ConditionAssessment["findings"]; summary: string; output: unknown; costUsd: number; ms: number;
 }
 
+/** Worn cards kept only to see whether a change starts grading them higher have no known grade, so they never count as right. */
+const isKnown = (item: Case) => item.psa !== undefined || item.min !== undefined || item.max !== undefined;
 /** How far a grade is from the known one: 0 inside a range, signed so above zero means too generous. */
 export function miss(item: Case, grade: number): number {
     const low = item.psa ?? item.min ?? 1, high = item.psa ?? item.max ?? 10;
@@ -24,11 +26,12 @@ function score(misses: number[]) {
 export function summarize(cases: Case[], outcomes: Outcome[]) {
     const byId = new Map(cases.map(item => [item.id, item]));
     const rows = outcomes.flatMap(row => byId.has(row.id) ? [{ row, item: byId.get(row.id)! }] : []);
-    const misses = (key: "raw" | "psa", list = rows) => list.flatMap(({ row, item }) => row.status === "graded" && row[key] !== null ? [miss(item, row[key]!)] : []);
-    const bands = [...new Set(cases.map(item => item.psa ?? item.min ?? 0))].sort((a, b) => a - b);
+    const misses = (key: "raw" | "psa", list = rows) => list.flatMap(({ row, item }) => isKnown(item) && row.status === "graded" && row[key] !== null ? [miss(item, row[key]!)] : []);
+    const bands = [...new Set(cases.filter(isKnown).map(item => item.psa ?? item.min ?? 0))].sort((a, b) => a - b);
     return { cards: rows.length, notGraded: rows.filter(({ row }) => row.status !== "graded").length,
         ai: score(misses("raw")), shown: score(misses("psa")),
-        byGrade: Object.fromEntries(bands.map(band => [band, score(misses("psa", rows.filter(({ item }) => (item.psa ?? item.min ?? 0) === band)))])),
+        byGrade: Object.fromEntries(bands.map(band => [band, score(misses("psa", rows.filter(({ item }) => isKnown(item) && (item.psa ?? item.min ?? 0) === band)))])),
+        averageWithoutKnownGrade: mean(rows.flatMap(({ row, item }) => !isKnown(item) && row.psa !== null ? [row.psa] : [])),
         costUsd: Math.round(rows.reduce((sum, { row }) => sum + row.costUsd, 0) * 10000) / 10000,
         medianSeconds: rows.length ? Math.round(rows.map(({ row }) => row.ms).sort((a, b) => a - b)[Math.floor(rows.length / 2)]! / 100) / 10 : null };
 }

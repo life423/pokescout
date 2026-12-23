@@ -21,3 +21,10 @@ test("the summary scores the AI and the shown grade apart, and leaves ungraded c
     assert.equal(result.byGrade["9"]!.graded, 0);
     assert.equal(result.costUsd, 0.012);
 });
+
+test("a card with no known grade is averaged apart and never counted as a correct grade", () => {
+    const result = summarize([card("a", { psa: 8 }), card("worn", {})], [graded("a", 7, 7), graded("worn", 4, 3)]);
+    assert.equal(result.shown.graded, 1);
+    assert.equal(result.averageWithoutKnownGrade, 3);
+    assert.deepEqual(Object.keys(result.byGrade), ["8"]);
+});
