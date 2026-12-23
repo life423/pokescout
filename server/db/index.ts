@@ -8,17 +8,18 @@ import { createSqlSalesRepository } from "./sql-sales-repository.ts";
 export type { SalesRepository, SoldSale, StoredSale, SaleCheck, StoredSaleCheck } from "./sales-repository.ts";
 
 // One short transaction per turn, outside startup and request latency. Retry
-// interruptions without waking an idle database once the backlog is empty.
+// interruptions without waking an idle database once the backlog is empty. Wait
+// longer after each failure, so a small plan is not kept busy by a turn it can't finish.
 let expiryTimer: NodeJS.Timeout | undefined;
-function scheduleExpiry(pool: Awaited<ReturnType<typeof getPool>>, delay = 1000) {
+function scheduleExpiry(pool: Awaited<ReturnType<typeof getPool>>, delay = 1000, retry = 60_000) {
     expiryTimer = setTimeout(async () => {
         try {
             const result = await pool.request().execute<{ changed: number }>("dbo.expire_listing_copies");
             if (expiryTimer && result.recordset[0]?.changed) scheduleExpiry(pool);
         } catch {
             if (expiryTimer) {
-                console.warn("Listing cleanup incomplete. Retrying in one minute.");
-                scheduleExpiry(pool, 60_000);
+                console.warn(`Listing cleanup incomplete. Retrying in ${retry / 60_000} min.`);
+                scheduleExpiry(pool, retry, Math.min(retry * 2, 3_600_000));
             }
         }
     }, delay).unref();
