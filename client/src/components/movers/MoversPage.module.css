@@ -16,8 +16,8 @@
 .page ol { margin: 0; padding: 0; list-style: none; }
 .muted { color: var(--text-muted); }
 
-/* Header. Tablet and desktop: title with a slim toolbar on the same line. Phones: the headline
-   itself is the filter. Both are rendered; the container width shows one. */
+/* Header. Tablet and desktop: title with a slim toolbar on the same line. Phones: gainers or
+   losers on top, and the headline picks the period. Both are rendered; the container width shows one. */
 .intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4) var(--space-5); padding-top: var(--space-3); }
 .intro[data-layout="sentence"] { display: none; }
 .titles { flex: 1 1 22rem; }
@@ -49,11 +49,14 @@
 .menu > button:hover, .menu > button:focus-visible { background: var(--surface-hover); color: var(--text); }
 .menu > button[aria-checked="true"] { color: var(--text); font-weight: 750; }
 .menu > button[aria-checked="true"]::after { content: "✓"; margin-left: auto; padding-left: 16px; color: var(--dir); }
-/* Phone headline: the words that filter are underlined and open a picker. */
-.sentence { margin: 0; font-size: 1.9375rem; line-height: 1.22; letter-spacing: -.025em; font-weight: 850; font-stretch: 90%; }
+/* Phone headline: the period is underlined and opens a picker. */
+/* Sized to the screen so the headline stays on one line. */
+.sentence { margin: 0; font-size: min(1.9375rem, 6.6cqi); line-height: 1.22; letter-spacing: -.025em; font-weight: 850; font-stretch: 90%; }
 .inlinePick { display: inline-flex; align-items: center; gap: 4px; padding: 6px 0; text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 6px;
     text-decoration-color: var(--text-muted); white-space: nowrap; }
-.inlinePick[data-tone="direction"] { color: var(--dir); text-decoration-color: color-mix(in oklch, var(--dir) 60%, transparent); }
+.direction { color: var(--dir); }
+.intro[data-layout="sentence"] .segment { margin-bottom: var(--space-3); }
+.intro[data-layout="sentence"] .segment button { flex: 1; min-height: 44px; font-size: var(--text-md); }
 .inlinePick svg { flex: none; }
 .sentence .picker > button { font-weight: inherit; letter-spacing: inherit; }
 /* In the small line, the button keeps a 44px touch target without pushing the lines apart. */
@@ -112,12 +115,15 @@
 .colPrice { font-size: var(--text-md); font-weight: 650; }
 .colPct { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: var(--text-md); font-weight: 750; color: var(--dir); }
 .colUsd { font-size: var(--text-sm); font-weight: 600; color: color-mix(in oklch, var(--dir) 70%, var(--text-soft)); }
+/* Phones have no $ change column: the dollars sit under the price. */
+.phoneUsd { display: none; }
 .colSales { font-size: var(--text-sm); color: var(--text-muted); }
 /* Header labels stay small and quiet over every column. */
 .ranked .rowHead > * { display: block; font-size: inherit; font-weight: inherit; color: inherit; }
 .change { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-md); font-variant-numeric: tabular-nums; color: var(--dir); white-space: nowrap; }
 .change svg, .colPct svg { flex: none; }
 .more { align-self: center; margin-top: var(--space-2); min-height: 48px; padding: 0 22px; border: 0; border-radius: var(--radius-pill); background: transparent; font-weight: 650; box-shadow: inset 0 0 0 1px var(--border-control); }
+.listEnd { margin: var(--space-2) 0 0; text-align: center; font-size: var(--text-sm); line-height: 1.5; color: var(--text-muted); }
 .more:hover { background: var(--surface); }
 
 /* Biggest dollar moves */
@@ -176,7 +182,7 @@
     .title { font-size: 2.375rem; }
 }
 @container movers (max-width: 600px) {
-    /* Phones: the headline is the filter; no button rows. */
+    /* Phones: gainers or losers, then a headline that picks the period. */
     .intro[data-layout="toolbar"] { display: none; }
     .intro[data-layout="sentence"] { display: block; padding-top: 0; }
     .intro[data-layout="sentence"] .subtitle { margin-top: var(--space-3); font-size: var(--text-sm); }
@@ -193,5 +199,6 @@
     .row[data-top] .cardText strong { font-size: 1.0625rem; }
     .row[data-top] .colPct { font-size: 1.1875rem; }
     .colUsd { display: none; }
+    .phoneUsd { display: block; margin-top: 1px; color: color-mix(in oklch, var(--dir) 70%, var(--text-soft)); }
     .rowHead { display: none; }
 }

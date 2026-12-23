@@ -40,6 +40,7 @@ test("Movers card details open in place: one at a time, close by row, button, Es
         createRoot(document.querySelector("main")).render(React.createElement(MoversPage, {
             load, onCheckValue: r => window.opened.push(r.tcgplayerId), ...full ? { onFindCard: r => window.found.push(r.tcgplayerId) } : {} }));
     }, full);
+    await page.addInitScript(() => localStorage.setItem("movers-list", JSON.stringify({ window: "7d", direction: "up", minPrice: 20 })));
     await page.goto(origin + "?view=movers");
     await mount(true);
     const list = page.getByRole("list", { name: "Top movers" });

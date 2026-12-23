@@ -6,10 +6,10 @@ export function money(value: number): string {
     const abs = Math.abs(value);
     return "$" + (abs >= 1000 ? Math.round(abs).toLocaleString("en-US") : abs.toFixed(2));
 }
-/** "+12%", "−4.5%": whole numbers from 10% up, one decimal below. */
+/** "+12%", "−4.5%", "−0.02%": whole numbers from 10% up, one decimal below, two under 0.1%. */
 export function percent(value: number): string {
     const abs = Math.abs(value);
-    const text = abs >= 10 ? String(Math.round(abs)) : abs.toFixed(1).replace(/\.0$/, "");
+    const text = abs >= 10 ? String(Math.round(abs)) : abs.toFixed(abs < .1 ? 2 : 1).replace(/\.0$/, "");
     return (value < 0 ? MINUS : "+") + text + "%";
 }
 export function dollars(value: number): string {
@@ -26,6 +26,16 @@ export function updatedText(generatedAt: string | null, now = new Date()): strin
     const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
     const when = dayKey(at) === dayKey(now) ? "today" : dayKey(at) === dayKey(yesterday) ? "yesterday" : day.format(at);
     return `Updated ${when}, ${time.format(at)}.`;
+}
+
+const WINDOW_DAYS: Record<MoverWindow, number> = { "24h": 1, "7d": 7, "30d": 30 };
+const centralDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
+/** "Since Dec 22.": the day the list's changes are measured from, in Chicago time like the daily scan. */
+export function sinceText(generatedAt: string | null, window: MoverWindow): string {
+    const at = new Date(generatedAt ?? NaN);
+    if (Number.isNaN(at.getTime())) return "";
+    at.setUTCDate(at.getUTCDate() - WINDOW_DAYS[window]);
+    return `Since ${centralDay.format(at)}.`;
 }
 
 export const WINDOW_LABELS: Record<MoverWindow, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
@@ -45,8 +55,14 @@ export function detailText(row: MoverRow): string {
 }
 export function ruleText(window: MoverWindow): string {
     return window === "30d"
-        ? "Cards need at least 8 Near Mint sales this month to make the list."
+        ? "Cards need at least 12 Near Mint sales this month to make the list."
         : "Cards need at least 3 Near Mint sales this week to make the list.";
+}
+
+/** Under a list shorter than 100: it is every card that moved, not a list cut short. */
+export function listEndText(count: number, direction: MoverDirection, window: MoverWindow, minPrice: number): string {
+    const move = direction === "up" ? "rose" : "fell";
+    return `${count === 1 ? "That's the only card" : `That's all ${count} cards`} at $${minPrice} and up that ${move} in the last ${WINDOW_LABELS[window]} with enough sales to count.`;
 }
 
 /** The same rows, ranked by dollars moved instead of percent. */

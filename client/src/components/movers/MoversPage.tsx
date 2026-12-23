@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { entryState, pushEntry } from "../../back.ts";
 import type { MoverDirection, MoverRow, MoversResponse, MoverWindow } from "../../../../shared/movers/types.ts";
 import { fetchMovers, type MoversQuery } from "./api.ts";
-import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, money, percent, ruleText, salesFor, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
+import { CHANGE_LABELS, cardName, detailText, dollarMoves, dollars, listEndText, money, percent, ruleText, salesFor, sinceText, sparkPoints, updatedText, WINDOW_LABELS } from "./format.ts";
 import { CardDetails } from "./CardDetails.tsx";
 import { Picker } from "./Picker.tsx";
+import { FLOORS, loadQuery, saveQuery } from "./settings.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./MoversPage.module.css";
 
 const WINDOWS: MoverWindow[] = ["24h", "7d", "30d"];
-const FLOORS = [20, 50, 100, 250, 500];
 const UP_ARROW = "M6 2l5 8H1z", DOWN_ARROW = "M6 10L1 2h10z";
 
 type Load = { state: "loading" } | { state: "error" } | { state: "ready"; data: MoversResponse };
@@ -28,7 +28,7 @@ function Mark({ direction }: { direction: MoverDirection }) {
         </svg>
     </span>;
 }
-const DIRECTIONS = [{ value: "up" as const, label: "Rising" }, { value: "down" as const, label: "Falling" }];
+const DIRECTIONS = [{ value: "up" as const, label: "Gainers" }, { value: "down" as const, label: "Losers" }];
 const WINDOW_OPTIONS = WINDOWS.map(value => ({ value, label: WINDOW_LABELS[value] }));
 const FLOOR_OPTIONS = FLOORS.map(value => ({ value, label: `$${value} and up` }));
 
@@ -58,9 +58,11 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
     /** Injectable for tests and screenshots. */
     load?: (query: MoversQuery, signal?: AbortSignal) => Promise<MoversResponse>;
 }) {
-    const [direction, setDirection] = useState<MoverDirection>(entryState().movers?.direction ?? "up");
-    const [period, setPeriod] = useState<MoverWindow>(entryState().movers?.window ?? "7d");
-    const [minPrice, setMinPrice] = useState(entryState().movers?.minPrice ?? 20);
+    // Back returns to the list this entry was showing; a new visit opens the last list chosen.
+    const [first] = useState(() => entryState().movers ?? loadQuery());
+    const [direction, setDirection] = useState(first.direction);
+    const [period, setPeriod] = useState(first.window);
+    const [minPrice, setMinPrice] = useState(first.minPrice);
     const [showAll, setShowAll] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [result, setResult] = useState<Load>({ state: "loading" });
@@ -71,7 +73,11 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
     const scrolled = useRef(false);
 
     // The page remembers its list, so Back from Check value returns to the one the card was opened in.
-    useEffect(() => { window.history.replaceState({ ...entryState(), movers: { window: period, direction, minPrice } }, ""); }, [period, direction, minPrice]);
+    useEffect(() => {
+        const movers: MoversQuery = { window: period, direction, minPrice };
+        window.history.replaceState({ ...entryState(), movers }, "");
+        saveQuery(movers);
+    }, [period, direction, minPrice]);
     useEffect(() => {
         const controller = new AbortController();
         setResult({ state: "loading" });
@@ -116,21 +122,24 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
         if (fromRail) requestAnimationFrame(() => document.querySelector(`[data-card="${key}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
     };
     const change = CHANGE_LABELS[period];
+    const title = direction === "up" ? "Biggest gainers" : "Biggest losers";
+    /** Gainers or losers: always in view, at every width. */
+    const directionTabs = <div className={styles.segment} role="group" aria-label="Direction">
+        {DIRECTIONS.map(({ value, label }) => <button key={value} type="button" data-direction={value} aria-pressed={direction === value} onClick={() => setDirection(value)}>
+            <Arrow direction={value} size={10} />{label}
+        </button>)}
+    </div>;
     const label = (row: MoverRow) => `${cardName(row)}, ${detailText(row)}: ${percent(row.changePct)}, ${money(row.previousPrice)} to ${money(row.price)}`;
 
     return <div className={styles.page} data-direction={direction}>
         {/* Tablet and desktop: a slim toolbar beside the title. */}
         <section className={styles.intro} data-layout="toolbar">
             <div className={styles.titles}>
-                <h1 className={styles.title}><Mark direction={direction} />Biggest movers</h1>
-                <p className={styles.subtitle}>Near Mint English cards, TCGplayer market price.{data?.generatedAt && <> <span>{updatedText(data.generatedAt)}</span></>}</p>
+                <h1 className={styles.title}><Mark direction={direction} />{title}</h1>
+                <p className={styles.subtitle}>Near Mint English cards, TCGplayer market price.{data?.generatedAt && <> <span>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</span></>}</p>
             </div>
             <div className={styles.controls}>
-                <div className={styles.segment} role="group" aria-label="Direction">
-                    {DIRECTIONS.map(({ value, label }) => <button key={value} type="button" data-direction={value} aria-pressed={direction === value} onClick={() => setDirection(value)}>
-                        <Arrow direction={value} size={10} />{label}
-                    </button>)}
-                </div>
+                {directionTabs}
                 <div className={styles.segment} role="group" aria-label="Time period">
                     {WINDOWS.map(value => <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}>{value === "24h" ? "24h" : WINDOW_LABELS[value]}</button>)}
                 </div>
@@ -140,14 +149,11 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
             </div>
         </section>
 
-        {/* Phones: the headline is the filter. */}
+        {/* Phones: gainers or losers on top; the headline picks the period. */}
         <section className={styles.intro} data-layout="sentence">
+            {directionTabs}
             <h1 className={styles.sentence}>
-                Cards{" "}
-                <Picker label="Direction" value={direction} options={DIRECTIONS} onChange={setDirection} className={styles.picker} menuClassName={styles.menu}>
-                    <span className={styles.inlinePick} data-tone="direction"><Arrow direction={direction} size={14} />{direction === "up" ? "rising" : "falling"}<Chevron /></span>
-                </Picker>{" "}
-                most over{" "}
+                <span className={styles.direction}>{title}</span> over{" "}
                 <Picker label="Time period" value={period} options={WINDOW_OPTIONS} onChange={setPeriod} className={styles.picker} menuClassName={styles.menu}>
                     <span className={styles.inlinePick}>{WINDOW_LABELS[period]}<Chevron /></span>
                 </Picker>
@@ -158,7 +164,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                     <span className={styles.inlinePick}>${minPrice} and up<Chevron /></span>
                 </Picker>
             </p>
-            {data?.generatedAt && <p className={styles.updated}>{updatedText(data.generatedAt)}</p>}
+            {data?.generatedAt && <p className={styles.updated}>{sinceText(data.generatedAt, period)} {updatedText(data.generatedAt)}</p>}
         </section>
 
         {result.state === "loading" && <div className={styles.loading} aria-busy="true" aria-label="Loading movers">
@@ -206,7 +212,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                                     <span className={styles.muted} title={detailText(row)}>{detailText(row)}</span>
                                 </span>
                                 <Spark values={row.spark} className={styles.colSpark} />
-                                <span className={styles.colPrice}>{money(row.price)}</span>
+                                <span className={styles.colPrice}>{money(row.price)}<span className={styles.phoneUsd}> {dollars(row.changeUsd)}</span></span>
                                 <strong className={styles.colPct}><Arrow direction={direction} size={10} />{percent(row.changePct)}</strong>
                                 <span className={styles.colUsd}>{dollars(row.changeUsd)}</span>
                                 <span className={styles.colSales}>{salesFor(row, period)}</span>
@@ -216,6 +222,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                         </li>; })}
                     </ol>
                     {!showAll && rows.length > 50 && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show 51 to {Math.min(100, rows.length)}</button>}
+                    {rows.length < 100 && rows.length === shown.length && <p className={styles.listEnd}>{listEndText(rows.length, direction, period, minPrice)}</p>}
                 </section>
             </main>
 

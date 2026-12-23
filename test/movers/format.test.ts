@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dollarMoves, dollars, money, percent, salesText, sparkPoints, updatedText, valueQuery } from "../../client/src/components/movers/format.ts";
+import { dollarMoves, dollars, listEndText, money, percent, salesText, sinceText, sparkPoints, updatedText, valueQuery } from "../../client/src/components/movers/format.ts";
 import type { MoverRow } from "../../shared/movers/types.ts";
 
 const row = (changeUsd: number, extra: Partial<MoverRow> = {}): MoverRow => ({ tcgplayerId: String(Math.abs(changeUsd) * 100 + 1), name: "Card", set: "Set", number: "1", printing: "Holofoil",
@@ -14,6 +14,8 @@ test("formats money, percent and dollar moves with real signs", () => {
     assert.equal(percent(64.4), "+64%");
     assert.equal(percent(-4.54), "\u22124.5%");
     assert.equal(percent(3), "+3%");
+    assert.equal(percent(-0.02), "\u22120.02%", "a tiny move never reads as 0%");
+    assert.equal(percent(0.1), "+0.1%");
     assert.equal(dollars(-12.5), "\u2212$12.50");
 });
 
@@ -25,10 +27,23 @@ test("updated text says today, yesterday, or the date", () => {
     assert.equal(updatedText(null, now), "");
 });
 
+test("since text names the day the changes are measured from", () => {
+    const at = "2026-12-23T13:10:04.551Z";
+    assert.equal(sinceText(at, "24h"), "Since Dec 22.");
+    assert.equal(sinceText(at, "7d"), "Since Dec 16.");
+    assert.equal(sinceText("2027-01-10T13:10:00Z", "30d"), "Since Dec 11.");
+    assert.equal(sinceText(null, "24h"), "");
+});
+
 test("sales text follows the window", () => {
     assert.equal(salesText(row(5), "7d"), "4 sales");
     assert.equal(salesText(row(5), "30d", true), "12 Near Mint sales this month");
     assert.equal(salesText(row(5, { sales7d: 1 }), "24h", true), "1 Near Mint sale this week");
+});
+
+test("a short list says it is every card that moved", () => {
+    assert.equal(listEndText(82, "down", "24h", 20), "That's all 82 cards at $20 and up that fell in the last 24 hours with enough sales to count.");
+    assert.equal(listEndText(1, "up", "30d", 500), "That's the only card at $500 and up that rose in the last 30 days with enough sales to count.");
 });
 
 test("dollar moves rank the same rows by dollars", () => {

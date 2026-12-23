@@ -54,8 +54,7 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     const stays = async name => { await on(name); await page.waitForTimeout(300); await on(name); };
 
     await tabs.getByRole("button", { name: "Movers" }).click();
-    await page.getByRole("button", { name: "Direction" }).click();
-    await page.getByRole("menuitemradio", { name: "Falling" }).click();
+    await page.getByRole("button", { name: "Losers" }).filter({ visible: true }).click();
     const row = page.locator('[data-card="86550-holofoil"]'), details = page.getByRole("region", { name: "Jirachi details" });
     await row.click();
     await details.getByRole("button", { name: "Check value" }).click();
@@ -86,10 +85,11 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     await stays("Find");
     await page.goBack(); await stays("Movers");
     await details.waitFor();
-    // Opened afresh, Movers starts on its usual list.
+    // Opened afresh, Movers shows the list last chosen, with no card open.
     await tabs.getByRole("button", { name: "Find" }).click(); await on("Find");
     await tabs.getByRole("button", { name: "Movers" }).click(); await on("Movers");
-    await page.locator('[data-card="2-holofoil"]').waitFor();
+    await page.locator('[data-card="86550-holofoil"]').waitFor();
+    assert.deepEqual([lists.at(-1).direction, lists.at(-1).window], ["down", "24h"]);
     assert.equal(await page.getByRole("region", { name: /details$/ }).count(), 0);
     assert.deepEqual(errors, []);
 });
