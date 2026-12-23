@@ -21,7 +21,7 @@ import { byWorth, flipParameters, type FlipCandidate } from "./search.ts";
 // first), match each listing to its exact card and condition, then price the cards that look cheap.
 
 /** Pricing a card reads its recorded sales, up to 121 credits, so only likely flips are priced, and the nearest few whatever they cost. */
-export const PRICED_CARDS = 12;
+export const PRICED_CARDS = 8;
 export const NEAREST_PRICED = 3;
 /** The most PKMNPrices credits one flip search may spend, finding and pricing together. */
 export const FLIP_CREDIT_CAP = 1_000;
@@ -72,13 +72,13 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
         let stopped = false, answered = 0;
 
         const eBay = createLimiter(5);
-        const groups = (await Promise.all(wanted.map(candidate => eBay(async () => {
+        const read = (await Promise.all(wanted.map(candidate => eBay(async () => {
             if (stopped) return [];
             signal?.throwIfAborted();
             try {
                 const page = await browse(flipParameters(candidate, target), signal);
                 answered++;
-                return groupsOf(candidate, matchListings(page.itemSummaries ?? [], candidate.printings, target, now(), quoteShipping));
+                return [{ candidate, matched: matchListings(page.itemSummaries ?? [], candidate.printings, target, now(), quoteShipping) }];
             } catch (error) {
                 signal?.throwIfAborted();
                 failures.push(error);
@@ -88,6 +88,9 @@ export async function findFlips(query: string, searchId: string, signal?: AbortS
             }
         })))).flat();
         if (wanted.length && !answered) throw failures[0];
+        // A listing two cards' searches both claimed counts once, as the cheaper card.
+        const claimed = new Set<string>();
+        const groups = read.reverse().flatMap(({ candidate, matched }) => groupsOf(candidate, matched.filter(({ listing }) => !claimed.has(listing.itemId) && claimed.add(listing.itemId)))).reverse();
 
         const promising = groups.map(group => ({ group, ratio: reach(group) })).filter((row): row is { group: Group; ratio: number } => row.ratio !== null)
             .sort((a, b) => a.ratio - b.ratio).filter(({ ratio }, index) => index < NEAREST_PRICED || ratio <= SLACK).slice(0, PRICED_CARDS);

@@ -6,6 +6,8 @@ import { daysToSell, flip, mostToPay, rankFlips, saleProceeds, type Flip, type F
 
 export interface FlipListing {
     itemId: string;
+    /** The seller's own title. */
+    title?: string;
     url: string;
     itemCents: Cents;
     /** Null when the listing hasn't quoted shipping. */

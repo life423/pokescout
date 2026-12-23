@@ -2,7 +2,7 @@ import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { sellerSetName } from "../../shared/sets.ts";
 import type { CardPrinting } from "../../shared/market-value.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
-import type { FlipKind, FlipPrinting } from "./match.ts";
+import { TOO_CHEAP, type FlipKind, type FlipPrinting } from "./match.ts";
 
 // The eBay side of a flip search: one Browse call per card, most valuable card first.
 
@@ -34,7 +34,7 @@ export function flipQuery({ name, number, set }: CardPrinting, target: FlipKind)
 export function flipParameters(card: FlipCandidate, target: FlipKind): URLSearchParams {
     const prices = guides(card);
     // Far below the cheapest price are proxies, code cards and other cards; far above the best one nothing affects a flip.
-    const low = Math.floor(Math.min(...prices) / 4), high = target.kind === "raw" ? Math.ceil(worth(card) * 1.5) : "";
+    const low = Math.floor(Math.min(...prices) * (target.kind === "raw" ? TOO_CHEAP : .25)), high = target.kind === "raw" ? Math.ceil(worth(card) * 1.5) : "";
     const range = prices.length ? `,price:[${low}..${high}],priceCurrency:USD` : "";
     return new URLSearchParams({
         q: flipQuery(card.printings[0]!.printing, target), category_ids: "183454", sort: "price",

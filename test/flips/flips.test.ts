@@ -32,10 +32,10 @@ const match = (titles: string[], printings: FlipPrinting[], target: Parameters<t
 
 test("a title must name the exact card, printing and condition", () => {
     const charizard = card("Charizard", "4/102", "Base Set");
-    const right = ["Charizard 4/102 Base Set Holo NM", "Pokemon Charizard Base Set #4 Lightly Played", "1999 Charizard 004/102 Near Mint"];
-    assert.deepEqual(match(right, [charizard]).map(row => row?.condition), ["NM", "LP", "NM"]);
+    const right = ["Charizard 4/102 Base Set Holo NM", "Pokemon Charizard Base Set #4 Lightly Played", "1999 Charizard 004/102 Near Mint", "Pokemon Base Set 4/102 Charizard MP"];
+    assert.deepEqual(match(right, [charizard]).map(row => row?.condition), ["NM", "LP", "NM", "MP"]);
     const wrong = ["Charizard 4/102 Base Set Holo", "Dark Charizard 4/82 Team Rocket NM", "Charizard Base Set 2 4/130 NM", "Charizard 4/102 Celebrations Classic Collection NM",
-        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard 4/102 creased", "Blastoise 2/102 Base Set NM"];
+        "Charizard 4 NM holo", "Charizard 4/102 1st Edition NM", "Charizard 4/102 PSA 8 NM", "Charizard 4/102 Japanese NM", "Charizard 4/102 proxy NM", "Charizard Holofoil [CCC - 4/102] LP", "Charizard [4/102] NM Holofoil", "Charizard Base Set 2 4/102 NM", "Charizard 4/102 Base Set Portugese NM", "Charizard 4/102 creased", "Blastoise 2/102 Base Set NM"];
     match(wrong, [charizard]).forEach((row, index) => assert.equal(row, undefined, wrong[index]));
     assert.equal(match(["Charizard G Lv.X 143/147 Supreme Victors LP"], [card("Charizard G LV.X", "143/147", "Supreme Victors")])[0]?.condition, "LP");
 });
@@ -45,15 +45,22 @@ test("only live Buy It Now copies from well-rated sellers count, each once", () 
     const items = [good, good, item(title, 60, { buyingOptions: ["AUCTION"] }), item(title, 60, { itemGroupType: "SELLER_DEFINED_VARIATIONS" }), item(title, 60, { itemEndDate: "2026-12-22T17:00:00.000Z" }),
         item(title, 60, { seller: { feedbackPercentage: "91.0" } }), item(title, 60, { price: { value: "60", currency: "CAD" } })];
     const found = matchListings(items, [card("Charizard", "4/102", "Base Set")], { kind: "raw" }, NOW, () => null);
-    assert.deepEqual(found.map(row => row.listing), [{ itemId: good.itemId, url: `https://www.ebay.com/itm/${good.itemId.split("|")[1]}`, itemCents: 6000, shippingCents: null, acceptsOffers: true }]);
+    assert.deepEqual(found.map(row => row.listing), [{ itemId: good.itemId, title, url: `https://www.ebay.com/itm/${good.itemId.split("|")[1]}`, itemCents: 6000, shippingCents: null, acceptsOffers: true }]);
 });
 
 test("printings are told apart, and a silent title counts as the cheaper one", () => {
     const plain = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "unlimited", variant: "Unlimited" }, { NM: 20 });
-    const first = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "first-edition", variant: "1st Edition" }, { NM: 200 });
-    assert.deepEqual(match(["Pikachu 58/102 NM", "Pikachu 58/102 1st Edition NM"], [first, plain]).map(row => row?.printing.variant), ["Unlimited", "1st Edition"]);
+    const first = card("Pikachu", "58/102", "Base Set", { finish: "non-holo", edition: "first-edition", variant: "1st Edition" }, { NM: 90 });
+    assert.deepEqual(match(["Pikachu 58/102 Base Set NM", "Pikachu 58/102 1st Edition NM"], [first, plain]).map(row => row?.printing.variant), ["Unlimited", "1st Edition"]);
     const holo = card("Mew", "8/64", "Jungle"), reverse = card("Mew", "8/64", "Jungle", { finish: "reverse-holo", variant: "Reverse Holofoil" }, { NM: 300 });
     assert.deepEqual(match(["Mew 8/64 NM", "Mew 8/64 Reverse Holo NM"], [reverse, holo]).map(row => row?.printing.finish), ["holo", "reverse-holo"]);
+});
+
+test("Shadowless must be stated, and a copy far under the usual price isn't that card", () => {
+    const shadowless = card("Raichu", "14/102", "Base Set (Shadowless)", { edition: "shadowless" });
+    assert.deepEqual(match(["Raichu 14/102 Holo Base Set WOTC Unlimited NM", "Raichu 14/102 Base Set NM", "Raichu 14/102 Base Set Shadowless NM"], [shadowless]).map(Boolean), [false, false, true]);
+    const rows = matchListings([item("Mew 8/64 Jungle NM", 39), item("Mew 8/64 Jungle NM", 41), item("Mew 8/64 Jungle LP", 39)], [card("Mew", "8/64", "Jungle")], { kind: "raw" }, NOW, () => 0);
+    assert.deepEqual(rows.map(row => [row.condition, row.listing.itemCents]), [["LP", 3900], ["NM", 4100]]);
 });
 
 test("a slab search takes only that grader and grade", () => {
@@ -67,7 +74,7 @@ test("the eBay search names the card once, both ways its number is written, and 
     assert.equal(flipQuery(umbreon.printing, { kind: "raw" }), "umbreon ex (60/131,060/131,Prismatic Evolutions)");
     const parameters = flipParameters({ cardId: 7, printings: [umbreon] }, { kind: "raw" });
     assert.equal(parameters.get("sort"), "price");
-    assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{4000},price:[20..150],priceCurrency:USD");
+    assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{4000},price:[32..150],priceCurrency:USD");
 });
 
 function market(count: number, overrides: Partial<FlipDependencies> = {}) {
@@ -78,7 +85,7 @@ function market(count: number, overrides: Partial<FlipDependencies> = {}) {
         browse: async parameters => {
             const number = /\((\d+\/200)/.exec(parameters.get("q")!)![1]!;
             calls.browse.push(number);
-            return { itemSummaries: [item(`Pikachu ${number} Test Set NM`, 40), item(`Pikachu ${number} Test Set NM`, 110)] };
+            return { itemSummaries: [item(`Pikachu ${number} Test Set NM`, 50), item(`Pikachu ${number} Test Set NM`, 110)] };
         },
         quoteShipping: () => 5,
         prices: async printing => { calls.priced.push(printing.number); return { prices: { NM: { cents: 12_000, source: "pokescout", sales: 40, windowDays: 30 } }, image: null }; },
@@ -101,7 +108,7 @@ test("a search reads the most valuable cards first, never past 30 eBay calls, an
     assert.equal(result.partial, undefined);
     const best = bestCards(result.cards.map(entry => cardFlips(entry)));
     assert.equal(best.length, PRICED_CARDS);
-    assert.equal(best[0]!.best!.copy.itemCents, 4000);
+    assert.equal(best[0]!.best!.copy.itemCents, 5000);
 });
 
 test("a search that hits a limit finishes with what it has; one that found nothing fails", async () => {
@@ -170,4 +177,25 @@ test("the route stays off until it's enabled, and checks its input", async t => 
     assert.equal((await post("/on", { query: "x" })).status, 400);
     assert.deepEqual(await (await post("/on", { query: "  Base   Set " })).json(), { label: "Base Set", cards: [] });
     assert.equal(searched, 1);
+});
+
+test("a listing two cards both claim counts once", async () => {
+    const { dependencies } = market(1);
+    const two = [100, 200].map((price, index) => ({ cardId: index + 1, printings: [card("Pikachu", "1/200", "Test Set", { catalogId: `pkmnprices-${index + 1}` }, { NM: price })] }));
+    const shared = item("Pikachu 1/200 Test Set NM", 90);
+    const result = await findFlips("test set", SEARCH, undefined, { ...dependencies, catalog: async () => ({ label: "Test Set", target: { kind: "raw" }, cards: two }), browse: async () => ({ itemSummaries: [shared] }) });
+    assert.deepEqual(result.cards.map(entry => entry.id), ["pkmnprices-1-holo-NM"]);
+});
+
+test("a set's gallery cards come with it", async () => {
+    const detail = JSON.parse(await readFile("test/fixtures/value/charizard-base-detail.json", "utf8"));
+    const lists: string[] = [];
+    await flipCatalog("Crown Zenith", undefined, { find: async () => { throw new Error("not a card"); }, printings: async () => [], get: async (path: string) => {
+        if (path.startsWith("/sets?")) return { data: [{ id: 1, name: "Crown Zenith: Galarian Gallery" }, { id: 2, name: "Crown Zenith" }, { id: 3, name: "Zenith" }] };
+        if (!path.startsWith("/cards?")) return detail;
+        lists.push(path);
+        return { data: [] };
+    } });
+    assert.deepEqual(lists.map(path => /set_id=(\d+)/.exec(path)![1]), ["1", "2"]);
+    assert.ok(lists.every(path => path.includes("per_page=15")));
 });

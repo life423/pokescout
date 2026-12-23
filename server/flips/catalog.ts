@@ -17,6 +17,8 @@ import { byWorth, type FlipCandidate } from "./search.ts";
 
 /** A cheaper card can't clear the smallest useful profit after postage and fees. */
 export const MIN_CARD_PRICE = 20;
+/** Subsets the catalog files as sets of their own, though they came in the same packs. */
+const SUBSETS = ["galarian gallery", "trainer gallery", "classic collection", "shiny vault", "radiant collection"];
 export interface FlipCatalog { label: string; target: FlipKind; cards: FlipCandidate[] }
 export interface CatalogDependencies { get: (path: string, maxAgeHours?: number) => Promise<unknown>; find: typeof findCardForValue; printings: typeof printingOptions }
 
@@ -43,13 +45,13 @@ export async function flipCatalog(query: string, signal?: AbortSignal, { get, fi
     let target: FlipKind = slab ? { kind: "graded", ...slab, qualifier: null } : { kind: "raw" };
     const key = setKey(catalogSetName(text));
     const sets = key ? rows(await get("/sets?" + new URLSearchParams({ name: key, language: "English", per_page: "8", page: "1" }), 24 * 7))
-        .filter(set => typeof set.name === "string" && setKey(set.name) === key) : [];
+        .filter(set => typeof set.name === "string" && [key, ...SUBSETS.map(subset => `${key} ${subset}`)].includes(setKey(set.name))) : [];
     signal?.throwIfAborted();
     let label = query, ids: number[], wanted: ((entry: FlipPrinting) => boolean) | null = null;
     if (sets.length) {
-        label = String(sets[0]!.name).replace(/^[a-z0-9]+:\s*/i, "");
+        label = String((sets.find(set => setKey(set.name) === key) ?? sets[0]!).name).replace(/^[a-z0-9]+:\s*/i, "");
         const lists = await Promise.all(sets.map(set => get("/cards?" + new URLSearchParams({ set_id: String(set.id), language: "English", currency: "usd",
-            condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(EBAY_SEARCH_CALL_CAP), page: "1" }), 24)));
+            condition: "Near Mint", min_price: String(MIN_CARD_PRICE), sort: "price_desc", per_page: String(Math.ceil(EBAY_SEARCH_CALL_CAP / sets.length)), page: "1" }), 24)));
         ids = lists.flatMap(list => rows(list).map(row => row.id as number));
     } else {
         // "Umbreon VMAX 215/203" already says which card; anything looser goes to the finder, which may use AI.
