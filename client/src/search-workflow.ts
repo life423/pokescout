@@ -1,5 +1,5 @@
 import type { SearchListing } from "../../shared/card-search.ts";
-import type { ConditionAssessment } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment } from "../../shared/listing-review.ts";
 import type { InspectedArea } from "./search-progress-view.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { excludedReview, type ReviewEntry } from "../../shared/search-pipeline.ts";
@@ -92,6 +92,8 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
             : { verdict: "fail", note: review.warnings[0] ?? "Outside your search" };
     }
     if (!excludedReview(review)) {
+        if (review.identityStatus === "confirmed" && review.conditionStatus === "complete" && review.warnings?.includes(CONDITION_OUTSIDE_SEARCH))
+            return { verdict: "fail", note: "Different condition" };
         if (review.identityStatus === "unresolved" || review.conditionStatus === "insufficient-evidence" ||
             review.conditionStatus === "failed" || review.reviewStage === "condition" && review.eligibleForComparison === false)
             return { verdict: "unchecked", note: "Not confirmed" };

@@ -681,7 +681,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
         return outcome(data.partialReason || unusableAssessments.size || failedListings.size ? "partial" : "complete",
             failedListings.size ? "These deals compare the completed reviews; the search is incomplete and saved work is retained." :
-            unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? " was" : "s were"} excluded. These deals compare the completed photo assessments.`
+            unusableAssessments.size ? `${unusableAssessments.size} listing${unusableAssessments.size === 1 ? "" : "s"} had no usable photo check and ${unusableAssessments.size === 1 ? "was" : "were"} left out. These deals compare the rest.`
                 : data.partialReason === "ebay-rate-limited" ? "eBay limited the search before all pages loaded. These deals compare the listings received."
                 : data.partialReason ? "The search is incomplete. These deals compare the completed reviews." : "");
     } catch (error) {

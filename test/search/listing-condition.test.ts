@@ -212,22 +212,24 @@ test("[critical:mint] ungraded search uses final photo grades for separate and c
             const checked = normalizeSavedCondition({ name: "Dragonair", grader: "raw", condition }, review);
             assert.equal(checked.conditionAssessment?.condition, grade >= 9 ? "mint" : grade >= 7 ? "near-mint" : "lightly-played");
             assert.equal(checked.eligibleForComparison, condition === "mint" ? grade >= 9 :
-                condition === "near-mint" ? grade === 7 || grade === 8 : condition === "mint-or-near-mint" ? grade >= 7 : true);
+                condition === "near-mint" || condition === "mint-or-near-mint" ? grade >= 7 : true);
         }
     }
 });
 
-test("[critical:mint] exact collector filters never fall back to a neighbouring condition", () => {
+test("[critical:mint] collector filters never fall back to a worse condition, and only Near Mint takes a better one", () => {
     const conditions = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"] as const;
     for (const filter of conditions) {
         assert.ok(rawConditionFilters.includes(filter));
         for (const [index, condition] of conditions.entries()) {
-            assert.equal(matchesRawCondition(filter, { grade: [9, 8, 6, 5, 4, 2][index]!, condition }), condition === filter);
+            assert.equal(matchesRawCondition(filter, { grade: [9, 8, 6, 5, 4, 2][index]!, condition }),
+                condition === filter || filter === "near-mint" && condition === "mint");
         }
         assert.equal(matchesRawCondition(filter, null), false);
     }
     assert.equal(matchesRawCondition("mint", { condition: "mint", grade: 8 }), false);
     assert.equal(matchesRawCondition("mint", { condition: "near-mint", grade: 9 }), false);
+    assert.equal(matchesRawCondition("near-mint", { condition: "mint", grade: 8 }), false);
 });
 
 test("[critical:mint] a minor back defect alone prevents a Mint claim without hiding the supported grade", () => {

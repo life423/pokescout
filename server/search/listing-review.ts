@@ -5,7 +5,7 @@ import { assessmentKey, assessmentRow, sharedAssessment } from "../db/shared-ass
 import { listingRows, observe, withReviewCost } from "../db/observations.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
-import { isAddedStamp, variantStampState } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, isAddedStamp, variantStampState } from "../../shared/listing-review.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ResolvedListingQuestion, ResolvedListingIdentity, ConditionAssessment, ListingReviewMode, ListingOfferRefresh, PrintingAssessment } from "../../shared/listing-review.ts";
 import type { CardSearchRequest } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
@@ -666,7 +666,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         "stock-photo": "A photo may be a stock image; it does not establish the actual copy for sale." };
     for (const issue of effectiveIssues) warnings.push(issueText[issue]);
     if (printing) warnings.push(...printing.reasons);
-    if (criteria.grader === "raw" && conditionSupported && !conditionMatches) warnings.push("The visible condition does not meet your selected condition.");
+    if (criteria.grader === "raw" && conditionSupported && !conditionMatches) warnings.push(CONDITION_OUTSIDE_SEARCH);
     const internalConflict = FIELDS.some(field => {
         const values = effectiveObservations.filter(item => item.field === field);
         return values.some((item, index) => values.slice(index + 1).some(other => conflicts(field, item.value, other.value)));

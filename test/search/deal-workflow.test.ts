@@ -793,7 +793,7 @@ test("reused failed assessments keep comparison coverage partial without a repla
     };
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "partial");
-    assert.match(outcome.note, /1 listing was excluded/);
+    assert.match(outcome.note, /^1 listing had no usable photo check and was left out\./);
     assert.deepEqual(outcome.evaluation?.evaluatedListingIds, [f.rows[1]!.id]);
     assert.deepEqual(f.calls.filter(call => call.id === f.rows[0]!.id).map(call => call.stage), ["initial"]);
 });

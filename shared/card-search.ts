@@ -19,7 +19,8 @@ export function matchesRawCondition(filter: RawConditionFilter = "any", assessme
     if (filter === "moderately-played-or-better") return ["mint", "near-mint", "lightly-played", "moderately-played"].includes(condition);
     const mint = grade >= 9 && condition === "mint";
     const near = grade >= 7 && grade < 9 && condition === "near-mint";
-    return filter === "mint-or-near-mint" ? mint || near : filter === "mint" ? mint : filter === "near-mint" && near;
+    // A Mint copy is more than a Near Mint search asked for, so it counts there too.
+    return filter === "mint" ? mint : (filter === "near-mint" || filter === "mint-or-near-mint") && (mint || near);
 }
 
 export interface CardSearchRequest {

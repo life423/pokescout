@@ -14,7 +14,7 @@ import styles from "./SearchChoices.module.css";
 type Finish = keyof typeof finishLabels;
 const FINISHES = Object.keys(finishLabels) as Finish[];
 const finishNotes: Record<Finish, string> = { holo: "Shiny picture", "reverse-holo": "Shiny border", "non-holo": "No shine" };
-const WEAR: [RawConditionFilter, string][] = [["mint", "PSA 9–10 look"], ["near-mint", "PSA 7–8 look"], ["lightly-played", "Small wear"], ["moderately-played", "Clear wear"], ["heavily-played", "Rough"], ["damaged", "Creased, torn"]];
+const WEAR: [RawConditionFilter, string][] = [["mint", "PSA 9–10 look"], ["near-mint", "PSA 7+ look"], ["lightly-played", "Small wear"], ["moderately-played", "Clear wear"], ["heavily-played", "Rough"], ["damaged", "Creased, torn"]];
 const AMOUNTS = ["50", "100", "200", "300", "500", "1000"];
 
 // Where early cards print the marks that tell their editions apart, measured on Raichu 14/102's scans.

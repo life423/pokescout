@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { photoCheckNote } from "../../client/src/search-workflow.ts";
+import { CONDITION_OUTSIDE_SEARCH } from "../../shared/listing-review.ts";
 import type { ListingReview } from "../../shared/listing-review.ts";
 
 const review = (fields: Partial<ListingReview>) => ({ result: { analysisOutcome: "assessed", verdict: "likely-match", ...fields } as ListingReview });
@@ -13,6 +14,14 @@ test("only supported progress gets a green check, even when a review produced a 
     ]) assert.equal(photoCheckNote(entry).verdict, "unchecked");
     assert.equal(photoCheckNote(review({ reviewStage: "identity", identityStatus: "confirmed" })).verdict, "pass");
     assert.equal(photoCheckNote(review({ reviewStage: "condition", conditionStatus: "complete", eligibleForComparison: true })).verdict, "pass");
+});
+
+test("the right card in another condition is ruled out for that, never left unsure", () => {
+    const worn = { reviewStage: "condition", identityStatus: "confirmed", conditionStatus: "complete", eligibleForComparison: false, warnings: [CONDITION_OUTSIDE_SEARCH] } as const;
+    assert.deepEqual(photoCheckNote(review({ ...worn, warnings: [...worn.warnings] })), { verdict: "fail", note: "Different condition" });
+    // Still open: which card it is, or what condition the photos show.
+    assert.equal(photoCheckNote(review({ ...worn, warnings: [...worn.warnings], identityStatus: "unresolved" })).verdict, "unchecked");
+    assert.equal(photoCheckNote(review({ ...worn, warnings: [] })).verdict, "unchecked");
 });
 
 test("the progress strip gives each checked listing a calm, plain reason", () => {
