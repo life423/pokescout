@@ -41,6 +41,15 @@ test("Grade records keep the two hashes, note and answers without user ID or ima
     assert.doesNotMatch(JSON.stringify(row), /PRIVATE_OWNER|base64/);
     assert.equal(new Set(row.data.photoHashes as string[]).size, 2);
 });
+test("A grade record keeps the AI's own grade beside the one our wear limits allow", () => {
+    const finding = { area: "surface", severity: "moderate", detail: "Scratches", photoIndices: [1, 3] };
+    const row = gradeRow("owner", { id: "grade", psa: 5, cgc: 5.5 } as PhotoGradeResult, null, ["a"],
+        { conditionAssessment: { grade: 7, cgcGrade: 7.5, condition: "near-mint", findings: [finding] } });
+    assert.equal(row.data.psa, 5);
+    const reading = row.data.reading as { psa: number; cgc: number; findings: unknown[] };
+    assert.deepEqual([reading.psa, reading.cgc, reading.findings], [7, 7.5, [finding]]);
+    assert.equal("reading" in gradeRow("owner", { id: "grade" } as PhotoGradeResult, null, ["a"], null).data, false);
+});
 test("a missed listing is not grouped with a reviewed alternative", () => {
     assert.equal(decision(undefined, false, "ceiling"), "ceiling");
     assert.equal(decision(undefined, false, "timeout"), "timeout");

@@ -124,7 +124,7 @@ export function photoGradeRoutes(overrides: Partial<Dependencies> = {}) {
                     result.savedToGrades = true;
                 } catch { console.error("Could not save a personal grade."); }
             }
-            void auditGrade(() => gradeRow(user.id, result, photos.notes ?? null, photos.images));
+            void auditGrade(() => gradeRow(user.id, result, photos.notes ?? null, photos.images, validAnswer ? run.output : null));
             // A malformed upstream answer says nothing about the photos.
             // Preserve the draft and let the user choose whether to retry it.
             if (!validAnswer) {
