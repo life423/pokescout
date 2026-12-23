@@ -132,17 +132,17 @@ test("an old saved answer counts only when it saw the stamp", async () => {
 });
 
 test("a TCGdex card whose only picture is another edition borrows PKMNPrices' picture of the same card", async () => {
-    const vaporeon: CatalogChoice = { catalogId: "tcgdex-base2-12", name: "Vaporeon", number: "12/64", set: "Jungle", year: 1999, finishes: ["holo"],
-        image: "https://assets.tcgdex.net/en/base/base2/12/high.webp" };
-    const image = "https://images.pkmnprices.com/cards/vaporeon.webp", asked: unknown[] = [];
+    const wigglytuff: CatalogChoice = { catalogId: "tcgdex-base2-16", name: "Wigglytuff", number: "16/64", set: "Jungle", year: 1999, finishes: ["holo"],
+        image: "https://assets.tcgdex.net/en/base/base2/16/high.webp" };
+    const image = "https://images.pkmnprices.com/cards/wigglytuff.webp", asked: unknown[] = [];
     const preferred = async (query: unknown) => { asked.push(query); return { status: "matched" as const, truncated: false, candidates: [
-        { ...vaporeon, provider: "PKMNPrices" as const, catalogId: "pkmnprices-9", number: "28/64", image: image + "?non-holo" },
-        { ...vaporeon, provider: "PKMNPrices" as const, catalogId: "pkmnprices-8", image }] }; };
-    const [card] = await withCatalogPhotoEditions([vaporeon], undefined, async url => read(url === image ? "absent" : "present", "present"), "unlimited",
+        { ...wigglytuff, provider: "PKMNPrices" as const, catalogId: "pkmnprices-9", number: "28/64", image: image + "?non-holo" },
+        { ...wigglytuff, provider: "PKMNPrices" as const, catalogId: "pkmnprices-8", image }] }; };
+    const [card] = await withCatalogPhotoEditions([wigglytuff], undefined, async url => read(url === image ? "absent" : "present", "present"), "unlimited",
         (choice, signal) => backupCatalogPhoto(choice, signal, { preferred }), async () => {});
-    assert.deepEqual(asked, [{ name: "Vaporeon", set: "Jungle", number: "12/64" }]);
+    assert.deepEqual(asked, [{ name: "Wigglytuff", set: "Jungle", number: "16/64" }]);
     assert.deepEqual(catalogPhotosForEdition(card!, "unlimited"), [image]);
-    assert.equal(await backupCatalogPhoto(vaporeon, undefined, { preferred: async () => { throw new Error("no credits left"); } }), undefined);
+    assert.equal(await backupCatalogPhoto(wigglytuff, undefined, { preferred: async () => { throw new Error("no credits left"); } }), undefined);
 });
 
 test("Base Set holos show their inspected Unlimited scan without a lookup, and Shadowless never borrows it", async () => {

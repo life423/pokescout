@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { resolveMoverImages, type ImageCache, type ImageCacheDocument } from "../../server/movers/images.ts";
 import { localIds, nameWords, setCandidates, tcgdexImageLookup } from "../../server/movers/tcgdex-images.ts";
-import { fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
+import { fossilLaprasUnlimitedPhoto, printingPhoto } from "../../shared/catalog-photo.ts";
 import { PHOTO_CHECK } from "../../server/search/catalog-photo-edition.ts";
 import { emptyLists, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
@@ -73,7 +73,7 @@ test("PKMNPrices and TCGdex are asked at the same time; TCGdex fills a card PKMN
 
 test("on two-edition WOTC cards a picture shows only on its own edition's row; a reviewed scan wins", async () => {
     const rows = [
-        row("10", { name: "Vaporeon", set: "Jungle", number: "12/64", printing: "Unlimited Holofoil" }),
+        row("10", { name: "Wigglytuff", set: "Jungle", number: "16/64", printing: "Unlimited Holofoil" }),
         row("11", { name: "Snorlax", set: "Jungle", number: "11/64", printing: "1st Edition Holofoil" }),
         row("12", { name: "Lapras (10)", set: "Fossil", number: "10/62", printing: "Unlimited Holofoil" }),
     ];
@@ -89,7 +89,7 @@ test("on two-edition WOTC cards a picture shows only on its own edition's row; a
     const result = await resolveMoverImages(snap(rows), { cache: m.cache, lookup: async () => { throw new Error("cached"); }, backup, label, log: async () => {}, now });
     assert.deepEqual(asked.sort(), ["10", "11"], "the reviewed Lapras scan needs no backup");
     assert.deepEqual(pictures(result.snapshot), [dex("base/x/10"), null, fossilLaprasUnlimitedPhoto],
-        "TCGdex's Unlimited scan fills Unlimited Vaporeon; 1st Edition Snorlax keeps its placeholder (no confirmed 1st Edition photo)");
+        "TCGdex's Unlimited scan fills Unlimited Wigglytuff; 1st Edition Snorlax keeps its placeholder (no confirmed 1st Edition photo)");
     // Next run: nothing asked again.
     const again = await resolveMoverImages(snap(rows), { cache: m.cache, lookup: async () => { throw new Error("cached"); },
         backup: async () => { throw new Error("cached"); }, label: async () => { throw new Error("checked once"); }, log: async () => {}, now });
@@ -97,7 +97,7 @@ test("on two-edition WOTC cards a picture shows only on its own edition's row; a
 });
 
 test("a failed edition check (no spending lease yet) makes the scheduler try the fill again soon", async () => {
-    const rows = [row("20", { name: "Vaporeon", set: "Jungle", number: "12/64", printing: "Unlimited Holofoil" })];
+    const rows = [row("20", { name: "Wigglytuff", set: "Jungle", number: "16/64", printing: "Unlimited Holofoil" })];
     let saved: MoversSnapshot | null = snap(rows);
     const store = { async load() { return saved; }, async save(next: MoversSnapshot) { saved = next; } };
     let refuse = true;
@@ -115,10 +115,10 @@ test("a failed edition check (no spending lease yet) makes the scheduler try the
 });
 
 test("a picture an older check called Unlimited is checked again, and hidden until it is", async () => {
-    const rows = [row("20", { name: "Raichu (14)", set: "Fossil", number: "14/62", printing: "Unlimited Holofoil", imageUrl: stock(20) }),
-        row("21", { name: "Articuno (2)", set: "Fossil", number: "02/62", printing: "1st Edition Holofoil" })];
+    const rows = [row("20", { name: "Magneton (11)", set: "Fossil", number: "11/62", printing: "Unlimited Holofoil", imageUrl: stock(20) }),
+        row("21", { name: "Moltres (12)", set: "Fossil", number: "12/62", printing: "1st Edition Holofoil" })];
     const old = { checkedAt: now().toISOString() };
-    const m = memory({ version: 1, entries: { "20": { ...old, url: stock(20), edition: "unlimited", backup: { ...old, url: dex("base/base3/14"), edition: "unlimited" } },
+    const m = memory({ version: 1, entries: { "20": { ...old, url: stock(20), edition: "unlimited", backup: { ...old, url: dex("base/base3/11"), edition: "unlimited" } },
         "21": { ...old, url: stock(21), edition: "first-edition" } } });
     const run = (label: (url: string) => Promise<"first-edition" | "unlimited">) => resolveMoverImages(snap(rows), { cache: m.cache,
         lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); }, label, log: async () => {}, now });
@@ -126,8 +126,21 @@ test("a picture an older check called Unlimited is checked again, and hidden unt
     assert.deepEqual(pictures(failed.snapshot), [null, stock(21)], "a blank until the check works; the stamp it saw still counts");
     const asked: string[] = [];
     const fixed = await run(async url => { asked.push(url); return "first-edition"; });
-    assert.deepEqual(asked, [stock(20), dex("base/base3/14")]);
+    assert.deepEqual(asked, [stock(20), dex("base/base3/11")]);
     assert.deepEqual(pictures(fixed.snapshot), [null, stock(21)]);
     await run(async () => { throw new Error("checked once"); });
     assert.equal(m.current().entries["20"]!.edition, "first-edition");
+});
+
+test("the early-set Unlimited cards Movers lists have an inspected picture, whatever the punctuation", async () => {
+    const rows = [["Jolteon (4)", "Jungle", "04/64"], ["Gengar (20)", "Fossil", "20/62"], ["Light Jolteon", "Neo Destiny", "48/105"], ["Lt. Surge's Jolteon", "Gym Challenge", "028/132"]]
+        .flatMap(([name, set, number], i) => ["Unlimited", "1st Edition"].map(printing => row(String(30 + i), { name, set, number, printing })));
+    const m = memory({ version: 1, entries: Object.fromEntries(rows.map(r => [r.tcgplayerId, { url: null, checkedAt: now().toISOString(), backup: { url: null, checkedAt: now().toISOString() } }])) });
+    const result = await resolveMoverImages(snap(rows), { cache: m.cache, lookup: async () => { throw new Error("cached"); }, backup: async () => { throw new Error("cached"); },
+        label: async () => { throw new Error("inspected"); }, log: async () => {}, now });
+    const shown = pictures(result.snapshot);
+    assert.ok(shown.every((url, i) => url?.startsWith(i % 2 ? "https://assets.tcgdex.net/en/" : "https://storage.googleapis.com/images.pricecharting.com/")), String(shown));
+    assert.equal(shown[7], "https://assets.tcgdex.net/en/gym/gym2/28/high.webp");
+    // Holo Gengar 5/62 is another card.
+    assert.equal(printingPhoto({ name: "Gengar", set: "Fossil", number: "5/62" }, "unlimited"), null);
 });
