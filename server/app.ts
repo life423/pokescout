@@ -1,6 +1,6 @@
 import { flushObservations } from "./db/observations.ts";
 import "dotenv/config";
-import { startSpendingLease } from "./lib/spending-lease.ts";
+import { spendingLeaseSettled, startSpendingLease } from "./lib/spending-lease.ts";
 import http from "node:http";
 import path from "node:path";
 import express from "express";
@@ -135,6 +135,15 @@ const auctionSniper = createSniperScheduler({
     readQuote: readSniperQuote,
     submitSandbox: submitSandboxBid,
 });
+// A lookup, grade or search that arrives while an update is still taking over waits for it, so it doesn't fail.
+app.use(["/api/photo-grade", "/api/value", "/api/auctions", "/api/card-search"], async (_req, res, next) => {
+    const gone = new AbortController();
+    const leave = () => gone.abort();
+    res.once("close", leave);
+    await spendingLeaseSettled({ signal: gone.signal });
+    res.off("close", leave);
+    if (!gone.signal.aborted) next();
+});
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
 app.use("/api/my-grades", gradeHistoryRoutes());
 app.use("/api/value", valueRoutes());
@@ -227,6 +236,8 @@ if (isProduction) {
     app.use(vite.middlewares);
 }
 
+/** How long a stopping app waits for open requests. Azure ends the container about 30 seconds after asking it to stop. */
+const ANSWERS_WAIT_MS = 15_000;
 async function stopServer() {
     if (shutdown.signal.aborted) return;
     shutdown.abort();
@@ -235,6 +246,9 @@ async function stopServer() {
     moversSchedule?.stop();
     server.close();
     if (secondaryServer?.listening) secondaryServer.close();
+    // Answers already being worked out are finished and sent first: a value lookup spends much of its time outside shared work.
+    const answersBy = Date.now() + ANSWERS_WAIT_MS;
+    while (activeApiRequests > 0 && Date.now() < answersBy) await new Promise(resolve => setTimeout(resolve, 100));
     const timeoutMs = 120_000;
     const { complete, pending } = await drainSharedWork({ timeoutMs });
     if (!complete) console.error(`Shutdown timed out with ${pending} unfinished operations. Unresolved provider claims were retained.`);
@@ -269,7 +283,8 @@ startSpendingLease();
 for (const warning of ownerWarnings()) console.warn(warning);
 server.listen(PORT, LISTEN_HOST, () => {
     if (storageBackend() === "file") {
-        scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0);
+        // The scan takes the whole processor of a small server, so it steps aside for lookups and grades too, not only searches.
+        scheduleSellerCleanup(shutdown.signal, () => activeSearchRuns() > 0 || activeApiRequests > 0);
         void startDeletionPolling(shutdown.signal).catch(() => console.error("Check the local eBay deletion queue configuration."));
     }
     const address = server.address();

@@ -47,6 +47,19 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Charizard Base Set Very Good"), "MP");
     assert.equal(titleCondition("Charizard Base Set Excellent"), "LP");
     assert.equal(titleCondition("Charizard Base Set poor condition"), "DMG");
+    // A named flaw outranks the grade word beside it.
+    assert.equal(titleCondition("Base Set Chansey 3/102 Rare Unlimited 1999 NM (with bend)"), "DMG");
+    for (const flaw of ["small crease", "creasing on back", "slight bend", "corner tear", "water damage"])
+        assert.equal(titleCondition(`Chansey 3/102 Base Set Near Mint ${flaw}`), "DMG", flaw);
+    // A lesser mark withdraws the Near Mint claim without deciding the condition.
+    for (const flaw of ["small dent", "light scratches", "stained back"])
+        assert.equal(titleCondition(`Chansey 3/102 Base Set NM ${flaw}`), null, flaw);
+    assert.equal(titleCondition("Chansey 3/102 Base Set LP small dent"), "LP");
+    // A flaw ruled out, or on the holder, says nothing against the card.
+    for (const clear of ["no creases", "No Creases or Bends", "no creases/bends/dents", "no visible scratches", "crease-free", "without bends", "never bent", "not damaged", "do not bend", "damaged case"])
+        assert.equal(titleCondition(`Chansey 3/102 Base Set NM ${clear}`), "NM", clear);
+    assert.equal(titleCondition("Chansey 3/102 Base Set NM no creases but bent corner"), "DMG");
+    assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
 });
 
 test("not the card: another number, slabs (words between grader and grade too), lots, trimmed and special printings", () => {

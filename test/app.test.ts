@@ -129,3 +129,23 @@ test("[critical:session] the owner's session opens the API and retired workflows
     assert.equal(invalidSearch.status, 400);
     assert.match((await invalidSearch.json()).error, /card name/i);
 });
+
+// Last, because it stops the shared app. Windows ends a process outright, so there is no shutdown to check there.
+test("a lookup already open when an update stops the app still gets its answer", { timeout: 60_000, skip: process.platform === "win32" }, async () => {
+    const body = JSON.stringify({ catalogId: "pkmnprices-1", target: null });
+    const answer = new Promise<{ status?: number; text: string }>((resolve, reject) => {
+        const request = http.request(`${base}/api/value`, { method: "POST", headers: { "X-Pokemon-Flipper": "1", "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body), Cookie: `ps_session=${token}` } }, response => {
+            let text = "";
+            response.setEncoding("utf8").on("data", chunk => { text += chunk; }).on("end", () => resolve({ status: response.statusCode, text })).on("error", reject);
+        });
+        request.on("error", reject);
+        // Half the request, so the app is still working on it when it is told to stop.
+        request.write(body.slice(0, 5));
+        setTimeout(() => { void stopApp!(); }, 500);
+        setTimeout(() => { request.end(body.slice(5)); }, 1500);
+    });
+    const { status, text } = await answer;
+    assert.equal(status, 400);
+    assert.match(text, /Choose a card/);
+});
