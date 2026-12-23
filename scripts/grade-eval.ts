@@ -1,6 +1,6 @@
 // Measures the in-person grader against cards whose grade is already known. It asks the
 // real grader (the same instructions, schema and limits the Grade page uses) and spends real money.
-//   node --import tsx scripts/grade-eval.ts CASES.json --out RUN.json [--set raw] [--split tune] [--limit N] [--max-usd 1] [--workers 4]
+//   node --import tsx scripts/grade-eval.ts CASES.json --out RUN.json [--set raw] [--split tune] [--limit N] [--max-usd 1] [--workers 4] [--card-limit-usd 0.05]
 //   node --import tsx scripts/grade-eval.ts CASES.json --rescore RUN.json     free: applies today's limits to saved answers
 // Compare models with POKESCOUT_GRADE_MODEL and POKESCOUT_GRADE_EFFORT. Cases and photos stay outside the repo:
 //   [{ "id": "a", "set": "slab", "split": "tune", "psa": 8, "photos": [{ "file": "front.jpg", "role": "front" }, ...] }]
@@ -11,7 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { withAiUsageContext } from "../server/ai/usage-context.ts";
-import { aiSpending } from "../server/ai/spending.ts";
+import { aiSpending, STAGE_CEILINGS } from "../server/ai/spending.ts";
 import { GRADE_EFFORT, GRADE_MODEL } from "../server/ai/text.ts";
 import { createPhotoGrader, parsePhotos, photoGradeResult } from "../server/grading/photo-grade.ts";
 import { summarize, type Case, type Outcome } from "./grade-eval/score.ts";
@@ -20,6 +20,11 @@ import type { PhotoRole } from "../shared/photo-grade.ts";
 const flag = (name: string) => { const at = process.argv.indexOf(name); return at >= 0 ? process.argv[at + 1] : undefined; };
 const file = process.argv[2];
 if (!file || file.startsWith("--") || !flag("--out") && !flag("--rescore")) { console.error("Usage: grade-eval.ts CASES.json --out RUN.json | --rescore RUN.json"); process.exit(2); }
+// The app never sets aside more than this for one grade. Stronger models need more room for their worst case,
+// so a test run may ask for up to 20 cents. It only changes this program, and the daily limit still applies.
+const cardLimit = Number(flag("--card-limit-usd") ?? STAGE_CEILINGS.grade);
+if (!(cardLimit > 0 && cardLimit <= 0.2)) { console.error("--card-limit-usd must be above 0 and at most 0.20."); process.exit(2); }
+STAGE_CEILINGS.grade = cardLimit;
 const root = path.dirname(path.resolve(file));
 const cases = (JSON.parse(await fs.readFile(file, "utf8")) as Case[])
     .filter(item => (!flag("--set") || item.set === flag("--set")) && (!flag("--split") || item.split === flag("--split")))
