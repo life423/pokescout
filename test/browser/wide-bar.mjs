@@ -43,7 +43,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     const place = () => page.locator("header nav").evaluateAll(navs => navs.map(nav => Math.round(nav.getBoundingClientRect().x)));
     const before = await place();
     assert.equal(await menu.count(), 0);
-    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "History"], [tools, "Training photos"], [tools, "Admin"], [pages, "Find a card"]]) {
+    for (const [bar, name] of [[pages, "Check value"], [pages, "Flip a card"], [pages, "Movers"], [pages, "Grade a card"], [pages, "Sniper"], [tools, "History"], [tools, "Admin"], [pages, "Find a card"]]) {
         await bar.getByRole("button", { name, exact: true }).click();
         await bar.locator('[aria-current="page"]', { hasText: name }).waitFor();
         assert.equal(await page.locator('header [aria-current="page"]').count(), 1, name);
@@ -93,7 +93,7 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
     await admin.hover();
     await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
     await page.mouse.move(400, 600);
-    await tools.getByRole("button", { name: "Training photos" }).focus();
+    await tools.getByRole("button", { name: "History" }).focus();
     await page.keyboard.press("Tab");
     await page.waitForFunction(span => getComputedStyle(span).opacity === "1", await name.elementHandle());
 

@@ -57,15 +57,15 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     await page.goBack();
     await titled("Movers");
     // Sniper opens only on the address eBay returns to, so it isn't opened here.
-    for (const item of ["Admin", "Training photos"]) {
-        await page.getByRole("button", { name: "Menu", exact: true }).tap();
-        await page.getByRole("button", { name: item, exact: true }).tap();
-        await titled(item);
-        if (item === "Training photos") {
-            await page.getByText("No training folder on this computer.").waitFor();
-            assert.equal(await page.getByText("cards:intake").count(), 0, "a site without the folder shows no commands");
-        }
-    }
+    await page.getByRole("button", { name: "Menu", exact: true }).tap();
+    assert.equal(await page.getByRole("button", { name: /training/i }).count(), 0, "the photo labeling tool is in no menu");
+    await page.getByRole("button", { name: "Admin", exact: true }).tap();
+    await titled("Admin");
+    // The labeling tool still opens at its own address.
+    await open("?view=training");
+    await titled("Training photos");
+    await page.getByText("No training folder on this computer.").waitFor();
+    assert.equal(await page.getByText("cards:intake").count(), 0, "a site without the folder shows no commands");
     // A full list of flips, too.
     await open("?view=flip&q=Delta+Reign");
     await page.getByRole("heading", { level: 1, name: /flips in/ }).waitFor();
