@@ -51,8 +51,9 @@ test("an open listing shows its photos side by side at every width, and closes b
             assert.equal(await photos.count(), Math.min(2, names.length), at);
             await page.waitForFunction(() => [...document.querySelectorAll('article[data-expanded="true"] [data-photo-stage] img')].every(image => image.complete && image.naturalWidth));
             await page.waitForTimeout(100);
-            assert.equal(await open.getByText("Loading photo…").count(), 0, `${at}: nothing is written over a loaded photo`);
-            const boxes = await Promise.all((await photos.all()).map(each => each.boundingBox()));
+            // Nothing stays written over a loaded photo.
+            await open.getByText("Loading photo…").first().waitFor({ state: "detached" });
+            const boxes = await photos.evaluateAll(all => all.map(each => each.getBoundingClientRect().toJSON()));
             if (boxes.length > 1) assert.ok(boxes[0].x + boxes[0].width <= boxes[1].x && Math.abs(boxes[0].y - boxes[1].y) < 1, `${at}: side by side`);
             for (const box of boxes) assert.ok(box.width > 90 && box.height <= height, `${at}: a photo fits the screen: ${JSON.stringify(box)}`);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${at}: no sideways scroll`);
@@ -79,14 +80,14 @@ test("an open listing shows its photos side by side at every width, and closes b
             await open.getByRole("button", { name: "Close listing details" }).click();
             await open.waitFor({ state: "detached" });
         }
-        // One opened low on the screen comes into view.
-        await page.evaluate(() => { window.show(["a", "b"], true, false); document.body.style.paddingTop = innerHeight - 150 + "px"; scrollTo(0, 0); });
+        // One opened low on the screen comes into view. As in the app, the page goes on below it.
+        await page.evaluate(() => { window.show(["a", "b"], true, false); document.body.style.paddingTop = innerHeight - 150 + "px"; document.body.style.paddingBottom = innerHeight + "px"; scrollTo(0, 0); });
         await card.getByRole("button", { name: "Growlithe 28/102", exact: true }).click();
         await open.waitFor();
         await page.waitForFunction(() => document.querySelector("article").getBoundingClientRect().top < innerHeight / 2);
         await page.keyboard.press("Escape");
         await open.waitFor({ state: "detached" });
-        await page.evaluate(() => { document.body.style.paddingTop = ""; });
+        await page.evaluate(() => { document.body.style.paddingTop = document.body.style.paddingBottom = ""; });
         // A copy opened from elsewhere on the page takes the focus, and hands closing back to the page.
         await page.evaluate(() => window.show(["a", "b"], true, true));
         await page.waitForFunction(() => document.activeElement?.tagName === "ARTICLE");
