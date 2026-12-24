@@ -19,6 +19,7 @@ import { flipCatalog } from "./catalog.ts";
 import { FLIP_CONDITIONS, matchListings, type FlipItem, type FlipKind, type MatchedListing } from "./match.ts";
 import { flipPrices, type ResaleKey, type ResaleResult } from "./price.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
+import { countBy, logStage } from "./stages.ts";
 import { byWorth, FLIP_CARDS, flipParameters, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 
 // One flip search: find the cards, read what's for sale (one eBay call per card, most valuable
@@ -208,6 +209,7 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
     return within(searchId, async () => {
         const { label, target, cards, next, partial } = await catalog(query, signal);
         const wanted = byWorth(cards).slice(0, FLIP_CARDS), searchedAt = now().toISOString();
+        logStage(searchId, "cards", { label, kind: target.kind, found: cards.length, searched: wanted.map(({ printings }) => `${printings[0]!.printing.name} ${printings[0]!.printing.number}`) });
         const failures: unknown[] = [];
         let stopped = false, answered = 0;
 
@@ -218,7 +220,10 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
             try {
                 const page = await inTime(() => browse(flipParameters(candidate, target), signal), soon);
                 answered++;
-                return [{ candidate, matched: matchListings(page.itemSummaries ?? [], candidate.printings, target, now(), quoteShipping) }];
+                const items = page.itemSummaries ?? [], out: string[] = [], { printing } = candidate.printings[0]!;
+                const matched = matchListings(items, candidate.printings, target, now(), quoteShipping, (_, reason) => { out.push(reason); });
+                logStage(searchId, "listings", { card: `${printing.name} ${printing.number}`, set: printing.set, read: items.length, kept: matched.length, noCondition: matched.filter(({ stated }) => !stated).length, leftOut: countBy(out) });
+                return [{ candidate, matched }];
             } catch (error) {
                 signal?.throwIfAborted();
                 failures.push(error);
@@ -245,18 +250,30 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
                 if (outOfCredits || soon?.aborted) return;
                 signal?.throwIfAborted();
                 // A price that arrives after time is up still counts in the next round.
-                try { await inTime(async () => { priced.set(group, await prices(group.entry.printing, target, signal)); }, soon); }
+                const { printing } = group.entry, card = `${printing.name} ${printing.number} ${printing.variant}`;
+                try {
+                    await inTime(async () => {
+                        const result = await prices(printing, target, signal);
+                        priced.set(group, result);
+                        logStage(id, "price", { card, copies: Object.fromEntries([...group.copies].map(([key, all]) => [key, all.length])), prices: result.prices });
+                    }, soon);
+                }
                 catch (error) {
                     signal?.throwIfAborted();
                     if (error instanceof OutOfTime) return;
                     errors.push(error);
+                    logStage(id, "price", { card, failed: error instanceof Error ? error.name : "unknown" });
                     if (error instanceof PriceResearchBudgetError) outOfCredits = true;
                     else failed.set(group, (failed.get(group) ?? 0) + 1);
                 }
             })));
             if (errors.length && priced.size === before) throw errors.at(-1);
 
-            const { stops, shown, unchecked } = await checkFlips(progress, target, opens, (group, listing) => photos(group.entry.printing, target, listing, id, signal), listing => seller(listing, signal), signal, soon);
+            const { stops, shown, unchecked } = await checkFlips(progress, target, opens, (group, listing) => photos(group.entry.printing, target, listing, id, signal), async listing => {
+                const said = await seller(listing, signal);
+                logStage(id, "seller", { itemId: listing, said });
+                return said;
+            }, signal, soon);
             const order: ResaleKey[] = [...FLIP_CONDITIONS, "slab"];
             const found = groups.flatMap(group => order.flatMap((key): FlipCard[] => {
                 const copies = (shown.get(group) ?? group.copies).get(key)?.filter(({ stated }) => stated), { printing } = group.entry;
@@ -273,6 +290,8 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
                 }];
             }));
             const left = open().length, done = shown.size, unpriced = plan.order.some(group => !priced.has(group) && failed.has(group));
+            const best = found.map(card => cardFlips(card)).flatMap(({ best, limitCents }) => best ? [{ itemId: best.copy.itemId, verdict: best.verdict, limitCents, profitCents: best.profitCents, days: best.daysToSell }] : []);
+            logStage(id, "answer", { ...(id !== searchId && { continues: searchId }), groups: groups.length, priced: done, notPriced: left, unchecked, flips: best });
             return { label, cards: found, searchedAt, ...(next && { next }), ...((missing || unpriced || outOfCredits || stops.length > 0) && { partial: true }),
                 ...((left > 0 || unchecked > 0) && { coverage: { priced: done, cards: plan.order.length, next: Math.min(left, PRICED_CARDS), uncheckedCopies: unchecked } }) };
         };

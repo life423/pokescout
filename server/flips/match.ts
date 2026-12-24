@@ -101,21 +101,23 @@ function forSale(item: FlipItem, now: number): boolean {
         !(item.itemEndDate && Date.parse(item.itemEndDate) <= now) && !(feedback < MIN_FEEDBACK);
 }
 
-/** Each copy's printing and condition. A title that fits two printings counts as the cheaper one. */
-export function matchListings<T extends FlipItem>(items: readonly T[], printings: readonly FlipPrinting[], target: FlipKind, now: Date, quoteShipping: (item: T) => number | null): MatchedListing[] {
+/** Each copy's printing and condition. A title that fits two printings counts as the cheaper one. `left` gets each copy left out, and why. */
+export function matchListings<T extends FlipItem>(items: readonly T[], printings: readonly FlipPrinting[], target: FlipKind, now: Date, quoteShipping: (item: T) => number | null, left?: (itemId: string, reason: string) => void): MatchedListing[] {
     const live = items.filter(item => forSale(item, now.getTime())), day = now.toISOString().slice(0, 10);
     const worth = ({ guide }: FlipPrinting) => guide.NM ?? Math.max(0, ...Object.values(guide));
-    const found = new Map<string, MatchedListing>();
+    const found = new Map<string, MatchedListing>(), reasons = new Map(items.map(({ itemId }) => [itemId, "not for sale as this kind of listing"]));
+    for (const { itemId } of live) reasons.set(itemId, "title names another card or printing");
     for (const { printing, guide } of [...printings].sort((a, b) => worth(a) - worth(b))) {
         const fitting = live.filter(item => !found.has(item.itemId) && fits(item.title!, printing));
         const checked = checkSales(fitting.map((item, index) => asSale(item, index, day)), printing, target.kind === "raw" ? { kind: "raw", condition: "any" } : target);
         for (const sale of checked) {
-            if (!sale.counted) continue;
+            const { itemId } = fitting[sale.id]!;
+            if (!sale.counted) { reasons.set(itemId, `title rules: ${sale.reason}`); continue; }
             const stated = target.kind !== "raw" || sale.condition !== "unknown";
             const condition = target.kind !== "raw" ? null : stated ? sale.condition : "NM";
-            if (target.kind === "raw" && !(FLIP_CONDITIONS as readonly unknown[]).includes(condition)) continue;
+            if (target.kind === "raw" && !(FLIP_CONDITIONS as readonly unknown[]).includes(condition)) { reasons.set(itemId, "damaged"); continue; }
             const item = fitting[sale.id]!, shipping = quoteShipping(item), usual = condition ? guide[condition as ConditionCode] : undefined;
-            if (usual && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) continue;
+            if (usual && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) { reasons.set(itemId, "too cheap to be this card"); continue; }
             found.set(item.itemId, { printing, condition: condition as ConditionCode | null, stated, image: item.image?.imageUrl ?? null, listing: {
                 itemId: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, itemCents: Math.round(sale.price * 100),
                 shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: item.buyingOptions!.includes("BEST_OFFER"),
@@ -123,5 +125,6 @@ export function matchListings<T extends FlipItem>(items: readonly T[], printings
             } });
         }
     }
+    if (left) for (const [itemId, reason] of reasons) if (!found.has(itemId)) left(itemId, reason);
     return [...found.values()];
 }

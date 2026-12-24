@@ -491,3 +491,17 @@ test("a failed search or round isn't saved over a good answer", async () => {
     await assert.rejects(find("Jungle", signals, { more: true }));
     assert.equal((await find("Jungle", signals)).label, "ok");
 });
+
+test("each stage logs what it kept and left out, and why, without a title or a seller", async t => {
+    const lines: Record<string, any>[] = [];
+    t.mock.method(console, "info", (name: string, text: string) => { if (name === "flip-stage") lines.push(JSON.parse(text)); });
+    const { dependencies } = market(1, { browse: async () => ({ itemSummaries: [item("Pikachu 1/200 NM", 50), item("Pikachu 1/200 NM Japanese", 50), item("Raichu 2/200 NM", 30), item("Pikachu 1/200 NM", 2), item("Pikachu 1/200 NM", 30, { buyingOptions: ["AUCTION"] })] }) });
+    await findFlips("test set", SEARCH, undefined, dependencies);
+    assert.ok(lines.every(line => line.searchId === SEARCH));
+    assert.deepEqual([...new Set(lines.map(({ stage }) => stage))], ["cards", "listings", "price", "answer"]);
+    const listings = lines.find(({ stage }) => stage === "listings")!;
+    assert.deepEqual([listings.read, listings.kept], [5, 1]);
+    assert.equal(Object.values(listings.leftOut as Record<string, number>).reduce((sum, count) => sum + count, 0), 4);
+    assert.equal(listings.leftOut["too cheap to be this card"], 1);
+    assert.doesNotMatch(JSON.stringify(lines), /Japanese|Raichu/);
+});
