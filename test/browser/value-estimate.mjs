@@ -181,6 +181,14 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         await page.close();
     });
 
+    await t.test("TCGplayer prices that agree with each other but not with eBay's sales are marked too", async () => {
+        const { page } = await open("over-sales");
+        await page.locator("div[data-source=tcgplayer]").getByText("This price looks wrong").waitFor();
+        await page.getByRole("tab", { name: "TCGplayer" }).click();
+        assert.equal(await page.getByRole("tabpanel").getByText("Looks wrong").count(), 5);
+        await page.close();
+    });
+
     await t.test("a TCGplayer price that looks wrong is marked wherever it shows, and the chart says when it runs off the scale", async () => {
         const { page } = await open("wrong-price");
         const tile = page.locator("div[data-source=tcgplayer]"), choose = name => page.getByRole("button", { name, exact: true }).click();

@@ -61,8 +61,6 @@
 .referenceArtwork { margin: 0; display: grid; gap: var(--space-2); justify-items: center; }
 .referenceArtwork > div { width: 100%; aspect-ratio: 63 / 88; display: grid; place-items: center; border-radius: 10px; overflow: hidden; background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); }
 .referenceArtwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.checkedScan { color: var(--verified); }
-.checkedScan > span { color: var(--foil-mint); font-weight: 700; }
 .referenceArtwork .cardTile { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; padding: 14px; text-align: left;
     background: radial-gradient(120% 70% at 30% 20%, color-mix(in oklch, var(--foil-lavender) 28%, transparent), transparent 60%), radial-gradient(90% 60% at 80% 90%, color-mix(in oklch, var(--foil-cyan) 18%, transparent), transparent 60%), var(--surface-panel);
     box-shadow: inset 0 0 0 6px var(--surface), inset 0 0 0 7px var(--sheen); }
@@ -72,6 +70,9 @@
 .yourCardInfo { min-width: 0; }
 .artGlow { position: absolute; z-index: -1; left: -10%; top: -40%; width: 60%; height: 180%; object-fit: cover; filter: blur(60px) saturate(1.5); opacity: .4; pointer-events: none;
     mask-image: radial-gradient(closest-side, var(--text) 25%, transparent 100%); }
+/* Room for the price lookup while its prices load, so the page below moves once. */
+.lookupRoom { min-height: 38rem; }
+.artGlowDim { opacity: .2; }
 .matched { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .yourCardInfo h3 { margin-top: 6px; font-size: 2.25rem; line-height: 1.05; font-weight: 800; letter-spacing: -.03em; overflow-wrap: anywhere; }
 .yourCardInfo h3:focus { outline: none; }
@@ -207,11 +208,20 @@
 .layMain { min-width: 0; }
 .layMain > :first-child { margin-top: var(--space-4); }
 @media (min-width: 73.75rem) {
-    .lay[data-rail] { grid-template-columns: minmax(0, 1fr) 340px; }
+    .lay[data-rail] { --rail: 340px; grid-template-columns: minmax(0, 1fr) var(--rail); }
     .lay[data-rail] > .completionPanel { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }
     .lay[data-rail] > .layMain { grid-column: 1; grid-row: 1; }
 }
-@media (min-width: 118.75rem) { .lay[data-rail] { grid-template-columns: minmax(0, 1fr) 400px; } }
+@media (min-width: 118.75rem) { .lay[data-rail] { --rail: 400px; } }
+/* A listing opened in the list takes the whole width below the summary, so its photos get the room. The summary stops
+   following the page meanwhile. Only below Cards to beat, which is taller than the summary: without it the two would meet. */
+@media (min-width: 73.75rem) {
+    .lay[data-rail]:has(.finishedSpots):has(.otherListings > li > article[data-expanded="true"]) {
+        > .completionPanel { position: static; }
+        .otherListings { width: calc(100% + var(--rail) + var(--space-5)); }
+    }
+}
+.openCopy { margin-bottom: var(--space-5); }
 .completionPanel:not(:empty) { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-4) 0; padding: 20px; border-radius: 18px; background: var(--layer-1); box-shadow: var(--elev-1); }
 .completionPanel[data-state="running"] { flex-direction: row; justify-content: space-between; flex-wrap: wrap; }
 .completionPanel[data-state="running"] button { min-height: var(--tap); }

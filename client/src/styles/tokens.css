@@ -62,11 +62,9 @@
     /* Grading is neutral silver: a grade must never look like a sales pitch. */
     --grade: oklch(80% 0.022 255);
     --grade-text: oklch(91% 0.015 255);
-    /* The printed slab label: black on white, with a thin red top edge that only ever sits on white. */
-    --grade-label: oklch(96.7% 0.003 106);
-    --grade-label-ink: oklch(18% 0.005 270);
-    --grade-label-muted: oklch(42% 0.008 270);
-    --grade-label-edge: oklch(53.5% 0.203 28);
+    /* The label for a slab's grade, under lavender text. */
+    --grade-label: oklch(32% 0.045 290);
+    --grade-label-edge: oklch(56% 0.075 292);
 
     /* Foil: the only place a full-spectrum arc is allowed, because iridescence is every hue. */
     --foil-cyan: oklch(86.5% 0.115 207);

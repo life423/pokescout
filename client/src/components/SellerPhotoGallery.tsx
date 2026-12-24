@@ -33,24 +33,36 @@ export function sellerPhotoUrls(images: readonly string[], duplicates: readonly 
     return [...photos.values()].map(photo => photo.url);
 }
 
+/** Give it the photo's URL as its key: a new photo starts over. */
 function GalleryImage({ url, alt, eager = false, onReady, style }: { url: string; alt: string; eager?: boolean;
     onReady?: (size: { width: number; height: number }) => void; style?: CSSProperties }) {
     const [failed, setFailed] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const [attempt, setAttempt] = useState(0);
-    useEffect(() => { setFailed(false); setLoaded(false); setAttempt(0); }, [url]);
     if (failed) return <div className={styles.imageError} role="status"><span>This photo could not load.</span><button type="button" onClick={() => { setFailed(false); setLoaded(false); setAttempt(value => value + 1); }}>Retry photo</button></div>;
     return <>{!loaded && <span className={styles.imageLoading} aria-hidden="true">Loading photo…</span>}<img key={`${url}:${attempt}`} src={url} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} style={style}
         onLoad={event => { setLoaded(true); onReady?.({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); }} onError={() => setFailed(true)} /></>;
 }
 
+/** One photo at its own shape. The first is the one a listing's thumbnail flies to. */
+function PairPhoto({ url, caption, stage, title, position, count, onEnlarge }: { url: string; caption?: string; stage: boolean; title: string; position: number; count: number; onEnlarge: () => void }) {
+    const [ratio, setRatio] = useState(3 / 4);
+    return <figure className={styles.photo} style={{ "--ratio": Math.min(1.5, Math.max(.5, ratio)) } as CSSProperties}>
+        <div className={styles.preview} data-photo-stage={stage || undefined}>
+            <GalleryImage url={url} eager alt={`Seller photo ${position} of ${count}: ${title}`} onReady={size => { if (size.width && size.height) setRatio(size.width / size.height); }} />
+            <button type="button" className={styles.enlarge} onClick={onEnlarge} aria-label={`Enlarge seller photo ${position}`} />
+        </div>
+        {caption && <figcaption>{caption}</figcaption>}
+    </figure>;
+}
+
 /** A named subset of the photos (front, back, or the photos behind one condition finding). */
 export interface PhotoView { key: string; label: string; urls: string[] }
-interface Props { images: string[]; title: string; loading?: boolean; error?: string; onRetry?: () => void;
+interface Props { images: string[]; title: string; captions?: Record<string, string>; loading?: boolean; error?: string; onRetry?: () => void;
     openPhoto?: { url: string; requestId: number } | null;
     views?: PhotoView[]; activeView?: string; onView?: (key: string) => void }
 
-export function SellerPhotoGallery({ images, title, loading = false, error, onRetry, openPhoto, views, activeView, onView }: Props) {
+export function SellerPhotoGallery({ images, title, captions = {}, loading = false, error, onRetry, openPhoto, views, activeView, onView }: Props) {
     const allUrls = sellerPhotoUrls(images);
     const view = views?.find(candidate => candidate.key === activeView);
     const inView = view ? allUrls.filter(photo => view.urls.some(other => normalizedPhoto(other) === normalizedPhoto(photo))) : [];
@@ -141,17 +153,17 @@ export function SellerPhotoGallery({ images, title, loading = false, error, onRe
         <span className={styles.count} role="status" aria-live={modal ? "polite" : "off"}>{urls.length ? `${index + 1} / ${urls.length}` : "No photos"}</span>
         <button type="button" disabled={urls.length < 2} onClick={() => choose(index + 1)} aria-label="Next seller photo"><span>Next</span> →</button>
     </div>;
+    // Two photos side by side, the front and the back when a listing has both.
+    const first = Math.max(0, Math.min(index, urls.length - 2));
     return <div className={styles.gallery}>
-        <div className={styles.heading}><h4>Seller photos</h4></div>
+        <h4 className={styles.heading}>Seller photos</h4>
         {url ? <>
-            <div className={styles.preview} data-photo-stage>
-                <GalleryImage url={url} alt={`Seller photo ${index + 1} of ${urls.length}: ${title}`} onReady={size => setNaturalSize({ url, ...size })} />
-                <button type="button" className={styles.enlarge} onClick={() => { setZoom(1); setOpen(true); }} aria-label={`Enlarge seller photo ${index + 1}`}><span className={styles.enlargeLabel}>Enlarge photo</span></button>
-            </div>
-            {controls()}
+            <div className={styles.pair}>{urls.slice(first, first + 2).map((photo, offset) => <PairPhoto key={photo} url={photo} caption={captions[normalizedPhoto(photo)]}
+                stage={offset === 0} title={title} position={first + offset + 1} count={urls.length} onEnlarge={() => { choose(first + offset); setOpen(true); }} />)}</div>
+            {urls.length > 2 && controls()}
             {views && views.length > 1 && <div className={styles.views} role="group" aria-label="Show photos">{views.map(option => <button key={option.key} type="button"
                 aria-pressed={(view?.key ?? "all") === option.key} onClick={() => onView?.(option.key)}>{option.label}<span>{option.urls.length}</span></button>)}</div>}
-            {urls.length > 1 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={photo === url} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
+            {urls.length > 2 && <div className={styles.thumbnails} aria-label="Choose a seller photo">{urls.map((photo, position) => <button key={photo} type="button" aria-pressed={photo === url} aria-label={`Show seller photo ${position + 1} of ${urls.length}`} onClick={() => choose(position)}>
                 <img src={photo} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
                 <span>{position + 1}</span>
             </button>)}</div>}

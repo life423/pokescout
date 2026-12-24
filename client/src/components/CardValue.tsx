@@ -63,12 +63,16 @@ export interface ValueCard { name: string; set: string; number: string; finish: 
     /** Its picture is still on its way, or was waited for and there is none. */
     photo?: "waiting" | "none" }
 
-export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, remember = false }: {
+export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, remember = false, foldSales = false }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
     /** The person looked this card up themselves, so it joins their history. */
     remember?: boolean;
+    /** Keeps the sales behind one button, where the page goes on below. */
+    foldSales?: boolean;
 }) {
+    const [salesOpen, setSalesOpen] = useState(!foldSales);
+    const salesId = useId();
     // Opens on "Any condition" unless a scan or a search named one.
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? ANY);
     // Mint has no price of its own yet. Choosing it reads Near Mint, the closest price there is.
@@ -134,7 +138,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const quote = current?.sold?.find(row => row.source === "justtcg");
     const quotePending = waiting.current.has(targetKey(target));
     const loading = !current && !error;
-    return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel}>
+    return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel} data-folds={foldSales || undefined}>
         <div className={styles.side}>
             {identity && <div className={styles.identity}>
                 {identity.photo === "waiting" ? <EmptyPhoto className={styles.art} waiting /> : <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
@@ -170,7 +174,9 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
             {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
                 : current ? <>
                     <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} firstEdition={firstEdition} />
-                    <Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} />
+                    {foldSales && <button type="button" className={styles.fold} aria-expanded={salesOpen} aria-controls={salesOpen ? salesId : undefined} onClick={() => setSalesOpen(open => !open)}>
+                        {salesOpen ? "Hide" : "See"} {salesBehind(current)}<span aria-hidden="true">{salesOpen ? "−" : "+"}</span></button>}
+                    {salesOpen && <div id={salesId}><Sources value={current} tcgplayer={tcgplayer ?? []} tcgSales={quotePending ? "loading" : quote?.conditions ?? null} /></div>}
                 </> : loading && <div className={styles.graphWait} aria-hidden="true" />}
         </div>
     </div>
@@ -179,16 +185,20 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
 
 export const FINISH_NAMES = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" } as const;
 type Finish = keyof typeof FINISH_NAMES;
+function salesBehind({ sales }: CardValue) {
+    const count = sales.filter(sale => sale.counted).length;
+    return count ? `the ${count === 1 ? "sale" : `${count.toLocaleString("en-US")} sales`} behind this price` : "where this price comes from";
+}
 /** The value for any catalog card: asks for the finish first when the card has more than one. */
-export function AnyCardValue({ catalogId, finishes, finish, edition, target }: {
-    catalogId: string; finishes: Finish[]; finish?: Finish; edition?: ValueCard["edition"]; target?: ValueTarget;
+export function AnyCardValue({ catalogId, finishes, finish, edition, target, foldSales }: {
+    catalogId: string; finishes: Finish[]; finish?: Finish; edition?: ValueCard["edition"]; target?: ValueTarget; foldSales?: boolean;
 }) {
     const [chosen, setChosen] = useState<Finish | undefined>(finish ?? (finishes.length === 1 ? finishes[0] : undefined));
     return <div className={styles.any}>
         {finishes.length > 1 && <div className={styles.chips} role="group" aria-label="Finish">
             {finishes.map(item => <button key={item} type="button" className={styles.chip} aria-pressed={chosen === item} onClick={() => setChosen(item)}>{FINISH_NAMES[item]}</button>)}
         </div>}
-        {chosen || finishes.length === 0 ? <CardValuePanel key={chosen ?? "only"} catalogId={catalogId} finish={chosen} expectedEdition={edition} initialTarget={target} />
+        {chosen || finishes.length === 0 ? <CardValuePanel key={chosen ?? "only"} catalogId={catalogId} finish={chosen} expectedEdition={edition} initialTarget={target} foldSales={foldSales} />
             : <p className={styles.basis}>Choose the finish to see its value.</p>}
     </div>;
 }
@@ -257,6 +267,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
     edition: string; target: ValueTarget; current: CardValue | null; rawAnswer: CardValue | null; tcgplayer: Prices | null; error: string | null; onRetry: () => void;
 }) {
     const label = targetLabel(target), key = targetKey(target);
+    const wrong = tcgplayer ? wrongPrices(tcgplayer, (current ?? rawAnswer)?.conditions) : [];
     let tcg: React.ReactNode;
     if (target.kind === "graded") tcg = <p className={styles.none}>TCGplayer doesn't price graded cards.</p>;
     else if (!tcgplayer) tcg = <div className={styles.placeholder} role="img" aria-label="Loading TCGplayer's prices" />;
@@ -264,7 +275,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
         const mixed = rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
         const sorted = tcgplayer.map(row => row.price).sort((a, b) => a - b);
         tcg = mixed !== null ? <><p className={styles.price} key={"t" + key} data-reveal>{money(mixed)}</p>
-                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{wrongPrices(tcgplayer).some(condition => rawAnswer!.mix[condition]) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
+                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{wrong.some(condition => rawAnswer!.mix[condition]) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
             : sorted.length && sorted[0] === sorted.at(-1) ? <><p className={styles.price}>{money(sorted[0]!)}</p>
                 <p className={styles.basis}>Market price · {tcgplayer.length === 1 ? CONDITION_NAMES[tcgplayer[0]!.condition] : "All listed conditions"}</p></>
             : sorted.length ? <><p className={styles.price} key="t-range">{money(sorted[0]!)} – {money(sorted.at(-1)!)}</p>
@@ -273,7 +284,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
     } else {
         const row = tcgplayer.find(item => item.condition === target.condition);
         tcg = row ? <><p className={styles.price} key={"t" + key} data-reveal>{money(row.price)}</p>
-                {wrongPrices(tcgplayer).includes(row.condition) && <p className={styles.basis}>This price looks wrong</p>}</>
+                {wrong.includes(row.condition) && <p className={styles.basis}>This price looks wrong</p>}</>
             : <p className={styles.none}>No {label} price</p>;
     }
     const estimate = current?.estimate;
@@ -486,7 +497,7 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
     const follow = (event: React.PointerEvent<SVGSVGElement>) => { setTouched(event.pointerType === "touch"); setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect())); };
     const step = (event: React.KeyboardEvent<SVGSVGElement>) => {
         const move = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -spanDays, End: spanDays }[event.key];
-        if (event.key === "Escape") { setHover(null); return; }
+        if (event.key === "Escape") { if (hover) event.preventDefault(); setHover(null); return; }
         if (move === undefined) return;
         event.preventDefault();
         const from = hover ?? today;
@@ -638,7 +649,7 @@ function Sources({ value, tcgplayer, tcgSales }: { value: CardValue; tcgplayer: 
     const [tab, setTab] = useState<"tcgplayer" | "ebay">("ebay");
     const counted = value.sales.filter(sale => sale.counted);
     const what = targetLabel(value.target);
-    const wrong = wrongPrices(tcgplayer);
+    const wrong = wrongPrices(tcgplayer, value.conditions);
     const asOf = tcgplayer.map(row => row.asOf).filter(Boolean).sort().at(-1);
     return <section className={styles.sources} aria-label="Sources">
         <h3 className={styles.sourcesTitle}>Sources</h3>

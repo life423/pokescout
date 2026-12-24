@@ -1,15 +1,19 @@
 .gallery { min-width: 0; }
-.heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
-.heading h4 { margin: 0; font-size: var(--text-md); font-weight: 600; }
-.heading > span, .count, .status, .hint { color: var(--text-muted); font-size: var(--text-xs); }
-.preview { position: relative; display: grid; place-items: center; height: var(--seller-preview-height, clamp(260px, 35vw, 440px)); border-radius: var(--radius-control); overflow: hidden; background: var(--bg); padding: var(--space-3); }
+.heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.count, .status, .hint { color: var(--text-muted); font-size: var(--text-xs); }
+.pair { display: flex; align-items: flex-start; justify-content: center; gap: clamp(var(--space-2), 1.5cqi, var(--space-5)); }
+/* Each photo is as tall as the screen allows, so a slab never needs scrolling to be seen whole. */
+.photo { flex: 0 1 calc(var(--photo-height, min(845px, 100svh - 13rem)) * var(--ratio)); min-width: 0; margin: 0; }
+.photo figcaption { margin-top: var(--space-2); color: var(--text-muted); font-size: var(--text-xs); font-weight: 600; text-align: center; }
+.preview { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: var(--ratio); border-radius: 12px; overflow: hidden; background: var(--surface-image); box-shadow: 0 0 0 1px var(--border-soft), var(--lift); }
 .preview > img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .gallery button, .gallery a { font: inherit; min-height: 44px; }
-.enlarge { position: absolute; bottom: var(--space-2); left: var(--space-2); right: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface); color: var(--link); border: 1px solid var(--border-control); border-radius: var(--radius-control); font-size: var(--text-sm) !important; cursor: pointer; }
+.enlarge { position: absolute; inset: 0; background: transparent !important; border: 0; cursor: zoom-in; }
+.gallery .enlarge:focus-visible { outline-offset: -3px; }
 .navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .navigation button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: 44px; border: 0; background: transparent; color: var(--link); cursor: pointer; font-size: var(--text-sm); padding: var(--space-2); }
 .count { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.thumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: var(--space-2); padding: var(--space-1); }
+.thumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 62px)); gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-1); }
 .thumbnails button { position: relative; flex: 0 0 62px; height: 80px; padding: 3px; border: 1px solid var(--border-control); border-radius: var(--radius-control); background: var(--bg); color: var(--text); cursor: pointer; }
 .thumbnails button[aria-pressed="true"] { outline: 2px solid var(--chosen); outline-offset: 0; border-color: var(--chosen); }
 .thumbnails img { width: 100%; height: 100%; object-fit: contain; }
@@ -52,11 +56,8 @@
     .modalToolbar .navigation button > span { display: none; }
     .modalToolbar > a { width: 100%; justify-content: center; min-height: 44px; }
     .hint { padding: 0 var(--space-3) max(var(--space-3), env(safe-area-inset-bottom)); }
-    .preview { height: 320px; }
 }
 
-.enlarge { inset: 0; background: transparent !important; border: 0; cursor: zoom-in; }
-.enlargeLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* Front, Back and condition-finding views: a short row of pills above the thumbnails. */
 .views { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-3); }

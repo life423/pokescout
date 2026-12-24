@@ -367,7 +367,8 @@ export function searchListingFromDetails(details: ListingDetails, checkedAt: str
     if (shipping === null) reasons.push("Delivery cost is not confirmed for your destination.");
     const images = sellerImages(details.images), detailsCheckedAt = details.retrievedAt ?? checkedAt;
     return { id: details.id, title: details.title, url: `https://www.ebay.com/itm/${details.id.split("|")[1]}`, image: images[0] ?? null, images, price, shipping,
-        total: price !== null && shipping !== null ? money(price + shipping) : null, condition: details.cardCondition ?? details.condition,
+        total: price !== null && shipping !== null ? money(price + shipping) : null,
+        ...(details.arrives && { arrives: details.arrives }), ...(details.returnDays !== undefined && { returnDays: details.returnDays }), condition: details.cardCondition ?? details.condition,
         seller: details.seller, checkedAt: detailsCheckedAt, detailsCheckedAt, detailStatus: "refreshed", sourceFingerprint: listingSourceFingerprint(details),
         match: reasons.length ? "candidate" : "verified", reasons };
 }

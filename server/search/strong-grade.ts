@@ -2,25 +2,21 @@ import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-s
 import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
-import { aiSpendingFailure } from "../ai/spending.ts";
+import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
     sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../ebay/card-damage.ts";
 import type { ListingDetails } from "../ebay/listings.ts";
 import { gradeListingPhotos } from "../grading/photo-grade.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { cornersHidden, withoutCorners } from "./cropped-photos.ts";
 import { observedCrease } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
 
-// The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The
-// Grade page's stronger AI then grades the cheapest copies confirmed as the right card, and its grade decides.
+// The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
+// page's stronger AI then grades the copies that could still change the picks (grade-need.ts), and its grade decides.
 
-/** At about 1.2 cents each, the strong grades of one search cost up to 24 cents (a December 23 decision). */
-export const STRONG_GRADE_COPIES = 20;
-/** In a search for one condition, copies whose title says they have it may take this many of those grades. The rest stay
- * with the cheapest other copies: otherwise twenty cheap worn copies would use every grade, or a clean unlabelled one get none. */
-export const LIKELY_GRADE_COPIES = 15;
 /** A grade sets aside several times its cost while it runs, so only a few overlap. */
 export const STRONG_GRADE_WORKERS = 10;
 
@@ -114,41 +110,54 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
 }
 
-const live = { images: loadListingImages, grade: gradeListingPhotos, read: readReviewContext, save: saveReviewContext };
-/** Grade one checked copy again from its full-size front and back, charged to its search. When those can't be graded, its other
- * photos get one try. Null when no grade came back. */
+const look = { images: loadListingImages, grade: gradeListingPhotos };
+/** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
+ * graded, the copy's other photos get one try. `assessment` is missing when no grade came back. */
+export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[] }> {
+    const { listingId } = review;
+    const load = async (photos: readonly number[]) => {
+        const urls = photos.flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
+        return urls.length < photos.length ? null : (await deps.images(urls, signal, { maxImages: urls.length })).map(image => image.dataUrl);
+    };
+    const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
+        withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
+    const pair = sides(review);
+    let photos: readonly number[] = pair, images = await load(photos);
+    // Another photo may show the corners that a cropped front and back leave out.
+    const wider = images && await cornersHidden(images) ? otherPhotos(review, pair, null) : null;
+    if (wider) { photos = wider; images = await load(photos); }
+    let result = await ask(images);
+    if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
+        const more = otherPhotos(review, pair, result.retake);
+        if (more) { photos = more; images = await load(photos); result = await ask(images); }
+    }
+    if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
+    return { photos, status: "graded", assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
+}
+
+const live = { ...look, read: readReviewContext, save: saveReviewContext };
+/** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. */
 export function createStrongGrader(overrides: Partial<typeof live> = {}) {
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
         if (saved.review.strongGrade) return saved.review;
-        const ask = async (photos: readonly number[]) => {
-            const urls = photos.flatMap(index => saved.review.photos.find(photo => photo.index === index)?.url ?? []);
-            if (urls.length < photos.length) return null;
-            return withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
-                const images = await deps.images(urls, signal, { maxImages: urls.length });
-                return deps.grade(images.map(image => image.dataUrl), { signal });
-            }));
-        };
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
-            let photos: readonly number[] = sides(saved.review), result = await ask(photos);
-            if (result?.status === "retake" || result?.status === "ungradable") {
-                const more = otherPhotos(saved.review, photos as [number, number], result.retake);
-                if (more) { photos = more; result = await ask(photos); }
-            }
-            if (result?.status !== "graded" || !result.assessment) return ungraded(result?.status ?? "no-photo", result?.retake?.problems);
-            const review = withStrongGrade(saved.review, saved.criteria, result.assessment, photos);
+            const { assessment, photos, status, problems } = await strongLook(saved.review, searchId, signal, deps);
+            if (!assessment) return ungraded(status, problems);
+            const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {
             signal.throwIfAborted();
-            // Without a strong grade the search still has its first ones. Broken accounting stops it.
-            if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+            // Without a strong grade the search still has its first ones. Broken accounting stops it, and at its cost limit no more are asked for.
+            const guard = aiSpendingFailure(error);
+            if (guard?.code === "AI_ACCOUNTING" || guard instanceof SearchCostLimitError) throw error;
             console.warn("strong-grade-failed", { searchId, error: error instanceof Error ? error.name : "unknown" });
             return null;
         }

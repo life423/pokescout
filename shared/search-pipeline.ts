@@ -18,6 +18,8 @@ export interface WorkflowOutcome {
     status: WorkflowStatus; note: string; criteria: CardSearchRequest; reviews: Record<string, ReviewEntry>;
     groups: PrintingGroup[]; evaluation: DealEvaluation | null;
 }
+/** What the searched slab has sold for lately. usual is Pokescout's own price, as on Check value; prices are the sales behind it, newest first. */
+export interface RecentSales { label: string; usual: number; count: number; days: number; prices: number[] }
 /** One live progress stream per search. The server runs every stage and the
  * browser only draws these events; replaying them rebuilds the same view. */
 export type SearchRunEvent =
@@ -27,6 +29,8 @@ export type SearchRunEvent =
     | { type: "reviewed"; listingId: string; entry: ReviewEntry; completed: number }
     | { type: "resolved"; group: PrintingGroup }
     | { type: "preview"; evaluation: DealEvaluation | null }
+    /** Null when there is no usual price to show. Never part of ranking. */
+    | { type: "sales"; sales: RecentSales | null }
     | { type: "outcome"; outcome: WorkflowOutcome }
     | { type: "stopped" }
     | { type: "error"; message: string };

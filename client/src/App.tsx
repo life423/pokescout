@@ -3,9 +3,11 @@ import { AdminPanel } from "./components/AdminPanel";
 import { SnipesPage } from "./sniper/SnipesPage";
 import { Drawer } from "./components/Drawer";
 import { ShippingDestination } from "./components/ShippingDestination";
-import { CardSearch, type SearchGate } from "./components/CardSearch";
+import { CardSearch, type SearchGate, type SearchStart } from "./components/CardSearch";
 import { SignIn } from "./components/SignIn";
 import { AccountMenu, type MenuItem } from "./components/AccountMenu";
+import { HistoryPage } from "./components/history/HistoryPage.tsx";
+import { PAGE_ICONS } from "./page-icons.tsx";
 import { HeaderLinks } from "./components/HeaderLinks";
 import { ReplayBanner } from "./components/ReplayBanner";
 import { PhotoGrader } from "./components/PhotoGrader";
@@ -27,19 +29,19 @@ import styles from "./App.module.css";
 // The search a signed-out visitor typed survives the trip to Google and back.
 const PENDING_SEARCH = "pokescout:search-after-sign-in";
 const PAGES = [
-    { view: "search", label: "Find a card", short: "Find", icon: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></> },
-    { view: "value", label: "Check value", short: "Value", icon: <><path d="M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9z" /><circle cx="8.5" cy="8.5" r="1.6" /></> },
-    { view: "flip", label: "Flip a card", short: "Flip", icon: <><path d="M4 9h13l-3.5-3.5" /><path d="M20 15H7l3.5 3.5" /></> },
-    { view: "movers", label: "Movers", short: "Movers", icon: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></> },
-    { view: "grade", label: "Grade a card", short: "Grade", icon: <><rect x="3" y="6.5" width="18" height="13" rx="2.5" /><path d="M8.5 6.5 10 4h4l1.5 2.5" /><circle cx="12" cy="13" r="3.5" /></> },
+    { view: "search", label: "Find a card", short: "Find", icon: PAGE_ICONS.search },
+    { view: "value", label: "Check value", short: "Value", icon: PAGE_ICONS.value },
+    { view: "flip", label: "Flip a card", short: "Flip", icon: PAGE_ICONS.flip },
+    { view: "movers", label: "Movers", short: "Movers", icon: PAGE_ICONS.movers },
+    { view: "grade", label: "Grade a card", short: "Grade", icon: PAGE_ICONS.grade },
     // Only where the bar has room; elsewhere Sniper is in the menu.
-    { view: "auctions", label: "Sniper", short: "Sniper", icon: <><circle cx="12" cy="12" r="7.5" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></> },
+    { view: "auctions", label: "Sniper", short: "Sniper", icon: PAGE_ICONS.auctions },
 ] as const;
-const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "admin", "training"] as const;
+const VIEWS = ["search", "value", "flip", "movers", "grade", "auctions", "history", "admin", "training"] as const;
 type View = typeof VIEWS[number];
 /** What Check value looks up on opening: the search text, and the exact printing when Movers sent it. */
-type ValueStart = Pick<EntryState, "value" | "card">;
-const savedValue = (): ValueStart => { const { value, card } = entryState(); return { value, card }; };
+type ValueStart = Pick<EntryState, "value" | "card" | "printing" | "target">;
+const savedValue = (): ValueStart => { const { value, card, printing, target } = entryState(); return { value, card, printing, target }; };
 const savedView = () => VIEWS.find(view => view === entryState().view);
 function takePendingSearch(): string | null {
     try { const value = sessionStorage.getItem(PENDING_SEARCH); sessionStorage.removeItem(PENDING_SEARCH); return value; }
@@ -61,21 +63,25 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // A card Movers opened in Check value; any nav click clears it, and one on Check value itself starts that page over.
     const [valueSearch, setValueSearch] = useState<ValueStart>(savedValue);
     const [valueStart, setValueStart] = useState(0);
+    // Flip's own nav button starts that page over too, when a search or card is open on it.
+    const [flipStart, setFlipStart] = useState(0);
     // A card Movers asked Find a card to search for; each one remounts the search and runs it once.
-    const [findSearch, setFindSearch] = useState<{ query: string; at: number } | undefined>();
+    const [findSearch, setFindSearch] = useState<{ query?: string; again?: SearchStart; at: number } | undefined>();
     const [view, setView] = useState<View>(() => {
         const requested = new URLSearchParams(window.location.search).get("view");
-        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "training" ? "training" : savedView() ?? "search";
+        return ebayReturnNotice || requested === "sniper" ? "auctions" : requested === "grade" ? "grade" : requested === "value" ? "value" : requested === "flip" ? "flip" : requested === "movers" ? "movers" : requested === "history" ? "history" : requested === "training" ? "training" : savedView() ?? "search";
     });
-    /** Opens a page as a step Back can undo. `value` and `card` are what Check value should look up. */
-    function openPage(next: View, { value, card }: ValueStart = {}) {
-        const url = new URL(window.location.href);
+    /** Opens a page as a step Back can undo. `value` and the rest are what Check value should look up; `flip` is a search for Flip to run. */
+    function openPage(next: View, { value, card, printing, target }: ValueStart = {}, flip?: string) {
+        const url = new URL(window.location.href), leavesFlip = next === "flip" && next === view && url.searchParams.has("q");
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
+        if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, movers: undefined });
-        else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card }, "", url);
+        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined });
+        else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
-        setValueSearch({ value, card }); setView(next);
+        if (leavesFlip) setFlipStart(count => count + 1);
+        setValueSearch({ value, card, printing, target }); setView(next);
         window.scrollTo({ top: 0 });
     }
     useEffect(() => {
@@ -108,7 +114,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const tab = phone && page === "movers" ? "value" : page;
     const showValue = (row: MoverRow) => openPage("value", { value: valueQuery(row), card: { tcgplayerId: row.tcgplayerId, printing: row.printing } });
     // The tab, history and bookmarks name the page they're on.
-    const title = signedOut ? "Sign in" : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
+    const title = signedOut ? "Sign in" : page === "history" ? "History" : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
     useEffect(() => { document.title = `Pokescout · ${title}`; }, [title]);
     // Once opened, the grader stays, so switching pages never loses the photos taken for a grade.
     const [graderOpened, setGraderOpened] = useState(false);
@@ -155,6 +161,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     const balance = account ? balanceText(account.searches) : null;
     const leave = () => { void signOut().then(setAccount); };
+    const history: MenuItem = { label: "History", current: page === "history", onSelect: () => openPage("history") };
     const tools: MenuItem[] = [
         ...account?.isAdmin ? [{ label: "Training photos", current: page === "training", onSelect: () => openPage("training") },
             { label: "Admin", current: page === "admin", onSelect: () => openPage("admin") }] : [],
@@ -174,9 +181,11 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
                     <span className={styles.navPill}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{item.icon}</svg></span><span className={styles.navLong}>{item.label}</span><span className={styles.navShort}>{item.short}</span>
                 </button>)}
             </nav>
-            {account.account && (wide ? <HeaderLinks items={[...tools, { label: "Sign out", onSelect: leave }]} />
-                : <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
-                    items={[...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} />)}
+            {account.account && (wide ? <HeaderLinks items={[history, ...tools, { label: "Sign out", onSelect: leave }]} />
+                : <div className={styles.corner}>
+                    <button type="button" className={styles.historyButton} aria-label="History" aria-current={history.current ? "page" : undefined} onClick={history.onSelect}><svg className={styles.navIcon} viewBox="0 0 24 24" aria-hidden="true">{PAGE_ICONS.history}</svg></button>
+                    <AccountMenu account={account.account} balanceLine={balance} onSignOut={leave}
+                    items={[...phone ? [{ label: "Movers", current: page === "movers", onSelect: () => openPage("movers") }] : [], { label: "Sniper", current: page === "auctions", onSelect: () => openPage("auctions") }, ...tools]} /></div>)}
         </>}</header>
         <main className={styles.main}>
             {/* Signed out, the only thing on the page is sign-in: every API call needs the owner's session. */}
@@ -186,15 +195,21 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
             </section>}
             {account && !signedOut && <>
                 {/* Signing in remounts the search so it loads the account's settings. */}
-                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} /></PageBoundary></div>
+                <div hidden={page !== "search"}><PageBoundary><CardSearch key={(signedOut ? "signed-out" : "signed-in") + (findSearch ? `-find-${findSearch.at}` : "")} onShippingSettings={() => setSettingsOpen(true)} gate={gate} startQuery={findSearch?.query} start={findSearch?.again} /></PageBoundary></div>
                 {(page === "grade" || graderOpened) && <div hidden={page !== "grade"}><PageBoundary><PhotoGrader active={page === "grade"} /></PageBoundary></div>}
                 {/* Keyed by page, so leaving a broken page and coming back tries it again. */}
                 <PageBoundary key={page}>
                 {page === "value" && <ValueLookup key={`${valueStart} ${valueSearch.value ?? ""}`} initialQuery={valueSearch.value} initialCard={valueSearch.card}
+                    initialFound={valueSearch.printing && valueSearch.target && { printing: valueSearch.printing, target: valueSearch.target }}
                     start={<MoversPreview onOpen={showValue} onSeeAll={() => openPage("movers")} />} />}
-                {page === "flip" && <FlipPage />}
+                {page === "flip" && <FlipPage key={flipStart} />}
                 {page === "movers" && <MoversPage onCheckValue={showValue}
                     onFindCard={row => { setFindSearch({ query: valueQuery(row), at: Date.now() }); openPage("search"); }} />}
+                {page === "history" && <HistoryPage flips={canFlip} actions={{
+                    find: again => { setFindSearch({ again, at: Date.now() }); openPage("search"); },
+                    value: start => openPage("value", start),
+                    flip: query => openPage("flip", {}, query),
+                    grade: () => openPage("grade") }} />}
                 {page === "admin" && <AdminPanel onChange={refreshAccount} />}
                 {page === "training" && <TrainingReview />}
                 {page === "auctions" && <SnipesPage allowSandbox={!!account?.isAdmin} returnNotice={ebayReturnNotice} />}

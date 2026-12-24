@@ -84,6 +84,7 @@ test("negated wear lists do not hide independent damage in the same description"
         "No clearly discernible scratch or crease.", "No other obvious major scratch or crease.",
         "No clear severe scratch or bend.", "The surface appears intact without an observed crease or scratch.",
         "A possible crease in the sleeve.", "The sleeve has a crease, not the card.",
+        "The shipping box is creased.", "No crease above the evolution box.",
         "Looks like glare. No identifiable scratch or bend."]) {
         assert.ok(read(detail).grade! > 3,detail);
     }
@@ -108,7 +109,9 @@ test("negated wear lists do not hide independent damage in the same description"
         "No scratches, clear crease crosses the back.", "No scratches, crease runs across the front.",
         "No scratches, a crease on the back.",
         "No definite scratch or crease on front. A crease crosses the back.",
-        "A clear crease on the card in a sleeve."]) {
+        "A clear crease on the card in a sleeve.",
+        "A short crease starts at the top edge above the evolution box and breaks the finish of the yellow border.",
+        "A crease crosses the attack box."]) {
         const a = read(detail);
         assert.deepEqual([a.grade,a.cgcGrade,a.condition],[3,3,"damaged"],detail);
     }

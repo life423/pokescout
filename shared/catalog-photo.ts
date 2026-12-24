@@ -62,6 +62,8 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "poliwag/59": "93e552cfe5d9dc83b6d1c7000fae7e7a682968145f572b6041f538ab94952b89",
     } },
     { set: "jungle", tcgdex: "base2", total: 64, unlimited: {
+        // The 1st Edition non-holo was printed with the Base Set artwork by mistake, so Unlimited is a different picture.
+        "electrode/18": "6c4e42efa823d71a1f2229b4aaf6a3cf7644aa77e2dd927b2bbfff7e112193ce",
         "vaporeon/12": "p5slyvzxcyod3so7",
         "jolteon/4": "209c395137b6c909af130554d3e7c8e52b9b782d4e2ba524bef400ce24bd2006",
         "vileplume/15": "5c9a9966ff666a8ae07735fa21be08d866f5612a8da0d6fd1009ef9207e025e0",
@@ -86,6 +88,7 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "dark blastoise/20": "34329f8c4607d1f146425eba7a4faf2a49e7b69ec69bffeb26fdb36e54ce9a50",
     } },
     { set: "neo genesis", tcgdex: "neo1", total: 111, unlimited: {
+        "pichu/12": "2591045f67bb8b7e8fba39884e1959a4b7186d8f4c208345e84827e0230d1bd1",
         "ampharos/1": "35951895ae33ce1e4db7ebdcb2a59bb7e6c5081722f1ec3596e895c8366196b1",
         "togetic/16": "875103b3424d0e45a36bfc8a8b10c51c1f43db13e0e105996e746ef070ed32dc",
     } },
@@ -156,13 +159,14 @@ export type PhotoEdition = NonNullable<CatalogChoice["imageEdition"]>;
 export const editionsOf = (set: string): PhotoEdition[] => !isTwoEditionSet(set) ? ["unlimited"]
     : /^base(?: set)?$/.test(setKey(set)) ? ["first-edition", "shadowless", "unlimited"] : ["first-edition", "unlimited"];
 /** The edition key used by our reference library. A modern single-edition card
- * uses the standard printing; an unspecified vintage edition remains open. */
+ * uses the standard printing. "Any edition" is pictured as Unlimited, the ordinary print; an unspecified vintage edition remains open. */
 export function referenceEdition(set: string, selected?: string | null, record?: PhotoEdition): PhotoEdition | undefined {
     if (selected && EDITIONS.includes(selected)) return selected as PhotoEdition;
     if (record) return record;
     if (/\bshadowless\b/i.test(set)) return "shadowless";
     if (/\b(?:first|1st)[ -]+edition\b/i.test(set)) return "first-edition";
     if (/\bunlimited\b/i.test(set) || !isTwoEditionSet(set)) return "unlimited";
+    if (selected === "any") return "unlimited";
 }
 const verifiedFor = (card: PhotoCard) => verifiedPhotos[photoKey(card)];
 
@@ -202,8 +206,11 @@ export function catalogPhotosForEdition(card: Pick<CatalogChoice, "name" | "numb
         if (selected === "unlimited" || selected === "any") return [...local, verified.unlimited];
         if (selected === "first-edition" && verified.first) return [...local, verified.first];
     }
-    const strict = EDITIONS.includes(selected) && isTwoEditionSet(card.set);
+    const twoEditions = isTwoEditionSet(card.set), strict = EDITIONS.includes(selected) && twoEditions;
+    // Any edition is pictured as Unlimited, so a photo known to show another edition comes last.
+    const order = (shown?: PhotoEdition) => !twoEditions || strict || shown === "unlimited" ? 0 : shown ? 2 : 1;
     return [...local, ...([[card.image, card.imageEdition], [card.fallbackImage, card.fallbackImageEdition]] as const)
         .filter(([url, shown]) => Boolean(url) && !isLibraryImage(url) && (!strict || shown === selected))
+        .sort(([, a], [, b]) => order(a) - order(b))
         .map(([url]) => url!)];
 }

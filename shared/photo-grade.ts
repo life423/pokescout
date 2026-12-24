@@ -67,6 +67,12 @@ export function valueConditionForFilter(filter?: RawConditionFilter): ConditionC
 }
 
 const SEVERITY_ORDER: AreaSeverity[] = ["unassessable", "none-visible", "trace", "minor", "moderate", "major"];
+/** The one area with the worst wear. Null when that wear is only a tiny flaw, or two areas share it, so no single area holds the grade back. */
+export function limitingArea(areas: readonly AreaNote[]): GradeArea | null {
+    const rank = (area: AreaNote) => area.severity ? SEVERITY_ORDER.indexOf(area.severity) : -1;
+    const worst = Math.max(...areas.map(rank)), lowest = areas.filter(area => rank(area) === worst);
+    return worst >= SEVERITY_ORDER.indexOf("minor") && lowest.length === 1 ? lowest[0]!.area : null;
+}
 /** Findings grouped into the four areas people check. Front and back findings describe the surface of that side. */
 export function areaNotes(findings: ConditionAssessment["findings"]): AreaNote[] {
     return GRADE_AREAS.map(area => {

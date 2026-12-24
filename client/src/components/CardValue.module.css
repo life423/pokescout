@@ -5,6 +5,11 @@
 .panel, .side { display: grid; gap: var(--space-5); align-content: start; min-width: 0; }
 /* Wide: the card and its prices on the left, the chart and the sales on the right, so both are in view at once. */
 @container (min-width: 68rem) { .panel { grid-template-columns: minmax(24rem, 1fr) minmax(0, 2.1fr); gap: var(--space-6); } }
+/* With its sales folded the panel ends level: their button sits beside the last of the choices. */
+@container (min-width: 68rem) { .panel[data-folds] > .side:last-child:has(> .fold[aria-expanded="false"]) { align-content: space-between; } }
+.fold { justify-self: start; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-pill);
+    background: var(--surface-panel); color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 650; text-align: left; cursor: pointer; }
+.fold:hover { background: var(--surface-hover); }
 .any { display: grid; gap: var(--space-4); }
 
 .identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4); align-items: center; min-width: 0; }

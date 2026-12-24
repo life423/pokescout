@@ -12,26 +12,32 @@ export interface CatalogFront {
     catalogId: string; language: "en"; name: string; set: string; number: string;
     edition: PhotoEdition; finish: CatalogChoice["finishes"][number];
     digest: string; width: number; height: number;
+    /** "made": drawn by us from another edition's scan by removing its stamp. Absent or "scan": a picture of the real card. */
+    origin?: "scan" | "made";
 }
 type Card = Pick<CatalogChoice, "name" | "set" | "number"> & { catalogId?: string };
 const key = (id: string, edition: string, finish: string) => [id, edition, finish].join("/");
 const digestPattern = /^[a-f0-9]{64}$/;
 const validKey = (id: string, edition: string, finish: string) =>
-    /^pkmnprices-[1-9]\d{0,14}$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
+    /^(?:pkmnprices-[1-9]\d{0,14}|tcgdex-[a-z]+\d+-[A-Z]?\d{1,4})$/.test(id) && ["first-edition","unlimited","shadowless"].includes(edition)
     && ["non-holo","holo","reverse-holo"].includes(finish);
 const text = (s: string) => typeof s === "string" && s.trim().length > 0 && s.length <= 120 && !/[\u0000-\u001f]/.test(s);
 export const validFront = (r: CatalogFront) => validKey(r.catalogId, r.edition, r.finish) &&
     r.language === "en" && text(r.name) && text(r.set) && digestPattern.test(r.digest) &&
     /^[A-Z]{0,5}\d{1,6}\/[A-Z]{0,5}\d{1,6}$/i.test(r.number) &&
     Number.isInteger(r.width) && r.width >= 200 && r.width <= 1600 &&
-    Number.isInteger(r.height) && r.height >= 280 && r.height <= 2200;
+    Number.isInteger(r.height) && r.height >= 280 && r.height <= 2200 && [undefined, "scan", "made"].includes(r.origin);
 const normalize = (s: string) => s.normalize("NFC").trim().toLowerCase().replace(/\s+/g, " ");
 const setName = (s: string) => normalize(s).replace(/^base$/, "base set");
+const plainName = (s: string) => s.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const imageUrl = (r: CatalogFront) => "/catalog/images/" + r.digest + ".webp";
 const cacheMs = 120_000;
+/** About 20 MB of pictures at 100 KB each. */
+const CACHED_IMAGES = 200;
 function printingKey(row: Pick<PhotoPrinting, "name" | "set" | "number" | "edition" | "finish">) {
     if (!row.edition || !row.finish || !row.number || !/^#?[A-Z]*\d+\/[A-Z]*\d+$/i.test(row.number)) return;
-    return JSON.stringify([normalize(row.name), setName(row.set), normalizeCardNumber(row.number), row.edition, row.finish]);
+    // Catalogs differ on punctuation ("Unown [A]", "Lt. Surge's"), so a name is compared by its letters and digits.
+    return JSON.stringify([plainName(row.name), setName(row.set), normalizeCardNumber(row.number), row.edition, row.finish]);
 }
 
 // The cached index is metadata only. Find and Value never await the database here.
@@ -47,7 +53,6 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
     function refresh() {
         if (loading) return loading;
         if (now() < expires) return Promise.resolve();
-        images.clear();
         loading = Promise.resolve().then(load).then(rows => {
             const next = new Map<string,CatalogFront>();
             const byPrinting = new Map<string, CatalogFront | null>();
@@ -62,17 +67,22 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
             index = next;
             printings = byPrinting;
             hashes = new Set([...index.values()].map(r=>r.digest));
+            for (const hash of images.keys()) if (!hashes.has(hash)) images.delete(hash);
             expires = now() + cacheMs;
         }).catch(() => { index.clear(); printings.clear(); hashes.clear(); expires = now() + 10_000; }).finally(() => { loading = undefined; });
         return loading;
     }
     function lookup(card: Card, edition?: string | null, finish?: string) {
-        if (!card.catalogId || !edition || !finish || !validKey(card.catalogId, edition, finish)) return;
+        if (!edition || !finish) return;
         if (now() >= expires) void refresh();
-        const r = index.get(key(card.catalogId,edition,finish));
+        const found = (r: CatalogFront) => ({ url: imageUrl(r), edition: r.edition, finish: r.finish, ...(r.origin === "made" && { made: true as const }) });
+        // A picture filed under the free catalog's id serves this printing whichever catalog found the card.
+        const shared = printings.get(printingKey({ ...card, edition, finish }) ?? "");
+        const r = card.catalogId && validKey(card.catalogId, edition, finish) ? index.get(key(card.catalogId,edition,finish)) : undefined;
         if (r && normalize(r.name) === normalize(card.name) && setName(r.set) === setName(card.set)
             && /^[A-Z]*\d+\/[A-Z]*\d+$/i.test(card.number) && compareCardNumbers(r.number,card.number) === true)
-            return { url:imageUrl(r), edition:r.edition, finish:r.finish };
+            return found(r);
+        if (shared?.catalogId.startsWith("tcgdex-")) return found(shared);
     }
     // Sleeping SQL must not keep a browser waiting for a decorative resource.
     async function available<T>(task: Promise<T>): Promise<T | null> {
@@ -91,7 +101,7 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         const row = index.get(key(id,edition,finish));
         if (!row) { res.sendStatus(404); return; }
         const { catalogId, language, name, set, number, width, height } = row;
-        res.json({ catalogId, language, name, set, number, edition, finish, width, height, url:imageUrl(row) });
+        res.json({ catalogId, language, name, set, number, edition, finish, width, height, origin: row.origin ?? "scan", url:imageUrl(row) });
     };
     const image: RequestHandler = async (req,res) => {
         res.set({ "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff", "Cross-Origin-Resource-Policy":"same-origin" });
@@ -101,7 +111,7 @@ export function createCatalogLibrary(load: () => Promise<CatalogFront[]>, read: 
         if (!hashes.has(hash)) { res.sendStatus(404); return; }
         let pending = images.get(hash);
         if (!pending) {
-            if (images.size >= 16) images.delete(images.keys().next().value!);
+            if (images.size >= CACHED_IMAGES) images.delete(images.keys().next().value!);
             pending = Promise.resolve().then(() => read(hash)).then(bytes =>
                 bytes && bytes.length <= 2_097_152 && bytes.toString("ascii",0,4) === "RIFF" &&
                 bytes.toString("ascii",8,12) === "WEBP" && createHash("sha256").update(bytes).digest("hex") === hash ? bytes : null
@@ -132,7 +142,7 @@ export const catalogLibrary = createCatalogLibrary(async () => {
     const pool = await getPool(settings);
     const rows = await pool.request().query<CatalogFront>(`SELECT catalog_id AS catalogId, lang AS language,
         card_name AS name, set_name AS [set], collector_number AS number, edition, finish, image_sha AS digest,
-        width, height FROM catalog.reference_images WHERE revoked_at IS NULL AND lang = 'en'`);
+        width, height, origin FROM catalog.reference_images WHERE revoked_at IS NULL AND lang = 'en'`);
     return rows.recordset;
 }, async hash => {
     const settings = dbSettings();

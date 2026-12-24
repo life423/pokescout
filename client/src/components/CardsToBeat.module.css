@@ -9,7 +9,8 @@
 .table { display: flex; gap: 14px; min-width: 0; }
 .spots { flex: 1; display: grid; grid-template-columns: repeat(var(--spots), minmax(0, 1fr)); gap: 14px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 
-.spots[data-count="1"] { grid-template-columns: minmax(0, 32rem); }
+/* One spot stops at a comfortable width, unless its column is already narrow enough to fill. */
+.spots[data-count="1"] { grid-template-columns: minmax(0, var(--one-spot, 32rem)); }
 
 .deck { flex: none; display: grid; justify-items: center; align-content: center; width: 116px; color: var(--quiet-action); font-size: var(--text-sm); text-align: center; transition: opacity 400ms; }
 .deck[data-empty] { opacity: .35; }
@@ -54,6 +55,19 @@
 .sheen::after { content: ""; position: absolute; inset: -20% -60%; background: linear-gradient(105deg, transparent 40%, var(--glint) 50%, transparent 60%); translate: 70% 0; animation: sheen 900ms ease-in-out 320ms backwards; }
 @keyframes sheen { from { translate: -70% 0; } }
 .narrow { display: none; }
+
+/* One spot with more to say about its leader (LeaderFacts): in a line when wide, under the stack when narrow. */
+.spots[data-about] { grid-template-columns: minmax(0, 1fr); }
+.spots[data-about] .spot { grid-template: "stack name" auto "stack facts" 1fr "sales sales" auto "terms terms" auto / auto minmax(0, 1fr); row-gap: 0; }
+.spots[data-about] .spot > div:nth-of-type(n + 2) { margin-top: 18px; }
+@container place (min-width: 40rem) {
+    .spots[data-about] .spot { grid-template: "stack name sales" auto "stack facts sales" 1fr "terms terms terms" auto / auto minmax(8.5rem, auto) minmax(0, 1fr); }
+    .spots[data-about] .spot > div:nth-of-type(2) { margin-top: 0; }
+}
+@container place (min-width: 58rem) {
+    .spots[data-about] .spot { grid-template: "stack name sales terms" auto "stack facts sales terms" 1fr / auto minmax(9rem, auto) minmax(0, 1fr) auto; column-gap: 28px; }
+    .spots[data-about] .spot > div:nth-of-type(n + 2) { margin-top: 0; }
+}
 
 /* The deck needs a wide table; elsewhere the count beside the title carries a small card back. */
 @container beat (min-width: 66rem) { .head .miniBack { display: none; } }

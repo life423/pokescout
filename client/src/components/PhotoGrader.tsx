@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBack } from "../back.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { canScanCards, imageFiles } from "../photo-capture.ts";
-import { CONDITION_CODES, CONDITION_NAMES, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
+import { CONDITION_CODES, CONDITION_NAMES, limitingArea, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
 import { captureHint, type CapturedShot } from "../../../shared/scanner/capture-bundle.ts";
 import { repeatsOtherFace } from "../../../shared/scanner/capture-session.ts";
 import { likelySamePrint } from "../../../shared/scanner/face-match.ts";
@@ -22,8 +22,8 @@ import styles from "./PhotoGrader.module.css";
 
 const AREA_NAMES = { corners: "Corners", edges: "Edges", surface: "Surface", centering: "Centering" } as const;
 const SEVERITY: Record<AreaSeverity, { label: string; tone: string }> = {
-    "none-visible": { label: "Clean", tone: "clean" }, trace: { label: "Tiny flaw", tone: "clean" }, minor: { label: "Minor wear", tone: "minor" }, moderate: { label: "Moderate wear", tone: "moderate" },
-    major: { label: "Major", tone: "major" }, unassessable: { label: "Limited view", tone: "unknown" },
+    "none-visible": { label: "Clean", tone: "clean" }, trace: { label: "Tiny flaw", tone: "clean" }, minor: { label: "Minor wear", tone: "worn" }, moderate: { label: "Moderate wear", tone: "worn" },
+    major: { label: "Major", tone: "worn" }, unassessable: { label: "Limited view", tone: "unknown" },
 };
 const PROBLEM_TEXT: Record<PhotoProblem, string> = {
     blurry: "Blurry", glare: "Glare", "too-dark": "Too dark", "too-far": "Too far away", cropped: "Card cut off", angled: "Shot at an angle",
@@ -193,7 +193,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
             e.target.value = "";
             if (files.length) void place(files, target.current);
         }} />
-        {phase === "result" && result ? <div className={styles.grader}><Result result={result} front={preview}
+        {phase === "result" && result ? <div className={`${styles.grader} ${styles.wide}`}><Result result={result} front={preview}
             retakeName={i => ordered[i - 1] && shotName(ordered[i - 1]!)} onRetake={i => {
                 const shot = i && ordered[i - 1];
                 if (!shot) { setPhase("setup"); return; }
@@ -247,32 +247,19 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
         <div className={styles.hero}>
             {front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
             <div className={styles.heroText}>
-                <p className={styles.eyebrow}>Estimated grade</p>
+                <p className={styles.eyebrow}>Grade</p>
                 <h2 className={styles.cardName} tabIndex={-1} ref={heading}>{cardLine || "Your card"}</h2>
                 <div className={styles.grades}>
-                    <Grade company="PSA" value={result.psa === null ? "–" : String(result.psa)} />
+                    <Grade main company="PSA" value={result.psa === null ? "–" : String(result.psa)} />
                     <Grade company="CGC" value={result.cgc === null ? "–" : formatCgc(result.cgc)} />
                 </div>
-                <div className={styles.meta}>
-                    {result.condition && <span className={styles.condition}><strong>{result.condition}</strong> {CONDITION_NAMES[result.condition]}</span>}
-                    <Confidence level={result.confidence} />
-                </div>
+                {result.condition && <p className={styles.condition}><strong>{result.condition}</strong> {CONDITION_NAMES[result.condition]}</p>}
             </div>
         </div>
         <NotesAnswered answers={result.noteAnswers ?? []} />
         {result.card?.name && <ScanValue result={result} />}
-        <p className={styles.summary}>{result.summary}</p>
-        <ul className={styles.areas}>
-            {result.areas.map(area => {
-                const severity = area.severity ? SEVERITY[area.severity] : null;
-                return <li key={area.area} className={styles.area}>
-                    <div className={styles.areaHead}><h3>{AREA_NAMES[area.area]}</h3>
-                        <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
-                    {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
-                </li>;
-            })}
-        </ul>
-        <p className={styles.fine}>An estimate from your photos, not an official PSA or CGC grade.{result.reused ? " These photos were graded before, so this one was free." : ""}
+        <GradeReasons result={result} />
+        <p className={styles.fine}>Not an official PSA or CGC grade.{result.reused ? " These photos were graded before, so this one was free." : ""}
             {result.costUsd !== null && ` AI cost ${result.costUsd < 0.01 ? `${(result.costUsd * 100).toFixed(2)}¢` : `$${result.costUsd.toFixed(3)}`}.`}</p>
         {result.savedForTraining && <Training id={result.id} />}
         {result.savedToGrades === false && <p role="alert">Your grade is ready, but it couldn't be saved to My grades.</p>}
@@ -280,14 +267,28 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
     </div>;
 }
 
-function Grade({ company, value }: { company: string; value: string }) {
-    return <div className={styles.grade}><span className={styles.company}>{company}</span><span className={styles.gradeValue}>{value}</span></div>;
+/** Why it got this grade: the grader's summary, then each area of the card. */
+export function GradeReasons({ result }: { result: Pick<PhotoGradeResult, "summary" | "areas"> }) {
+    const limiting = limitingArea(result.areas);
+    return <section className={styles.why} aria-labelledby="why-this-grade">
+        <h3 className={styles.whyTitle} id="why-this-grade">Why this grade</h3>
+        <p className={styles.summary}>{result.summary}</p>
+        <ul className={styles.areas}>
+            {result.areas.map(area => {
+                const severity = area.severity ? SEVERITY[area.severity] : null;
+                return <li key={area.area} className={styles.area} data-limiting={area.area === limiting || undefined}>
+                    <div className={styles.areaHead}><h4>{AREA_NAMES[area.area]}</h4>
+                        <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
+                    {area.area === limiting && <p className={styles.limiting}>Holding it back</p>}
+                    {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+                </li>;
+            })}
+        </ul>
+    </section>;
 }
 
-function Confidence({ level }: { level: "high" | "medium" | "low" }) {
-    const filled = { low: 1, medium: 2, high: 3 }[level];
-    return <span className={styles.confidence}><span className={styles.bars} aria-hidden="true">{[1, 2, 3].map(bar => <i key={bar} data-on={bar <= filled || undefined} />)}</span>
-        {level[0].toUpperCase() + level.slice(1)} confidence</span>;
+function Grade({ company, value, main }: { company: string; value: string; main?: boolean }) {
+    return <div className={styles.grade} data-main={main}><span className={styles.company}>{company}</span><span className={styles.gradeValue}>{value}</span></div>;
 }
 
 /** A saved grade: the owner can say what it really is, which becomes a training label. */

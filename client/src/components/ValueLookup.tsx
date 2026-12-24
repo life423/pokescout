@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult } from "../api";
+import { findCardForValue, scanCardForValue, type CardFind, type CardScanResult, type PrintingOption } from "../api";
 import { canScanCards, liveCameraAvailable, photoFromFile, type CardPhoto } from "../photo-capture.ts";
-import { targetLabel } from "../../../shared/market-value.ts";
+import { targetLabel, type ValueTarget } from "../../../shared/market-value.ts";
 import { suggestCards, type CardSuggestion } from "../../../shared/card-text.ts";
 import popular from "../popular-cards.json" with { type: "json" };
 import { closeKeyboard } from "../keyboard.ts";
@@ -22,11 +22,13 @@ export { canScanCards };
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
 type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string; card?: ListedCard };
 
-/** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means.
+/** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means,
+ * and initialFound is one already looked up (History), with nothing left to find.
  * `start` fills the page until a card is looked up. */
-export function ValueLookup({ initialQuery, initialCard, start }: { initialQuery?: string; initialCard?: ListedCard; start?: ReactNode } = {}) {
+export function ValueLookup({ initialQuery, initialCard, initialFound, start }: { initialQuery?: string; initialCard?: ListedCard; initialFound?: { printing: PrintingOption; target: ValueTarget }; start?: ReactNode } = {}) {
     const [text, setText] = useState(initialQuery ?? "");
-    const [typed, setTyped] = useState<Typed | null>(null);
+    const [typed, setTyped] = useState<Typed | null>(() => initialFound ? { phase: "done", text: initialQuery ?? initialFound.printing.name, id: 0,
+        result: { input: initialFound.printing.name, options: [initialFound.printing], target: initialFound.target, truncated: false, notes: [] } } : null);
     const [camera, setCamera] = useState(false);
     const [scan, setScan] = useState<Scan | null>(null);
     const [scanner] = useState(canScanCards);
@@ -36,7 +38,7 @@ export function ValueLookup({ initialQuery, initialCard, start }: { initialQuery
     const searches = useRef(0);
     useEffect(() => () => abort.current?.abort(), []);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once for the query it opened with
-    useEffect(() => { if (initialQuery) void find(initialQuery, initialCard); }, []);
+    useEffect(() => { if (initialQuery && !initialFound) void find(initialQuery, initialCard); }, []);
 
     function restart() {
         abort.current?.abort();

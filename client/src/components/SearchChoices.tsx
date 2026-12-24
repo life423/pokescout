@@ -20,8 +20,6 @@ const finishNotes: Record<Finish, string> = { holo: "Shiny picture", "reverse-ho
 const WEAR: [RawConditionFilter, string][] = [["mint", "PSA 9–10 look"], ["near-mint", "PSA 7+ look"], ["lightly-played", "Small wear"], ["moderately-played", "Clear wear"], ["heavily-played", "Rough"], ["damaged", "Creased, torn"]];
 const AMOUNTS = ["50", "100", "200", "300", "500", "1000"];
 
-// Where early cards print the marks that tell their editions apart, measured on Raichu 14/102's scans.
-const STAMP: Spot = { x: .081, y: .553, zoom: 5.2 }, SHADOW: Spot = { x: .895, y: .52, zoom: 5.2 };
 /** The picture's lower right edge, where a Shadowless card is bare. A 1st Edition Base Set scan shows the same edge. */
 const BARE_EDGE: Spot = { x: .8, y: .45, zoom: 2.7 };
 /** Only the artwork, with no edition mark in sight. */
@@ -64,7 +62,7 @@ export function SearchChoices({ sets, panelRef, kind, onClose, budgetError, list
             {any && <button type="button" className={styles.any} aria-pressed={any.on} onClick={() => { if (!any.on) choose(kind as "price", any.clear); onClose(); }}>{any.label}</button>}
             <button type="button" className={styles.close} aria-label="Close options" onClick={onClose}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg></button></div>
         {kind === "condition" && <ConditionChoices {...choice} />}
-        {kind === "edition" && <EditionChoices {...choice} />}
+        {kind === "edition" && <EditionChoices {...choice} picks={sets.picks} />}
         {kind === "finish" && <FinishChoices {...choice} />}
         {kind === "price" && <PriceChoices {...choice} error={budgetError} />}
         {kind === "printing" && <SetPicks key={sets.name} picks={sets.picks} loading={sets.loading} chosen={sets.chosen} onPick={sets.onPick} />}
@@ -72,19 +70,21 @@ export function SearchChoices({ sets, panelRef, kind, onClose, budgetError, list
     </div>;
 }
 
-/** A picture choice: the card on top, its name and what to look for underneath. */
-const Tile = ({ label, note, on, onChoose, children }: { label: string; note: string; on: boolean; onChoose: () => void; children: ReactNode }) =>
-    <button type="button" className={styles.tile} aria-pressed={on} aria-label={label} onClick={onChoose}>{children}<span className={styles.caption}><b>{label}</b><small>{note}</small></span></button>;
+/** A picture choice: the card on top, its name and any note underneath. */
+const Tile = ({ label, note, on, onChoose, children }: { label: string; note?: string; on: boolean; onChoose: () => void; children: ReactNode }) =>
+    <button type="button" className={styles.tile} aria-pressed={on} aria-label={label} onClick={onChoose}>{children}<span className={styles.caption}><b>{label}</b>{note && <small>{note}</small>}</span></button>;
 
-function EditionChoices({ shown, card, settled, choose }: ChoiceProps) {
-    const set = card?.set || shown.set, base = !set || !isTwoEditionSet(set) || editionsOf(set).includes("shadowless");
-    // A set printed once still shows the choices when asked for, as outlines: the person may know better than the catalog.
-    const editions = (set && isTwoEditionSet(set) ? editionsOf(set) : ["first-edition", "shadowless", "unlimited"]) as PhotoEdition[];
+const EDITIONS: PhotoEdition[] = ["first-edition", "shadowless", "unlimited"];
+function EditionChoices({ shown, card, settled, choose, picks }: ChoiceProps & { picks: readonly SetPick[] }) {
+    // With no set chosen, only the editions the named card was printed in. A set printed once still shows every choice when asked
+    // for, as outlines: the person may know better than the catalog.
+    const set = card?.set || shown.set, named = picks.filter(pick => pick.exact), sets = set ? [set] : (named.length ? named : picks).map(pick => pick.set);
+    const printed = new Set(sets.filter(isTwoEditionSet).flatMap(editionsOf)), editions = EDITIONS.filter(edition => !printed.size || printed.has(edition) || edition === shown.edition);
+    const base = editions.includes("shadowless");
     const known = card && isTwoEditionSet(card.set) ? card : null;
     const views = editions.map(edition => {
         const { sources } = pictureOf(known, edition);
-        const lens = edition === "first-edition" || !base ? { ...STAMP, side: "left" as const } : { ...SHADOW, side: "right" as const };
-        if (sources.length) return { edition, sources, lens, gap: null };
+        if (sources.length) return { edition, sources, gap: null };
         // 1st Edition Base Set was printed without the shadow too, so its scan's bare edge is a true close-up of Shadowless.
         const first = known?.photos["first-edition"]?.filter(allowed) ?? [];
         if (first.length && edition === "shadowless") return { edition, sources: first, crop: BARE_EDGE, gap: "close-up" as const };
@@ -92,9 +92,8 @@ function EditionChoices({ shown, card, settled, choose }: ChoiceProps) {
         return { edition, sources: [], gap: "outline" as const };
     });
     useMissingPictures(known, settled, views.flatMap(view => view.gap ? [{ edition: view.edition, shown: view.gap }] : []));
-    const notes: Record<PhotoEdition, string> = { "first-edition": "Has the stamp", shadowless: "No shadow", unlimited: base ? "Has a shadow" : "No stamp" };
-    return <div className={styles.tiles}>{views.map(({ edition, sources, lens, crop, gap }) => <Tile key={edition} label={editionLabels[edition]!} note={notes[edition]} on={shown.edition === edition} onChoose={() => choose("edition", { edition })}>
-        <ChoiceCard sources={sources} lens={lens} crop={crop} mark={edition === "first-edition" ? "stamp" : edition === "unlimited" && base ? "shadow" : undefined}
+    return <div className={styles.tiles}>{views.map(({ edition, sources, crop, gap }) => <Tile key={edition} label={editionLabels[edition]!} on={shown.edition === edition} onChoose={() => choose("edition", { edition })}>
+        <ChoiceCard sources={sources} crop={crop} mark={edition === "first-edition" ? "stamp" : edition === "unlimited" && base ? "shadow" : undefined}
             onMissing={() => { if (known && !gap) reportPhotoGap(gapFor(known, edition, undefined, "load-failed", "outline")); }} />
     </Tile>)}</div>;
 }
@@ -123,7 +122,7 @@ function ConditionChoices({ shown, card, settled, choose }: ChoiceProps) {
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><WornCard wear={wear} /><span><b>{conditionNames[condition]}</b><small>{note}</small></span></button>)}</div>
             <div className={styles.wide}>{(["mint-or-near-mint", "exclude-damaged", ...extra] as const).map(condition => <button key={condition} type="button" className={styles.wear} style={{ "--m": "20%" } as CSSProperties}
                 aria-pressed={shown.condition === condition} onClick={() => choose("condition", { grader: "raw", condition })}><b>{conditionNames[condition]}</b></button>)}</div>
-            <p className={styles.note}>We estimate condition from seller photos.</p></>}
+            <p className={styles.note}>We grade condition from seller photos.</p></>}
     </>;
 }
 

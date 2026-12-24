@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { drawFavorites, loadFavorites, type Favorite } from "../favorites.ts";
 import styles from "./FavoriteCards.module.css";
 
-export function FavoriteCards({ onChoose, onValue }: { onChoose: (card: Favorite) => void; onValue?: (card: Favorite) => void }) {
+export function FavoriteCards({ onChoose, onValue, valued }: { onChoose: (card: Favorite) => void; onValue?: (card: Favorite, opener: HTMLElement) => void; /** The card whose value is open. */ valued?: string }) {
     const [cards, setCards] = useState<Favorite[]>([]);
     const [draw, setDraw] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -39,7 +39,7 @@ export function FavoriteCards({ onChoose, onValue }: { onChoose: (card: Favorite
                         <small>{card.set} <span>{card.number.includes("/") ? card.number : "#" + card.number}</span></small>
                     </span>
                 </button>
-                {onValue && <button type="button" className={styles.value} onClick={() => onValue(card)} aria-label={`See the value of ${card.name}`}>Value</button>}
+                {onValue && <button type="button" className={styles.value} aria-expanded={valued === card.id} onClick={event => onValue(card, event.currentTarget)} aria-label={`See the value of ${card.name}`}>Value</button>}
             </div>)}
         </div>
     </section>;

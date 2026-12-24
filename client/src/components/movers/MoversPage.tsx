@@ -176,7 +176,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
         </section>}
 
         {data && rows.length > 0 && <div className={styles.layout}>
-            <main className={styles.main}>
+            <div className={styles.main}>
                 <section className={styles.ranked} aria-label="Ranked list" data-spark={rows.some(row => row.spark?.length)}>
                     <div className={styles.rowHead} aria-hidden="true">
                         <span className={styles.rank}>#</span><span /><span>Card</span><span className={styles.colSpark}>30 days</span>
@@ -197,7 +197,7 @@ export function MoversPage({ onCheckValue, onFindCard, load = fetchMovers }: {
                     {!showAll && rows.length > 50 && <button type="button" className={styles.more} onClick={() => setShowAll(true)}>Show 51 to {Math.min(100, rows.length)}</button>}
                     {rows.length < 100 && rows.length === shown.length && <p className={styles.listEnd}>{listEndText(rows.length, direction, period, minPrice)}</p>}
                 </section>
-            </main>
+            </div>
 
             <aside className={styles.rail} aria-label="Biggest dollar moves">
                 <section className={styles.railPanel}>
