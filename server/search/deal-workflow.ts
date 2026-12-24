@@ -220,12 +220,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             }
             if (retryable.size) {
                 status = "partial";
-                note = `We couldn't verify ${retryable.size} ${retryable.size === 1 ? "listing" : "listings"}. Completed checks are retained. Choose Finish checking to retry.`;
+                note = `${retryable.size} ${retryable.size === 1 ? "listing is" : "listings are"} still to check. Choose Finish checking.`;
             } else if (data.partialReason) {
                 status = "partial";
                 note = "Only part of the eBay search could be checked.";
             }
-            if (excluded) note += ` We excluded ${excluded} ${excluded === 1 ? "listing" : "listings"} because the available photo evidence could not be verified.`;
+            if (excluded) note += ` ${excluded} ${excluded === 1 ? "listing" : "listings"} had no photos we could read.`;
         }
         if (reviewTimedOut && status !== "needs-selection" && status !== "no-listings") {
             status = "partial";
