@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { fixtureServer } from "./fixture-server.mjs";
+
+const TITLES = { Find: "Find a card", Value: "Check value", Flip: "Flip a card", Movers: "Movers", Grade: "Grade a card" };
+
+test("every page names itself in the browser tab, and a phone's tabs never cover the end of it", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    let market;
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname === "/api/flips/search") return route.fulfill({ json: market });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, searches: null, available: true, costUsd: 0, flips: true, isAdmin: true,
+            account: { email: "tester@example.com", name: "Tester", picture: null } } });
+        return route.continue();
+    });
+    const open = async search => {
+        await page.goto(origin + search);
+        market ??= await page.evaluate(async () => (await import("/client/src/components/flips/sample.ts")).sampleMarket("Delta Reign", {}));
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { App } = await import("/client/src/App.tsx");
+            createRoot(document.getElementById("root")).render(React.createElement(App));
+        });
+    };
+    const tabs = page.getByRole("navigation", { name: "Workspace" });
+    const titled = async title => { await page.waitForFunction(title => document.title === title, `Pokescout · ${title}`).catch(async () => assert.fail(`${title} is titled ${await page.title()}`)); };
+    const clear = async (name, last) => {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForTimeout(100);
+        const end = await last.evaluate(el => el.getBoundingClientRect().bottom), top = (await tabs.boundingBox()).y;
+        assert.ok(end <= top, `${name} ends at ${end}, the tabs start at ${top}`);
+    };
+    await open("");
+    for (const [tab, title] of Object.entries(TITLES)) {
+        await tabs.getByRole("button", { name: tab }).tap();
+        await titled(title);
+        await clear(title, page.locator("footer").last());
+    }
+    await page.goBack();
+    await titled("Movers");
+    // Sniper opens only on the address eBay returns to, so it isn't opened here.
+    for (const item of ["Admin", "Training photos"]) {
+        await page.getByRole("button", { name: "Menu", exact: true }).tap();
+        await page.getByRole("button", { name: item, exact: true }).tap();
+        await titled(item);
+    }
+    // A full list of flips, too.
+    await open("?view=flip&q=Delta+Reign");
+    await page.getByRole("heading", { level: 1, name: /flips in/ }).waitFor();
+    await titled("Flip a card");
+    await clear("Flip's list", page.locator("button[data-card], [data-card]").last());
+});

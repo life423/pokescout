@@ -98,6 +98,9 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     const pages = PAGES.filter(item => item.view === "flip" ? canFlip : item.view === "auctions" ? wide : true);
     const barred = (view === "admin" || view === "training") && !account?.isAdmin || view === "flip" && !canFlip;
     const page = signedOut || barred ? "search" : view;
+    // The tab, history and bookmarks name the page they're on.
+    const title = signedOut ? "Sign in" : page === "admin" ? "Admin" : page === "training" ? "Training photos" : PAGES.find(item => item.view === page)!.label;
+    useEffect(() => { document.title = `Pokescout · ${title}`; }, [title]);
     // Once opened, the grader stays, so switching pages never loses the photos taken for a grade.
     const [graderOpened, setGraderOpened] = useState(false);
     useEffect(() => { if (signedOut) setGraderOpened(false); else if (page === "grade") setGraderOpened(true); }, [page, signedOut]);
