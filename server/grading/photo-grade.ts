@@ -291,3 +291,14 @@ export function createPhotoGrader({ run = runUserPhotoGrade, store = defaultGrad
         return { output, reused: false, receipt };
     };
 }
+
+const listingGrader = createPhotoGrader({ run: (request, signal, settled, usable) => runUserPhotoGrade(request, signal, settled, usable, "verify") });
+/** The Grade page's grader for a listing's photos, paid from the search's own verify budget (call it inside that search's
+ * usage context). `front` and `back` are photo numbers in `images`, counted from 1; up to ten others go as close-ups. */
+export async function gradeListingPhotos(images: string[], { front = 1, back = 2, signal, grade = listingGrader }: { front?: number; back?: number; signal?: AbortSignal; grade?: typeof listingGrader } = {}) {
+    if (front === back || !images[front - 1] || !images[back - 1]) throw new PhotoGradeInputError("A listing grade needs a front and a back photo.");
+    const ordered = [images[front - 1]!, images[back - 1]!, ...images.filter((_, index) => index !== front - 1 && index !== back - 1)].slice(0, MAX_PHOTOS);
+    const roles = ordered.map((_, index): PhotoRole => index === 0 ? "front" : index === 1 ? "back" : "close-up");
+    const run = await grade({ images: ordered, roles, notes: null }, signal);
+    return { ...photoGradeResult("listing", run.output, roles), reused: run.reused };
+}
