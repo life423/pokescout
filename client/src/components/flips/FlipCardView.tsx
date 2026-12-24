@@ -90,7 +90,7 @@ function Calculator({ entry, settings, change }: { entry: CardFlips; settings: F
             {change}
         </section>
         <section className={styles.panel} data-area="copies">
-            <h3>{worth.length ? "Buy one now" : flips.length ? "No copy worth buying right now" : "None for sale right now"}</h3>
+            <h3>{worth.length ? worth[0]!.verdict === "offer" ? "Make an offer" : "Buy one now" : flips.length ? "No copy worth buying right now" : "None for sale right now"}</h3>
             {worth.length > 0 && <Copies entry={entry} flips={worth} />}
             {!worth.length && limitCents !== null && over[0]?.verdict !== "too-slow" && <p className={styles.note}>Worth buying if one is listed at {dollars(limitCents)} or less.{cheapest !== null && ` The cheapest is ${dollars(cheapest)}.`}</p>}
             {over.length > 0 && (worth.length > 0 || limitCents === null || over[0]!.verdict === "too-slow") && <p className={styles.note}>{leftOut(over, worth.length > 0, limitCents, targets)}</p>}
@@ -113,7 +113,7 @@ function Copies({ entry, flips }: { entry: CardFlips; flips: Flip[] }) {
             <Art card={card} />
             <p className={styles.who}><b>{price}{offer && <em>Offer {dollars(f.offer!.openCents)}</em>}</b>
                 <span>{card.condition.kind === "graded" ? `${card.condition.grader} ${card.condition.grade}` : card.condition.label}, {f.shippingAssumed ? "shipping estimated" : f.purchase.shippingCents ? "shipping included" : "free shipping"}</span></p>
-            <p className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{offer ? "at your offer" : "you make"}</small></p>
+            <p className={styles.cell} data-profit><b>{signed(profitCents)}</b><small>{offer ? "if they accept" : "you make"}</small></p>
             <EbayLink url={card.listings.find(listing => listing.itemId === f.copy.itemId)!.url} quiet={index > 0} label={`View the ${price} copy on eBay`} />
         </li>;
     })}</ol>;

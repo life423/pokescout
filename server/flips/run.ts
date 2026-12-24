@@ -2,7 +2,7 @@ import { auctionStop } from "../auctions/stops.ts";
 import { sellerKey } from "../db/observations.ts";
 import { cardFlips, FLIP_DEFAULTS, isFlip, PRICED_CARDS, type FlipCard, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
 import { FLIP_COSTS, RESALE_ROOM } from "../../shared/calculators/costs.ts";
-import { mostToPay, saleProceeds } from "../../shared/calculators/flip.ts";
+import { MAX_OFFER_DISCOUNT, meetsTargets, mostToPay, saleProceeds } from "../../shared/calculators/flip.ts";
 import { FLIP_CONDITIONS, type FlipCondition } from "../../shared/flips.ts";
 import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
@@ -74,7 +74,8 @@ const CARD_ORDER: readonly ResaleKey[] = [...FLIP_CONDITIONS, "slab"];
 /** One record's photo serves every edition of the card, so for those sets a copy's own photo is shown. */
 const pictureOf = (printing: FlipCandidate["printings"][number]["printing"], copies: readonly MatchedListing[]): string | null =>
     (isTwoEditionSet(printing.set) ? null : printing.image) ?? copies[0]?.image ?? null;
-const SLACK = 1.25;
+/** Up to the furthest over its limit that an offer can still bring a copy down. */
+const SLACK = 1 / (1 - MAX_OFFER_DISCOUNT);
 /** Every group that could hold a flip, in the order to price them: likely flips first, then the nearest few, then those only a
  * copy with no stated condition makes likely, then the rest. `first` is how many are worth pricing before anyone asks for more.
  * Only copies in the `wanted` conditions count, and those whose title gives none, since they could be in any. */
@@ -165,12 +166,14 @@ async function checkFlips({ priced, checked, tried, auctions }: Findings, wanted
         const copyOf = (id: string) => matches.find(({ listing }) => listing.itemId === id)!;
         return !resale ? [] : cardFlips({ id: "", name: "", set: "", number: "", imageUrl: null, condition: kind(key), resale, listings: matches.map(({ listing }) => listing) }, ANY_FLIP).flips
             .filter(flip => isFlip(flip) && (!checked.has(flip.copy.itemId) || unsettled && busy.has(flip.copy.itemId)) && (!auctions || copyOf(flip.copy.itemId).listing.auction)).map(flip => ({ group, key, id: flip.copy.itemId, stated: copyOf(flip.copy.itemId).stated,
+                firm: auctions || meetsTargets(flip.cautiousSale.keepCents, flip.purchase.totalCents, FLIP_DEFAULTS.targets),
                 // A low bid early on says little about the profit, so auctions go by which ends first.
                 first: auctions ? -endOf(copyOf(flip.copy.itemId)) : flip.profitAtOfferCents ?? flip.profitCents }));
     })).sort((a, b) => b.first - a.first);
     /** Those worth a look for this choice of conditions. */
     const due = () => waiting().filter(({ key, stated }) => !stated || isWanted(key, wanted));
-    /** The next few to look at, within what's left of the photo checks and listing reads. */
+    /** The next few to look at, within what's left of the photo checks and listing reads. Copies worth their asking price come
+     * before those that need a seller to say yes to less. */
     const next = () => {
         const turns = new Map(tried);
         let photos = photosLeft, reads = opens - opened.size;
@@ -178,7 +181,7 @@ async function checkFlips({ priced, checked, tried, auctions }: Findings, wanted
             const turn = turns.get(copy.group) ?? 0;
             turns.set(copy.group, turn + 1);
             return { ...copy, turn };
-        }).sort((a, b) => Number(b.stated) - Number(a.stated) || a.turn - b.turn)
+        }).sort((a, b) => Number(b.stated) - Number(a.stated) || Number(b.firm) - Number(a.firm) || a.turn - b.turn)
             .filter(({ id, stated }) => (!stated || photos-- > 0) && (opened.has(id) || reads-- > 0)).slice(0, 4);
     };
     const drop = (copies: Copies, key: ResaleKey, id: string) => {
