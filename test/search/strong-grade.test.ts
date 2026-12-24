@@ -111,3 +111,17 @@ test("photos the strong grader can't use are replaced by the listing's others on
     assert.equal(await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }), null);
     assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]], "never a third try");
 });
+
+test("a seller's Heavily played lowers the first and the strong grade, and the app's own grade is kept", () => {
+    const listed = { ...checked(), listingSnapshot: { title: "Pikachu 58/102 Base Set", condition: "Heavily played (Poor)" } as ListingReview["listingSnapshot"] };
+    const first = normalizeSavedCondition(criteria(), listed);
+    assert.deepEqual([first.conditionAssessment!.condition, first.conditionAssessment!.grade, first.photoAssessment!.condition, first.photoAssessment!.grade], ["heavily-played", 4, "near-mint", 7]);
+    assert.equal(first.eligibleForComparison, true, "it stays in a search for any condition");
+    assert.deepEqual(normalizeSavedCondition(criteria(), first), first, "reading it again changes nothing");
+    const strong = withStrongGrade(first, criteria(), reading("near-mint", 8, "minor"), [2, 1]);
+    assert.deepEqual([strong.conditionAssessment!.grade, strong.photoAssessment!.grade], [4, 8]);
+    assert.equal(withStrongGrade(first, criteria(), reading("heavily-played", 3, "moderate"), [2, 1]).photoAssessment, undefined, "an old photo grade never stays beside a new one");
+    const nearMint = normalizeSavedCondition(criteria("near-mint"), listed);
+    assert.equal(nearMint.eligibleForComparison, false);
+    assert.ok(confirmedCard(nearMint, criteria("near-mint")), "still the right card");
+});
