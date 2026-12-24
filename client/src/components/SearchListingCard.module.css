@@ -209,7 +209,7 @@ p.questions { padding-left: 0; }
 .askHeading h4 { font-size: var(--text-md); font-weight: 700; }
 .askHeading p { color: var(--quiet-action); font-size: var(--text-xs); }
 .askPanel .chatBody { padding: 0; }
-.askPanel .questionForm { grid-template-columns: minmax(0, 1fr) auto; align-items: end; margin-top: 12px; }
+.askPanel .questionForm { scroll-margin-bottom: calc(6rem + env(safe-area-inset-bottom, 0px)); grid-template-columns: minmax(0, 1fr) auto; align-items: end; margin-top: 12px; }
 .askPanel .questionForm textarea { min-height: 48px; resize: none; field-sizing: content; max-height: 160px; }
 .askPanel .questionForm button { align-self: stretch; }
 .starters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }

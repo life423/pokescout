@@ -56,6 +56,13 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     }
     await page.goBack();
     await titled("Movers");
+    // The name at the top goes to Find without loading the app again.
+    await page.evaluate(() => { window.sameLoad = true; });
+    await page.getByRole("link", { name: "Pokescout home" }).tap();
+    await titled("Find a card");
+    assert.equal(await page.evaluate(() => window.sameLoad), true);
+    await page.goBack();
+    await titled("Movers");
     // Sniper opens only on the address eBay returns to, so it isn't opened here.
     await page.getByRole("button", { name: "Menu", exact: true }).tap();
     assert.equal(await page.getByRole("button", { name: /training/i }).count(), 0, "the photo labeling tool is in no menu");

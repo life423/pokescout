@@ -24,12 +24,12 @@ export interface GoalsProps {
 
 /** The choices for one goal, with a box for any other amount. */
 function Amounts({ name, options, value, show, parse, onPick }: { name: string; options: readonly number[]; value: number; show: (value: number) => string; parse: (text: string) => number | null; onPick: (value: number) => void }) {
-    const entry = useEntry(value, parse, onPick), other = !options.includes(value);
-    return <div className={styles.options} role="group" aria-label={name}>
+    const entry = useEntry(value, parse, onPick), other = !options.includes(value), id = useId();
+    return <><div className={styles.options} role="group" aria-label={name}>
         {options.map(option => <button key={option} type="button" aria-pressed={option === value} onClick={() => { entry.clear(); onPick(option); }}>{show(option)}+</button>)}
-        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={entry.text ?? (other ? show(value) : "")} aria-invalid={entry.bad || undefined} data-chosen={other || undefined}
+        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={entry.text ?? (other ? show(value) : "")} aria-invalid={entry.bad || undefined} aria-describedby={entry.bad ? id : undefined} data-chosen={other || undefined}
             onChange={event => entry.type(event.target.value)} onBlur={entry.leave} />
-    </div>;
+    </div>{entry.bad && <p id={id} className={styles.wrong} role="alert">Enter an amount like {show(options[1]!)}.</p>}</>;
 }
 type Targets = FlipSettings["targets"];
 type Change = (change: Partial<Targets>) => void;

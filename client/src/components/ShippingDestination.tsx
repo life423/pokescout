@@ -61,7 +61,7 @@ export function ShippingDestination({ busy = false, onSaved }: ShippingDestinati
             <input id={id} type="text" inputMode="numeric" autoComplete="postal-code" maxLength={10}
                 value={zip} disabled={saving} placeholder="US ZIP code"
                 aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`} aria-invalid={error ? true : undefined}
-                onChange={event => { edited.current = true; setZip(event.target.value); setError(""); setNotice(""); }}
+                onChange={event => { edited.current = true; setZip(event.target.value.replace(/[^\d-]/g, "")); setError(""); setNotice(""); }}
                 onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void save(); } }} />
             <button type="button" disabled={loading || saving || zip.trim() === saved && !isDefault} onClick={() => void save()}>
                 {saving ? "Saving…" : "Save ZIP"}

@@ -168,7 +168,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
 
     return <div className={styles.shell} data-page={page}>
         {account && !signedOut && <ReplayBanner />}
-        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home">
+        <header className={styles.header}><a className={styles.brand} href="/" aria-label="Pokescout home" onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); openPage("search"); }}>
             <h1 className={styles.title}>Pokescout</h1>
         </a>
         {account && !signedOut && <>

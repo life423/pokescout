@@ -149,16 +149,18 @@ function Photo({ url, alt, className }: { url: string | null; alt: string; class
         : <span>Photo unavailable</span>}</div>;
 }
 
-const STARTERS = ["Is the holo scratched?", "How are the back corners?", "Is this the 1st Edition?"];
+const STARTERS = ["How are the back corners?", "What holds the grade back?"], EDITION_STARTER = "Is this the 1st Edition?";
 const SLAB_STARTERS = ["What does the label say?", "Which printing is this?", "Any concerns about the holder?"];
-function CardQuestions({ onAsk, graded, disabled, disabledReason, resetKey, renderPhotos, field }: { graded: boolean; onAsk: AskCardQuestion; disabled: boolean;
+function CardQuestions({ onAsk, graded, editions, disabled, disabledReason, resetKey, renderPhotos, field }: { graded: boolean; /** The card's set was printed in more than one edition. */ editions: boolean; onAsk: AskCardQuestion; disabled: boolean;
     disabledReason?: string; resetKey: string; renderPhotos: (indices: number[], context: string) => ReactNode; field: RefObject<HTMLTextAreaElement | null> }) {
     const [question, setQuestion] = useState("");
     const [messages, setMessages] = useState<(CardQuestionMessage & { photoIndices?: number[] })[]>([]);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState("");
-    const sequence = useRef(0);
+    const sequence = useRef(0), form = useRef<HTMLFormElement>(null);
     const fieldId = useId();
+    // A question, its answer or an error pushes the box down; the page follows, so the newest words and the box stay in view.
+    useEffect(() => { if (messages.length || error) form.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [messages, error]);
     useEffect(() => {
         sequence.current++; setMessages([]); setQuestion(""); setPending(false); setError("");
         return () => { sequence.current++; };
@@ -190,17 +192,17 @@ function CardQuestions({ onAsk, graded, disabled, disabledReason, resetKey, rend
                 <strong>{message.role === "user" ? "You" : "Pokescout"}</strong><p>{message.text}</p>
                 {message.photoIndices?.length ? renderPhotos(message.photoIndices, "answer") : null}
             </div>)}</div>}
-            {pending && <p className={styles.chatPending} role="status"><span className={styles.spinner} aria-hidden="true" />Checking the saved listing evidence…</p>}
+            {pending && <p className={styles.chatPending} role="status"><span className={styles.spinner} aria-hidden="true" />Reading what the photos showed…</p>}
             {error && <p className={styles.error} role="alert"><StatusIcon tone="error" />{error}</p>}
-            {disabled && <p className={styles.caption}>{disabledReason || "Assess this listing to ask about its photos and condition."}</p>}
-            <form className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
+            {disabled && <p className={styles.caption}>{disabledReason || "You can ask once this copy's photos are checked."}</p>}
+            <form ref={form} className={styles.questionForm} onSubmit={event => void ask(event)} aria-busy={pending}>
                 <label htmlFor={fieldId} className={styles.visuallyHidden}>Your question about this copy</label>
                 <textarea ref={field} id={fieldId} value={question} onChange={event => setQuestion(event.target.value)} rows={1} maxLength={500}
-                    placeholder={graded ? "Ask about the label, printing or holder" : "Ask anything about this copy, like “Any creases on the back?”"} disabled={disabled || pending}
+                    placeholder={graded ? "Ask about the label or holder" : "Any creases on the back?"} disabled={disabled} readOnly={pending}
                     onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void ask(); } }} />
                 <button type="submit" disabled={disabled || pending || !question.trim()}>{pending ? "Answering…" : "Ask"}</button>
             </form>
-            {!messages.length && !disabled && <div className={styles.starters} aria-label="Suggested questions">{(graded ? SLAB_STARTERS : STARTERS).map(starter =>
+            {!messages.length && !disabled && <div className={styles.starters} aria-label="Suggested questions">{(graded ? SLAB_STARTERS : editions ? [...STARTERS, EDITION_STARTER] : STARTERS).map(starter =>
                 <button key={starter} type="button" disabled={pending} onClick={() => void ask(undefined, starter)}>{starter}</button>)}</div>}
         </div>
     </section>;
@@ -421,6 +423,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         }); });
         return () => cancelAnimationFrame(frame);
     }, [expanded, thumbnail]);
+    // The button shows only when a question can be answered; the opened listing says why it can't be yet.
+    const canAsk = Boolean(onAsk && report?.sourceFingerprint) && !chatDisabled && review?.loading !== true;
     const askAboutCopy = () => {
         const focus = () => { questionField.current?.scrollIntoView({ behavior: "smooth", block: "center" }); questionField.current?.focus({ preventScroll: true }); };
         if (expanded) focus(); else { toggle(); setTimeout(focus, 60); }
@@ -575,7 +579,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         </section>}
         {!expanded && <div className={styles.actions}>
             <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>View listing details<span aria-hidden="true">+</span></button>
-            {onAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>}
+            {canAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>}
             {review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>}
         </div>}
         {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
@@ -599,7 +603,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                             {evidencePhotos(finding.photoIndices, `${finding.area} finding`, finding.area)}
                         </li>)}</ul>}
                     </section>}
-                    {onAsk && <CardQuestions graded={report?.conditionStatus === "not-required"} onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
+                    {onAsk && <CardQuestions graded={report?.conditionStatus === "not-required"} editions={isTwoEditionSet(identifiedSet ?? "")} onAsk={onAsk} disabled={!canAsk} disabledReason={review?.loading ? "This copy's photos are being checked." : chatDisabledReason}
                         resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
                 </div>
             <div className={styles.detailFooter}>
