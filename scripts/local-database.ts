@@ -25,6 +25,8 @@ const MIRRORED = new Set(["dbo.history_files", "dbo.history_sellers"]);
 const SKIPPED = new Set(["dbo.saved_search_copies", "dbo.cost_jobs", "dbo.schema_version"]);
 // Photos stay in files, found by blob_path.
 const PHOTO_BYTES = new Set(["media.photo_files.image_bytes", "training.card_photos.jpeg"]);
+// Pictures named by their own hash (a rule in the table), so one that is already here is never read again.
+const HASHED_PICTURES: Record<string, { key: string; bytes: string }> = { "catalog.reference_images": { key: "image_sha", bytes: "webp" } };
 const PAGE = 2000, OVERLAP_MS = 3600_000;
 
 export function localPool(env = process.env, database = "pokescout") {
@@ -67,8 +69,9 @@ const selected = (table: Table) => table.columns.map(({ name, type }) =>
 
 type Row = Record<string, unknown>;
 async function stage(local: sql.ConnectionPool, table: Table, rows: Row[]) {
-    for (let at = 0; at < rows.length; at += PAGE) {
-        const json = JSON.stringify(rows.slice(at, at + PAGE), (_, value) => value?.type === "Buffer" ? Buffer.from(value.data).toString("base64") : value);
+    const page = table.name in HASHED_PICTURES ? 50 : PAGE;
+    for (let at = 0; at < rows.length; at += page) {
+        const json = JSON.stringify(rows.slice(at, at + page), (_, value) => value?.type === "Buffer" ? Buffer.from(value.data).toString("base64") : value);
         await local.request().input("rows", sql.NVarChar(sql.MAX), json).query(`INSERT ${staging(table)} (${names(table)}) SELECT ${names(table)}
             FROM OPENJSON(@rows) WITH (${table.columns.map(c => `[${c.name}] ${c.declared}`).join(",")})`);
     }
@@ -101,7 +104,21 @@ function save(table: Table) {
         ${identity ? `SET IDENTITY_INSERT ${table.name} OFF;` : ""}
         DROP TABLE ${staging(table)}; COMMIT;`;
 }
+/** Every row's details, so hiding or showing a picture carries over, but only the pictures that aren't here yet. */
+async function readPictures(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table, { key, bytes }: { key: string; bytes: string }) {
+    const { recordset: here } = await local.request().query<{ sha: string }>(`SELECT [${key}] sha FROM ${table.name}`);
+    const { recordset } = await live.request().input("here", sql.NVarChar(sql.MAX), JSON.stringify(here.map(row => row.sha))).query<Row>(`
+        SELECT ${selected({ ...table, columns: table.columns.filter(c => c.name !== bytes) })}, CASE WHEN h.sha IS NULL THEN [${bytes}] END [${bytes}]
+        FROM ${table.name} LEFT JOIN (SELECT CONVERT(char(64),value) sha FROM OPENJSON(@here)) h ON h.sha=[${key}]`);
+    await local.request().query(emptyStaging(table));
+    await local.request().query(`ALTER TABLE ${staging(table)} ALTER COLUMN [${bytes}] varbinary(max) NULL`);
+    await stage(local, table, recordset);
+    await local.request().query(`UPDATE new SET [${bytes}]=old.[${bytes}] FROM ${staging(table)} new JOIN ${table.name} old ON old.[${key}]=new.[${key}] WHERE new.[${bytes}] IS NULL`);
+    return recordset.length;
+}
 async function readAll(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table) {
+    const pictures = HASHED_PICTURES[table.name];
+    if (pictures) return readPictures(live, local, table, pictures);
     const { recordset } = await live.request().query<Row>(`SELECT ${selected(table)} FROM ${table.name} WHERE 1=1${photoRows(table)}`);
     await local.request().query(emptyStaging(table));
     await stage(local, table, recordset);

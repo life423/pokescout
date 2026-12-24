@@ -211,10 +211,37 @@ test("signed out, the choices work as outlines and nothing is looked up", async 
     assert.deepEqual(peeks, []);
 });
 
+test("a card typed without its set offers only the editions it was printed in", async t => {
+    const meowths = [["base2-56", "Jungle", 1999, "56/64"], ["base4-80", "Base Set 2", 2000, "80/130"]].map(([id, set, year, number]) => ({ ...printing(id, set, year, number, "Meowth"), exact: true }));
+    for (const [cards, text, offered] of [[meowths, "Meowth", ["1st Edition", "Unlimited"]], [charizards, "Charizard", ["1st Edition", "Shadowless", "Unlimited"]]]) {
+        const { page, box, panel, prompt } = await open(t, { cards });
+        // The fixture answers for Charizard only.
+        await page.route("**/sets?*", route => route.fulfill({ json: { cards } }));
+        const looked = page.waitForResponse(/\/sets\?/);
+        await box.fill(`${text} 1999`);
+        await looked;
+        await prompt("any edition").click();
+        await panel.getByRole("button", { name: "Unlimited" }).waitFor();
+        assert.deepEqual((await panel.getByRole("button", { name: /^(?:1st Edition|Shadowless|Unlimited)$/ }).evaluateAll(all => all.map(tile => tile.getAttribute("aria-label")))), offered, text);
+    }
+});
+
+test("a large screen shows the cards a search covers beside the button, never behind it", async t => {
+    for (const width of [820, 1440]) {
+        const { page, box } = await open(t, { width, touch: false }), cards = page.locator("form [data-covers] span[aria-hidden] img");
+        await box.fill("Charizard");
+        await cards.nth(2).waitFor();
+        const button = await page.locator("form button[type=submit]").boundingBox();
+        for (const card of await cards.all()) { const { x, width: wide } = await card.boundingBox(); assert.ok(x + wide <= button.x, `${width}: a card sits behind the button`); }
+        await box.fill("Charizard Base Set");
+        await cards.nth(1).waitFor({ state: "detached" });
+        assert.equal(await cards.count(), 1, "the fan becomes the one card");
+    }
+});
+
 test("the set is picked by the card's own picture, and any set is already an answer", async t => {
     const { page, box, panel, setsAsked, prompt, pick, asked, errors } = await open(t);
     await box.pressSequentially("Charizard under $90", { delay: 20 });
-    await page.locator("form [data-covers] img").nth(2).waitFor({ state: "attached" });
     assert.ok(setsAsked.length <= 2, "typing waits for a pause before looking the sets up");
     await prompt("any set").click();
     const any = panel.getByRole("button", { name: "Any set All 13" });
@@ -224,7 +251,7 @@ test("the set is picked by the card's own picture, and any set is already an ans
     await pick("Base Set 1999");
     assert.equal(await box.inputValue(), "Charizard under $90 Base Set");
     assert.equal(await page.locator('[aria-controls="search-option-panel"][aria-expanded="true"]').count(), 0, "one tap and it is done");
-    assert.equal(await page.locator("form [data-covers] span[aria-hidden] img").count(), 1, "the fan becomes the one card");
+    assert.equal(await page.locator("form [data-covers]").count(), 0, "a phone keeps the box for the words");
     // The way back is the same kind of tap.
     await page.locator("form button[data-kind=printing]").press("Enter");
     await any.click();

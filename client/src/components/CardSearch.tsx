@@ -802,7 +802,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
     if (filledSet) prompts.splice(Math.max(0, printing), printing < 0 ? 0 : 1, { kind: "printing", label: "Set", value: filledSet, written: false });
     const coverSet = shown.set || filledSet, anyEdition = shown.edition === "any" || !isTwoEditionSet(coverSet);
     // A chosen edition shows only a photo known to be that edition.
-    const covers = busy || result ? [] : anyEdition ? coverImages(cardSets.picks, coverSet, shown.number) : (peek.card?.photos[shown.edition as "unlimited"] ?? []).slice(0, 1);
+    // On a phone the request needs that room, and the card shows under the box once the search starts.
+    const covers = phone || busy || result ? [] : anyEdition ? coverImages(cardSets.picks, coverSet, shown.number) : (peek.card?.photos[shown.edition as "unlimited"] ?? []).slice(0, 1);
     // What a listing's card shows, in the results and when it is opened from Cards to beat.
     const copyCard = (listing: Listing) => ({ listing, review: reviewControls(listing), onRefineSearch: refineSearch,
         onAsk: (question: string, history: ListingChatMessage[]) => askAboutListing(listing, question, history),

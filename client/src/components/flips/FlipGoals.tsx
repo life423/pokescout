@@ -7,6 +7,7 @@ import { useDialog } from "../../useDialog.ts";
 import { FlipCosts } from "./FlipCosts.tsx";
 import { dollars, parseDollars, parsePercent, wait, wholePercent } from "./format.ts";
 import { Icon } from "./parts.tsx";
+import { useEntry } from "./useEntry.ts";
 import styles from "./FlipGoals.module.css";
 
 const PROFITS = [1000, 2000, 5000, 10000], RETURNS = [.1, .2, .3, .5], WAITS = [30, 90, 180];
@@ -23,12 +24,11 @@ export interface GoalsProps {
 
 /** The choices for one goal, with a box for any other amount. */
 function Amounts({ name, options, value, show, parse, onPick }: { name: string; options: readonly number[]; value: number; show: (value: number) => string; parse: (text: string) => number | null; onPick: (value: number) => void }) {
-    const [typed, setTyped] = useState<string | null>(null), other = !options.includes(value);
-    const text = typed ?? (other ? show(value) : ""), bad = text !== "" && parse(text) === null;
+    const entry = useEntry(value, parse, onPick), other = !options.includes(value);
     return <div className={styles.options} role="group" aria-label={name}>
-        {options.map(option => <button key={option} type="button" aria-pressed={option === value} onClick={() => { setTyped(null); onPick(option); }}>{show(option)}+</button>)}
-        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={text} aria-invalid={bad || undefined} data-chosen={other || undefined}
-            onChange={event => { setTyped(event.target.value); const next = parse(event.target.value); if (next !== null) onPick(next); }} onBlur={() => setTyped(null)} />
+        {options.map(option => <button key={option} type="button" aria-pressed={option === value} onClick={() => { entry.clear(); onPick(option); }}>{show(option)}+</button>)}
+        <input name={name} aria-label={`${name}, another amount`} placeholder="Other" inputMode="decimal" autoComplete="off" value={entry.text ?? (other ? show(value) : "")} aria-invalid={entry.bad || undefined} data-chosen={other || undefined}
+            onChange={event => entry.type(event.target.value)} onBlur={entry.leave} />
     </div>;
 }
 type Targets = FlipSettings["targets"];
@@ -133,6 +133,14 @@ function GoalsSheet({ settings, onSettings, conditions, onConditions, costsOpen 
     useDialog(true, panel, onClose);
     const { targets } = draft, pick: Change = change => setDraft({ ...draft, targets: { ...targets, ...change } });
     const letGo = (close: boolean) => { if (from.current === null) return; from.current = null; if (close) onClose(); else setPull(0); };
+    const apply = () => {
+        // A box that needs correcting keeps the sheet open and gets the cursor.
+        const bad = panel.current?.querySelector<HTMLElement>("[aria-invalid]");
+        if (bad) { bad.closest("details")?.setAttribute("open", ""); bad.focus(); return; }
+        onSettings(draft);
+        if (wear) onConditions(wear);
+        onClose();
+    };
     return <div className={styles.over}>
         <div className={styles.scrim} onClick={onClose} />
         <div ref={panel} className={styles.sheet} role="dialog" aria-modal="true" aria-label="What counts as a flip" style={pull ? { translate: `0 ${pull}px`, transition: "none" } : undefined}>
@@ -148,7 +156,7 @@ function GoalsSheet({ settings, onSettings, conditions, onConditions, costsOpen 
                 <b>Sold within</b><Wait targets={targets} onPick={pick} />
                 <details open={costsOpen || undefined}><summary>Taxes, fees and postage<i aria-hidden="true" /></summary><FlipCosts costs={draft.costs} onChange={costs => setDraft({ ...draft, costs })} /></details>
             </div>
-            <div className={styles.sheetFoot}><button type="button" onClick={() => { onSettings(draft); if (wear) onConditions(wear); onClose(); }}>Apply</button></div>
+            <div className={styles.sheetFoot}><button type="button" onClick={apply}>Apply</button></div>
         </div>
     </div>;
 }

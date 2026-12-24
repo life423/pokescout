@@ -50,9 +50,6 @@
 .box[data-ready] button[type="submit"] { box-shadow: 0 0 0 4px color-mix(in oklab, var(--foil-cyan) 24%, transparent), 0 0 26px color-mix(in oklab, var(--foil-cyan) 40%, transparent); }
 
 @media (max-width: 40rem) {
-    .covers { position: absolute; right: 14px; top: 8px; width: 78px; height: 48px; margin: 0; pointer-events: none; }
-    .covers img { left: 22px; width: 33px; }
-    .box[data-covers] .field { max-width: calc(100% - 84px); }
     .box { min-height: 60px; gap: 6px; padding: 6px 6px 6px 14px; border-radius: 18px; }
     /* A page edge can sit right beside the box. */
     .glow { inset: 0; }

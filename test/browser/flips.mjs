@@ -113,13 +113,14 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.keyboard.press("Escape");
     await profit.waitFor({ state: "detached" });
     await page.waitForFunction(() => document.activeElement?.textContent === "Make $30+");
-    // Fees say what's wrong, go back to the last good value, and can be put back to the usual ones.
+    // Fees say what's wrong until it's corrected, count the last good value meanwhile, and can be put back to the usual ones.
     await goals.getByRole("button", { name: "Fees" }).click();
-    const fee = page.getByLabel("eBay fee"), rate = await fee.inputValue();
+    const fee = page.getByLabel("eBay fee");
     await fee.fill("a lot");
     await page.getByText("Enter a percent from 0 to 99").waitFor();
     await fee.blur();
-    assert.equal(await fee.inputValue(), rate);
+    assert.deepEqual([await fee.inputValue(), await fee.getAttribute("aria-invalid")], ["a lot", "true"]);
+    await heading("3 flips in Delta Reign");
     await fee.fill("50%");
     await heading("No flips in Delta Reign today");
     await page.getByRole("button", { name: "Use the usual costs" }).click();
@@ -241,15 +242,17 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
         }
         for (const width of [360, 390, 820, 1024, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
-            // A resize reaches the page a frame or two before its media queries do.
+            // A resize reaches the page before its media queries do, later still on a busy computer, so a cut has a second to settle.
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            const cut = await page.evaluate(() => {
+            const cutOff = () => page.evaluate(() => {
                 const outside = [...document.querySelectorAll("main :is(p, b, span, h1, h2, h3, h4, dt, dd, button, a, input)")].filter(element => {
                     const box = element.getBoundingClientRect();
                     return box.width && !element.closest("[inert], [aria-hidden=true]") && (box.right > innerWidth + 1 || box.left < -1 || element.tagName !== "INPUT" && element.scrollWidth > element.clientWidth + 2 && element.clientWidth > 0 && getComputedStyle(element).display !== "inline");
                 });
                 return outside.map(element => `${element.textContent.slice(0, 40)} (${element.parentElement.textContent.slice(0, 60)}) ${Math.round(element.getBoundingClientRect().right)}`).concat(document.documentElement.scrollWidth > innerWidth ? ["page scrolls sideways"] : []);
             });
+            let cut = await cutOff();
+            for (let look = 0; cut.length && look < 10; look++) { await page.waitForTimeout(100); cut = await cutOff(); }
             assert.deepEqual(cut, [], `${search || "start"} at ${width}`);
         }
     }
@@ -403,10 +406,11 @@ test("on a phone, a cost to correct and its message stay clear of the keyboard a
     await page.getByRole("button", { name: /Change what counts as a flip/ }).tap();
     const dialog = page.getByRole("dialog");
     await dialog.getByText("Taxes, fees and postage").tap();
-    for (const label of ["purchaseTaxRate", "promotedRate"]) {
-        const box = dialog.locator(`input[id$="-${label}"]`), kept = await box.inputValue();
+    for (const label of ["Sales tax", "Promoted listing"]) {
+        const box = dialog.getByRole("textbox", { name: new RegExp(`^${label}`) }), kept = await box.inputValue();
         await box.tap();
-        await box.fill("950");
+        await box.press("ControlOrMeta+a");
+        await box.pressSequentially("520");
         const problem = dialog.getByText("Enter a percent from 0 to 99");
         await problem.waitFor();
         for (const height of [915, 520]) {
@@ -417,8 +421,14 @@ test("on a phone, a cost to correct and its message stay clear of the keyboard a
                 return at.top >= 0 && at.bottom <= innerHeight && (seen === el || el.contains(seen));
             }), `${label} at ${height}`);
         }
+        await page.setViewportSize({ width: 412, height: 915 });
+        // Apply waits for the correction, and the 52 typed on the way to 520 never counted.
+        await dialog.getByRole("button", { name: "Apply" }).tap();
+        assert.deepEqual([await box.inputValue(), await box.evaluate(el => el === document.activeElement)], ["520", true]);
+        await box.fill("");
         await box.blur();
         assert.equal(await box.inputValue(), kept);
-        await page.setViewportSize({ width: 412, height: 915 });
     }
+    await dialog.getByRole("button", { name: "Apply" }).tap();
+    await dialog.waitFor({ state: "detached" });
 });

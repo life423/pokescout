@@ -110,38 +110,46 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
 }
 
-const live = { images: loadListingImages, grade: gradeListingPhotos, read: readReviewContext, save: saveReviewContext };
-/** Grade one checked copy again from its full-size front and back, charged to its search. When those can't be graded, its other
- * photos get one try. Null when no grade came back. */
+const look = { images: loadListingImages, grade: gradeListingPhotos };
+/** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
+ * graded, the copy's other photos get one try. `assessment` is missing when no grade came back. */
+export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[] }> {
+    const { listingId } = review;
+    const load = async (photos: readonly number[]) => {
+        const urls = photos.flatMap(index => review.photos.find(photo => photo.index === index)?.url ?? []);
+        return urls.length < photos.length ? null : (await deps.images(urls, signal, { maxImages: urls.length })).map(image => image.dataUrl);
+    };
+    const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
+        withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
+    const pair = sides(review);
+    let photos: readonly number[] = pair, images = await load(photos);
+    // Another photo may show the corners that a cropped front and back leave out.
+    const wider = images && await cornersHidden(images) ? otherPhotos(review, pair, null) : null;
+    if (wider) { photos = wider; images = await load(photos); }
+    let result = await ask(images);
+    if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
+        const more = otherPhotos(review, pair, result.retake);
+        if (more) { photos = more; images = await load(photos); result = await ask(images); }
+    }
+    if (result?.status !== "graded" || !result.assessment) return { photos, status: result?.status ?? "no-photo", problems: result?.retake?.problems };
+    return { photos, status: "graded", assessment: images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment };
+}
+
+const live = { ...look, read: readReviewContext, save: saveReviewContext };
+/** Grade one checked copy again with the strong grader, charged to its search. Null when no grade came back. */
 export function createStrongGrader(overrides: Partial<typeof live> = {}) {
     const deps = { ...live, ...overrides };
     return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
         const saved = await deps.read(searchId, listingId);
         if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
         if (saved.review.strongGrade) return saved.review;
-        const load = async (photos: readonly number[]) => {
-            const urls = photos.flatMap(index => saved.review.photos.find(photo => photo.index === index)?.url ?? []);
-            return urls.length < photos.length ? null : (await deps.images(urls, signal, { maxImages: urls.length })).map(image => image.dataUrl);
-        };
-        const ask = async (images: string[] | null) => images && withProviderContext({ searchId, listingId }, () =>
-            withAiUsageContext({ searchId, listingId, rawSearch: true }, () => deps.grade(images, { signal })));
         const ungraded = (status: string, problems: string[] = []) => {
             console.warn("strong-grade-missing", { searchId, listingId, status, problems });
             return null;
         };
         try {
-            const pair = sides(saved.review);
-            let photos: readonly number[] = pair, images = await load(photos);
-            // Another photo may show the corners that a cropped front and back leave out.
-            const wider = images && await cornersHidden(images) ? otherPhotos(saved.review, pair, null) : null;
-            if (wider) { photos = wider; images = await load(photos); }
-            let result = await ask(images);
-            if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
-                const more = otherPhotos(saved.review, pair, result.retake);
-                if (more) { photos = more; images = await load(photos); result = await ask(images); }
-            }
-            if (result?.status !== "graded" || !result.assessment) return ungraded(result?.status ?? "no-photo", result?.retake?.problems);
-            const assessment = images && await cornersHidden(images) ? withoutCorners(result.assessment) : result.assessment;
+            const { assessment, photos, status, problems } = await strongLook(saved.review, searchId, signal, deps);
+            if (!assessment) return ungraded(status, problems);
             const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
             // A grade and condition that contradict each other are no grade.
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");

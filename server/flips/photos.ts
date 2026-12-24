@@ -7,6 +7,7 @@ import type { ListingReview } from "../../shared/listing-review.ts";
 import { parseCardSearch } from "../search/card-search.ts";
 import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
+import { strongLook, withStrongGrade } from "../search/strong-grade.ts";
 import { normalizeObservedFinish } from "../search/identity-values.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { printedName } from "../identity/catalog-name.ts";
@@ -24,8 +25,10 @@ export interface PhotoDependencies {
     passes: typeof passesPhotoChecks;
     /** The number on the card in one photo, read without the seller's words. */
     number: typeof printedNumber;
+    /** The stronger AI's look at the front and back. */
+    strong: typeof strongLook;
 }
-const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks, number: printedNumber };
+const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks, number: printedNumber, strong: strongLook };
 
 /** The seller's own grade for a raw card, from eBay's condition choices ("Lightly played (Excellent)"). */
 export function sellerCondition(text: string | null): ConditionCode | null {
@@ -58,7 +61,7 @@ export function withKnownAnswers(review: ListingReview, listing: ListingDetails,
 }
 
 /** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
-export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes, number }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes, number, strong }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
     const no = (why: string, facts: object = {}) => { logStage(searchId, "photos", { itemId: listingId, passed: false, why, ...facts }); return null; };
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
     const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting" ||
@@ -86,8 +89,17 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
         // The whole number has to be read: a "5" alone could be half of a guess.
         if (!printed || printing.number.includes("/") && !printed.includes("/") || compareCardNumbers(printed, printing.number) !== true) return no("the card number", { printed, wanted: printing.number });
     }
-    const condition = seen && WORST_FIRST.find(code => code === seen || code === said)!;
+    // The first check is cheap and takes creases for glare, so a copy it would let through gets a stronger look at its condition.
+    // Nothing can be worse than Damaged, so that needs no second opinion.
+    let shows = seen;
+    if (seen && seen !== "DMG" && said !== "DMG") {
+        const { assessment: graded, photos, status } = await strong(known, searchId, signal ?? new AbortController().signal);
+        const settled = graded && withStrongGrade(known, criteria, graded, photos).conditionAssessment;
+        shows = settled?.grade ? conditionCode(settled.condition) : null;
+        if (!shows) return no("the stronger check couldn't grade it", { status });
+    }
+    const condition = shows && WORST_FIRST.find(code => code === shows || code === said)!;
     const found = { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
-    logStage(searchId, "photos", { itemId: listingId, passed: true, seen, said, ...found });
+    logStage(searchId, "photos", { itemId: listingId, passed: true, first: seen, seen: shows, said, ...found });
     return found;
 }
