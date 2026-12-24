@@ -13,6 +13,7 @@ import { createAiCreditGate } from "./errors.ts";
 import { appendEvidence } from "./durable.ts";
 import { gradeStore, gradeRequestFor, type GradeReceipt, type GradeRequest } from "./grade-store.ts";
 import { countInputTokens } from "./token-count.ts";
+import { recordSpend, recordStep } from "../lib/search-timing.ts";
 
 export const PREVIOUS_MODEL = "gpt-5.4-mini";
 export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MODEL ?? "gpt-6-luna";
@@ -393,18 +394,24 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 // A confirmed capacity rejection is unbilled. Its outstanding hold covers the same standard-tier payload.
                 // Any other abandoned Flex request may still be billed, so its hold is booked as spent before the retry is held.
                 if (!reuseHold) {
-                    await aiSpending.settle(reservation, null);
+                    const { searchId, listingId } = getBudgetContext();
+                    recordSpend(searchId, step, listingId, await aiSpending.settle(reservation, null));
                     reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
                 }
             }
             return send(JSON.stringify(payload), 70_000);
         }, active, async (reply, result) => {
             const received = performance.now();
-            await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
-                .catch(() => console.error("AI spending reconciliation retained its reservation."));
+            const paid = await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))
+                .catch(() => { console.error("AI spending reconciliation retained its reservation."); return null; });
             // Response body has been read. Keep the original end-to-end clock for historical comparisons.
             const settled = performance.now();
             const processing = reply.headers.get("openai-processing-ms");
+            const { searchId, listingId } = getBudgetContext();
+            recordSpend(searchId, step, listingId, paid);
+            recordStep(searchId, "slot", slotMs); recordStep(searchId, "reserve", reserveMs);
+            if (countElapsedMs !== undefined) recordStep(searchId, "count", countElapsedMs);
+            recordStep(searchId, "provider", received - sentAt); recordStep(searchId, "settle", settled - received);
             await logUsage({ step, model: String(body.model), images, inputHash: hash, elapsedMs: Math.round(settled - sentAt), flexElapsedMs, flexFallback,
                 slotMs, reserveMs, responseMs: Math.round(received - sentAt), settlementMs: Math.round(settled - received),
                 ...(processing && /^\d{1,9}$/.test(processing) && { providerMs: Number(processing) }),

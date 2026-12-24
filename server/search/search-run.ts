@@ -15,6 +15,7 @@ import { StorageUnavailableError } from "../storage/config.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
+import { recordStep, startSearchTiming } from "../lib/search-timing.ts";
 import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -131,7 +132,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
     const deps = { ...defaults, ...dependencies };
     const runs = new Map<string, Run>();
 
-    function services(searchId: string, admission: number[], review: number[], restored: boolean): WorkflowServices {
+    function services(searchId: string, restored: boolean): WorkflowServices {
         return {
             ...(deps.replay!() === "off" && { recover: async (id: string, fingerprint: string, signal: AbortSignal) => {
                 try {
@@ -152,9 +153,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     const start = performance.now();
                     await deps.admit(body, signal, restored && !receiptOnly);
                     const admitted = performance.now();
-                    admission.push(admitted - start);
+                    recordStep(searchId, "admission", admitted - start);
                     try { return await deps.review(body, signal, { receiptOnly }); }
-                    finally { review.push(performance.now() - admitted); }
+                    finally { recordStep(searchId, "review", performance.now() - admitted); }
                 }
                 catch (error) { signal.throwIfAborted(); throw reviewFailure(error); }
             },
@@ -318,24 +319,19 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             received: (data: CardSearchResponse) => { if (data !== run.data) emit(run, { type: "batch", data, criteria: run.criteria! }); },
             preview: (evaluation: DealEvaluation | null) => emit(run, { type: "preview", evaluation }),
         };
-        const admission: number[] = [], review: number[] = [];
-        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, admission, review, restored), events, signal,
+        const outcome: WorkflowOutcome = await runDealWorkflow(run.data!, run.criteria!, services(run.searchId, restored), events, signal,
             { seed: run.reviews, restored, selected, incoming, decideBroadening, workers: deps.workers, reviewTimeMs: deps.reviewTimeMs, audit(slots, skipped, timedOut, limited) {
                 Object.assign(run.metrics, { slots, skipped, timedOut, limited });
                 run.benchmark?.record("review-limits", () => ({ slots, skipped, timedOut, limited }));
             } }).finally(() => decideBroadening?.(false));
         await retrieval;
-        if (run.criteria?.grader === "raw" && review.length) {
-            const stats = (times: number[]) => {
-                times.sort((a, b) => a - b);
-                return { count: times.length, p50: Math.round(times[Math.floor(times.length / 2)]!),
-                    p95: Math.round(times[Math.floor(times.length * 0.95)]!) };
-            };
-            run.metrics.timing = { admission: stats(admission), review: stats(review) };
-            console.info("review-timing-ms", JSON.stringify(run.metrics.timing));
-        }
         if (build) outcome.build = build;
         emit(run, { type: "outcome", outcome });
+    }
+
+    function outcomeStatus(run: Run) {
+        const last = run.events.at(-1);
+        return last?.type === "outcome" ? last.outcome.status : last?.type ?? "interrupted";
     }
 
     function failureMessage(error: unknown, receivedListings: boolean) {
@@ -383,6 +379,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             }
             runs.set(searchId, run);
             workingRuns++;
+            const finishTiming = startSearchTiming(searchId);
             const work = () => withAiUsageContext(deps.reviewTimeMs === undefined ? { searchId, buyNow: true } :
                 { searchId, learning: true, rawSearch: true }, () => execute(run, job));
             run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
@@ -394,6 +391,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                         emit(run, { type: "error", message: failureMessage(error, !!run.data) });
                     }
                 }).finally(() => {
+                Object.assign(run.metrics, finishTiming(run.events, run.times));
+                if (!run.replaySource) console.info("search-timing-ms", JSON.stringify({ searchId, status: outcomeStatus(run), ...run.metrics.timing, spend: run.metrics.spend?.byCall }));
                 run.done = true; run.listeners.clear(); workingRuns--;
                 if (!run.replaySource) void auditSearch(run).catch(() => {});
                 if (recording) void keep(recording, run, job).catch(() => console.warn("This search could not be recorded for replay.", { searchId }));

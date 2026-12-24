@@ -475,8 +475,9 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 }
             }
         },
-        async settle(reservation: AiReservation | null, result: any) {
-            if (!reservation) return;
+        /** Books the reported cost and returns it, or null when there was nothing left to settle. */
+        async settle(reservation: AiReservation | null, result: any): Promise<number | null> {
+            if (!reservation) return null;
             let charge: { held: number; actual: number; attempts: number; bounded: boolean; pendingUsd: number } | undefined;
             await updateLedger(async edit => {
                 const records = edit.records, current = records.searches[reservation.searchId];
@@ -505,6 +506,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             if (charge) observe(() => ({ table: "ai_costs", key: digest(reservation.attemptId), search: reservation.searchId,
                 data: { model: reservation.model, stage: reservation.stage, budgetDay: reservation.budgetDay,
                     basis: chargeBasis(reservation.model, result, charge!.bounded), ...charge } }));
+            return charge?.actual ?? null;
         },
     };
 }

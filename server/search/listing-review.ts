@@ -15,7 +15,8 @@ import { normalizeCardNumber, sameCardNumber } from "../../shared/card-number.ts
 import { DETAILS_MAX_AGE_HOURS, getCurrentOfferDetails, getListingDetails, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
 import { holderSides, holderWarning, sellerHolderIssue, wearKinds, type PhotoWear } from "../ebay/holder.ts";
 import { withShippingDestination, configuredShippingZip } from "../ebay/shipping-destination.ts";
-import { withProviderContext } from "../lib/provider-context.ts";
+import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
+import { timeStep } from "../lib/search-timing.ts";
 import { benchmarkEvidence } from "./benchmark-evidence.ts";
 import { getBudgetContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL, STRONGER_VERIFY } from "../ai/text.ts";
@@ -856,12 +857,15 @@ async function searchDetails(id: string, signal?: AbortSignal, fromSearch?: bool
     });
 }
 
+const timedImages: typeof loadListingImages = (...args) =>
+    timeStep(getProviderContext().searchId, "photos", () => loadListingImages(...args));
+
 export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
     const dependencies: Dependencies = { ready: async () => {
         await assertSqlStorageReady();
         const status = await aiSpending.status();
         if (!status.configured || status.paused) throw new AiSpendingError("AI_PAUSED", "Photo checks are paused by the app’s spending controls.");
-    }, details: (id, signal, fromSearch) => searchDetails(id, signal, fromSearch), images: loadListingImages, read: runPublicListingAnalysis,
+    }, details: (id, signal, fromSearch) => searchDetails(id, signal, fromSearch), images: timedImages, read: runPublicListingAnalysis,
         certificate: overrides.read ? async () => null : lookupPsa,
         receipt: overrides.read && !overrides.receipt ? async () => null : readIdentityReceipt,
         saveReceipt: overrides.read && !overrides.saveReceipt ? async () => {} : saveIdentityReceipt,
