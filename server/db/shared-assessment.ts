@@ -40,13 +40,23 @@ async function readBatch(keys: string[]): Promise<Map<string, Row>> {
 
 let pending: { key: string; resolve: (answer?: Row) => void }[] = [];
 let running = false;
+// Giving up means paying for a new check that takes seconds and may grade the same photos differently, so a slow answer
+// is worth waiting for. A healthy database answers well inside this.
+const WAIT_MS = 1500;
+let missed = 0, lastLogged = -Infinity;
+function gaveUp() {
+    missed++;
+    if (performance.now() - lastLogged < 60_000) return;
+    console.log(`Saved photo checks: ${missed} not looked up within ${WAIT_MS} ms, so a new check may be paid for.`);
+    missed = 0; lastLogged = performance.now();
+}
 async function drain() {
     if (running) return;
     running = true;
     try {
         while (pending.length) {
             const batch = pending.splice(0, 100);
-            const rows = await readBatch(batch.map(b => b.key)).catch(() => null);
+            const rows = await readBatch(batch.map(b => b.key)).catch(error => { console.log("Saved photo checks could not be read:", error instanceof Error ? error.name : "unknown error"); return null; });
             for (const b of batch) b.resolve(rows?.get(b.key));
         }
     } finally { running = false; }
@@ -57,7 +67,7 @@ export async function sharedAssessment(key: string, details: Details, read?: Rea
         if (read) return (await read([key])).get(key);
         if (!dbSettings() || pending.length >= 100) return;
         return await new Promise<Row | undefined>(resolve => {
-            const timer = setTimeout(() => resolve(undefined), 150);
+            const timer = setTimeout(() => { gaveUp(); resolve(undefined); }, WAIT_MS);
             pending.push({ key, resolve: answer => { clearTimeout(timer); resolve(answer); } });
             if (pending.length === 1 && !running) setTimeout(() => void drain(), 5);
         });
