@@ -105,14 +105,19 @@ export const COUNTING = {
     strict: { points: { pinpoint: 1, small: 2, obvious: 6, heavy: 14 }, most: [1, 2, 5, 8, 13, 20, 30, 45] },
     loose: { points: { pinpoint: 1, small: 3, obvious: 7, heavy: 15 }, most: [2, 6, 13, 21, 32, 45, 60, 80] },
 } as const;
-export type CountingRule = keyof typeof COUNTING;
+export const COUNTING_RULES = ["strict", "loose", "definite"] as const;
+export type CountingRule = typeof COUNTING_RULES[number];
+/** Found on the 30 practice cards, where flaws marked "maybe" turned out to be noise: only definite flaws count, and the
+ * largest one sets the grade. Written down before any of the 60 new cards was graded. */
+const byLargest = (sizes: ReadonlySet<Flaw["size"]>) => sizes.has("heavy") || sizes.has("obvious") ? 6 : sizes.has("small") ? 8 : sizes.has("pinpoint") ? 9 : 10;
 
 /** The furthest a side's borders are from even, as the larger share: 50 is perfect. */
 const offCenter = ({ leftShare, topShare }: Share) => Math.max(...[leftShare, topShare].map(value => value === null ? 50 : Math.max(value, 100 - value)));
 
 /** One grade from the list. The same corner or edge worn on both sides is one flaw, counted at its worst. */
 export function countFlaws(list: FlawList, rule: CountingRule): { grade: number | null; points: number } {
-    const { points: worth, most } = COUNTING[rule];
+    const { points: worth, most } = COUNTING[rule === "definite" ? "strict" : rule];
+    const definite = new Set<Flaw["size"]>();
     const places = new Map<string, number>(), seen = new Map<string, boolean>();
     let grade = 10;
     for (const zone of ZONES) {
@@ -122,13 +127,14 @@ export function countFlaws(list: FlawList, rule: CountingRule): { grade: number 
         places.set(zone.place, Math.max(places.get(zone.place) ?? 0, total));
         // A corner or edge counts as seen when either side shows it clearly.
         seen.set(zone.place, view === "clear" || !!seen.get(zone.place));
+        for (const flaw of flaws) if (flaw.inCard === "yes") definite.add(flaw.size);
         for (const flaw of flaws) if (flaw.kind === "crease" && flaw.inCard === "yes") grade = Math.min(grade, flaw.size === "pinpoint" || flaw.size === "small" ? 5 : 4);
     }
     const points = [...places.values()].reduce((sum, value) => sum + value, 0);
     const corners = ZONES.filter(zone => zone.kind === "corner" && zone.side === "front").map(zone => zone.place);
     if (corners.filter(place => !seen.get(place)).length > 2) return { grade: null, points };
     const band = most.findIndex(limit => points <= limit);
-    grade = Math.min(grade, band < 0 ? 2 : 10 - band);
+    grade = Math.min(grade, rule === "definite" ? byLargest(definite) : band < 0 ? 2 : 10 - band);
     // A 10 is never given to a card with a spot nobody could see.
     if ([...seen.values()].includes(false)) grade = Math.min(grade, 9);
     const front = offCenter(list.centering.front), back = offCenter(list.centering.back);

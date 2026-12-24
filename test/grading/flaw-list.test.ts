@@ -9,7 +9,7 @@ const even = { leftShare: 50, topShare: 50 };
 const list = (flaws: Record<string, Flaw[]> = {}, changes: Record<string, unknown> = {}) => ({
     ...Object.fromEntries(ZONES.map(({ key }) => [key, { view: "clear", flaws: flaws[key] ?? [] }])), centering: { front: even, back: even }, ...changes,
 }) as FlawList;
-const grade = (value: FlawList, rule: "strict" | "loose" = "strict") => countFlaws(value, rule).grade;
+const grade = (value: FlawList, rule: "strict" | "loose" | "definite" = "strict") => countFlaws(value, rule).grade;
 
 test("the list has eighteen separate spots and never asks for a grade", () => {
     assert.equal(new Set(ZONES.map(zone => zone.key)).size, 18);
@@ -63,4 +63,11 @@ test("an incomplete list, or one citing a photo that wasn't sent, isn't counted"
     assert.ok(!validFlawList(list({ "back-surface": [flaw({ photos: [] })] }), 2));
     assert.ok(!validFlawList({ ...list(), "back-surface": undefined }, 2));
     assert.ok(!validFlawList(null, 2));
+});
+
+test("the definite rule ignores marks that may be dust and goes by the largest real flaw", () => {
+    const maybe = flaw({ inCard: "maybe", size: "obvious" });
+    const by = (...flaws: Flaw[]) => grade(list({ "back-corner-top-left": flaws }), "definite");
+    assert.deepEqual([by(), by(maybe), by(flaw(), flaw()), by(flaw(), flaw({ size: "small" })), by(flaw({ size: "obvious" }))], [10, 10, 9, 8, 6]);
+    assert.equal(grade(list({}, { centering: { front: { leftShare: 58, topShare: 50 }, back: even } }), "definite"), 9);
 });

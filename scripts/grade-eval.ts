@@ -2,7 +2,7 @@
 // real grader (the same instructions, schema and limits the Grade page uses) and spends real money.
 //   node --import tsx scripts/grade-eval.ts CASES.json --out RUN.json [--set raw] [--split tune] [--limit N] [--max-usd 1] [--workers 4] [--card-limit-usd 0.05]
 //   node --import tsx scripts/grade-eval.ts CASES.json --rescore RUN.json     free: applies today's limits to saved answers
-// --method flaws asks for the corner-by-corner flaw list instead (server/grading/flaw-list.ts) and counts it with --rule strict or loose.
+// --method flaws asks for the corner-by-corner flaw list instead (server/grading/flaw-list.ts) and counts it with --rule strict, loose or definite.
 // Compare models with POKESCOUT_GRADE_MODEL and POKESCOUT_GRADE_EFFORT. Cases and photos stay outside the repo:
 //   [{ "id": "a", "set": "slab", "split": "tune", "psa": 8, "photos": [{ "file": "front.jpg", "role": "front" }, ...] }]
 // A case without an exact grade can give a range instead: "min": 7, "max": 9.
@@ -15,7 +15,7 @@ import { withAiUsageContext } from "../server/ai/usage-context.ts";
 import { aiSpending, STAGE_CEILINGS } from "../server/ai/spending.ts";
 import { GRADE_EFFORT, GRADE_MODEL } from "../server/ai/text.ts";
 import { createPhotoGrader, parsePhotos, photoGradeResult } from "../server/grading/photo-grade.ts";
-import { countFlaws, COUNTING, listFlaws, validFlawList, type CountingRule, type FlawView } from "../server/grading/flaw-list.ts";
+import { countFlaws, COUNTING_RULES, listFlaws, validFlawList, type CountingRule, type FlawView } from "../server/grading/flaw-list.ts";
 import { summarize, type Case, type Outcome } from "./grade-eval/score.ts";
 import type { PhotoRole } from "../shared/photo-grade.ts";
 
@@ -28,7 +28,7 @@ const cardLimit = Number(flag("--card-limit-usd") ?? STAGE_CEILINGS.grade);
 if (!(cardLimit > 0 && cardLimit <= 0.2)) { console.error("--card-limit-usd must be above 0 and at most 0.20."); process.exit(2); }
 STAGE_CEILINGS.grade = cardLimit;
 const method = flag("--method") ?? "grade", rule = (flag("--rule") ?? "strict") as CountingRule;
-if (!["grade", "flaws"].includes(method) || !Object.hasOwn(COUNTING, rule)) { console.error("--method is grade or flaws, and --rule is strict or loose."); process.exit(2); }
+if (!["grade", "flaws"].includes(method) || !COUNTING_RULES.includes(rule)) { console.error("--method is grade or flaws, and --rule is strict, loose or definite."); process.exit(2); }
 const root = path.dirname(path.resolve(file));
 const cases = (JSON.parse(await fs.readFile(file, "utf8")) as Case[])
     .filter(item => (!flag("--set") || item.set === flag("--set")) && (!flag("--split") || item.split === flag("--split")))
