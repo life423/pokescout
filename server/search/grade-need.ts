@@ -6,8 +6,9 @@ import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
 // Which copies need the stronger AI's grade. There is no fixed number: a copy is graded while its grade could still change
 // what the buyer is shown, and left alone once cheaper graded copies already match the best it could turn out to be.
 
-/** Copies at least as good, for no more money, that settle a copy when cleaner ones are worth more. Two, because a strong grade can be wrong or its offer gone. */
-export const RIVALS_NEEDED = 2;
+/** Clean copies that settle a dearer one sold as clean. Two, because a strong grade can be wrong or its offer gone.
+ * One settles any other copy: a second bought more grades in saved searches but no better picks. */
+export const CLEAN_COPIES_NEEDED = 2;
 /** The picks shown. Until this many graded copies can be shown, any copy that could be one of them matters. */
 export const PICKS_WANTED = 5;
 /** The most one step of condition is worth in the final ranking (raw-rank.ts), so a dearer copy that only might be cleaner stops mattering there. */
@@ -48,10 +49,10 @@ export function prospect(listing: Pick<SearchListing, "title" | "condition">, ce
         return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
     }
     const ceiling = sellerCeiling(title, condition);
-    if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: RIVALS_NEEDED };
+    if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
     const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
     const first = review?.conditionAssessment?.grade ?? 0;
-    return { cents, best: claimed || first >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: RIVALS_NEEDED };
+    return { cents, best: claimed || first >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: claimed ? CLEAN_COPIES_NEEDED : 1 };
 }
 
 /** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */

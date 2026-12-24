@@ -624,7 +624,7 @@ test("grading stops once cheaper graded copies already match the best a dearer o
     const asked = regraded(f, f.rows.map(() => ["lightly-played", 6]), criteria);
     const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
     assert.equal(outcome.status, "complete");
-    assert.deepEqual(asked, f.rows.slice(0, 5).map(row => row.id), "five to show, and two of them settle every dearer copy");
+    assert.deepEqual(asked, f.rows.slice(0, 5).map(row => row.id), "five to show, and one of them settles every dearer copy");
     assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), [...asked].sort(), "only graded copies are compared");
     assert.ok(f.calls.filter(call => call.stage === "deep").length <= 8, "the others get no full check");
 });
