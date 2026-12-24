@@ -745,10 +745,11 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const spotCondition = resultCriteria?.condition ?? shown.condition, spotSlab = slab && `${slab.grader} ${slab.grade}`;
     const spots = useMemo(() => searchSpots(spotCondition, spotSlab), [spotCondition, spotSlab]);
     // The box holds verified copies, so a leader's delivery and seller are the ones its offer was checked with.
-    const leaderAbout = graded ? { sales: busy ? recentSales : recentSales ?? null, terms: (id: string) => {
+    // Only slabs have recent sales here; an ungraded search with one spot shows the listing's terms alone.
+    const leaderAbout = { sales: !graded ? null : busy ? recentSales : recentSales ?? null, terms: (id: string) => {
         const row = ranked?.rows.find(item => item.id === id);
         return row && copyTerms(row);
-    } } : undefined;
+    } };
     const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
     const comparedForDisplay = ranked?.compared ?? [];
     const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();

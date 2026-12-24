@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import { dealCriteriaKey, dealEvidenceKey } from "../../shared/deals.ts";
+import { clearStampArea } from "../search/printing-fixture.ts";
 import { fixtureServer } from "./fixture-server.mjs";
 
 const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", zip = "60601", at = new Date().toISOString();
@@ -25,6 +26,18 @@ const evaluation = indexes => {
         recommendations: rows.slice(0, 3).map((row, i) => ({ listingId: row.id, label: i ? "good-deal" : "best-overall", reason: "Lowest delivered price.", sourceFingerprint: row.sourceFingerprint, total: row.total })),
         evaluatedListingIds: rows.map(row => row.id), excludedListingIds: [], evidence: rows.map(row => ({ listingId: row.id, key: dealEvidenceKey(reviews[row.id].result) })), marketComparisons: [], notice: "" };
 };
+// The same listings as an ungraded search for one condition, which also has a single spot.
+const rawCriteria = { ...criteria, grader: "raw", grade: "", condition: "near-mint" };
+const rawReviews = Object.fromEntries(listings.map(row => {
+    const { slabLabel: _, ...rest } = review(row);
+    return [row.id, { screened: true, offerChecked: true, result: { ...rest, conditionStatus: "complete", printingAssessment: clearStampArea(), identityAnalysis: "full-photo-assessment",
+        conditionAssessment: { condition: "near-mint", grade: 8, cgcGrade: 8.5, summary: "Minor wear", confidence: "high", coverage: { front: true, back: true, surface: true }, findings: [{ area: "surface", severity: "minor", detail: "Minor wear", photoIndices: [1] }] } } }];
+}));
+const rawOutcome = () => {
+    const deal = evaluation([0, 1, 2, 3]);
+    return { type: "outcome", outcome: { status: "complete", note: "", criteria: rawCriteria, reviews: rawReviews, groups: [], evaluation: { ...deal, criteriaKey: dealCriteriaKey(rawCriteria),
+        evidence: deal.evidence.map(({ listingId }) => ({ listingId, key: dealEvidenceKey(rawReviews[listingId].result) })) } } };
+};
 const sales = { label: "PSA 9", usual: 465, count: 10, days: 90, prices: [462, 450, 478, 505, 440, 466, 431, 520, 470, 459] };
 const batch = { type: "batch", criteria, data: { searchId, query: "Growlithe", checkedAt: at, shippingDestination: zip, totalFound: 4, searched: 4, detailChecks: 4, excluded: 0, verified: [], candidates: listings,
     identityCandidateIds: listings.map(row => row.id), best: null, notice: "" } };
@@ -35,16 +48,16 @@ test("a graded search shows what its leader usually sells for and what comes wit
     const server = await fixtureServer(t), root = server.resolvedUrls.local[0], origin = new URL(root).origin;
     const browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
-    const start = async (width, reducedMotion = "reduce") => {
-        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, reducedMotion, deviceScaleFactor: process.env.POKESCOUT_SHOTS && width < 1000 ? 2 : 1 });
+    const start = async (width, wanted = criteria) => {
+        const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch: width < 1000, reducedMotion: "reduce", deviceScaleFactor: process.env.POKESCOUT_SHOTS && width < 1000 ? 2 : 1 });
         page.setDefaultTimeout(8000);
         page.errors = [];
         page.on("pageerror", error => page.errors.push(error.message));
         await page.route("**/*", route => {
             const url = new URL(route.request().url());
             if (url.origin !== origin) return route.abort();
-            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1440px;margin:auto;padding:16px"></main>' });
-            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: "Growlithe", criteria, choices: [], catalogStatus: "skipped", requiresReview: false } });
+            if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="max-width:1576px;margin:auto;padding:16px"></main>' });
+            if (url.pathname === "/api/card-search/interpret") return route.fulfill({ json: { input: "Growlithe", criteria: wanted, choices: [], catalogStatus: "skipped", requiresReview: false } });
             if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { zip, costUsd: 0 } });
             return route.continue();
         });
@@ -61,7 +74,7 @@ test("a graded search shows what its leader usually sells for and what comes wit
         await field.fill("Growlithe");
         await field.press("Enter");
         page.send = events => page.evaluate(list => window.send(list), events);
-        await page.send([batch, { type: "phase", phase: "reviewing", total: 4 }, ...listings.map(row => ({ type: "started", listingId: row.id }))]);
+        await page.send([{ ...batch, criteria: wanted }, { type: "phase", phase: "reviewing", total: 4 }, ...listings.map(row => ({ type: "started", listingId: row.id }))]);
         page.box = page.getByRole("region", { name: "Cards to beat" });
         page.leader = page.box.getByRole("listitem");
         page.size = () => page.leader.evaluate(element => { const { width, height } = element.getBoundingClientRect(); return [Math.round(width), Math.round(height)]; });
@@ -123,6 +136,24 @@ test("a graded search shows what its leader usually sells for and what comes wit
             assert.equal(await page.box.getByText(/sales|sold for/).count(), 0);
             await clean(page);
             await page.shot("no-sales");
+            await page.close();
+        }));
+    });
+
+    await t.test("a finished box is filled to its right edge, with or without sales, and for one ungraded condition", async () => {
+        const cases = [["with sales", criteria, sales], ["without sales", criteria, null], ["ungraded", rawCriteria]];
+        for (const width of [820, 1440, 1900]) await Promise.all(cases.map(async ([name, wanted, given]) => {
+            const page = await start(width, wanted), raw = wanted === rawCriteria, all = [0, 1, 2, 3];
+            await page.send(all.map(i => raw ? { type: "reviewed", listingId: listings[i].id, entry: rawReviews[listings[i].id], completed: i + 1 } : reviewed(i, i + 1)));
+            await page.send(raw ? [rawOutcome()] : [{ type: "preview", evaluation: evaluation(all) }, { type: "sales", sales: given }, outcome(all)]);
+            await page.box.getByText("✓ Best deal").waitFor();
+            await clean(page);
+            const gap = await page.leader.evaluate(element => {
+                const card = element.querySelector("article").getBoundingClientRect(), box = element.parentElement.getBoundingClientRect();
+                return { unused: box.right - card.right, empty: card.right - Math.max(...[...element.querySelectorAll("dd, a, [class*=chart]")].map(item => item.getBoundingClientRect().right)) };
+            });
+            assert.ok(gap.unused <= 1 && gap.empty <= 40, `${name} at ${width}: ${JSON.stringify(gap)}`);
+            await page.shot(`filled-${name.replace(" ", "-")}`);
             await page.close();
         }));
     });
