@@ -1,5 +1,7 @@
-import type { RawConditionFilter } from "../../shared/card-search.ts";
+import { conditionNames, type RawConditionFilter } from "../../shared/card-search.ts";
 import type { WordFields } from "../../shared/search-words.ts";
+
+export { conditionNames };
 
 /** A search as its form holds it: every detail is text, and "any", "raw" or empty means not chosen. */
 export type SearchInput = { name: string; number: string; set: string; finish: string; condition: string; grader: string; grade: string; edition: string; minPrice: string; maxPrice: string };
@@ -9,12 +11,6 @@ export const initialSearch: SearchInput = { name: "", number: "", set: "", finis
 export type ChoiceKind = "printing" | "condition" | "edition" | "finish" | "price" | "type";
 export const kindFields = { printing: ["set", "number"], condition: ["condition", "grader", "grade"], edition: ["edition"], finish: ["finish"], price: ["minPrice", "maxPrice"] } as const satisfies Record<Exclude<ChoiceKind, "type">, readonly (keyof SearchInput)[]>;
 
-export const conditionNames: Record<RawConditionFilter, string> = {
-    any: "Any condition", "exclude-damaged": "Any but damaged", mint: "Mint", "near-mint": "Near mint",
-    "mint-or-near-mint": "Mint or near mint", "lightly-played": "Lightly played",
-    "moderately-played": "Moderately played", "heavily-played": "Heavily played", damaged: "Damaged",
-    "lightly-played-or-better": "Lightly played or better", "moderately-played-or-better": "Moderately played or better",
-};
 export const finishLabels = { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
 export const editionLabels: Record<string, string> = { any: "Any edition", unlimited: "Unlimited", "first-edition": "1st Edition", shadowless: "Shadowless" };
 
