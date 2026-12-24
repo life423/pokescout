@@ -79,11 +79,16 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "kabutops/9": "d77df893673b9f45b3ac5122935c50e1bd5257186fc49fd205720941d518c52b",
     } },
     { set: "team rocket", tcgdex: "base5", total: 82, unlimited: {
+        "dark charizard/4": "3kxjx6x4lrshbmpw",
         "dark blastoise/20": "34329f8c4607d1f146425eba7a4faf2a49e7b69ec69bffeb26fdb36e54ce9a50",
     } },
     { set: "neo discovery", tcgdex: "neo2", total: 75, unlimited: {
+        "espeon/1": "91ea19afca122150578d743d5d6c279815860b742e51d1343a2ab0aedf1f1586",
         "umbreon/13": "wqfqwqijx4z7iewd",
         "umbreon/32": "72baeee84904f7fc2e754c32ee7c64745a9f34930a328360506cdb3428b0253a",
+    } },
+    { set: "neo revelation", tcgdex: "neo3", total: 64, unlimited: {
+        "shining gyarados/65": "ceebe7f9eef12c8f1cad435fc4c8151625296a0cc141423b2b0efa5bf084a917",
     } },
     { set: "neo destiny", tcgdex: "neo4", total: 105, unlimited: {
         "light vaporeon/52": "ab0c9531eb86cffa3686a74d9a2851831d0b2630da81871556edeb15d0b90412",
@@ -93,6 +98,7 @@ const inspected: { set: string; tcgdex: string; total: number; unlimited: Record
         "misty's seadra/9": "1f4d11614445ffbd5e721c69f8b103583fcf1bc9205799965bead0d0bc64c3e9",
     } },
     { set: "gym challenge", tcgdex: "gym2", total: 132, unlimited: {
+        "blaine's charizard/2": "f886ec91fad914d52c7b59633981003d9741a6f3cc3ceeb8cf8bdcd0560f5bf9",
         "lt surge's jolteon/28": "6c945933d9a80856b761d26411591bc7b18ed7f092ce6df052b44430ed156fd1",
         "erika's kindness/103": "4ceade4a7884e4eb292070d20340df257b75775915dfc2f0c91897ad751ef2a6",
     } },
