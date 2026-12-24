@@ -70,19 +70,20 @@ async function stage(local: sql.ConnectionPool, table: Table, rows: Row[]) {
             FROM OPENJSON(@rows) WITH (${table.columns.map(c => `[${c.name}] ${c.declared}`).join(",")})`);
     }
 }
-/** Read in time order, a page at a time, from shortly before the newest row already here. */
+/** Read in time order, a page at a time, from shortly before the newest row already here. Ties keep rows
+    saved at the same moment on one page, so only the time index is needed and nothing is sorted. */
 async function readNew(live: sql.ConnectionPool, local: sql.ConnectionPool, table: Table) {
     const { recordset: [last] } = await local.request().query<{ at: Date | null }>(`SELECT MAX(recorded_at) at FROM ${table.name}`);
-    let from = last?.at ? new Date(last.at.getTime() - OVERLAP_MS).toISOString().slice(0, -1) : "2000-01-01", key = "", count = 0;
+    let from = last?.at ? new Date(last.at.getTime() - OVERLAP_MS).toISOString().slice(0, -1) : "2000-01-01", count = 0;
     for (;;) {
-        const { recordset } = await live.request().input("from", sql.VarChar(40), from).input("key", sql.Char(64), key).query<Row>(`
-            DECLARE @at datetime2(3)=@from; SELECT TOP (${PAGE}) ${selected(table)} FROM ${table.name}
-            WHERE recorded_at>=@at AND (recorded_at>@at OR row_key>@key) ORDER BY recorded_at,row_key`);
+        const { recordset } = await live.request().input("from", sql.VarChar(40), from).query<Row>(`
+            DECLARE @at datetime2(3)=@from; SELECT TOP (${PAGE}) WITH TIES ${selected(table)} FROM ${table.name}
+            WHERE recorded_at>@at ORDER BY recorded_at`);
         await stage(local, table, recordset);
         count += recordset.length;
         if (recordset.length < PAGE) return count;
         from = String(recordset.at(-1)!.recorded_at);
-        key = String(recordset.at(-1)!.row_key);
+        await new Promise(resolve => setTimeout(resolve, 200)); // The live database is small: leave room for searches.
     }
 }
 function replace(table: Table) {
