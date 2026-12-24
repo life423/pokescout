@@ -9,8 +9,8 @@ import { closePool, getPool } from "../server/db/pool.ts";
 import { privateFiles, type PrivateFiles } from "../server/storage/private-files.ts";
 
 // A SQL Server copy of the live database on this computer. It has the same tables, so the same
-// queries work. Rows stay here after they leave the live database, except those of eBay sellers and
-// grades that had to be deleted.
+// queries work. Rows stay here after they leave the live database, except deleted grades and,
+// with POKESCOUT_LOCAL_DELETIONS=true, sellers who closed their eBay account. Without it those are only counted.
 //   npm run local-db -- refresh                      copies what is new from the live database
 //   npm run local-db -- check                        compares every copied table with the live one
 //   npm run local-db -- "SELECT TOP 5 * FROM dbo.search_runs"      or the name of a .sql file
@@ -131,7 +131,7 @@ async function loadFiles(local: sql.ConnectionPool, tables: Table[], files: Priv
 const emptyStaging = (table: Table) => `DROP TABLE IF EXISTS ${staging(table)};
     SELECT TOP 0 ${names(table)} INTO ${staging(table)} FROM ${table.name} UNION ALL SELECT TOP 0 ${names(table)} FROM ${table.name};`;
 
-export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPool, files: PrivateFiles, log: (line: string) => void = () => {}) {
+export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPool, files: PrivateFiles, { log = () => {}, removeClosedSellers = false }: { log?: (line: string) => void; removeClosedSellers?: boolean } = {}) {
     const { recordset: [lock] } = await local.request().query("DECLARE @got int; EXEC @got=sp_getapplock @Resource='refresh', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @got got;");
     if (lock.got < 0) throw Error("Another refresh is running.");
     // Same tables as the live database, even when this checkout is ahead of it.
@@ -154,15 +154,20 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     await readAll(live, local, history);
     await local.request().query(save(history));
     const loaded = await loadFiles(local, tables, files);
-    // Deleted sellers and grades leave this copy too, and are read last for the same reason.
-    for (const [name, key] of [["dbo.seller_erasure", "fingerprint"], ["dbo.grade_erasure", "grade_key"]] as const) {
-        const { recordset } = await live.request().query<{ gone: string }>(`SELECT ${key} gone FROM ${name}`);
-        const statements = name === "dbo.grade_erasure" ? [`DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))`]
-            : tables.filter(t => t.name !== "dbo.history_sellers" && t.columns.some(c => c.name === "seller_key")).map(t => `DELETE ${t.name} WHERE seller_key IN (SELECT value FROM OPENJSON(@gone))`);
-        await local.request().input("gone", sql.NVarChar(sql.MAX), JSON.stringify(recordset.map(row => row.gone))).query(statements.join(";\n"));
+    // Read last for the same reason.
+    const gone = async (name: string, key: string) => JSON.stringify((await live.request().query<{ gone: string }>(`SELECT ${key} gone FROM ${name}`)).recordset.map(row => row.gone));
+    await local.request().input("gone", sql.NVarChar(sql.MAX), await gone("dbo.grade_erasure", "grade_key")).query("DELETE dbo.grade_results WHERE row_key IN (SELECT value FROM OPENJSON(@gone))");
+    const closed = await gone("dbo.seller_erasure", "fingerprint"), closedSellerRows: Record<string, number> = {};
+    for (const { name, columns } of tables) {
+        if (MIRRORED.has(name) || !columns.some(c => c.name === "seller_key")) continue;
+        const from = `FROM ${name} WHERE seller_key IN (SELECT CONVERT(char(64),value) FROM OPENJSON(@gone))`;
+        const { recordset: [{ rows }] } = await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`SELECT COUNT(*) rows ${from}`);
+        if (!rows) continue;
+        closedSellerRows[name] = rows;
+        if (removeClosedSellers) await local.request().input("gone", sql.NVarChar(sql.MAX), closed).query(`DELETE ${from}`);
     }
     await local.request().query("INSERT refresh.runs DEFAULT VALUES");
-    return { tables: tables.length, files: loaded };
+    return { tables: tables.length, files: loaded, closedSellerRows, removed: removeClosedSellers };
 }
 
 /** Every live row must be here with the same contents. Growing tables compare the live rows older than an hour. */
@@ -196,7 +201,8 @@ async function main(words: string[]) {
             const settings = dbSettings();
             if (!settings) throw Error("Set POKESCOUT_SQL_SERVER first.");
             const live = await getPool(settings);
-            if (command === "refresh") console.log("Up to date.", await refresh(live, local, privateFiles("history"), console.log));
+            if (command === "refresh") console.log("Up to date.", await refresh(live, local, privateFiles("history"),
+                { log: console.log, removeClosedSellers: process.env.POKESCOUT_LOCAL_DELETIONS === "true" }));
             else {
                 const results = await check(live, local);
                 console.table(results);
