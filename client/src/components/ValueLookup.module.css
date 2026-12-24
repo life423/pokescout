@@ -46,12 +46,12 @@
 .problem { color: var(--error-text); font-size: var(--text-md); }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Phones and tablets only: the scan button leads, big, in thumb reach, in gold. */
-.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid color-mix(in oklab, var(--section-value) 50%, transparent);
-    border-radius: var(--radius-card); background: var(--value-deep); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.scan:hover { background: color-mix(in oklab, var(--section-value) 8%, var(--value-deep)); }
+/* Phones and tablets only: the scan button leads, big, in thumb reach, foil-edged. */
+.scan { display: flex; align-items: center; gap: var(--space-4); width: 100%; min-height: 76px; padding: var(--space-3) var(--space-5); border: 1px solid var(--border-selected);
+    border-radius: var(--radius-card); background: var(--surface-selected); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.scan:hover { background: var(--surface-hover); }
 .scan:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--section-value); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.scan svg { flex: none; width: 34px; height: 34px; fill: none; stroke: var(--foil-cyan); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .scan span { display: grid; gap: 2px; }
 .scan strong { font-size: var(--text-lg); font-weight: 750; letter-spacing: -.01em; }
 .scan small { color: var(--text-soft); font-size: var(--text-sm); }

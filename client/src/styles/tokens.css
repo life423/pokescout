@@ -112,8 +112,7 @@
     /* Each section owns one foil color, shown on its active nav item and its page's own accents. Pink is kept for the shop. */
     --section-find: var(--foil-cyan);
     --section-value: var(--foil-gold);
-    /* Gold as a fill and as light. A see-through gold over the violet surfaces turns gray, so the fill is a deep gold of its own. */
-    --value-deep: oklch(29% 0.05 88);
+    /* Gold as light, around the page's search box. */
     --value-glow: oklch(80% 0.15 88 / 0.4);
     --section-grade: var(--foil-lavender);
     --section-shop: var(--foil-pink);
