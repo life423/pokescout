@@ -40,6 +40,8 @@ test("the search key puts a phone's keyboard away, and a mouse user keeps the bo
         assert.equal(await box.evaluate(node => node === document.activeElement), true, `${screen.name} starts with the box in use`);
         await box.press("Enter");
         await page.waitForTimeout(300);
+        // A lookup that failed can be run again without finding the button above the keyboard.
+        if (screen.name === "Check value") await page.getByRole("button", { name: "Try again" }).waitFor();
         assert.equal(await page.locator(screen.box).first().evaluate(node => node === document.activeElement), !phone, `${screen.name}, ${phone ? "phone" : "mouse"}`);
         await page.close();
     }

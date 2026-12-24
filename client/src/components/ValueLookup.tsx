@@ -19,7 +19,7 @@ import { ValueLoading } from "./ValueLoading";
 export { canScanCards };
 
 type Scan = { phase: "reading"; photo: CardPhoto } | { phase: "done"; photo: CardPhoto; result: CardScanResult } | { phase: "failed"; photo: CardPhoto | null; error: string };
-type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string };
+type Typed = { phase: "finding"; text: string } | { phase: "done"; text: string; result: CardFind; id: number } | { phase: "failed"; text: string; error: string; card?: ListedCard };
 
 /** initialQuery opens straight to that search, as when Movers opens a card; initialCard names the exact printing it means. */
 export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: string; initialCard?: ListedCard } = {}) {
@@ -48,7 +48,7 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
         setScan(null);
         setTyped({ phase: "finding", text: query });
         try { setTyped({ phase: "done", text: query, result: await findCardForValue(query, controller.signal, card), id: ++searches.current }); }
-        catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
+        catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, card, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
     }
     function startScan() {
         // A live camera needs a secure page; otherwise the phone's own camera app takes the photo.
@@ -95,7 +95,8 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
         </div>
 
         {typed?.phase === "finding" && <ValueLoading query={typed.text} />}
-        {typed?.phase === "failed" && <p className={styles.problem} role="alert">{typed.error}</p>}
+        {typed?.phase === "failed" && <div><p className={styles.problem} role="alert">{typed.error}</p>
+            <button type="button" className={styles.again} onClick={() => void find(typed.text, typed.card)}>Try again</button></div>}
         {found && <>
             {found.notes.length > 0 && <p className={styles.read}>{found.notes.join(" ")}</p>}
             {found.options.length

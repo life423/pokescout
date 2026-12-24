@@ -26,6 +26,8 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
     const [query, setQuery] = useState(""), [sort, setSort] = useState<GradeSort>("newest");
     const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<Set<string>>(new Set());
     const [menu, setMenu] = useState<string | null>(null), [renaming, setRenaming] = useState<string | null>(null);
+    const list = useRef<HTMLElement>(null);
+    useBack(selecting, () => { setSelecting(false); setSelected(new Set()); }, list);
     const [confirm, setConfirm] = useState<string[] | null>(null), [busy, setBusy] = useState(false), [actionError, setActionError] = useState<string | null>(null);
     const shown = useMemo(() => filterGrades(grades, query, sort), [grades, query, sort]);
     const ids = useId();
@@ -49,7 +51,7 @@ export function MyGrades({ grades, loading = false, error = null, onOpen, onRena
             </div>
             <button type="button" className={styles.pill} onClick={onGradeNew}>Grade a card</button>
         </div>
-        <section className={styles.card} aria-busy={loading || undefined}>
+        <section ref={list} className={styles.card} aria-busy={loading || undefined}>
             {grades.length > 0 && <div className={styles.tools}>
                 <label className={styles.visuallyHidden} htmlFor={`${ids}-q`}>Search my grades</label>
                 <input id={`${ids}-q`} type="search" className={styles.search} value={query} placeholder="Search by card or set" onChange={event => setQuery(event.target.value)} />
@@ -119,6 +121,7 @@ function Row({ grade, selecting, checked, menuOpen, renaming, busy, onToggle, on
 function RenameField({ grade, busy, onSave, onCancel }: { grade: SavedGrade; busy: boolean; onSave: (title: string | null) => void; onCancel: () => void }) {
     const [value, setValue] = useState(displayName(grade)), [error, setError] = useState<string | null>(null);
     const input = useRef<HTMLInputElement>(null), id = useId();
+    useBack(true, onCancel, input);
     useEffect(() => { input.current?.select(); }, []);
     function save() { const result = renameTitle(grade, value); if (result.ok) onSave(result.title); else setError(result.error); }
     return <form className={styles.rename} onSubmit={event => { event.preventDefault(); save(); }}>

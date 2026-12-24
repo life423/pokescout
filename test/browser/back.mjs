@@ -102,6 +102,15 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     assert.equal(await back(), true);
     await page.getByRole("menu").waitFor({ state: "detached" });
     assert.equal(await more.isVisible(), true, "only the menu closed");
+    await more.click(); await page.getByRole("menuitem", { name: "Rename" }).click();
+    const name = page.getByLabel("New name");
+    await name.waitFor();
+    assert.equal(await back(), true);
+    await name.waitFor({ state: "detached" });
+    assert.equal(await more.isVisible(), true, "only the rename was cancelled");
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+    assert.equal(await back(), true);
+    await page.getByRole("button", { name: "Select", exact: true }).waitFor();
     await page.getByRole("button", { name: /Poliwag/ }).first().click();
     await page.getByText("Estimated grade", { exact: true }).waitFor();
     assert.equal(await back(), true);
