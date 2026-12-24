@@ -1,5 +1,5 @@
 import type { FlipCard, FlipMarket } from "../../../../shared/calculators/market.ts";
-import { isNewQuery, popularBatch, popularQuery } from "../../../../shared/flips.ts";
+import { auctionBatch, isNewQuery, popularBatch, popularQuery } from "../../../../shared/flips.ts";
 import type { LoadOptions } from "./load.ts";
 import popular from "../../popular-cards.json" with { type: "json" };
 
@@ -52,6 +52,13 @@ export async function sampleMarket(query: string, { more = false }: LoadOptions 
         return { label: "new listings", sample: true, watch: { checkedAt: listed(12), cards: 110 }, cards: [["me6-138", 25], ["me6-117", 130], ["me6-114", 260]].map(([id, minutes]) => {
             const card = CARDS.find(entry => entry.id === id)!, [first, ...rest] = card.listings;
             return { ...card, listings: [{ ...first!, listedAt: listed(minutes as number) }, ...rest] };
+        }) };
+    }
+    if (auctionBatch(query) !== null) {
+        const bids: [id: string, minutes: number, cents: number, bids: number][] = [["me6-138", 38, 2450, 11], ["me6-117", 134, 1825, 6], ["me55-154", 415, 999, 0]];
+        return { label: "auctions ending soon", sample: true, auctions: true, searchedAt: new Date().toISOString(), cards: bids.map(([id, minutes, cents, count]) => {
+            const card = CARDS.find(entry => entry.id === id)!;
+            return { ...card, listings: [{ ...card.listings[0]!, itemCents: cents, shippingCents: 499, acceptsOffers: false, auction: { endsAt: new Date(Date.now() + minutes * 60_000).toISOString(), bids: count } }] };
         }) };
     }
     const batch = popularBatch(query);

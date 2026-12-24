@@ -18,6 +18,9 @@ export interface FlipItem {
     itemId: string;
     title?: string;
     price?: { value?: string; currency?: string };
+    /** An auction's highest bid so far; its `price` can be missing. */
+    currentBidPrice?: { value?: string; currency?: string };
+    bidCount?: number;
     buyingOptions?: string[];
     itemGroupType?: string;
     itemEndDate?: string;
@@ -36,7 +39,10 @@ export interface MatchedListing { printing: CardPrinting; condition: ConditionCo
 
 const MIN_FEEDBACK = 95;
 // Later prints that carry the original card's name and number.
-const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|world championships?|championship deck)\b/i;
+const REPRINT = /\b(?:celebrations?|ccc|classic collection|anniversary|25th|30th|world championships?|championship deck)\b/i;
+
+/** Which anniversary reprint a set or title names: Celebrations (2021) or 30th Celebration (2026). */
+const anniversary = (text: string) => /\b30th\b/i.test(text) ? "30th" : /\b(?:celebrations?|ccc|cel25c?|classic collection|25th)\b/i.test(text) ? "25th" : null;
 
 /** The seller is pointing at a flaw the title won't name. */
 const WARNING = /\b(?:please read|must read|(?:see|read) (?:desc\w*|photos?|pics?|pictures?|notes?)|as[\s-]is|flaws?|flawed|scratch\w*|dent(?:s|ed)?|bends?|stain\w*|whitening)\b/i;
@@ -67,9 +73,11 @@ function editionFits(title: string, edition: CardPrinting["edition"]): boolean {
     if (edition === "shadowless") return titleEdition(title) === "shadowless" && !/\b(?:not|non)[\s-]*shadowless\b/i.test(title);
     return true;
 }
-/** Base Set cards were reprinted under the same number, so the title has to place the card in 1999. */
+/** Base Set cards were reprinted under the same number, so the title has to place the card in 1999. An anniversary reprint has
+ * its original's name and number, and the original can cost many times more, so the title has to name the reprint. */
 function originalFits(title: string, set: string): boolean {
     if (REPRINT.test(title) && !REPRINT.test(set)) return false;
+    if (/\b(?:celebrations?|classic collection)\b/i.test(set)) return anniversary(title) === anniversary(set);
     if (setKey(set) !== "base set") return true;
     return !namesReprint(title, set) && /\b(?:base|1999|wotc|wizards|unlimited|shadowless|1st)\b/i.test(title);
 }
@@ -91,17 +99,20 @@ function asSale(item: FlipItem, id: number, day: string): SoldSale {
     return { id, title: item.title!.replace(/\blv\.?[\s-]*x\b/ig, "LVX"), price: Number(item.price!.value), currency: "USD", soldOn: day, saleType: "fixed_price", grader: slab?.grader ?? null, grade: slab?.grade ?? null,
         qualifier: null, variant: null, attribution: "unknown", sellerCountry: "US", url: null, itemId: item.itemId };
 }
-function forSale(item: FlipItem, now: number): boolean {
+const isAuction = (item: FlipItem) => Boolean(item.buyingOptions?.includes("AUCTION"));
+function forSale(item: FlipItem, now: number, auctions: boolean): boolean {
     const price = Number(item.price?.value), feedback = Number.parseFloat(item.seller?.feedbackPercentage ?? "");
     return /^v1\|\d{9,15}\|0$/.test(item.itemId) && Boolean(item.title) && !item.itemGroupType && !excludedTitle(item.title!) && !WARNING.test(item.title!) &&
         item.price?.currency === "USD" && Number.isFinite(price) && price > 0 &&
-        Boolean(item.buyingOptions?.includes("FIXED_PRICE")) && !item.buyingOptions!.includes("AUCTION") &&
+        (isAuction(item) ? auctions && Date.parse(item.itemEndDate ?? "") > now : Boolean(item.buyingOptions?.includes("FIXED_PRICE"))) &&
         !(item.itemEndDate && Date.parse(item.itemEndDate) <= now) && !(feedback < MIN_FEEDBACK);
 }
 
-/** Each copy's printing and condition. A title that fits two printings counts as the cheaper one. `left` gets each copy left out, and why. */
-export function matchListings<T extends FlipItem>(items: readonly T[], printings: readonly FlipPrinting[], target: FlipKind, now: Date, quoteShipping: (item: T) => number | null, left?: (itemId: string, reason: string) => void): MatchedListing[] {
-    const live = items.filter(item => forSale(item, now.getTime())), day = now.toISOString().slice(0, 10);
+/** Each copy's printing and condition. A title that fits two printings counts as the cheaper one. `left` gets each copy left out, and why.
+ * Auctions are left out unless asked for; one is priced at its current bid, however low. */
+export function matchListings<T extends FlipItem>(all: readonly T[], printings: readonly FlipPrinting[], target: FlipKind, now: Date, quoteShipping: (item: T) => number | null, left?: (itemId: string, reason: string) => void, auctions = false): MatchedListing[] {
+    const items = all.map(item => isAuction(item) && item.currentBidPrice ? { ...item, price: item.currentBidPrice } : item);
+    const live = items.filter(item => forSale(item, now.getTime(), auctions)), day = now.toISOString().slice(0, 10);
     const worth = ({ guide }: FlipPrinting) => guide.NM ?? Math.max(0, ...Object.values(guide));
     const found = new Map<string, MatchedListing>(), reasons = new Map(items.map(({ itemId }) => [itemId, "not for sale as this kind of listing"]));
     for (const { itemId } of live) reasons.set(itemId, "title names another card or printing");
@@ -115,10 +126,11 @@ export function matchListings<T extends FlipItem>(items: readonly T[], printings
             const condition = target.kind !== "raw" ? null : stated ? sale.condition : "NM";
             if (target.kind === "raw" && !(FLIP_CONDITIONS as readonly unknown[]).includes(condition)) { reasons.set(itemId, "damaged"); continue; }
             const item = fitting[sale.id]!, shipping = quoteShipping(item), usual = condition ? guide[condition as ConditionCode] : undefined;
-            if (usual && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) { reasons.set(itemId, "too cheap to be this card"); continue; }
+            if (usual && !isAuction(item) && sale.price + (shipping ?? 0) < usual * TOO_CHEAP) { reasons.set(itemId, "too cheap to be this card"); continue; }
             found.set(item.itemId, { printing, condition: condition as ConditionCode | null, stated, image: item.image?.imageUrl ?? null, listing: {
                 itemId: item.itemId, title: item.title, url: `https://www.ebay.com/itm/${item.itemId.split("|")[1]}`, itemCents: Math.round(sale.price * 100),
-                shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: item.buyingOptions!.includes("BEST_OFFER"),
+                shippingCents: shipping === null ? null : Math.round(shipping * 100), acceptsOffers: !isAuction(item) && item.buyingOptions!.includes("BEST_OFFER"),
+                ...(isAuction(item) && { auction: { endsAt: new Date(item.itemEndDate!).toISOString(), bids: item.bidCount ?? 0 } }),
                 ...(Number.isFinite(Date.parse(item.itemCreationDate ?? "")) && { listedAt: new Date(item.itemCreationDate!).toISOString() }),
             } });
         }

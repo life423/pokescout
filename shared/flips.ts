@@ -14,6 +14,16 @@ export function flipConditions(list: unknown): FlipCondition[] {
 export const NEW_QUERY = "New listings";
 export const isNewQuery = (query: string) => query.trim().toLowerCase() === NEW_QUERY.toLowerCase();
 
+/** Auctions of fast-selling cards that end soon. "Auctions ending soon 2" is the next batch of cards. */
+export const AUCTIONS_QUERY = "Auctions ending soon";
+/** How far ahead it looks. */
+export const AUCTION_HOURS = 12;
+export function auctionBatch(query: string): number | null {
+    const match = /^auctions ending soon(?: ([1-9]\d?))?$/i.exec(query.trim());
+    return match ? Number(match[1] ?? 1) : null;
+}
+export const auctionQuery = (batch: number) => batch > 1 ? `${AUCTIONS_QUERY} ${batch}` : AUCTIONS_QUERY;
+
 /** The search that starts from fast-selling cards instead of a set. "Popular cards 2" is its next batch. */
 export const POPULAR_QUERY = "Popular cards";
 export function popularBatch(query: string): number | null {

@@ -28,6 +28,12 @@ export function ago(time: string, now = Date.now()): string {
     return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
+/** Milliseconds as "2h 14m", "38 min" or "under a minute". */
+export function timeLeft(ms: number): string {
+    const minutes = Math.floor(ms / 60_000);
+    return minutes < 1 ? "under a minute" : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
 /** "4:10 PM" */
 export const clock = (time: string): string => new Date(time).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 

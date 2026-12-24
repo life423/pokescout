@@ -21,6 +21,8 @@ export interface FlipListing {
     listedAt?: string;
     /** True when nobody has looked at its photos, so it can't be called a flip. */
     unchecked?: boolean;
+    /** Set on an auction, whose price is its current bid (or the opening one) and will likely climb. */
+    auction?: { endsAt: string; bids: number };
 }
 
 /** One exact card in one condition or grade, with its matching copies for sale. */
@@ -71,6 +73,8 @@ export interface FlipMarket {
     coverage?: FlipCoverage;
     /** The search that checks the next batch of cards, when there is one. */
     next?: string;
+    /** True for the search of auctions ending soon: its flips are auctions, to bid on up to the limit. */
+    auctions?: boolean;
     /** The watch for new listings: when it last looked, and at how many cards. */
     watch?: { checkedAt: string; cards: number };
 }
@@ -124,7 +128,8 @@ function priceCopies(card: FlipCard, { costs, targets }: FlipSettings): CardFlip
     const flips = rankFlips(listings.map(listing => flip({
         copy: { itemId: listing.itemId, itemCents: listing.itemCents, shippingCents: listing.shippingCents, importCents: listing.importCents, kind, acceptsOffers: listing.acceptsOffers },
         resale,
-        otherAsksCents: listings.filter(other => other !== listing).map(other => deliveredCents(other, costs)),
+        // Another auction's bid isn't what it will sell for, and it's gone before this copy is for sale.
+        otherAsksCents: listings.filter(other => other !== listing && !other.auction).map(other => deliveredCents(other, costs)),
     }, costs, targets)));
     const cautious = saleProceeds(Math.floor(resale.cents * (1 - room)), kind, costs);
     return {

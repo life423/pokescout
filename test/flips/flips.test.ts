@@ -50,6 +50,16 @@ test("a title must name the exact card, printing and condition", () => {
     assert.equal(match(["Charizard G Lv.X 143/147 Supreme Victors LP"], [card("Charizard G LV.X", "143/147", "Supreme Victors")])[0]?.condition, "LP");
 });
 
+test("an anniversary reprint's listing has to name that reprint, because the original has the same name and number", () => {
+    const original = card("Charizard", "4/102", "Base Set"), celebrations = card("Charizard", "4/102", "Celebrations: Classic Collection"), thirtieth = card("Charizard", "4/102", "ME: 30th Celebration Classic Collection");
+    const titles = ["Charizard 4/102 Base Set Holo 1999 NM", "Charizard 4/102 Holo NM", "Charizard 4/102 Celebrations Classic Collection NM", "Charizard 4/102 25th Anniversary NM", "Charizard 4/102 30th Celebration Classic Collection NM"];
+    const sets = (printings: FlipPrinting[]) => match(titles, printings).map(row => row?.printing.set);
+    assert.deepEqual(sets([celebrations, thirtieth]), [undefined, undefined, celebrations.printing.set, celebrations.printing.set, thirtieth.printing.set]);
+    assert.deepEqual(sets([original]), ["Base Set", undefined, undefined, undefined, undefined]);
+    const lugia = [card("Lugia", "149/147", "ME: 30th Celebration")];
+    assert.deepEqual(match(["Crystal Lugia 149/147 30th Celebration NM", "Crystal Lugia 149/147 Aquapolis NM", "Lugia 149/147 NM"], lugia).map(Boolean), [true, false, false]);
+});
+
 test("only live Buy It Now copies from well-rated sellers count, each once", () => {
     const title = "Charizard 4/102 Base Set NM", good = item(title, 60, { buyingOptions: ["FIXED_PRICE", "BEST_OFFER"], seller: { feedbackPercentage: "99.8" } });
     const items = [good, good, item(title, 60, { buyingOptions: ["AUCTION"] }), item(title, 60, { itemGroupType: "SELLER_DEFINED_VARIATIONS" }), item(title, 60, { itemEndDate: "2026-12-22T17:00:00.000Z" }),

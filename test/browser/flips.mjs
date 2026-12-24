@@ -54,6 +54,14 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.getByRole("button", { name: "Check more fast-selling cards" }).click();
     await page.waitForURL(/q=Popular\+cards\+2/);
 
+    // Auctions ending soon: first to end on top, each with the most to bid and its own eBay link.
+    await open();
+    await page.getByRole("button", { name: "Auctions ending soon" }).click();
+    await heading("3 auctions to bid on");
+    await page.getByText(/Ends in 3[78] min/).waitFor();
+    assert.equal(await page.getByRole("link", { name: /auction on eBay/ }).count(), 3);
+    assert.equal(await page.getByText("Bid up to", { exact: true }).count(), 3);
+
     await open();
     await page.getByLabel("Set or card name").fill("Delta Reign");
     await page.getByRole("button", { name: "Find flips" }).click();
@@ -205,7 +213,7 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     await page.getByRole("heading", { name: "No copy worth buying right now" }).waitFor();
     assert.equal(await page.locator('main a[href*="ebay"]').count(), 0);
 
-    for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026", "?view=flip&q=kecleon", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz"]) {
+    for (const search of ["", "?view=flip&q=Delta+Reign", "?view=flip&q=Delta+Reign&card=me6-141", "?view=flip&q=30th+Celebration", "?view=flip&q=McDonald's+Collection+2026", "?view=flip&q=kecleon", "?view=flip&q=McDonald's+Collection+2026&card=mcd26-9", "?view=flip&q=zzz", "?view=flip&q=Auctions+ending+soon"]) {
         await open(search);
         for (const width of [360, 390, 820, 1024, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FlipMarket } from "../../shared/calculators/market.ts";
-import type { FlipCondition } from "../../shared/flips.ts";
+import { auctionBatch, type FlipCondition } from "../../shared/flips.ts";
+import { startEndingAuctions } from "./ending.ts";
 import { startFlips, type FlipSearch, type OnProgress } from "./run.ts";
 
 // Finished searches, kept for a few minutes: a refresh or Back shows the same answer instead of reading eBay again,
@@ -35,7 +36,9 @@ export interface FlipSignals {
     stop?: AbortSignal;
 }
 
-export function createFlipSearches({ start = startFlips, now = Date.now, workMs = WORK_MS }: { start?: typeof startFlips; now?: () => number; workMs?: number } = {}) {
+const startSearch: typeof startFlips = (query, ...rest) => (auctionBatch(query) === null ? startFlips : startEndingAuctions)(query, ...rest);
+
+export function createFlipSearches({ start = startSearch, now = Date.now, workMs = WORK_MS }: { start?: typeof startFlips; now?: () => number; workMs?: number } = {}) {
     const searches = new Map<string, Saved>();
     async function begin(key: string, query: string, asked: AbortSignal, soon: AbortSignal, { onProgress, conditions }: FlipRequest): Promise<Saved> {
         const id = randomUUID(), search = await start(query, id, asked, { soon, onProgress, conditions }), saved: Saved = { id, search, market: search.market, at: now() };

@@ -26,7 +26,7 @@ import { matchListings, type FlipItem } from "./match.ts";
 import { ANY_FLIP, findFlips, FLIP_CREDIT_CAP, mostAtGuide } from "./run.ts";
 import { PRICED_CARDS } from "../../shared/calculators/market.ts";
 import { askSeller, checkPhotos } from "./photos.ts";
-import { flipParameters, newestParameters, numberGroups, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
+import { flipParameters, newestParameters, numberGroups, PHOTO_CHECKS, readGroups, type FlipCandidate } from "./search.ts";
 
 // Watches the fast-selling cards for new listings. A bargain on a card everyone wants sells soon after
 // it's listed, so a search now and then misses it. One eBay call covers about ten cards' newest
@@ -45,6 +45,8 @@ const KEEP_HANDLED = 1_000;
 /** A copy whose check keeps failing is given up after this many. */
 const MAX_TRIES = 6;
 const keyOf = (itemId: string, price: number) => `${itemId}@${Math.round(price * 100)}`;
+/** Extra calls one check may make when eBay says a group of cards matches too much. */
+const SPLIT_CALLS = 8;
 /** One full search: up to 30 calls. */
 const FULL_SEARCH_CALLS = 30;
 /** Most listings one check opens to learn the condition; the rest wait for the next check. */
@@ -136,12 +138,12 @@ export async function checkNewListings(signal?: AbortSignal, dependencies: Parti
     let state: WatchState = { ...saved, calls };
     try {
         const { cards, missed, newest } = await withShippingDestination(() => withProviderContext({ searchId: scanId, creditCap: FLIP_CREDIT_CAP, feature: "flip-watch" }, async () => {
-            const { cards, missed } = await candidates(signal), limit = createLimiter(3);
-            const pages = await Promise.all(numberGroups(cards).map(group => limit(async () => {
+            const { cards, missed } = await candidates(signal);
+            const { pages, refused } = await readGroups(numberGroups(cards), async group => {
                 signal?.throwIfAborted();
-                return { group, items: (await browse(newestParameters(group), signal)).itemSummaries ?? [] };
-            })));
-            return { missed, cards: pages.flatMap(({ group }) => group.cards), newest: pages.flatMap(({ group, items }) => matchListings(items, group.cards.flatMap(card => card.printings), { kind: "raw" }, started, quoteShipping)
+                return (await browse(newestParameters(group), signal)).itemSummaries ?? [];
+            }, SPLIT_CALLS);
+            return { missed: missed + refused, cards: pages.flatMap(({ group }) => group.cards), newest: pages.flatMap(({ group, page: items }) => matchListings(items, group.cards.flatMap(card => card.printings), { kind: "raw" }, started, quoteShipping)
                 .map(match => ({ match, card: group.cards.find(card => card.printings.some(({ printing }) => printing === match.printing))! }))) };
         }));
 

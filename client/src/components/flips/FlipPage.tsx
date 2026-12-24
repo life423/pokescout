@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { bestCards, cardFlips, inConditions, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { typedSlab } from "../../../../shared/card-search.ts";
-import { isNewQuery, NEW_QUERY, POPULAR_QUERY, popularBatch, type FlipCondition, type FlipProgress } from "../../../../shared/flips.ts";
+import { auctionBatch, AUCTIONS_QUERY, isNewQuery, NEW_QUERY, POPULAR_QUERY, popularBatch, type FlipCondition, type FlipProgress } from "../../../../shared/flips.ts";
 import { entryState, pushEntry } from "../../back.ts";
 import { calm } from "../../calm.ts";
 import { closeKeyboard } from "../../keyboard.ts";
+import { EndingAuctions } from "./EndingAuctions.tsx";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipBar } from "./FlipBar.tsx";
 import { CostsButton, FlipGoals, type GoalsProps } from "./FlipGoals.tsx";
@@ -188,8 +189,9 @@ export function FlipPage({ load = loadFlips }: {
     /** The answer in the chosen conditions. */
     const view = useMemo(() => market && inConditions(market, conditions), [market, conditions]);
     const entries = useMemo(() => (live ? inConditions({ label: "", cards: live }, conditions) : view)?.cards.map(card => cardFlips(card, settings)) ?? [], [live, view, conditions, settings]);
+    const auctions = auctionBatch(place.query) !== null;
     // A search that matches one card goes straight to it.
-    const single = !landing && market?.cards.length === 1 && entries.length === 1 && !isNewQuery(place.query) ? entries[0] : null;
+    const single = !landing && market?.cards.length === 1 && entries.length === 1 && !auctions && !isNewQuery(place.query) ? entries[0] : null;
     // A card that's open stays open, whatever conditions the list shows.
     const picked = place.card ? (live ?? market?.cards)?.find(({ id }) => id === place.card) : undefined, card = single ?? (picked && cardFlips(picked, settings));
     const graded = market?.cards.length ? market.cards.every(({ condition }) => condition.kind === "graded") : Boolean(typedSlab(place.query));
@@ -218,7 +220,10 @@ export function FlipPage({ load = loadFlips }: {
             <section className={styles.intro}>
                 <h1>Buy it now.<br />Resell it for <span className={styles.gain}>more.</span></h1>
                 <p className={styles.lead}>See what to buy on eBay today, what it should resell for, and the most to pay. Start with the cards that sell most often, or pick a set or card.</p>
-                <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
+                <div className={styles.starts}>
+                    <button type="button" className={`${styles.primary} ${styles.start}`} onClick={() => search(POPULAR_QUERY)}>Check fast-selling cards</button>
+                    <button type="button" className={`${styles.secondary} ${styles.start}`} onClick={() => search(AUCTIONS_QUERY)}>Auctions ending soon</button>
+                </div>
                 {tools}
             </section>
             {fresh?.watch && <NewFlips entries={freshEntries} watch={fresh.watch} onOpen={card => openCard(card, NEW_QUERY)} />}
@@ -227,21 +232,23 @@ export function FlipPage({ load = loadFlips }: {
         </> : <>
             {(!card || single) && tools}
             {(run || stopped) && <FlipBar bar={run ? { state: "running", ...run } : { state: "stopped", error: pricing === "error" }} flips={bestCards(entries).length} onStop={stopRun} onContinue={keepChecking} />}
-            {landing && !card && <LandedFlips entries={entries} onOpen={openCard} />}
+            {landing && !card && !auctions && <LandedFlips entries={entries} onOpen={openCard} />}
             {result.state === "error" && <div className={styles.empty} role="alert">
                 <h1>Flips didn't load</h1><p className={styles.lead}>Check your connection and try again.</p>
                 <button type="button" className={styles.primary} onClick={() => setAttempt(n => n + 1)}>Try again</button>
             </div>}
-            {market && !landing && !market.cards.length && (isNewQuery(place.query) ? <div className={styles.empty}>
+            {market && !landing && !auctions && !market.cards.length && (isNewQuery(place.query) ? <div className={styles.empty}>
                 <h1>No new flips yet</h1><p className={styles.lead}>Fast-selling cards are checked for new listings through the day.</p>
             </div> : <div className={styles.empty}>
                 <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
             </div>)}
             {view && single && <div className={styles.single}><Checked market={view} onAgain={searchAgain} />{!single.best && <KeepLooking {...carryOn} />}<More coverage={view.coverage} {...carryOn} /></div>}
-            {(card || view && !landing && market!.cards.length > 0) && (card
+            {/* A bid isn't a price to buy at, so auctions have a list of their own, shown once the search has ended. */}
+            {view && auctions && !run && !card && <EndingAuctions market={view} entries={entries} settings={settings} {...carryOn} />}
+            {(card || view && !landing && !auctions && market!.cards.length > 0) && (card
                 ? <FlipCardView key={card.card.id} entry={card} settings={settings} backLabel={single ? undefined : !market || market.label === "popular cards" || isNewQuery(place.query) ? "All flips" : `${market.label} flips`} onBack={closeCard} costs={<CostsButton {...goals} className={styles.link} />} />
                 : <FlipResults market={view!} entries={entries} settings={settings} conditions={goals.conditions} elsewhere={sets} onOpen={openCard} {...carryOn} />)}
-            {market?.next && !landing && !place.card && entries.some(entry => entry.best) && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>Check more fast-selling cards</button>}
+            {market?.next && !landing && !place.card && (auctions || entries.some(entry => entry.best)) && <button type="button" className={`${styles.secondary} ${styles.next}`} onClick={() => search(market.next!)}>{auctions ? "Check auctions of more cards" : "Check more fast-selling cards"}</button>}
         </>}
     </div>;
 }

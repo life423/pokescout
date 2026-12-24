@@ -1,7 +1,9 @@
 import { normalizeCardNumber } from "../../shared/card-number.ts";
 import { sellerSetName } from "../../shared/sets.ts";
 import type { CardPrinting } from "../../shared/market-value.ts";
+import { EbayError } from "../ebay/api.ts";
 import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
+import { createLimiter } from "../lib/concurrency.ts";
 import { canonicalCatalogName } from "../identity/catalog-name.ts";
 import { TOO_CHEAP, type FlipKind, type FlipPrinting } from "./match.ts";
 
@@ -63,11 +65,35 @@ export function newestParameters({ query, cards }: { query: string; cards: reado
     const prices = cards.flatMap(guides);
     return listingParameters(query, "newlyListed", { kind: "raw" }, `,price:[${Math.floor(Math.min(...prices) * TOO_CHEAP)}..${Math.ceil(Math.max(...prices))}],priceCurrency:USD`);
 }
-function listingParameters(q: string, sort: "price" | "newlyListed", target: FlipKind, range: string): URLSearchParams {
+type CardGroup = ReturnType<typeof numberGroups>[number];
+/** Reads one page per group. eBay refuses a search that matches too much ("too large to return"), so a refused group is read
+ * again as two halves, down to single cards, for as long as `spare` extra calls last. `refused` counts the cards left unread. */
+export async function readGroups<T>(groups: readonly CardGroup[], read: (group: CardGroup) => Promise<T>, spare: number): Promise<{ pages: { group: CardGroup; page: T }[]; calls: number; refused: number }> {
+    const limit = createLimiter(3);
+    let calls = 0, refused = 0, extra = spare;
+    const readOne = async (group: CardGroup): Promise<{ group: CardGroup; page: T }[]> => {
+        try { return [{ group, page: await limit(() => { calls++; return read(group); }) }]; }
+        catch (error) {
+            if (!(error instanceof EbayError) || error.status !== 400) throw error;
+            const middle = Math.ceil(group.cards.length / 2), halves = [group.cards.slice(0, middle), group.cards.slice(middle)].flatMap(numberGroups);
+            if (group.cards.length < 2 || extra < halves.length) { refused += group.cards.length; return []; }
+            extra -= halves.length;
+            return (await Promise.all(halves.map(readOne))).flat();
+        }
+    };
+    const pages = (await Promise.all(groups.map(readOne))).flat();
+    return { pages, calls, refused };
+}
+/** A group of cards' auctions that end by `until`, soonest first. */
+export function endingParameters({ query, cards }: { query: string; cards: readonly FlipCandidate[] }, until: Date): URLSearchParams {
+    const range = `,price:[..${Math.ceil(Math.max(...cards.map(worth)))}],priceCurrency:USD,itemEndDate:[..${until.toISOString().replace(/\.\d{3}Z$/, "Z")}]`;
+    return listingParameters(query, "endingSoonest", { kind: "raw" }, range, "AUCTION");
+}
+function listingParameters(q: string, sort: "price" | "newlyListed" | "endingSoonest", target: FlipKind, range: string, option: "FIXED_PRICE" | "AUCTION" = "FIXED_PRICE"): URLSearchParams {
     return new URLSearchParams({
         q, category_ids: "183454", sort,
         // Sellers in the US only, so no copy arrives with an import charge the listing didn't show.
-        filter: `buyingOptions:{FIXED_PRICE},deliveryCountry:US,itemLocationCountry:US,conditionIds:{${target.kind === "raw" ? "4000" : "2750"}}${range}`,
+        filter: `buyingOptions:{${option}},deliveryCountry:US,itemLocationCountry:US,conditionIds:{${target.kind === "raw" ? "4000" : "2750"}}${range}`,
         limit: String(FLIP_PAGE_SIZE),
     });
 }

@@ -43,6 +43,7 @@
 /* Start */
 .intro { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: clamp(8px, 2vw, 40px) 0 clamp(32px, 3vw, 48px); max-width: 62rem; }
 .intro h1 { font-size: clamp(2.375rem, 1.6rem + 3.2vw, 4.25rem); }
+.starts { display: flex; flex-wrap: wrap; gap: 12px; }
 .start { justify-self: start; min-height: 56px; padding: 0 30px; font-size: 1.0625rem; }
 .next { margin-top: 28px; }
 .checked { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; margin: 0; color: var(--text-soft); font-size: .9375rem; }
@@ -132,6 +133,18 @@ i[data-part="keep"] { background: var(--deal); }
 .group { padding: 26px 16px 12px; }
 .group h4 { font-size: 1.0625rem; font-weight: 740; }
 .group p { color: var(--text-muted); font-size: .9375rem; }
+
+/* Auctions ending soon */
+.auctionLead { margin-bottom: 12px; }
+.auctions { display: grid; gap: 10px; }
+.auction { display: grid; grid-template-columns: 76px minmax(12rem, 1.1fr) minmax(0, 2fr) auto; gap: 16px clamp(18px, 2vw, 36px); align-items: center; padding: 18px 20px; border-radius: 16px; background: var(--surface-panel); }
+.who > .ends { margin-top: 4px; color: var(--section-flip); font-weight: 680; }
+.who > .ends[data-soon] { color: var(--text); }
+.bids { display: grid; grid-template-columns: 1.3fr repeat(3, 1fr); gap: 12px clamp(14px, 1.6vw, 28px); }
+.bids dt, .bids dd span { color: var(--text-muted); font-size: .875rem; }
+.bids b { display: block; font-size: 1.1875rem; font-weight: 700; line-height: 1.3; }
+.bids [data-most] b { font-size: 1.625rem; font-weight: 780; letter-spacing: -.02em; line-height: 1.15; }
+.bids [data-profit] b { color: var(--move-up); }
 
 /* One card */
 .cardGrid { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 20px 28px; align-items: start; }
@@ -265,12 +278,17 @@ i[data-part="keep"] { background: var(--deal); }
     .tradeLine b { color: var(--text); }
     .sets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cardGrid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .auction { grid-template-columns: 76px minmax(0, 1fr); align-items: start; }
+    .bids, .auction > a { grid-column: 1 / 3; }
     .cardGrid > .panel { grid-column: 1; }
     .cardHead { grid-row: auto; display: flex; align-items: center; gap: 16px; }
     .cardHead .art { flex: none; width: 96px; margin: 0; }
 }
 @media (max-width: 40rem) {
     .panel { padding: 18px; border-radius: 18px; }
+    .bids { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .auction { padding: 16px; }
+    .starts > button { flex: 1 1 100%; }
     .search { gap: 10px; padding: 6px 6px 6px 14px; }
     .search input { font-size: 1rem; }
     .search .primary { padding: 0 16px; }
