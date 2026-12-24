@@ -60,6 +60,8 @@ export interface SalesRepository {
     /** A printing's sales, newest first. */
     getSalesForPrinting(printingId: string, query?: SalesQuery): Promise<StoredSale[]>;
     getSaleCheck(source: string, sourceSaleId: string, kind: SaleCheckKind): Promise<StoredSaleCheck | undefined>;
+    /** The saved reads of one kind for many sales, in one question; a sale without one is left out. */
+    getSaleChecks(source: string, sourceSaleIds: readonly string[], kind: SaleCheckKind): Promise<StoredSaleCheck[]>;
     /** Saves a read, replacing an earlier one of the same kind for the same sale. */
     putSaleCheck(check: SaleCheck): Promise<void>;
 }
@@ -151,6 +153,9 @@ export function createMemorySalesRepository(clock: () => Date = () => new Date()
         async getSaleCheck(source, sourceSaleId, kind) {
             const found = checks.get(JSON.stringify([source, sourceSaleId, kind]));
             return found && copy(found);
+        },
+        async getSaleChecks(source, sourceSaleIds, kind) {
+            return sourceSaleIds.flatMap(id => { const found = checks.get(JSON.stringify([source, id, kind])); return found ? [copy(found)] : []; });
         },
         async putSaleCheck(input) {
             const check = validateSaleCheck(input);

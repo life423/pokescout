@@ -268,20 +268,32 @@ test("rules without AI: autographs, sketches and sealed packs aren't the card", 
 });
 
 test("title reads: saved ones are reused, the rest go in batches, and a failed read leaves those sales unknown", async () => {
-    const saved = new Map<string, TitleRead>(), asked: number[] = [];
+    const saved = new Map<number, Record<string, TitleRead>>(), older = new Map<string, TitleRead>(), asked: number[] = [], card = { cardId: 1 };
+    let writes = 0;
     const reader = createTitleReader({
         ask: async titles => { asked.push(titles.length); return { sales: titles.map(item => ({ id: item.id, condition: "LP", confidence: 0.8, graded: false, lot: false, altered: false, edition: "unstated" })) }; },
-        read: async keys => keys.map(key => saved.get(key) ?? null), write: async (key, value) => { saved.set(key, value); } });
+        load: async cardId => saved.get(cardId) ?? null, save: async (cardId, value) => { writes++; saved.set(cardId, value); },
+        read: async keys => keys.map(key => older.get(key) ?? null) });
     const sales = Array.from({ length: 45 }, (_, i) => ({ id: 1000 + i, title: `Charizard ${i}` }));
-    const first = await reader(sales);
+    const first = await reader(sales, undefined, card);
     assert.deepEqual(asked, [20, 20, 5]);
     assert.equal(first.reads.get(1000)!.condition, "LP");
     assert.equal(first.reads.get(1000)!.edition, null);
-    const again = await reader(sales);
+    const again = await reader(sales, undefined, card);
     assert.deepEqual(asked, [20, 20, 5]);
     assert.equal(again.reads.size, 45);
-    const broken = createTitleReader({ ask: async () => { throw new Error("paused"); }, read: async keys => keys.map(() => null), write: async () => {} });
-    const failed = await broken([{ id: 1, title: "x" }]);
+    assert.equal(writes, 1, "one record for the card, not one per sale");
+    // A read saved per sale by an earlier version is used, and moves into the card's record. Just-bought sales can't have one.
+    older.set("value-title-read:v1:2000", first.reads.get(1000)!);
+    assert.equal((await reader([{ id: 2000, title: "y" }], undefined, card)).reads.size, 1);
+    assert.deepEqual(asked, [20, 20, 5]);
+    await reader([{ id: 2000, title: "y" }], undefined, card);
+    assert.ok(saved.get(1)![2000] && saved.get(1)![1000]);
+    older.set("value-title-read:v1:2001", first.reads.get(1000)!);
+    await reader([{ id: 2001, title: "z" }], undefined, { ...card, fresh: true });
+    assert.deepEqual(asked, [20, 20, 5, 1]);
+    const broken = createTitleReader({ ask: async () => { throw new Error("paused"); }, load: async () => null, save: async () => {}, read: async keys => keys.map(() => null) });
+    const failed = await broken([{ id: 1, title: "x" }], undefined, card);
     assert.equal(failed.failed, true);
     assert.equal(failed.reads.size, 0);
 });

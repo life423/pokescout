@@ -1,4 +1,6 @@
-import { readCacheMany, writeCache } from "../lib/cache.ts";
+import { readCache, readCacheMany, writeCache } from "../lib/cache.ts";
+import { createKeyedLock } from "../lib/keyed-lock.ts";
+import { trackSharedWork } from "../lib/shared-work.ts";
 import { createLimiter } from "../lib/concurrency.ts";
 import { runSaleTitleRead } from "../ai/text.ts";
 import type { ConditionClass } from "../../shared/market-value.ts";
@@ -56,7 +58,9 @@ export interface TitleRead {
 
 export const READ_BATCH = 20;
 const READ_VERSION = "v1";
+/** Where each sale's read was saved before a card's reads shared one record. Still looked up, never written. */
 const readKey = (id: number) => `value-title-read:${READ_VERSION}:${id}`;
+const cardKey = (cardId: number) => `value-title-reads:${READ_VERSION}:${cardId}`;
 const limit = createLimiter(16);
 
 const INSTRUCTIONS = `You read eBay sold-listing titles for single English Pokemon cards and say what each title tells about the card.
@@ -89,49 +93,72 @@ type Ask = (titles: { id: string; title: string }[], signal?: AbortSignal) => Pr
 const askModel: Ask = (titles, signal) => runSaleTitleRead({ instructions: INSTRUCTIONS, schema: SCHEMA, schemaName: "sale_title_reads_v1",
     prompt: JSON.stringify({ titles }) }, signal);
 
-/** Reads of the given sales' titles: this machine's cache first, then the database (a read made elsewhere), and only then the
- * model, in batches each tried twice; a new read is kept in both. A sale left unread isn't counted (service.ts). */
 /** A saved read; `mirrored` once the database has it (missing on reads saved before there was one). */
 type SavedRead = TitleRead & { mirrored?: boolean };
-export function createTitleReader({ ask = askModel, read = (keys: string[]) => readCacheMany<SavedRead>(keys, Infinity), write = (key: string, value: SavedRead) => writeCache(key, value),
+type CardReads = Record<string, SavedRead>;
+/** `fresh`: these sales were bought just now, so no read of them can be in the old one-file-per-sale place. */
+export interface TitleCard { cardId: number; fresh?: boolean }
+/** Reads of the given sales' titles: this machine's saved ones first, then the database (a read made elsewhere), and only then
+ * the model, in batches each tried twice; a new read is kept in both. A sale left unread isn't counted (service.ts).
+ * A card's reads are one record: on the hosted app's shared drive, a file per sale cost seconds of a first lookup. */
+export function createTitleReader({ ask = askModel, load = (cardId: number) => readCache<CardReads>(cardKey(cardId), Infinity), save = (cardId: number, reads: CardReads) => writeCache(cardKey(cardId), reads),
+    read = (keys: string[]) => readCacheMany<SavedRead>(keys, Infinity),
     recall = savedTitleReads, keep = (id: number, value: TitleRead) => keepTitleRead(id, `title-read-${READ_VERSION}`, value) } = {}) {
-    /** Sends a read to the database in the background and marks it once taken; until then it stays unmarked and is sent again. */
-    const mirror = (id: number, value: TitleRead) => { void keep(id, value).then(done => done ? write(readKey(id), { ...value, mirrored: true }) : undefined).catch(() => {}); };
-    return async function readTitles(sales: readonly { id: number; title: string }[], signal?: AbortSignal): Promise<{ reads: Map<number, TitleRead>; failed: boolean }> {
-        const reads = new Map<number, TitleRead>();
-        const unique = sales.filter((sale, index) => sales.findIndex(other => other.id === sale.id) === index);
-        const saved = unique.length ? await read(unique.map(sale => readKey(sale.id))) : [];
-        unique.forEach((sale, index) => {
-            const known = parseRead(saved[index]);
+    const locked = createKeyedLock();
+    const add = (cardId: number, reads: ReadonlyMap<number, SavedRead>) => locked(String(cardId), async () => save(cardId, { ...await load(cardId), ...Object.fromEntries(reads) }));
+    /** Saves new reads, then sends the database the ones it hasn't taken and marks those; until then they're sent again next time.
+     * In the background: the answer already has them, and a paid answer is saved by its own request first (ai/text.ts). */
+    function persist(cardId: number, learned: ReadonlyMap<number, SavedRead>, pending: ReadonlyMap<number, TitleRead>) {
+        if (!learned.size && !pending.size) return;
+        void trackSharedWork((async () => {
+            if (learned.size) await add(cardId, learned);
+            const taken = new Map<number, SavedRead>();
+            await Promise.all([...pending].map(async ([id, value]) => { if (await keep(id, value)) taken.set(id, { ...value, mirrored: true }); }));
+            if (taken.size) await add(cardId, taken);
+        })().catch(error => console.error("Sale title reads could not be saved:", error instanceof Error ? error.message : error)));
+    }
+    return async function readTitles(sales: readonly { id: number; title: string }[], signal: AbortSignal | undefined, { cardId, fresh = false }: TitleCard): Promise<{ reads: Map<number, TitleRead>; failed: boolean }> {
+        const reads = new Map<number, TitleRead>(), learned = new Map<number, SavedRead>(), pending = new Map<number, TitleRead>();
+        const unique = [...new Map(sales.map(sale => [sale.id, sale])).values()];
+        if (!unique.length) return { reads, failed: false };
+        const missing = () => unique.filter(sale => !reads.has(sale.id));
+        const take = (id: number, value: unknown, isNew: boolean, mirrored = (value as SavedRead | null)?.mirrored === true) => {
+            const known = parseRead(value);
             if (!known) return;
-            reads.set(sale.id, known);
-            if ((saved[index] as SavedRead).mirrored !== true) mirror(sale.id, known);
-        });
-        const elsewhere = await recall(unique.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
-        for (const [id, value] of elsewhere) { const known = parseRead(value); if (known) { reads.set(id, known); await write(readKey(id), { ...known, mirrored: true }); } }
-        const missing = unique.filter(sale => !reads.has(sale.id));
+            reads.set(id, known);
+            if (isNew) learned.set(id, mirrored ? { ...known, mirrored } : known);
+            if (!mirrored) pending.set(id, known);
+        };
+        // Behind any save still running for this card, so a read just paid for is always seen.
+        const saved = await locked(String(cardId), () => load(cardId));
+        for (const sale of unique) take(sale.id, saved?.[sale.id], false);
+        if (!fresh && missing().length) {
+            const older = missing(), found = await read(older.map(sale => readKey(sale.id)));
+            older.forEach((sale, index) => take(sale.id, found[index], true));
+        }
+        for (const [id, value] of await recall(missing().map(sale => sale.id))) take(id, value, true, true);
+        const unread = missing();
         let failed = false;
-        const batches: (typeof missing)[] = [];
-        for (let index = 0; index < missing.length; index += READ_BATCH) batches.push(missing.slice(index, index + READ_BATCH));
-        await Promise.all(batches.map(batch => limit(async () => {
+        const batches: (typeof unread)[] = [];
+        for (let index = 0; index < unread.length; index += READ_BATCH) batches.push(unread.slice(index, index + READ_BATCH));
+        const outcomes = await Promise.allSettled(batches.map(batch => limit(async () => {
             if (failed) return;
             try {
                 const titles = batch.map(sale => ({ id: String(sale.id), title: sale.title }));
                 const answer = await ask(titles, signal).catch(error => { if (signal?.aborted) throw error; return ask(titles, signal); }) as { sales?: unknown[] };
-                // Saved side by side: one at a time, each file on the shared drive adds to the wait.
-                await Promise.all((Array.isArray(answer?.sales) ? answer.sales : []).map(async entry => {
-                    const id = Number((entry as { id?: unknown })?.id), parsedRead = parseRead(entry);
-                    if (!parsedRead || !batch.some(sale => sale.id === id)) return;
-                    reads.set(id, parsedRead);
-                    await write(readKey(id), parsedRead);
-                    mirror(id, parsedRead);
-                }));
+                for (const entry of Array.isArray(answer?.sales) ? answer.sales : []) {
+                    const id = Number((entry as { id?: unknown })?.id);
+                    if (batch.some(sale => sale.id === id)) take(id, entry, true, false);
+                }
             } catch (error) {
                 if (signal?.aborted) throw error;
                 failed = true;
                 console.error("Sale title read failed:", error instanceof Error ? error.message : error);
             }
         })));
+        persist(cardId, learned, pending);
+        const stopped = outcomes.find(outcome => outcome.status === "rejected");
+        if (stopped) throw stopped.reason;
         return { reads, failed };
     };
 }

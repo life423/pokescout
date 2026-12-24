@@ -50,9 +50,10 @@ test("title reads are kept in the database and found there before the model is a
     assert.deepEqual(await savedTitleReads([5], () => undefined), new Map());
 
     const asked: string[] = [], written: string[] = [];
+    let record: Record<string, TitleRead> | null = null;
     const reader = createTitleReader({ ask: async titles => { asked.push(...titles.map(item => item.id)); return { sales: titles.map(item => ({ id: item.id, ...read })) }; },
-        read: async keys => keys.map(() => null), write: async key => { written.push(key); }, recall: ids => savedTitleReads(ids, () => db), keep: (id, value) => keepTitleRead(id, "title-read-v1", value, () => db) });
-    const { reads } = await reader([{ id: 5, title: "Charizard LP" }, { id: 6, title: "Charizard" }]);
+        read: async keys => keys.map(() => null), load: async () => record, save: async (_card, value) => { record = value; written.push(...Object.keys(value)); }, recall: ids => savedTitleReads(ids, () => db), keep: (id, value) => keepTitleRead(id, "title-read-v1", value, () => db) });
+    const { reads } = await reader([{ id: 5, title: "Charizard LP" }, { id: 6, title: "Charizard" }], undefined, { cardId: 12927 });
     assert.deepEqual(asked, ["6"]);
     assert.equal(reads.size, 2);
     await new Promise<void>(resolve => setImmediate(resolve));
@@ -61,7 +62,7 @@ test("title reads are kept in the database and found there before the model is a
 
 test("a database that doesn't answer in time leaves the title reads to the model", async t => {
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 10000 });
-    const slow = { ...createMemorySalesRepository(), getSaleCheck: () => new Promise<never>(() => {}) };
+    const slow = { ...createMemorySalesRepository(), getSaleChecks: () => new Promise<never>(() => {}) };
     let done = false;
     const result = savedTitleReads([1], () => slow as never).then(value => { done = true; return value; });
     t.mock.timers.tick(2999);
@@ -72,18 +73,18 @@ test("a database that doesn't answer in time leaves the title reads to the model
 });
 
 test("a title read the database hasn't taken is sent again when next used, and marked once it lands", async () => {
-    const store = new Map<string, unknown>([["value-title-read:v1:9", read]]);
+    const store = new Map<string, unknown>([["9", read]]);
     let up = false;
     const sent: number[] = [];
-    const reader = createTitleReader({ ask: async () => { throw new Error("not asked"); }, read: async keys => keys.map(key => store.get(key) ?? null) as never,
-        write: async (key, value) => { store.set(key, value); }, recall: async () => new Map(), keep: async id => { sent.push(id); return up; } });
+    const reader = createTitleReader({ ask: async () => { throw new Error("not asked"); }, read: async keys => keys.map(() => null), load: async () => Object.fromEntries(store) as never,
+        save: async (_card, value) => { for (const [id, item] of Object.entries(value)) store.set(id, item); }, recall: async () => new Map(), keep: async id => { sent.push(id); return up; } });
     const settle = () => new Promise<void>(resolve => setImmediate(resolve));
-    await reader([{ id: 9, title: "Charizard LP" }]); await settle();
-    assert.equal((store.get("value-title-read:v1:9") as { mirrored?: boolean }).mirrored, undefined, "down: still pending");
+    await reader([{ id: 9, title: "Charizard LP" }], undefined, { cardId: 1 }); await settle();
+    assert.equal((store.get("9") as { mirrored?: boolean }).mirrored, undefined, "down: still pending");
     up = true;
-    await reader([{ id: 9, title: "Charizard LP" }]); await settle();
-    assert.equal((store.get("value-title-read:v1:9") as { mirrored?: boolean }).mirrored, true);
-    await reader([{ id: 9, title: "Charizard LP" }]); await settle();
+    await reader([{ id: 9, title: "Charizard LP" }], undefined, { cardId: 1 }); await settle();
+    assert.equal((store.get("9") as { mirrored?: boolean }).mirrored, true);
+    await reader([{ id: 9, title: "Charizard LP" }], undefined, { cardId: 1 }); await settle();
     assert.deepEqual(sent, [9, 9], "once taken, not sent again");
 });
 

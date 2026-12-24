@@ -21,10 +21,10 @@ import { matchesDatedCard, matchesDatedOption, matchesRequest, numberedPromo, pr
 import { POKEMON_NAMES, tidyCardText } from "../../shared/card-text.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
-import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, ValueTarget } from "../../shared/market-value.ts";
+import type { CardPrices, CardPrinting, CardValue, CheckedSale, ConditionEstimate, DailyPrice, DailyVolume, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { CONDITION_CODES, valueConditionForFilter } from "../../shared/photo-grade.ts";
 import { checkSales, needsRead } from "./clean.ts";
-import { readTitles } from "./condition.ts";
+import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
 import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeRowsPerDay } from "./market-data.ts";
@@ -100,7 +100,9 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         // Overlap a single optional history read with the existing lookup.
         const history = band && !request.today && !Object.keys(deps).length && replayMode() === "off"
             ? daySeries(printing, band, graphDay, null, readDays) : undefined;
-        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
+        // A first look at the catalog photo takes seconds; the sales don't wait for it.
+        const photo = photoForPrinting(printing, printing.edition, { signal, label, log });
+        photo.catch(() => {});
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         let opinion = null;
         if (!deps.get && object(detail) && replayMode() === "off") {
@@ -111,13 +113,26 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         }
         // A card with a 1st Edition is read without a printing filter, so the sales PKMNPrices left unlabeled come too (printing.ts sorts them).
         const unfiltered = hasFirstEdition(detail, finish);
-        const { sales, complete } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target });
+        // A new card's sales arrive a page at a time: each full batch of titles is read while the next pages load.
+        // The batches stay the size they'd be with every sale in hand, so there are no extra calls.
+        const waiting: SoldSale[] = [], early = new Set<number>(), started: ReturnType<typeof read>[] = [];
+        const { sales, complete, first } = await store.load({ cardId: id, variant: unfiltered ? null : printing.variant, target: request.target }, page => {
+            for (const sale of needsRead(page, printing, request.target)) if (!early.has(sale.id)) { early.add(sale.id); waiting.push(sale); }
+            while (waiting.length >= READ_BATCH) {
+                const batch = read(waiting.splice(0, READ_BATCH), signal, { cardId: id, fresh: true });
+                batch.catch(() => {});
+                started.push(batch);
+            }
+        });
         signal?.throwIfAborted();
         const salesDone = performance.now();
         const asked = needsRead(sales, printing, request.target);
-        const { reads } = await read(asked, signal);
+        const begun = new Set([...early].filter(saleId => !waiting.some(sale => sale.id === saleId)));
+        const answers = await Promise.all([...started, read(asked.filter(sale => !begun.has(sale.id)), signal, { cardId: id, fresh: first })]);
+        const reads = new Map(answers.flatMap(answer => [...answer.reads]));
         signal?.throwIfAborted();
         const titlesDone = performance.now();
+        printing.image = await photo;
         const unread = new Set(asked.filter(sale => !reads.has(sale.id)).map(sale => sale.id));
         const usable = sales.filter(sale => !unread.has(sale.id));
         const checked = checkSales(usable, printing, request.target, reads);

@@ -61,14 +61,10 @@ function withDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
 export async function savedTitleReads(saleIds: readonly number[], repository: Repository = database): Promise<Map<number, unknown>> {
     const db = repository(), found = new Map<number, unknown>();
     if (!db || !saleIds.length) return found;
-    // A paused database wakes in about a minute: a lookup doesn't wait for it, it reads the titles itself.
-    const deadline = Date.now() + SAVED_READS_WAIT_MS;
+    // A lookup doesn't wait long for a slow database: it reads the titles itself.
     try {
-        for (let index = 0; index < saleIds.length && Date.now() < deadline; index += 16) {
-            const batch = saleIds.slice(index, index + 16);
-            const checks = await withDeadline(Promise.all(batch.map(id => db.getSaleCheck(SALE_SOURCE, String(id), "condition"))), deadline);
-            checks.forEach((check, at) => { if (check) found.set(batch[at]!, check.result); });
-        }
+        const checks = await withDeadline(db.getSaleChecks(SALE_SOURCE, [...new Set(saleIds)].map(String), "condition"), Date.now() + SAVED_READS_WAIT_MS);
+        for (const check of checks) found.set(Number(check.sourceSaleId), check.result);
     } catch (error) { console.error("Database title reads skipped:", describe(error)); }
     return found;
 }

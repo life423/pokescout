@@ -10,6 +10,7 @@ import { createSearchInterpreter, SearchInterpretationError } from "../../server
 import { createSearchPlanner } from "../../server/search/plan.ts";
 import { parseSale, parseVolume } from "../../server/value/market-data.ts";
 import { createSalesStore, MAX_ROWS, storeKey } from "../../server/value/sales-store.ts";
+import type { readTitles } from "../../server/value/condition.ts";
 import { parseTarget, valueRoutes, VALUE_CREDIT_RESERVE } from "../../server/value/routes.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
 
@@ -41,6 +42,39 @@ test("a card value from recorded responses, graded: no title reads are asked", a
     assert.ok(value.estimate.price! > 1000);
     assert.equal(value.tcgplayer.length, 5);
     assert.deepEqual(value.notes, []);
+});
+
+test("a new card's titles are read while its later sales pages load, with the same calls and the same value", async () => {
+    const source = fakeListings(2, "2026-12-18"), detail = fixture("charizard-base-detail.json"), saved = memory();
+    const events: string[] = [], calls: number[] = [];
+    const get = async (path: string) => {
+        if (!path.includes("/listings/ebay?")) return detail;
+        await new Promise(resolve => setTimeout(resolve, 5));
+        events.push("page");
+        return source.get(path);
+    };
+    const read: typeof readTitles = async sales => {
+        if (sales.length) { calls.push(sales.length); events.push("read"); }
+        return { reads: new Map(sales.map(sale => [sale.id, { condition: sale.id % 2 ? "NM" : "LP", confidence: 1, graded: false, lot: false, altered: false, edition: null }] as const)), failed: false };
+    };
+    const request = { catalogId: "pkmnprices-12927", target: { kind: "raw", condition: "LP" } as const, today: "2026-12-18" };
+    const quiet = { label: async () => null, log: async () => {} };
+    const store = createSalesStore({ get, store: saved, now: () => Date.parse("2026-12-18T12:00:00Z"), keep: async () => true });
+    const value = await valueCard(request, undefined, { get, sales: store, read, ...quiet });
+    assert.equal(value.sales.length, MAX_ROWS);
+    assert.deepEqual(calls, [20, 20, 20, 20, 20, 20]);
+    assert.ok(events.indexOf("read") < events.lastIndexOf("page"), "reading starts before the last page is in");
+    // Read again with every sale already saved: one request for all of them, and the same answer.
+    calls.length = 0;
+    const again = await valueCard(request, undefined, { get, sales: store, read, ...quiet });
+    assert.deepEqual(calls, [MAX_ROWS]);
+    assert.deepEqual({ ...again, checkedAt: null }, { ...value, checkedAt: null });
+
+    // A price service that fails part way still fails the lookup, and a read already started is left to finish on its own.
+    let pages = 0;
+    const failing = async (path: string) => { if (path.includes("/listings/ebay?") && ++pages > 2) throw new Error("service down"); return get(path); };
+    await assert.rejects(valueCard(request, undefined, { get: failing, sales: createSalesStore({ get: failing, store: memory(), keep: async () => true }),
+        read: async () => { throw new Error("read down"); }, ...quiet }), /service down/);
 });
 
 test("an incomplete saved sales sample is identified without buying another page", async () => {
@@ -694,7 +728,7 @@ test("the sales store: a first read takes only what the value needs, and later l
     assert.ok(slow.sales.at(-1)!.soldOn < "2026-07-01");
     assert.equal(slow.complete, true);
     const empty = await createSalesStore({ get: fakeListings(0, "2026-12-18").get, store: memory() }).load({ ...query, cardId: 2 });
-    assert.deepEqual(empty, { sales: [], complete: true });
+    assert.deepEqual(empty, { sales: [], complete: true, first: true });
     // A plain grade asks PKMNPrices to leave Pristine and Black Label sales out, so they aren't paid for.
     const slabs = fakeListings(1, "2026-12-18");
     await createSalesStore({ get: slabs.get, store: memory() }).load({ ...query, target: { kind: "graded", grader: "PSA", grade: "10", qualifier: null } });

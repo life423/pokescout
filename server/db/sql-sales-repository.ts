@@ -117,6 +117,15 @@ export function createSqlSalesRepository(pool: () => Promise<sql.ConnectionPool>
             const check: StoredSaleCheck = { source, sourceSaleId, kind, model: row.model, result: JSON.parse(row.result_json), createdAt: row.created_at };
             return check;
         },
+        async getSaleChecks(source, sourceSaleIds, kind: SaleCheckKind) {
+            if (!sourceSaleIds.length) return [];
+            const result = await run(connection => connection.request()
+                .input("source", sql.NVarChar(32), source).input("ids", sql.NVarChar(sql.MAX), JSON.stringify(sourceSaleIds)).input("kind", sql.VarChar(16), kind)
+                .query<{ source_sale_id: string; model: string | null; result_json: string; created_at: Date }>(
+                    `SELECT c.source_sale_id, c.model, c.result_json, c.created_at FROM OPENJSON(@ids) WITH (id NVARCHAR(128) '$') wanted
+                    JOIN dbo.sale_checks c ON c.source = @source AND c.source_sale_id = wanted.id AND c.check_kind = @kind`));
+            return result.recordset.map(row => ({ source, sourceSaleId: row.source_sale_id, kind, model: row.model, result: JSON.parse(row.result_json), createdAt: row.created_at }));
+        },
         async putSaleCheck(input) {
             const check = validateSaleCheck(input);
             const resultJson = JSON.stringify(check.result);

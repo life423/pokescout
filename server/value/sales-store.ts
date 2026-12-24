@@ -48,7 +48,8 @@ interface Saved {
     /** Oldest page boundary and number of provider rows already bought. */
     backfill?: { cursor: string; rows: number } | null;
 }
-export interface StoredSales { sales: SoldSale[]; complete: boolean }
+/** `first`: this card's sales were read for the first time. */
+export interface StoredSales { sales: SoldSale[]; complete: boolean; first?: boolean }
 interface Store { read(key: string): Promise<Saved | null>; write(key: string, value: Saved): Promise<void> }
 const cacheStore: Store = { read: key => readCache<Saved>(key, Infinity), write: (key, value) => writeCache(key, value) };
 const shared = createSharedWork();
@@ -77,7 +78,7 @@ export function storeKey(query: SalesQuery) {
 }
 
 /** Pages of sales, newest first, following the cursor until `enough` says stop or the pages run out. */
-async function readPages(get: Get, path: (cursor: string | null) => string, enough: (rows: Json[]) => boolean, maxPages: number) {
+async function readPages(get: Get, path: (cursor: string | null) => string, enough: (rows: Json[]) => boolean, maxPages: number, onPage?: (rows: Json[]) => void) {
     const rows: Json[] = [], seen = new Set<string>();
     let cursor: string | null = null, end = false, nextCursor: string | null = null;
     for (let page = 0; page < maxPages; page++) {
@@ -85,7 +86,9 @@ async function readPages(get: Get, path: (cursor: string | null) => string, enou
         try { body = await get(path(cursor), SOLD_PAGE_HOURS); }
         catch (error) { if (error instanceof PriceResearchBudgetError && error.reason === "LIMIT") break; throw error; }
         if (!object(body) || !Array.isArray(body.data)) break;
-        rows.push(...body.data.filter(object));
+        const added = body.data.filter(object);
+        rows.push(...added);
+        onPage?.(added);
         const next: unknown = body.pagination?.next_cursor;
         if (!body.pagination?.has_more || typeof next !== "string" || !next || seen.has(next)) { end = true; break; }
         nextCursor = next;
@@ -113,10 +116,11 @@ const merge = (held: readonly SoldSale[], fresh: readonly SoldSale[]) => sorted(
 
 export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStore, now = () => Date.now(), keep = keepSales as Keep,
     cachedPage = (path: string) => readCache<Json>(`pkmnprices:${path}`, Infinity) } = {}) {
-    async function fill(query: SalesQuery): Promise<Saved> {
+    async function fill(query: SalesQuery, onSales?: (sales: SoldSale[]) => void): Promise<Saved> {
         const params = baseQuery(query);
         const { rows, end, nextCursor } = await readPages(get, cursor => pathFor(query, params, cursor),
-            rows => rows.length >= rowLimit(query), rowLimit(query) / PAGE_SIZE);
+            rows => rows.length >= rowLimit(query), rowLimit(query) / PAGE_SIZE,
+            onSales && (page => onSales(parsed(page, query.variant))));
         const stamp = new Date(now()).toISOString();
         return { version: 1, checkpoint: newest(rows), filledAt: stamp, refreshedAt: stamp, complete: end, sales: sorted(parsed(rows, query.variant)),
             backfill: nextCursor ? { cursor: nextCursor, rows: rows.length } : null };
@@ -156,8 +160,9 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
         return { ...saved, checkpoint: newest(rows) ?? saved.checkpoint, refreshedAt: new Date(now()).toISOString(), sales };
     }
     /** The card's sales, newest first: from the store when fresh, else topped up with only the new ones. A card is read
-     * from scratch only the first time, or when it had no sales at all (that read costs nothing). */
-    async function load(query: SalesQuery): Promise<StoredSales> {
+     * from scratch only the first time, or when it had no sales at all (that read costs nothing). `onSales` gets the sales
+     * of a read from scratch page by page, so work on them can start before the last page is in. */
+    async function load(query: SalesQuery, onSales?: (sales: SoldSale[]) => void): Promise<StoredSales> {
         const key = storeKey(query);
         return shared(key, () => locked(key, () => lease(key, async () => {
             const saved = await store.read(key);
@@ -165,7 +170,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
             let next: Saved;
             if (saved?.version === 1 && age(saved.refreshedAt) < REFRESH_HOURS * 3_600_000) next = saved;
             else if (saved?.version === 1 && saved.checkpoint) next = await refresh(query, saved);
-            else next = await fill(query);
+            else next = await fill(query, onSales);
             if (!next.complete && next.backfill === undefined) {
                 const backfill = await recover(query, next);
                 if (backfill !== undefined) next = { ...next, backfill };
@@ -177,6 +182,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 next = { ...next, unmirrored: [...pending] };
                 await store.write(key, next);
             }
+            const stored = next;
             // Resume short samples from the saved cursor. Persist every page.
             while (!next.complete && next.backfill && next.backfill.rows < rowLimit(query)) {
                 const boundary = next.backfill;
@@ -197,7 +203,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 await store.write(key, next);
                 if (!body.data.length) break;
             }
-            if (next !== saved) {
+            if (next !== stored) {
                 const pending = new Set(saved ? saved.unmirrored ?? saved.sales.map(sale => sale.id) : []);
                 const held = new Set(saved?.sales.map(sale => sale.id));
                 for (const sale of next.sales) if (!held.has(sale.id)) pending.add(sale.id);
@@ -206,7 +212,7 @@ export function createSalesStore({ get = pkmnPricesGet as Get, store = cacheStor
                 await store.write(key, next);
             }
             mirror(key, query.cardId, next);
-            return { sales: next.sales, complete: next.complete };
+            return { sales: next.sales, complete: next.complete, ...(!saved && { first: true }) };
         })));
     }
     /** Sends the sales the database hasn't taken, in the background; once it has, they're marked so they aren't sent again. */
