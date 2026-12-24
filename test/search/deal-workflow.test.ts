@@ -667,6 +667,25 @@ test("a Near Mint search grades copies sold as worn last, and never one with nam
     assert.deepEqual([...asked].sort(), [...f.rows.slice(6), f.rows[1]!].map(row => row.id).sort());
 });
 
+test("a Near Mint search reaches the copies sold as near mint past twenty cheap worn ones", async () => {
+    const f = harness(Array.from({ length: 60 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
+    // Thirty plain cheap copies, ten sold as worn, then twenty dearer ones sold as near mint.
+    f.rows.forEach((row, i) => { row.price = row.total = 10 + i; row.title += i >= 40 ? " NM" : i >= 30 ? " creased" : ""; });
+    const asked = regraded(f, f.rows.map((_, i) => i >= 40 ? ["near-mint", 8] : ["moderately-played", 4]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.deepEqual([...asked].sort(), [...f.rows.slice(0, 5), ...f.rows.slice(40, 55)].map(row => row.id).sort());
+    assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(40, 55).map(row => row.id).sort());
+    assert.equal(f.calls.filter(call => call.stage === "deep").length, 20, "the others get no full check");
+});
+
+test("a Near Mint search with few copies sold as near mint spends the other grades on the cheapest ones", async () => {
+    const f = harness(Array.from({ length: 40 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = 10 + i; if (i >= 37) row.title += " Near Mint"; });
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    assert.deepEqual([...asked].sort(), [...f.rows.slice(0, 17), ...f.rows.slice(37)].map(row => row.id).sort());
+});
+
 test("a raw review budget stop finishes with the copies already checked", async () => {
     const f = harness([card(), card(), card()]), original = f.services.review;
     f.services.review = async (...args) => {

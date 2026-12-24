@@ -18,6 +18,9 @@ import { normalizeSavedCondition, readReviewContext, saveReviewContext } from ".
 
 /** At about 1.2 cents each, the strong grades of one search cost up to 24 cents (a December 23 decision). */
 export const STRONG_GRADE_COPIES = 20;
+/** In a search for one condition, copies whose title says they have it may take this many of those grades. The rest stay
+ * with the cheapest other copies: otherwise twenty cheap worn copies would use every grade, or a clean unlabelled one get none. */
+export const LIKELY_GRADE_COPIES = 15;
 /** A grade sets aside several times its cost while it runs, so only a few overlap. */
 export const STRONG_GRADE_WORKERS = 10;
 
@@ -48,10 +51,31 @@ export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<
 /** The seller plainly says this copy is outside the searched condition. Those copies are graded last, never ruled out:
  * otherwise a Near Mint search could spend every strong grade on the cheapest worn copies. */
 export function sellerSaysOutside(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
+    // A creased card is at best moderately played.
+    const fits = (condition: string, grade: number) => matchesRawCondition(criteria.condition, { condition, grade });
+    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(condition => fits(condition, 4))) return true;
     const field = sellerConditionClass(label), says = title.replace(/\d+\s*\/\s*\d+/g, "");
     const claimed = listedAsDamaged(title, label) ? "damaged" : heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? "heavily-played"
         : field === "moderately-played" || /\b(?:MP|moderately[ -]played)\b/i.test(says) && !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\//i.test(says) ? "moderately-played" : null;
-    return claimed !== null && !matchesRawCondition(criteria.condition, { condition: claimed, grade: 4 });
+    return claimed !== null && !fits(claimed, 4);
+}
+
+/** The seller's title says this copy fits the one condition searched for. The app's grade still decides whether it does.
+ * eBay's own condition field doesn't count for the clean ones, because many sellers leave it at Near mint. */
+export function sellerSaysWithin(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
+    const wanted = criteria.condition ?? "any";
+    if (wanted === "any" || wanted === "exclude-damaged" || sellerSaysOutside(title, label, criteria)) return false;
+    const says = title.replace(/\d+\s*\/\s*\d+/g, ""), field = sellerConditionClass(label);
+    if (/\b(?:not|no|non|isn'?t|almost|nearly)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/i.test(says)) return false;
+    const claims = [
+        ...(listedAsDamaged(title, label) ? [["damaged", 1] as const] : []),
+        ...(heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? [["heavily-played", 2] as const] : []),
+        ...(/\b(?:MP|moderately[ -]played)\b/i.test(says) || field === "moderately-played" ? [["moderately-played", 4] as const] : []),
+        ...(/\b(?:LP|lightly[ -]played)\b/i.test(says) || field === "lightly-played" ? [["lightly-played", 6] as const] : []),
+    ];
+    // A title such as "LP/NM" promises no more than its lower word. Few titles say Mint, so a Mint search starts with Near mint ones too.
+    if (!claims.length && /\b(?:near[ -]?mint|NM|mint)\b/i.test(says)) return ["mint", "near-mint", "mint-or-near-mint", "lightly-played-or-better", "moderately-played-or-better"].includes(wanted);
+    return claims.length > 0 && matchesRawCondition(wanted, { condition: claims[0]![0], grade: claims[0]![1] });
 }
 
 /** The full check confirmed the card, printing and offer, whatever its grade said. */
