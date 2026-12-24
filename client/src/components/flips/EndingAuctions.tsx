@@ -30,12 +30,12 @@ export function EndingAuctions({ market, entries, settings, ...carryOn }: { mark
         <Checked market={market} title={rows.length ? `${rows.length} auction${rows.length === 1 ? "" : "s"} to bid on` : "No auctions to bid on right now"} onAgain={carryOn.onAgain} />
         <p className={`${styles.lead} ${styles.auctionLead}`}>{rows.length ? "Bids usually jump at the end. If one goes past your most to bid, let it go."
             : `No fast-selling card checked has an auction ending in the next ${AUCTION_HOURS} hours that's still cheap enough to flip.`}</p>
-        {rows.length > 0 && <ol className={styles.auctions}>{rows.map(row => <Auction key={row.listing.itemId} row={row} settings={settings} now={now} />)}</ol>}
+        {rows.length > 0 && <ol className={styles.auctions}>{rows.map((row, index) => <Auction key={row.listing.itemId} row={row} first={!index} settings={settings} now={now} />)}</ol>}
         <More coverage={market.coverage} {...carryOn} />
     </>;
 }
 
-function Auction({ row: { entry, flip, listing: { auction, itemCents, url } }, settings: { costs }, now }: { row: Row; settings: FlipSettings; now: number }) {
+function Auction({ row: { entry, flip, listing: { auction, itemCents, url } }, settings: { costs }, now, first }: { row: Row; /** The first to end has the main button. */ first: boolean; settings: FlipSettings; now: number }) {
     const { card } = entry, most = flip.mostToPayCents!, { shippingCents, importCents } = flip.purchase;
     const profit = saleProceeds(card.resale!.cents, kindOf(card), costs).keepCents - purchaseCost(most, shippingCents, importCents, costs).totalCents;
     const left = Date.parse(auction.endsAt) - now;
@@ -52,6 +52,6 @@ function Auction({ row: { entry, flip, listing: { auction, itemCents, url } }, s
             <div><dt>Resells for</dt><dd><b>{dollars(card.resale!.cents)}</b><span>{entry.estimated ? <Estimated entry={entry} /> : `${card.resale!.sales} sales`}</span></dd></div>
             <div data-profit><dt>You make</dt><dd><b>{dollars(profit)}</b><span>if you pay that</span></dd></div>
         </dl>
-        <EbayLink url={url} label={`View the ${card.name} auction on eBay`}>View auction</EbayLink>
+        <EbayLink url={url} quiet={!first} label={`View the ${card.name} auction on eBay`}>View auction</EbayLink>
     </li>;
 }
