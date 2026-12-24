@@ -537,7 +537,7 @@ test("wear that slabs below PSA 6 share limits the grade, and a possible crease 
     assert.deepEqual([grade("minor", "minor").psa, grade("minor", "minor").cgc], [6, 6.5]);
     const repeated = grade("moderate", "none-visible");
     assert.deepEqual([repeated.psa, repeated.cgc, repeated.condition], [4, 4.5, "MP"]);
-    const unsure = grade("minor", "trace", "A pale line crosses the text, not confirmed as a scratch or crease.");
+    const unsure = grade("minor", "trace", "A pale line crosses the text, which may be a crease.");
     assert.equal(unsure.psa, null);
     assert.match(unsure.summary, /could be a crease/);
 });

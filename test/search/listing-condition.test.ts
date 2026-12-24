@@ -526,10 +526,13 @@ test("saying neither face shows a crease is not a crease, and lines across the f
     const read = (front: string, severity = "none-visible", summary = "Clean card.") => validateConditionAssessment({ grade: 8, cgcGrade: 8, condition: "near-mint", confidence: "medium", summary,
         coverage: { front: true, back: true, surface: true }, findings: [finding("front", front, severity), finding("back", "The back is clean.", "none-visible", 2),
             finding("corners", "Sharp corners."), finding("edges", "Clean edges."), finding("surface", "Clean surface.")] }, 2);
-    for (const text of ["Neither face shows a crease.", "Neither face shows a clear crease, dent or tear.", "Neither the front nor the back shows a bend.", "None of the photos show a crease.", "The border is even, without a visible split or fold."]) {
+    for (const text of ["Neither face shows a crease.", "Neither face shows a clear crease, dent or tear.", "Neither the front nor the back shows a bend.", "None of the photos show a crease.", "The border is even, without a visible split or fold.",
+        "A curved line crosses the attack text in one view, but it does not establish a scratch or crease.", "A faint line is not confirmed as a scratch or crease."]) {
         assert.equal(read(text).grade, 8, text);
         assert.equal(read("The front is clean.", "none-visible", text).grade, 8, text);
     }
+    for (const text of ["A line crosses the text and may be a crease.", "One photo does not show the corner, and a possible crease crosses the border."])
+        assert.equal(read(text, "minor").grade, null, text);
     assert.equal(read("Neither corner is clean and a crease crosses the border.", "major").grade, 3);
     assert.equal(read("Neither face shows glare, and a crease crosses the lower border.", "major").grade, 3);
     assert.equal(typeof read("Fine lines cross the foil pattern at the left of the artwork.", "minor").grade, "number");
