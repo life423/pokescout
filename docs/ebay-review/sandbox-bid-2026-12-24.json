@@ -1,0 +1,376 @@
+{
+  "environment": "eBay Sandbox",
+  "host": "api.sandbox.ebay.com",
+  "events": [
+    {
+      "at": "2026-12-24T03:26:19.760Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T03:26:19.312Z",
+      "request": {
+        "method": "POST",
+        "url": "https://api.sandbox.ebay.com/identity/v1/oauth2/token",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6ldsskfiiw%28ufmadh%7B%3F%3Chbpro%60jhs.vgiggi%7F.33e%3A33eecd*w%60ut4%3C%2B%7Fuamv-1a2a615d5df-0x2361",
+        "body": "<token response not recorded>"
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:20.303Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T03:26:19.765Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/offer/v1_beta/bidding/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 404,
+        "ebayRequestId": "t6lc%60bqdvn%60jhs.vgiggi%7F9%3Fiae%60tfslehmq%2Btbkbel%7D%2B0%3B23%3E%60a%3F0g%28rbpv1%3E.7md%7B2-1a2a615d765-0x234c",
+        "body": {
+          "errors": [
+            {
+              "errorId": 120033,
+              "domain": "API_OFFER",
+              "category": "REQUEST",
+              "message": "There is no bidding activity for this auction (item v1|110592287161|0).",
+              "parameters": [
+                {
+                  "name": "item_id",
+                  "value": "v1|110592287161|0"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:20.562Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T03:26:20.304Z",
+      "request": {
+        "method": "POST",
+        "url": "https://api.sandbox.ebay.com/identity/v1/oauth2/token",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6ldsskfiiw%28ufmadh%7B%3F%3Chbpro%60jhs.vgiggi%7F.33e%3A33eecd*w%60ut4%3C%2B3%3Abl%3E-1a2a615d99e-0x2360",
+        "body": "<token response not recorded>"
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:21.105Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T03:26:20.562Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/browse/v1/item/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6ovriddvn%60jhs.vgiggi%7F9%3Fjtwkafslehmq%2Btbkbel%7D%2B27%3De1g%3C%3F2.qctp2%3F*gkqj7-1a2a615da61-0x233a",
+        "body": {
+          "itemId": "v1|110592287161|0",
+          "title": "Drone Web Actn 1797480211034",
+          "itemEndDate": "2026-12-24T04:03:49.000Z",
+          "buyingOptions": [
+            "AUCTION"
+          ],
+          "currentBidPrice": {
+            "value": "1.00",
+            "currency": "USD"
+          },
+          "minimumPriceToBid": {
+            "value": "1.00",
+            "currency": "USD"
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:21.108Z",
+      "step": "previewed",
+      "quote": {
+        "itemId": "v1|110592287161|0",
+        "url": "https://www.sandbox.ebay.com/itm/110592287161",
+        "buyerConnectionId": "<buyer connection>",
+        "title": "Drone Web Actn 1797480211034",
+        "endTime": "2026-12-24T04:03:49.000Z",
+        "checkedAt": "2026-12-24T03:26:21.106Z",
+        "currentBid": null,
+        "minimumBid": 1,
+        "shipping": 0,
+        "highBidder": false
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:21.611Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T03:26:21.115Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/offer/v1_beta/bidding/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 404,
+        "ebayRequestId": "t6lc%60bqdvn%60jhs.vgiggi%7F9%3Fiae%60tfslehmq%2Btbkbel%7D%2B0%3B23%3E%60a%3F0g%28rbpv1%3E.s43mw-1a2a615dcbd-0x2361",
+        "body": {
+          "errors": [
+            {
+              "errorId": 120033,
+              "domain": "API_OFFER",
+              "category": "REQUEST",
+              "message": "There is no bidding activity for this auction (item v1|110592287161|0).",
+              "parameters": [
+                {
+                  "name": "item_id",
+                  "value": "v1|110592287161|0"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:22.211Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T03:26:21.612Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/browse/v1/item/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6ovriddvn%60jhs.vgiggi%7F9%3Fjtwkafslehmq%2Btbkbel%7D%2B27%3De1g%3C%3F2.qctp2%3F*%3Acqio-1a2a615de8a-0x2355",
+        "body": {
+          "itemId": "v1|110592287161|0",
+          "title": "Drone Web Actn 1797480211034",
+          "itemEndDate": "2026-12-24T04:03:49.000Z",
+          "buyingOptions": [
+            "AUCTION"
+          ],
+          "currentBidPrice": {
+            "value": "1.00",
+            "currency": "USD"
+          },
+          "minimumPriceToBid": {
+            "value": "1.00",
+            "currency": "USD"
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T03:26:22.217Z",
+      "step": "scheduled",
+      "jobId": "8dab3c3f-cf94-4578-94b1-f9d7c3ad3e45",
+      "status": "ARMED",
+      "maxBid": 2.5,
+      "leadSeconds": 30,
+      "auctionEnds": "2026-12-24T04:03:49.000Z",
+      "bidDue": "2026-12-24T04:03:19.000Z"
+    },
+    {
+      "at": "2026-12-24T04:03:19.684Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T04:03:19.009Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/offer/v1_beta/bidding/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 404,
+        "ebayRequestId": "t6lc%60bqdvn%60jhs.vgiggi%7F9%3Fiae%60tfslehmq%2Btbkbel%7D%2B0%3B23%3E%60a%3F0g%28rbpv1%3E.2ecpc-1a2a637b4e2-0x2331",
+        "body": {
+          "errors": [
+            {
+              "errorId": 120033,
+              "domain": "API_OFFER",
+              "category": "REQUEST",
+              "message": "There is no bidding activity for this auction (item v1|110592287161|0).",
+              "parameters": [
+                {
+                  "name": "item_id",
+                  "value": "v1|110592287161|0"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T04:03:20.248Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T04:03:19.685Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/browse/v1/item/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6ovriddvn%60jhs.vgiggi%7F9%3Fjtwkafslehmq%2Btbkbel%7D%2B27%3De1g%3C%3F2.qctp2%3F*nt%3Ewk-1a2a637b711-0x234d",
+        "body": {
+          "itemId": "v1|110592287161|0",
+          "title": "Drone Web Actn 1797480211034",
+          "itemEndDate": "2026-12-24T04:03:49.000Z",
+          "buyingOptions": [
+            "AUCTION"
+          ],
+          "currentBidPrice": {
+            "value": "1.00",
+            "currency": "USD"
+          },
+          "minimumPriceToBid": {
+            "value": "1.00",
+            "currency": "USD"
+          }
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T04:03:20.702Z",
+      "step": "job-status",
+      "status": "SUBMITTING",
+      "message": "Submitting your maximum to eBay Sandbox.",
+      "updatedAt": "2026-12-24T04:03:20.253Z"
+    },
+    {
+      "at": "2026-12-24T04:03:21.270Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T04:03:20.263Z",
+      "request": {
+        "method": "POST",
+        "url": "https://api.sandbox.ebay.com/buy/offer/v1_beta/bidding/v1%7C110592287161%7C0/place_proxy_bid",
+        "authorization": "<not recorded>",
+        "body": {
+          "maxAmount": {
+            "currency": "USD",
+            "value": "2.50"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6lc%60bqdvn%60jhs.vgiggi%7F9%3Fiae%60tfslehmq%2Btbkbel%7D%2B0%3B23%3E%60a%3F0g%28rbpv1%3E.7md%7B2-1a2a637b934-0x234a",
+        "body": {
+          "proxyBidId": "29090051001"
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T04:03:21.715Z",
+      "step": "job-status",
+      "status": "SUBMITTED",
+      "message": "eBay Sandbox accepted your proxy bid. Receipt 29090051001.",
+      "updatedAt": "2026-12-24T04:03:21.272Z"
+    },
+    {
+      "at": "2026-12-24T04:03:22.300Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T04:03:21.721Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/offer/v1_beta/bidding/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6lc%60bqdvn%60jhs.vgiggi%7F9%3Fiae%60tfslehmq%2Btbkbel%7D%2B0%3B23%3E%60a%3F0g%28rbpv1%3E.2ecpc-1a2a637bf2b-0x233a",
+        "body": {
+          "auctionEndDate": "2026-12-24T04:03:49.000Z",
+          "auctionStatus": "ACTIVE",
+          "bidCount": 1,
+          "currentPrice": {
+            "currency": "USD",
+            "value": "1.0"
+          },
+          "currentProxyBid": {
+            "maxAmount": {
+              "currency": "USD",
+              "value": "2.5"
+            },
+            "proxyBidId": "29090051001"
+          },
+          "highBidder": true,
+          "itemId": "v1|110592287161|0",
+          "suggestedBidAmounts": [
+            {
+              "currency": "USD",
+              "value": "3.0"
+            },
+            {
+              "currency": "USD",
+              "value": "4.0"
+            },
+            {
+              "currency": "USD",
+              "value": "6.0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T04:03:22.300Z",
+      "step": "bidding-after-bid",
+      "bidding": {
+        "auctionStatus": "ACTIVE",
+        "highBidder": true,
+        "currentPrice": 1
+      }
+    },
+    {
+      "at": "2026-12-24T04:03:54.669Z",
+      "step": "ebay-call",
+      "sentAt": "2026-12-24T04:03:54.014Z",
+      "request": {
+        "method": "GET",
+        "url": "https://api.sandbox.ebay.com/buy/offer/v1_beta/bidding/v1%7C110592287161%7C0",
+        "authorization": "<not recorded>"
+      },
+      "response": {
+        "status": 200,
+        "ebayRequestId": "t6lc%60bqdvn%60jhs.vgiggi%7F9%3Fiae%60tfslehmq%2Btbkbel%7D%2B0%3B23%3E%60a%3F0g%28rbpv1%3E.s43mw-1a2a6383d9b-0x2358",
+        "body": {
+          "auctionEndDate": "2026-12-24T04:03:49.000Z",
+          "auctionStatus": "ENDED",
+          "bidCount": 1,
+          "currentPrice": {
+            "currency": "USD",
+            "value": "1.0"
+          },
+          "currentProxyBid": {
+            "maxAmount": {
+              "currency": "USD",
+              "value": "2.5"
+            },
+            "proxyBidId": "29090051001"
+          },
+          "highBidder": true,
+          "itemId": "v1|110592287161|0"
+        }
+      }
+    },
+    {
+      "at": "2026-12-24T04:03:54.969Z",
+      "step": "result",
+      "outcome": {
+        "jobId": "8dab3c3f-cf94-4578-94b1-f9d7c3ad3e45",
+        "outcome": "WON",
+        "finalPrice": 1,
+        "checkedAt": "2026-12-24T04:03:54.670Z"
+      }
+    }
+  ]
+}
