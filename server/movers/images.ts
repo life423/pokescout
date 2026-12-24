@@ -13,7 +13,7 @@ import { printingPhoto, type PhotoEdition } from "../../shared/catalog-photo.ts"
 import { rowEdition } from "../../shared/movers/photo.ts";
 export { rowEdition };
 import { isBackupImage, nameWords, tcgdexImageLookup, type BackupLookup } from "./tcgdex-images.ts";
-import { deadPictureScan } from "../search/backup-scans.ts";
+import { deadPictureScan } from "../search/catalog/backup-scans.ts";
 import { MOVER_DIRECTIONS, MOVER_WINDOWS, listKey, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // Card pictures for the Movers lists: PKMNPrices first, TCGdex as the backup
