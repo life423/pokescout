@@ -720,7 +720,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const comparisonBlockers = remainingQuestions.filter(question => question !== issueText["stock-photo"] && !(question === issueText["unclear-photos"] && photoIdentity && !missing.length));
     const suitable = verdict === "likely-match" && refreshedTerms.availability === "ACTIVE";
     const eligibleForComparison = suitable && comparisonBlockers.length === 0 && refreshedTerms.total !== null;
-    const awaitingDelivery = suitable && refreshedTerms.price !== null && refreshedTerms.shipping === null && comparisonBlockers.every(question => question === DELIVERY_UNKNOWN);
+    const awaitingDelivery = suitable && refreshedTerms.price !== null && refreshedTerms.shipping === null && comparisonBlockers.every(question => question === DELIVERY_UNKNOWN || question === CONDITION_OUTSIDE_SEARCH);
     return { listingId: details.id, checkedAt: at, verdict,
         summary: verdict === "likely-match" ? eligibleForComparison ? "The seller photos support the selected card and its current offer."
                 : "The readable evidence supports the selected card. Other listing details still need review."

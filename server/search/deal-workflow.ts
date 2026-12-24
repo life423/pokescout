@@ -1,6 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { ListingReview, ListingReviewMode, ListingOfferRefresh } from "../../shared/listing-review.ts";
-import { anyCondition, conditionOrder, supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
+import { anyCondition, supportedReview, withDelivery, type DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure, UnresolvedPhotoCheck } from "../../shared/search-failure.ts";
 import { applyListingSnapshot, applyOfferRefresh, autoReviewListings, groupIdentifiedPrintings, plausibleIdentity, rankOffers, reviewCandidates,
     type PrintingGroup, type ReviewEntry, type WorkflowOutcome, type WorkflowPhase, type WorkflowStatus } from "../../shared/search-pipeline.ts";
@@ -79,13 +79,6 @@ function byTotal(a: SearchListing, b: SearchListing) {
 /** What a copy costs at the least: delivery that eBay hasn't quoted can only add to the item price. */
 const atLeast = (row: SearchListing): SearchListing => row.total == null && row.price != null ? { ...row, total: row.price } : row;
 const byLowestCost = (a: SearchListing, b: SearchListing) => byTotal(atLeast(a), atLeast(b));
-
-/** Cheaper, and no worse on either grade, the condition or how well the card can be seen. */
-function outdoes(a: { cost: number; review: ListingReview }, b: { cost: number; review: ListingReview }): boolean {
-    const [x, y] = [a.review.conditionAssessment!, b.review.conditionAssessment!];
-    return a.cost < b.cost && x.grade! >= y.grade! && (x.cgcGrade ?? 0) >= (y.cgcGrade ?? 0) && conditionOrder[x.condition!] >= conditionOrder[y.condition!] &&
-        (x.coverage.surface || !y.coverage.surface) && (!a.review.backBorderRisk || !!b.review.backBorderRisk);
-}
 
 // Broad discovery also brings back titles without the requested edition.
 // Give explicit early-print titles a head start without treating them as proof.
@@ -267,11 +260,12 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     // Copies that are graded last or never don't count. In a search for one condition, copies said to have it are counted apart.
     const confirmed = new Map<string, number>(), confirmedLikely = new Map<string, number>();
     const likely = (listing: SearchListing) => sellerSaysWithin(listing.title, listing.condition, criteria);
+    const outside = (listing: SearchListing) => Number(sellerSaysOutside(listing.title, listing.condition, criteria));
     const byPromise = (a: SearchListing, b: SearchListing) => Number(likely(b)) - Number(likely(a)) || byLowestCost(a, b);
     const recordConfirmed = (listing: SearchListing) => {
         const review = reviews[listing.id]?.result, total = review?.refreshedTerms?.total;
         confirmed.delete(listing.id); confirmedLikely.delete(listing.id);
-        if (total != null && confirmedCard(review, criteria) && !sellerNamesDamage([listing.title]) && !sellerSaysOutside(listing.title, listing.condition, criteria))
+        if (total != null && confirmedCard(review, criteria) && !sellerNamesDamage([listing.title]) && !outside(listing))
             (likely(listing) ? confirmedLikely : confirmed).set(listing.id, Math.round(total * 100));
     };
     all.forEach(recordConfirmed);
@@ -284,7 +278,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     const checksWanted = (next: SearchListing) => Math.min(conditionWorkers, Math.max(1, 2 * (gradesFor(next) - cheaperThan(next))));
     const looksUpDelivery = () => Boolean(services.recover && data.shippingDestination && criteria.set && criteria.number);
     /** Matching copies eBay gave no delivery cost for. Their photos are checked like any other copy's,
-     * at the item price, and only those good enough to be a pick spend a delivery lookup. */
+     * at the item price, and only those cheap enough to be graded spend a delivery lookup. */
     const awaitingDelivery = (rows: SearchListing[]) => !looksUpDelivery() ? [] : rows.filter(row => {
         const entry = reviews[row.id], review = entry?.result, terms = review?.refreshedTerms;
         return Boolean(review && terms && !entry!.unresolvedStage && !failedListings.has(row.id) &&
@@ -294,25 +288,18 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             (review.availablePhotoCount ?? 0) >= 2 && (review.awaitingDelivery || plausibleIdentity(review)));
     });
     const lookUpDelivery = async () => {
-        const known = (row: SearchListing) => ({ row, review: reviews[row.id]!.result!, cost: reviews[row.id]!.result!.refreshedTerms!.total! });
         const tried = new Set<string>();
         while (metrics.attempted < DELIVERY_LOOKUP_CAP && !reviewTimedOut) {
             signal.throwIfAborted();
-            const waiting = awaitingDelivery(all).filter(row => reviews[row.id]!.result!.awaitingDelivery && (!selectedCandidates || selectedCandidates.has(row.id))).map(row => {
+            // The first grade can't say which copies are clean, so any copy that could be one of the graded ones is looked up.
+            const next = awaitingDelivery(all).filter(row => {
                 const review = reviews[row.id]!.result!, terms = review.refreshedTerms!;
-                return { row, cost: terms.price!, review: withDelivery(review, { ...terms, shipping: 0, total: terms.price }) };
-            }).filter(({ review }) => supportedReview(review, criteria, true));
-            const delivered = rankOffers(data, reviews, criteria, false).provisional
-                .filter(row => supportedReview(reviews[row.id]!.result!, criteria, true)).map(known);
-            const next = waiting.filter(({ row }) => !tried.has(row.id)).flatMap(offer => {
-                // Delivery only adds to the item price, so five delivered copies that are
-                // cheaper and at least as good already keep this one out of the picks.
-                if (delivered.filter(other => outdoes(other, offer)).length >= 5) return [];
-                return [{ ...offer, beaten: [...delivered, ...waiting].filter(other => other.row.id !== offer.row.id && outdoes(other, offer)).length }];
-            }).sort((a, b) => a.beaten - b.beaten || a.cost - b.cost || (a.row.id < b.row.id ? -1 : 1))
-                .slice(0, Math.min(4, DELIVERY_LOOKUP_CAP - metrics.attempted));
+                return review.awaitingDelivery && !tried.has(row.id) && (!selectedCandidates || selectedCandidates.has(row.id)) && !sellerNamesDamage([row.title]) &&
+                    !enoughCheaper(row) && confirmedCard(withDelivery(review, { ...terms, shipping: 0, total: terms.price }), criteria);
+            }).sort((a, b) => outside(a) - outside(b) || byPromise(a, b)).slice(0, Math.min(4, DELIVERY_LOOKUP_CAP - metrics.attempted));
             if (!next.length) return;
-            await Promise.all(next.map(async ({ row, review }) => {
+            await Promise.all(next.map(async row => {
+                const review = reviews[row.id]!.result!;
                 tried.add(row.id); metrics.attempted++;
                 try {
                     const live = await services.recover!(row.id, review.sourceFingerprint!, signal);
@@ -324,6 +311,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                     const report = trackAssessmentOutcome(await reviewPhoto({ ...row, price: live.price, shipping: live.shipping, total: live.total }, "deep"));
                     reviews[row.id] = { result: report };
                     if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
+                    recordConfirmed(row);
                     events.reviewed(row.id, reviews[row.id]!, metrics.recovered);
                 } catch (error) { failed(row, error, metrics.recovered); }
             }));
@@ -490,7 +478,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     /** The stronger AI grades the cheapest confirmed copies, and only those are compared. */
     const gradeCheapest = async (): Promise<SearchListing[]> => {
         if (!services.regrade || reviewTimedOut) return [];
-        const outside = (row: SearchListing) => Number(sellerSaysOutside(row.title, row.condition, criteria));
         // The first grade can't say which copies fit the searched condition, so every confirmed one may be graded.
         const checked = Object.fromEntries(Object.entries(reviews).map(([id, entry]) => [id, entry.result ? { ...entry, result: anyCondition(entry.result) } : entry]));
         const ready = rankOffers(data, checked, { ...criteria, condition: "any" }, false).provisional

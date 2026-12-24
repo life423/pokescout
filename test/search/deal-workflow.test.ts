@@ -13,7 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
 import { withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
@@ -1406,16 +1406,6 @@ function undelivered(f: ReturnType<typeof harness>, delivery: number | null = 5,
     };
     return lookups;
 }
-/** Give one copy its own grade in every full check. */
-function graded(f: ReturnType<typeof harness>, grade: (row: SearchListing) => number) {
-    const read = f.services.review;
-    f.services.review = async (...args) => {
-        const report = await read(...args), value = grade(args[0]);
-        if (report.conditionAssessment) Object.assign(report.conditionAssessment, { grade: value, cgcGrade: value, condition: value >= 7 ? "near-mint" : "heavily-played" });
-        return report;
-    };
-}
-
 test("a copy with no delivery cost is graded from its photos, then compared only with a confirmed in-range total", async () => {
     for (const [delivery, compared] of [[3, true], [null, false], [14, false]] as const) {
         const f = harness(), lookups = undelivered(f, delivery), row = f.rows[0]!;
@@ -1427,11 +1417,10 @@ test("a copy with no delivery cost is graded from its photos, then compared only
     }
 });
 
-for (const late of [false, true]) test("every copy without a delivery cost gets a photo check, and the cleanest get the lookups" + (late ? ", late pages included" : ""), async () => {
-    // Dark Raichu 83/82, December 23: 120 of 291 copies were never looked at, the two near mint ones included.
+for (const late of [false, true]) test("every copy without a delivery cost gets a photo check, and the cheapest get the lookups" + (late ? ", late pages included" : ""), async () => {
+    // Dark Raichu 83/82, December 23: 120 of 291 copies were never looked at.
     const f = harness(Array.from({ length: 60 }, () => card()));
-    const lookups = undelivered(f), clean = f.rows.slice(-2).map(row => row.id);
-    graded(f, row => clean.includes(row.id) ? 8 : 4);
+    const lookups = undelivered(f), cheapest = [...f.rows].sort((a, b) => a.price! - b.price!).slice(0, DELIVERY_LOOKUP_CAP).map(row => row.id);
     const first = { ...f.data, candidates: f.rows.slice(0, 40), identityCandidateIds: f.rows.slice(0, 40).map(row => row.id) };
     async function* later() { await new Promise<void>(resolve => setImmediate(resolve)); yield f.data; }
     let compared: string[] = [];
@@ -1440,9 +1429,8 @@ for (const late of [false, true]) test("every copy without a delivery cost gets 
     await runDealWorkflow(late ? first : f.data, exact(card()), f.services, f.events, new AbortController().signal,
         { workers: RAW_REVIEW_WORKERS, incoming: late ? later() : undefined });
     assert.equal(new Set(f.calls.filter(call => call.stage === "initial").map(call => call.id)).size, 60);
-    for (const id of clean) assert.ok(lookups.slice(0, 4).includes(id) && compared.includes(id), "the most expensive copies are the cleanest");
-    // Fifty-eight equal copies: once five delivered ones are cheaper, another lookup cannot change the picks.
-    assert.ok(lookups.length <= 12, `${lookups.length} lookups`);
+    assert.deepEqual([...lookups].sort(), [...cheapest].sort());
+    assert.deepEqual([...compared].sort(), [...cheapest].sort());
     assert.equal(new Set(lookups).size, lookups.length);
 });
 
@@ -1469,8 +1457,28 @@ test("a search never asks for more delivery lookups than its limit, even when no
     assert.equal(new Set(lookups).size, DELIVERY_LOOKUP_CAP);
 });
 
-test("a copy that five delivered copies already beat spends no lookup", async () => {
-    const f = harness(Array.from({ length: 6 }, () => card()));
+test("a copy sold as near mint gets its delivery cost and a strong grade, whatever its first grade said", async () => {
+    // Nidoking 11/102, December 23: three cheaper near mint copies had first grades of 5 and 6, so none was looked up.
+    const f = harness(Array.from({ length: 40 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const }, review = f.services.review;
+    f.rows.forEach((row, i) => { row.price = row.total = 10 + i; if (i >= 38) row.title += " NM"; });
+    const lookups = undelivered(f, 5, f.rows.slice(30)), last = f.rows[39]!;
+    f.services.review = async (...args) => {
+        const value = await review(...args);
+        if (args[2] !== "deep") return value;
+        const outside = [...value.warnings, CONDITION_OUTSIDE_SEARCH];
+        return { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: "lightly-played", grade: 5, cgcGrade: 5.5 },
+            eligibleForComparison: false, warnings: outside, remainingQuestions: outside };
+    };
+    const asked = regraded(f, f.rows.map((_, i) => i >= 38 ? ["near-mint", 8] : ["lightly-played", 5]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual([...lookups].sort(), f.rows.slice(38).map(row => row.id).sort(), "twenty delivered copies undercut the plain ones");
+    assert.ok(asked.includes(last.id) && asked.length === 20);
+    assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), f.rows.slice(38).map(row => row.id).sort());
+});
+
+test("a copy that twenty delivered copies undercut spends no lookup", async () => {
+    const f = harness(Array.from({ length: 21 }, () => card()));
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; });
     const lookups = undelivered(f, 5, f.rows.slice(-1));
     await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.deepEqual(lookups, []);
