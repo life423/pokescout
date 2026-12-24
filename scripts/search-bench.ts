@@ -10,15 +10,20 @@ import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { AsyncLocalStorage } from "node:async_hooks";
+import sharp from "sharp";
+import { createLimiter } from "../server/lib/concurrency.ts";
 
-const { values: args } = parseArgs({ options: { "storage-ms": { type: "string", default: "0" }, listings: { type: "string", default: "290" },
-    "window-ms": { type: "string" }, "stack-top": { type: "string", default: "0" }, match: { type: "string", default: "0.35" }, clean: { type: "string", default: "0" }, verbose: { type: "boolean", default: false } } });
+const { values: args } = parseArgs({ options: { "storage-ms": { type: "string", default: "0" }, "storage-slots": { type: "string", default: "16" }, listings: { type: "string", default: "290" },
+    "window-ms": { type: "string" }, "stack-top": { type: "string", default: "0" }, match: { type: "string", default: "0.35" }, clean: { type: "string", default: "0" }, "at-once": { type: "string", default: "1" }, rounds: { type: "string", default: "1" }, "photo-kb": { type: "string", default: "330" }, photos: { type: "string", default: "5" }, verbose: { type: "boolean", default: false } } });
 const storageMs = Number(args["storage-ms"]), total = Number(args.listings), share = Number(args.match), clean = Number(args.clean);
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pokescout-bench-"));
 Object.assign(process.env, { POKEMON_FLIPPER_DATA_DIR: directory, POKEMON_FLIPPER_STORAGE: "file", OPENAI_API_KEY: "offline", OPENAI_TEXT_MODEL: "gpt-6-luna",
     EBAY_CLIENT_ID: `offline-${randomUUID()}`, EBAY_CLIENT_SECRET: "offline", EBAY_SHIP_TO_ZIP: "10001", POKESCOUT_REPLAY: "off", NODE_TEST_CONTEXT: "child-v8" });
 for (const name of ["POKESCOUT_SQL_SERVER", "POKESCOUT_SQL_DATABASE", "PKMNPRICES_API_KEY", "POKESCOUT_AI_TIER"]) delete process.env[name];
 
+// Node runs only this many file operations at a time (UV_THREADPOOL_SIZE); the rest wait their turn.
+const slot = createLimiter(Number(args["storage-slots"]));
 const operations: Record<string, number> = {}, callers = new Map<string, number>();
 if (storageMs) for (const name of ["readFile", "writeFile", "rename", "unlink", "mkdir", "stat", "rm", "appendFile", "open", "readdir"] as const) {
     const original = (fsPromises[name] as (...values: unknown[]) => Promise<unknown>).bind(fsPromises);
@@ -28,16 +33,25 @@ if (storageMs) for (const name of ["readFile", "writeFile", "rename", "unlink", 
             const from = `${name} ${new Error().stack!.split("\n").slice(2, 6).map(line => /(?:at )(?:async )?(\S+).*?([\w-]+\.ts:\d+)/.exec(line)?.slice(1).join("@") ?? "").join(" < ")}`;
             callers.set(from, (callers.get(from) ?? 0) + 1);
         }
-        await delay(storageMs * (0.7 + Math.random() * 0.6));
+        await slot(() => delay(storageMs * (0.7 + Math.random() * 0.6)));
         return original(...values);
     };
 }
 
-const photo = randomBytes(60 * 1024), large = randomBytes(330 * 1024);
-for (const bytes of [photo, large]) bytes.set([255, 216, 255]);
+// Real JPEGs, so decoding them costs what it does live. Zeros after the picture bring each to its size.
+const picture = async (width: number, kb: number) => {
+    const height = Math.round(width * 4 / 3), noise = randomBytes(24 * 32 * 3);
+    const file = await sharp(noise, { raw: { width: 24, height: 32, channels: 3 } }).resize(width, height).jpeg({ quality: 85 }).toBuffer();
+    return Buffer.concat([file, Buffer.alloc(Math.max(64, kb * 1024 - file.length))]);
+};
+const photo = await picture(500, 60), large = await picture(1200, Number(args["photo-kb"]));
+// Each search gets listings of its own, so none is answered from another's saved checks.
+const searching = new AsyncLocalStorage<number>();
+let peak = { rss: 0, heapUsed: 0, external: 0 };
+setInterval(() => { const now = process.memoryUsage(); if (now.rss > peak.rss) peak = { rss: now.rss, heapUsed: now.heapUsed, external: now.external }; }, 50).unref();
 const jpeg = (url: string) => {
     const bytes = Buffer.from(/s-l500\./.test(url) ? photo : large);
-    bytes.write(url, 16); // Each address has its own bytes.
+    bytes.write(url.slice(-60), bytes.length - 60); // Each address has its own bytes.
     return new Response(bytes, { headers: { "content-type": "image/jpeg" } });
 };
 const id = (n: number) => `v1|${120000000000 + n}|0`;
@@ -47,7 +61,7 @@ const item = (n: number) => ({ itemId: id(n), title: `Mewtwo 10/102 Base Set Unl
     shippingOptions: [{ shippingCostType: "FIXED", shippingCost: { value: "4.00", currency: "USD" } }],
     seller: { username: `seller${n}`, feedbackPercentage: "99.8", feedbackScore: 500 },
     image: { imageUrl: `https://i.ebayimg.com/images/g/a${n}/s-l225.jpg` },
-    additionalImages: [1, 2, 3, 4].map(k => ({ imageUrl: `https://i.ebayimg.com/images/g/b${n}x${k}/s-l225.jpg` })) });
+    additionalImages: Array.from({ length: Number(args.photos) - 1 }, (_, k) => ({ imageUrl: `https://i.ebayimg.com/images/g/b${n}x${k}/s-l225.jpg` })) });
 const absent = (feature: string, evidence: string) => ({ feature, value: "absent", photoIndices: [1], evidence });
 const present = (feature: string, evidence: string) => ({ feature, value: "present", photoIndices: [1], evidence });
 const identity = (right: boolean) => ({ observations: [
@@ -83,16 +97,18 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     if (where.includes("/item_summary/search")) {
         count("eBay pages"); await delay(600);
         const offset = Number(url.searchParams.get("offset") ?? 0);
-        return Response.json({ total, itemSummaries: Array.from({ length: Math.min(200, Math.max(0, total - offset)) }, (_, i) => item(offset + i)) });
+        return Response.json({ total, itemSummaries: Array.from({ length: Math.min(200, Math.max(0, total - offset)) }, (_, i) => item((searching.getStore() ?? 0) * 100_000 + offset + i)) });
     }
     if (where.endsWith("/responses/input_tokens")) { await delay(260); return Response.json({ object: "response.input_tokens", input_tokens: String(init!.body).includes("listing_full_assessment") ? 9600 : 3240 }); }
     if (where.endsWith("/v1/responses")) {
-        const body = JSON.parse(String(init!.body)), step = body.metadata.app_step as string;
+        const sent = Buffer.from(init!.body as string); // As a real request does, keep the bytes until the reply.
+        const near = (mark: string) => { const at = sent.indexOf(mark); return at < 0 ? "" : sent.toString("utf8", at, at + 80); };
+        const step = /"app_step":"([^"]+)"/.exec(near('"app_step":"'))![1]!;
         count(step);
-        const listing = Number(/v1\|(\d+)\|0/.exec(String(init!.body))?.[1] ?? 0) - 120000000000;
+        const listing = Number(/v1\|(\d+)\|0/.exec(near("v1|"))?.[1] ?? 0) - 120000000000;
         // Medians and spread measured on December 22 and 23.
         if (step === "Confirm listing identity") { await delay(2400 + Math.random() * 1400); return answer(identity(matching(listing)), 3240, 420, 2850); }
-        if (step === "Review listing condition") { await delay(7900 + Math.random() * 4200); return answer({ identityReading: fullIdentity, conditionAssessment: (listing * 6151) % 1000 < clean * 1000 ? nearMint : assessment, identityConcerns: [] }, 9600, 1320, 5000); }
+        if (step === "Review listing condition") { await delay(7900 + Math.random() * 4200); sent.fill(0, 0, 1); return answer({ identityReading: fullIdentity, conditionAssessment: (listing * 6151) % 1000 < clean * 1000 ? nearMint : assessment, identityConcerns: [] }, 9600, 1320, 5000); }
         await delay(5000);
         return Response.json({ error: { message: "offline" } }, { status: 500 });
     }
@@ -104,15 +120,25 @@ if (!args.verbose) { console.info = () => {}; console.log = () => {}; console.wa
 const { aiSpending } = await import("../server/ai/spending.ts");
 const { createSearchRuns } = await import("../server/search/search-run.ts");
 await aiSpending.configure({ paused: false, perSearchCapUsd: null });
-const searchId = randomUUID();
 const runs = createSearchRuns({ recordings: null, replay: () => "off", record: () => false,
     ...(args["window-ms"] && { reviewTimeMs: Number(args["window-ms"]) }) });
 if (!args.verbose) console.info = (label?: unknown, value?: unknown) => {
     if (label === "search-timing-ms") log(JSON.stringify(JSON.parse(String(value)), null, 1));
 };
-await runs.start(searchId, { kind: "new", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, finish: "holo", edition: "unlimited", condition: "any", grader: "raw" } });
-await new Promise<void>(resolve => { const watching = runs.watch(searchId, () => {}); void watching!.done.then(() => setTimeout(resolve, 50)); });
-log({ storageMs, listings: total, calls, operations, spent: (await aiSpending.summary(searchId)).settledUsd });
+const megabytes = (usage: object) => Object.fromEntries(Object.entries(usage).map(([name, bytes]) => [name, Math.round(bytes / 2 ** 20)]));
+let next = 0;
+for (let round = 1; round <= Number(args.rounds); round++) {
+    const searchIds = await Promise.all(Array.from({ length: Number(args["at-once"]) }, () => searching.run(next++, async () => {
+        const searchId = randomUUID();
+        await runs.start(searchId, { kind: "new", criteria: { name: "Mewtwo", number: "10/102", set: "Base Set", year: 1999, finish: "holo", edition: "unlimited", condition: "any", grader: "raw" } });
+        await new Promise<void>(resolve => { const watching = runs.watch(searchId, () => {}); void watching!.done.then(() => setTimeout(resolve, 50)); });
+        return searchId;
+    })));
+    const spent = await Promise.all(searchIds.map(async id => (await aiSpending.summary(id)).settledUsd));
+    // With --expose-gc, what is still held after a full clean-up shows whether memory leaks from search to search.
+    await delay(500); (globalThis as { gc?: () => void }).gc?.();
+    log({ round, storageMs, listings: total, calls, operations, peakMb: megabytes(peak), afterMb: megabytes(process.memoryUsage()), spent });
+}
 for (const [from, count] of [...callers].sort((a, b) => b[1] - a[1]).slice(0, Number(args["stack-top"]))) log(count, from);
 fs.rmSync(directory, { recursive: true, force: true });
 process.exit(0);

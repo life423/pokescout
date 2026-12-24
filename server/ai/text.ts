@@ -50,6 +50,14 @@ export function wireBody(body: Record<string, unknown>): Record<string, unknown>
         input: [{ role: "developer", content: [{ type: "input_text", text: instructions, prompt_cache_breakpoint: { mode: "explicit" } }] }, ...input] };
 }
 
+/** A copy of plain JSON data that shares its strings. A full check can carry 20 MB of photos, so each
+ * extra copy of the text held while many checks wait for a reply can use up a small server's memory. */
+function snapshot<T>(value: T): T {
+    if (Array.isArray(value)) return value.map(snapshot) as T;
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)
+        .map(([key, item]) => [key, snapshot(item)])) as T : value;
+}
+
 const responseKey = (prefix: string, body: Record<string, unknown>) =>
     `${prefix}:${createHash("sha256").update(JSON.stringify(body)).digest("hex")}`;
 
@@ -327,11 +335,10 @@ async function logUsage(entry: Record<string, unknown>) {
 }
 async function runStructured(body: Record<string, unknown>, prefix: string, step: string, label: string, stage: SearchSpendStage, signal?: AbortSignal, dispatch = sqlAiDispatch,
     onSettled?: (receipt: GradeReceipt) => void, usable: (output: unknown) => boolean = () => true): Promise<unknown> {
-    const serialized = JSON.stringify(body);
     // The exact immutable snapshot counted below is also the one sent to the
     // provider, even if a caller mutates its original request while awaiting.
-    const wire = wireBody(JSON.parse(serialized));
-    const hash = createHash("sha256").update(serialized).digest("hex");
+    const wire = wireBody(snapshot(body));
+    const hash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
     const key = `${prefix}:${hash}`;
     signal?.throwIfAborted();
     const images = (body.input as { content: { type: string }[] }[]).reduce((sum, message) => sum + message.content.filter(part => part.type === "input_image").length, 0);
@@ -377,9 +384,10 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
             active.throwIfAborted();
             sentAt = performance.now();
             // Once accepted, finish saving the paid answer even if the browser stops.
-            const send = (payload: string, milliseconds: number) => fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
+            const send = (request: Record<string, unknown>, milliseconds: number) => fetch("https://api.openai.com/v1/responses", { method: "POST", redirect: "error",
                 headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-                body: payload, signal: AbortSignal.timeout(milliseconds) });
+                // As bytes, so the text form of the photos is not also held until the reply.
+                body: Buffer.from(JSON.stringify(request)), signal: AbortSignal.timeout(milliseconds) });
             // Flex is OpenAI's half-price, lower-priority tier. The saved-answer key
             // still uses the normal body, so earlier answers keep matching. When flex
             // is busy, unavailable or slow, the same request is sent once at the normal tier.
@@ -388,7 +396,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                 let reuseHold = false;
                 try {
                     const timeout = step === "Review listing condition" ? CONDITION_FLEX_TIMEOUT_MS : FLEX_TIMEOUT_MS;
-                    const flex = await send(JSON.stringify({ ...wire, service_tier: "flex" }), timeout);
+                    const flex = await send({ ...wire, service_tier: "flex" }, timeout);
                     if (flex.ok) return flex;
                     reuseHold = await flexCapacityRejection(flex);
                     flexFallback = reuseHold ? "capacity" : `http-${flex.status}`;
@@ -406,7 +414,7 @@ async function runStructured(body: Record<string, unknown>, prefix: string, step
                     reservation = await aiSpending.reserve(payload, context, stage, active, countedTokens);
                 }
             }
-            return send(JSON.stringify(payload), 70_000);
+            return send(payload, 70_000);
         }, active, async (reply, result) => {
             const received = performance.now();
             const paid = await withAcceptedAiResponse(() => aiSpending.settle(reservation, result))

@@ -24,3 +24,17 @@ export function createLimiter(max: number) {
         }
     };
 }
+
+/** Shares `max` units of something, such as memory for photos, among jobs that each need several.
+ * First come, first served, so a job that needs a lot is never passed over for good. */
+export function createRoom(max: number) {
+    let used = 0;
+    const waiting: { units: number; start: () => void }[] = [];
+    const next = () => { while (waiting.length && used + waiting[0]!.units <= max) { const job = waiting.shift()!; used += job.units; job.start(); } };
+    return async function hold<T>(units: number, job: () => Promise<T>): Promise<T> {
+        const share = Math.max(1, Math.min(max, units));
+        await new Promise<void>(start => { waiting.push({ units: share, start }); next(); });
+        try { return await job(); }
+        finally { used -= share; next(); }
+    };
+}

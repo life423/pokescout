@@ -795,7 +795,7 @@ function selectDistinctPhotos(urls: string[], limit: number): string[] {
     return [...indices].sort((a, b) => a - b).map(index => photos[index]!);
 }
 /** Measure full corner coverage only under the tighter learning budget. */
-const CONDITION_PHOTO_LIMIT = 10;
+export const CONDITION_PHOTO_LIMIT = 10;
 export function selectReviewPhotos(urls: string[], mode: ListingReviewMode): string[] {
     return selectDistinctPhotos(urls, mode === "initial" ? 1 : getBudgetContext().learning ? 12 : CONDITION_PHOTO_LIMIT);
 }

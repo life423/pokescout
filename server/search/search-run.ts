@@ -22,7 +22,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type ReplayMode } from "../lib/dev-replay.ts";
 import { benchmarkEvidence, localBenchmarkEvidence, type BenchmarkEvidence } from "./benchmark-evidence.ts";
 import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRecordings } from "./search-recordings.ts";
-import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError } from "./listing-review.ts";
+import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError, CONDITION_PHOTO_LIMIT } from "./listing-review.ts";
+import { createRoom } from "../lib/concurrency.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
@@ -91,6 +92,11 @@ const defaults: SearchRunDependencies = { search: searchCards, review: reviewLis
     compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
+/** Photos that full checks may hold in memory at once, over all searches. Each is about half a megabyte and is held
+ * twice while its check waits. One search rarely needs this many; two large ones at once ended the 1 GiB hosted
+ * app on December 23. scripts/search-bench.ts --at-once 2 measures the peak. */
+const photoRoom = createRoom(240);
+
 /** The user-facing reason a review stopped, and whether it stops only that listing or the whole search. */
 // A deployment may briefly pause all dispatch. No individual offer failed
 // verification, so keep the run resumable with its original budget.
@@ -154,7 +160,11 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                     await deps.admit(body, signal, restored && !receiptOnly);
                     const admitted = performance.now();
                     recordStep(searchId, "admission", admitted - start);
-                    try { return await deps.review(body, signal, { receiptOnly }); }
+                    try {
+                        const review = () => { signal.throwIfAborted(); return deps.review(body, signal, { receiptOnly }); };
+                        // Every raw full check keeps its photos in memory until the answer comes.
+                        return await (mode === "deep" ? photoRoom(Math.min(CONDITION_PHOTO_LIMIT, listing.images?.length ?? 1), review) : review());
+                    }
                     finally { recordStep(searchId, "review", performance.now() - admitted); }
                 }
                 catch (error) { signal.throwIfAborted(); throw reviewFailure(error); }
