@@ -1627,6 +1627,66 @@ test("a delivery cost found after the full check makes the same reading comparab
     assert.equal(saved?.review.refreshedTerms?.total, 29);
 });
 
+test("a seller's Heavily played that arrives with the delivery cost still lowers the grade", async () => {
+    const reading: any = identity();
+    reading.printingAssessment.observations = [...reading.printingAssessment.observations.filter((item: any) => item.feature !== "variant-stamp"),
+        { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "The artwork and border have no extra stamp." }];
+    const cache = analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(reading) : reading);
+    const local = { ...input, searchId: "0a3e726a-0323-442a-bd36-e57d5bed6017" };
+    let late: Partial<ListingDetails> = { shipping: null };
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...cache, save: saveReviewContext, readSaved: readReviewContext,
+        details: async () => ({ ...details, ...late }) });
+    await reviewer({ ...local, mode: "initial" });
+    assert.equal((await reviewer({ ...local, mode: "deep" })).conditionAssessment?.grade, 8);
+    const paid = cache.calls.length;
+    late = { shipping: 4, cardCondition: "Heavily played (Poor)" };
+    for (let round = 0; round < 2; round++) {
+        const settled = await reviewer({ ...local, mode: "deep" });
+        assert.equal(settled.conditionAssessment?.grade, 4);
+        assert.equal(settled.photoAssessment?.grade, 8, "what the photos showed is kept");
+        assert.equal(settled.eligibleForComparison, true);
+        assert.deepEqual((await readReviewContext(local.searchId, details.id))?.review.conditionAssessment, settled.conditionAssessment);
+    }
+    assert.equal(cache.calls.length, paid);
+});
+
+test("a title without the set is settled by the photographed name and full number when the catalog has one such card", async () => {
+    const name = "Pichu", number = "12/111", set = "Neo Genesis";
+    const target = parseCardSearch({ name, set, number, finish: "holo", edition: "any" });
+    const offer = { ...details, title: "Pichu Holo Neo Pokemon Card 12/111", aspects: {} };
+    const only = { name, number, set, year: 2000, catalogId: "neo1-12", finishes: ["holo"], sourceUrl: "https://api.tcgdex.net/v2/en/cards/neo1-12" };
+    const review = async (record: object | undefined, change: (photo: any) => void = () => {}, listed = offer) => {
+        const photo: any = { ...identity(), unreadableFields: ["set", "year", "grade"], printingAssessment: { ...originalPrinting(), release: "other", observations: [
+            { feature: "anniversary-mark", value: "absent", photoIndices: [1], evidence: "No Pikachu anniversary logo on the front." },
+            { feature: "expansion-symbol", value: "present", photoIndices: [1], evidence: "A small star symbol below the artwork." },
+            { feature: "edition-stamp", value: "absent", photoIndices: [1], evidence: "The area for the 1st Edition stamp is blank." },
+            { feature: "variant-stamp", value: "absent", photoIndices: [1], evidence: "The artwork and border have no extra stamp." }] },
+            observations: [["name", name], ["number", number], ["language", "English"], ["finish", "holo"], ["grader", "raw"]]
+                .map(([field, value]) => ({ field, value, source: "photo", photoIndex: 1, evidence: `Printed ${field}: ${value}` })) };
+        change(photo);
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(request => request.schemaName === "listing_full_assessment_v2" ? fullOutput(photo) : photo),
+            details: async () => listed as ListingDetails, finishPrinting: async () => record as any });
+        await reviewer({ ...input, criteria: target });
+        return reviewer({ ...input, criteria: target, mode: "deep" });
+    };
+    const settled = await review(only);
+    assert.deepEqual(settled.unresolvedFields, [], settled.warnings.join(" | "));
+    assert.equal(settled.eligibleForComparison, true, settled.warnings.join(" | "));
+    assert.equal(settled.resolvedIdentity?.find(item => item.field === "set")?.source, "catalog");
+    const observed = (photo: any, feature: string) => photo.printingAssessment.observations.find((item: any) => item.feature === feature);
+    const open: [string, object | undefined, ((photo: any) => void)?, typeof offer?][] = [
+        ["no single card in the catalog", undefined],
+        ["the catalog's card is in another set", { ...only, set: "Neo Destiny" }],
+        ["anniversary logo not readable", only, photo => { observed(photo, "anniversary-mark").value = "unreadable"; }],
+        ["anniversary logo", only, photo => { observed(photo, "anniversary-mark").value = "present"; }],
+        ["another set's symbol", only, photo => { observed(photo, "expansion-symbol").evidence = "Team Rocket symbol below the artwork."; }],
+        ["language not read", only, photo => { photo.observations = photo.observations.filter((item: any) => item.field !== "language"); }],
+        ["number without its total", only, photo => { photo.observations.find((item: any) => item.field === "number").value = "12"; }],
+        ["the seller names another set", only, undefined, { ...offer, aspects: { Set: "Neo Destiny" } as any }],
+    ];
+    for (const [why, record, change, listed] of open) assert.equal((await review(record, change, listed)).eligibleForComparison, false, why);
+});
+
 test("a copy whose first grade misses the searched condition still waits for its delivery cost", async () => {
     const local = { ...input, searchId: "0a3e726a-0323-442a-bd36-e57d5bed6016", criteria: parseCardSearch({ ...criteria, condition: "lightly-played" }) };
     let shipping: number | null = null;
