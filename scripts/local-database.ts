@@ -12,6 +12,7 @@ import { privateFiles, type PrivateFiles } from "../server/storage/private-files
 // queries work. Rows stay here after they leave the live database, except deleted grades and,
 // with POKESCOUT_LOCAL_DELETIONS=true, sellers who closed their eBay account. Without it those are only counted.
 //   npm run local-db -- refresh                      copies what is new from the live database
+//   npm run local-db -- behind                       counts what the live database has that this copy doesn't, copying nothing
 //   npm run local-db -- check                        compares every copied table with the live one
 //   npm run local-db -- "SELECT TOP 5 * FROM dbo.search_runs"      or the name of a .sql file
 // Refreshing only ever reads the live database. Tables of your own belong in the `work` schema,
@@ -187,6 +188,10 @@ export async function refresh(live: sql.ConnectionPool, local: sql.ConnectionPoo
     return { tables: tables.length, files: loaded, closedSellerRows, removed: removeClosedSellers };
 }
 
+/** BINARY_CHECKSUM stops partway through long text, so that is hashed first. A picture is named by its hash already. */
+const contents = (table: Table) => table.columns.filter(c => c.name !== HASHED_PICTURES[table.name]?.bytes)
+    .map(c => c.declared.endsWith("(max)") ? `HASHBYTES('SHA2_256',[${c.name}])` : `[${c.name}]`).join(",");
+
 /** Every live row must be here with the same contents. Growing tables compare the live rows older than an hour. */
 export async function check(live: sql.ConnectionPool, local: sql.ConnectionPool) {
     const before = new Date(Date.now() - OVERLAP_MS).toISOString().slice(0, -1), results = [];
@@ -198,10 +203,8 @@ export async function check(live: sql.ConnectionPool, local: sql.ConnectionPool)
             continue;
         }
         const from = (await live.request().query<{ first: string | null }>(`SELECT CONVERT(varchar(40),MIN(recorded_at),126) first FROM ${table.name}`)).recordset[0]!.first ?? before;
-        // BINARY_CHECKSUM stops partway through long text, so that is hashed first.
-        const contents = table.columns.map(c => c.declared.endsWith("(max)") ? `HASHBYTES('SHA2_256',[${c.name}])` : `[${c.name}]`).join(",");
         const ask = async (pool: sql.ConnectionPool) => (await pool.request().input("from", sql.VarChar(40), from).input("before", sql.VarChar(40), before)
-            .query<{ rows: number; sum: number | null }>(`SELECT COUNT(*) rows, CHECKSUM_AGG(BINARY_CHECKSUM(${contents})) sum FROM ${table.name}
+            .query<{ rows: number; sum: number | null }>(`SELECT COUNT(*) rows, CHECKSUM_AGG(BINARY_CHECKSUM(${contents(table)})) sum FROM ${table.name}
                 WHERE recorded_at>=CONVERT(datetime2(3),@from) AND recorded_at<CONVERT(datetime2(3),@before)`)).recordset[0]!;
         const there = await ask(live), here = await ask(local);
         results.push({ table: table.name, live: there.rows, same: there.rows === here.rows && there.sum === here.sum });
@@ -209,18 +212,52 @@ export async function check(live: sql.ConnectionPool, local: sql.ConnectionPool)
     return results;
 }
 
+/** How many live rows are missing here or have changed since the last refresh. The live database sends only
+    keys and checksums, or a count for a growing table, so this is much lighter than check. */
+export async function behind(live: sql.ConnectionPool, local: sql.ConnectionPool) {
+    const newest = "SELECT MAX(version) version FROM dbo.schema_version", counts: { table: string; rows: number }[] = [];
+    const [there, here] = [(await live.request().query(newest)).recordset[0].version, (await local.request().query(newest)).recordset[0].version];
+    for (const table of await describe(local)) {
+        if (GROWING.has(table.name)) {
+            const { recordset: [last] } = await local.request().query<{ at: string | null }>(`SELECT CONVERT(varchar(40),MAX(recorded_at),126) at FROM ${table.name}`);
+            const { recordset: [{ rows }] } = await live.request().input("from", sql.VarChar(40), last?.at ?? "2000-01-01")
+                .query(`SELECT COUNT(*) rows FROM ${table.name} WHERE recorded_at>CONVERT(datetime2(3),@from)`);
+            counts.push({ table: table.name, rows });
+            continue;
+        }
+        const read = async (pool: sql.ConnectionPool) => (await pool.request().query<{ id: string; sum: number }>(`SELECT
+            CONCAT_WS('|',${table.columns.filter(c => c.key).map(c => /^(date|time|datetime)/.test(c.type) ? `CONVERT(varchar(40),[${c.name}],126)` : `[${c.name}]`).join(",")},'') id,
+            BINARY_CHECKSUM(${contents(table)}) sum FROM ${table.name} WHERE 1=1${photoRows(table)}`)).recordset;
+        const known = new Map((await read(local)).map(row => [row.id, row.sum]));
+        counts.push({ table: table.name, rows: (await read(live)).filter(row => known.get(row.id) !== row.sum).length });
+    }
+    return { newTables: there > here, counts: counts.filter(count => count.rows) };
+}
+/** One line for a person, or nothing when the copy is current. Today's AI spending total changes all day, so it doesn't count. */
+export function behindLine({ newTables, counts }: Awaited<ReturnType<typeof behind>>) {
+    const pictures = counts.find(c => c.table === "catalog.reference_images")?.rows ?? 0;
+    const rows = counts.filter(c => c.table !== "catalog.reference_images" && c.table !== "dbo.ai_daily_budget").reduce((sum, c) => sum + c.rows, 0);
+    const parts = [rows && `${rows.toLocaleString("en-US")} new or changed row${rows === 1 ? "" : "s"}`, pictures && `${pictures.toLocaleString("en-US")} new or changed card picture${pictures === 1 ? "" : "s"}`,
+        newTables && "a newer table layout"].filter(Boolean);
+    return parts.length ? `Azure has ${parts.join(" and ")} that this copy doesn't.` : null;
+}
+
 async function main(words: string[]) {
     const [command] = words;
-    if (!command) throw Error('Say refresh, check, or a query such as "SELECT COUNT(*) FROM dbo.search_runs".');
+    if (!command) throw Error('Say refresh, behind, check, or a query such as "SELECT COUNT(*) FROM dbo.search_runs".');
     const local = await localPool().connect();
     try {
-        if (command === "refresh" || command === "check") {
+        if (command === "refresh" || command === "check" || command === "behind") {
             const settings = dbSettings();
             if (!settings) throw Error("Set POKESCOUT_SQL_SERVER first.");
             const live = await getPool(settings);
             if (command === "refresh") console.log("Up to date.", await refresh(live, local, privateFiles("history"),
                 { log: console.log, removeClosedSellers: process.env.POKESCOUT_LOCAL_DELETIONS === "true" }));
-            else {
+            else if (command === "behind") {
+                const found = await behind(live, local);
+                if (found.counts.length) console.table(found.counts);
+                console.log(behindLine(found) ?? "Up to date.");
+            } else {
                 const results = await check(live, local);
                 console.table(results);
                 if (results.some(result => !result.same)) process.exitCode = 1;
