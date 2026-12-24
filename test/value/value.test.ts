@@ -63,6 +63,16 @@ test("titles state conditions plainly, and hedges count as the lower one", () =>
     assert.equal(titleCondition("Chansey 3/102 Base Set no creases"), null);
 });
 
+test("a crystal card's own type isn't a misprint, and its 30th Celebration reprint is another card", () => {
+    const check = (set: string, title: string) => identityProblem(sale(300, "2026-12-17", { title }), { ...printing, name: "Lugia", number: "149/147", set }, raw("NM"));
+    for (const [set, title] of [["Aquapolis", "Crystal Lugia 149/147 Aquapolis Holo"], ["ME: 30th Celebration", "Crystal Lugia 149/147 30th Celebration NM"]] as const) assert.equal(check(set, title), null, title);
+    assert.equal(check("Aquapolis", "Crystal Lugia 149/147 30th Celebration NM"), "wrong-card");
+    assert.equal(check("ME: 30th Celebration", "2003 Pokemon Aquapolis Crystal Lugia 149/147"), "wrong-card");
+    assert.equal(check("Aquapolis", "Lugia 149/147 Aquapolis misprint"), "special-printing");
+    // Fossil's crystal error stays apart from the normal card.
+    assert.equal(identityProblem(sale(301, "2026-12-17", { title: "Charizard 4/102 crystal error" }), printing, raw("NM")), "special-printing");
+});
+
 test("not the card: another number, slabs (words between grader and grade too), lots, trimmed and special printings", () => {
     const check = (title: string, extra: Partial<SoldSale> = {}, read?: TitleRead) => identityProblem(sale(300, "2026-12-17", { title, ...extra }), printing, raw("NM"), read);
     assert.equal(check("Charizard 11/102 Base Set Holo"), "wrong-card");

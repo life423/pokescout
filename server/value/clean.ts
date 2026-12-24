@@ -1,4 +1,4 @@
-import { compareCardNumbers } from "../../shared/card-number.ts";
+import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-number.ts";
 import { setKey } from "../../shared/sets.ts";
 import type { CardPrinting, CheckedSale, DropReason, SoldSale, ValueTarget } from "../../shared/market-value.ts";
 import { titleCondition, type TitleRead } from "./condition.ts";
@@ -31,6 +31,13 @@ const BASE_SET_2 = /\bbase\s*(?:set\s*)?(?:2|ii|two)\b(?!\s*\/)/i;
 /** A title that names the reprint, when the card is from the first set. */
 export const namesReprint = (title: string, set: string) => /^base set(?! ?2)\b/.test(setKey(set)) && BASE_SET_2.test(title);
 
+/** Aquapolis and Skyridge number their crystal cards past the set's total (149/147), and the 30th Celebration reprints keep that number.
+ * On any other card, "crystal" is a misprint. */
+function isCrystalCard({ number }: CardPrinting): boolean {
+    const own = normalizeCardNumber(number);
+    return own !== null && own.numberPrefix === "" && (own.total === 147 || own.total === 144) && (own.number ?? 0) > own.total;
+}
+
 function nameWords(printing: CardPrinting) { return `${printing.name} ${printing.set}`.toLowerCase(); }
 
 /** Filter 1, the card itself (its printing aside, which printing.ts decides): null when the sale is this card at this grade. */
@@ -41,12 +48,14 @@ export function identityProblem(sale: SoldSale, printing: CardPrinting, target: 
     if (numbers.some(number => compareCardNumbers(number, printing.number) === false)) return "wrong-card";
     if (printing.finish !== "reverse-holo" && /\breverse\b/i.test(title)) return "wrong-card";
     if (namesReprint(title, printing.set)) return "wrong-card";
+    // The reprint and the original share a name and number, and the original is worth far more.
+    if (isCrystalCard(printing) && (/\b30th\b/i.test(printing.set) ? /\b(?:aquapolis|skyridge|2003)\b/i : /\b(?:30th|2026)\b/i).test(title)) return "wrong-card";
     if (LANGUAGE.test(title)) return "other-language";
     if (LOT.test(title) || read?.lot) return "lot";
     if (ALTERED.test(title) || read?.altered) return "altered";
     if (SEALED.test(title)) return "lot";
     const special = title.match(SPECIAL)?.[0];
-    if (special && !own.includes(special.toLowerCase())) return "special-printing";
+    if (special && !own.includes(special.toLowerCase()) && !(/^crystal$/i.test(special) && isCrystalCard(printing))) return "special-printing";
     if (target.kind === "raw") {
         if (sale.grader || sale.grade) return "other-grade";
         // A numbered grading label such as "NM/MT 6" is not evidence that a
