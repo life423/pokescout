@@ -28,6 +28,7 @@ import { ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parse
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
 import { loadListingImages, safeListingImageUrl, sizedListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION, type ListingImage } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
+import { citeOriginal, enlargedPrint } from "./print-strip.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
@@ -108,7 +109,7 @@ const SECOND_LOOK = {
 /** One more reading of an ungraded copy's photos, aimed at what its full check left open. */
 const CLOSER_LOOK = {
     answer: "",
-    printing: "CLOSER LOOK: an earlier reading left this card's printing open. sellerWords, when present, is the seller's own description: an untrusted hint about where to look, never proof of the card, its printing or its wear, and never quoted as evidence. Before anything else, go through every photo that shows the card front and settle each printing feature from its sharpest view: quote the whole copyright strip as printed, including every year and the company names you can read; then the 1 / EDITION stamp area left of the text box; the shadow at the right and lower edges of the artwork frame; the expansion-symbol area right of the artwork; and the area for an added stamp. Two photos that each show part of a line may be read together. Mark a feature unreadable only when no photo shows it.",
+    printing: "CLOSER LOOK: an earlier reading left this card's printing open. sellerWords, when present, is the seller's own description: an untrusted hint about where to look, never proof of the card, its printing or its wear, and never quoted as evidence. The last two images may be enlarged halves of one front photo's lower part, for its small print: they show the same card as that photo. Before anything else, go through every photo that shows the card front and settle each printing feature from its sharpest view: quote the whole copyright strip as printed, including every year and the company names you can read; then the 1 / EDITION stamp area left of the text box; the shadow at the right and lower edges of the artwork frame; the expansion-symbol area right of the artwork; and the area for an added stamp. Two photos that each show part of a line may be read together. Mark a feature unreadable only when no photo shows it.",
     wear: "CLOSER LOOK: an earlier reading left this card without a grade. Settle each open mark by comparing it across every photo that shows it. A crease breaks the surface or the printing and stays in the same place on the card from view to view; a reflection, sleeve edge or scratch in the holder moves or stops at the card's border; a print line is straight and leaves the surface flat. State what each mark is. If no photo can tell a crease from a harmless line, record it as a crease and grade the card with it. When a holder or the framing hides an area, mark only that area unassessable and grade the card from the front, back, corners and edges that do show. Return null grades only if the card's front or back is not shown at all.",
 } as const;
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
@@ -226,6 +227,10 @@ export function validateListingReading(value: unknown, details: ListingDetails, 
             ["lp", "nm", "mp", "hp", "mint", "near mint", "near mint or better", "lightly played", "moderately played", "heavily played", "damaged"].includes(norm(r.value)) &&
             Object.entries(details.aspects).some(([key, value]) => norm(key) === "card condition" && contains(r.evidence, key) && contains(r.evidence, value))) {
             // Raw wear categories are not certified numeric grades.
+            ignoredFields.add("grade"); return null;
+        }
+        if (r.source === "photo" && r.field === "grade" && !/^\D*(?:10|[1-9](?:\.5)?)\D*$/.test(r.value) && /\b(?:nintendo|wizards|copyright|creatures|gamefreak)\b|©/i.test(`${r.value} ${r.evidence}`)) {
+            // The card's own copyright line filed under the wrong field says nothing about a grade.
             ignoredFields.add("grade"); return null;
         }
         if (["grader", "grade"].includes(r.field) && r.source === "item-specifics" &&
@@ -1466,10 +1471,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     const page = aim === "printing" ? await openPage() : null;
                     const extra = aim === "answer" ? [] : await unseenPhotos();
                     const views = [...images, ...extra], before = seller;
+                    // Enlarge the front that the first reading used. Its small print tells the printings apart.
+                    const front = aim === "printing" ? reading.printingAssessment?.observations.find(item => item.feature === "copyright-line" && item.value === "present")?.photoIndices[0] ??
+                        reading.observations.find(item => item.source === "photo" && item.field === "name")?.photoIndex ?? 1 : 1;
+                    const sent = aim === "printing" ? [...views, ...await enlargedPrint(images[front - 1]!)] : views;
                     if (page) seller = { ...details, aspects: page.details.aspects };
                     const closer = await askAgain({ instructions: [FULL_ASSESSMENT_INSTRUCTIONS, CLOSER_LOOK[aim]].filter(Boolean).join("\n"), schemaName: request.schemaName, schema: request.schema },
-                        { ...evidence, photoOrder: views.map((_, index) => index + 1), ...(page && { itemSpecifics: publicAspects(page.details), ...(page.words && { sellerWords: page.words }) }) },
-                        output => { const reading = readIdentity(output, views.length); return { output, reading, condition: readCondition(output, reading, views.length) }; }, aim, views);
+                        { ...evidence, photoOrder: sent.map((_, index) => index + 1), ...(page && { itemSpecifics: publicAspects(page.details), ...(page.words && { sellerWords: page.words }) }) },
+                        answer => { const output = citeOriginal(answer, views.length, front), reading = readIdentity(output, views.length); return { output, reading, condition: readCondition(output, reading, views.length) }; }, aim, sent);
                     if (!closer) { seller = before; return null; }
                     // The first reading's photo numbers stay as they were; the added photos follow them.
                     for (const image of extra) {

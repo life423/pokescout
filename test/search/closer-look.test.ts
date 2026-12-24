@@ -201,3 +201,11 @@ test("the seller's page can't settle a printing that the photos leave open", asy
     assert.equal(result.eligibleForComparison, false);
     assert.deepEqual(result.unsettled, { question: "printing", closerLook: true, sellerPage: true });
 });
+
+test("a copyright line filed as a grade is dropped without a second paid answer", async () => {
+    const slip = full(ROWS[0]!);
+    slip.identityReading.observations.push({ field: "grade", value: "1995, 96, 98 Nintendo", source: "photo", photoIndex: 1, evidence: "©1995, 96, 98 Nintendo ©1999 Wizards" } as never);
+    const { asked, run } = await check([slip]);
+    assert.equal((await run("deep")).eligibleForComparison, true);
+    assert.deepEqual(asked, ["full"]);
+});

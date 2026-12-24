@@ -163,6 +163,8 @@ test("a flat rate stands whatever ZIP eBay names, while a calculated quote must 
     assert.equal(quote("FIXED"), 4.5);
     assert.equal(quote("FIXED", "90001", "CA"), null);
     assert.equal(quote("CALCULATED", "90001"), null);
+    assert.equal(shippingQuote({ buyingOptions: ["AUCTION"], shippingOptions: [{ shippingCostType: "FIXED", shippingCost: { value: "4.50", currency: "USD" },
+        shipToLocationUsedForEstimate: { country: "US", postalCode: "90001" } }] }, "10001"), null, "bids need a quote for our own ZIP");
     assert.equal(quote("CALCULATED", "10001"), 4.5);
 });
 

@@ -151,7 +151,7 @@ function listingDates(item: EbayItem) {
 }
 
 type ShippingDrop = "none" | "calculated-no-echo" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
-export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: string | null,
+export function shippingQuote(item: Pick<EbayItem, "shippingOptions"> & { buyingOptions?: string[] }, zip: string | null,
     dropped?: (reason: ShippingDrop, firstDigitMatches?: boolean) => void): number | null {
     if (!item.shippingOptions?.length) dropped?.("none");
     for (const option of item.shippingOptions ?? []) {
@@ -162,9 +162,10 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
         if (option.shippingCostType === "CALCULATED" && (!echoed || !/\d/.test(echoed))) {
             dropped?.("calculated-no-echo"); continue;
         }
-        // A flat or free rate is the same for every US ZIP, so only a calculated quote has to be for ours.
-        if (option.shippingCostType !== "FIXED" && echoed && !zip) { dropped?.("postal-no-zip"); continue; }
-        if (option.shippingCostType !== "FIXED" && echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
+        // A flat or free rate is the same for every US ZIP, so only a calculated quote has to be for ours. Bids stay strict.
+        const flat = option.shippingCostType === "FIXED" && !item.buyingOptions?.includes("AUCTION");
+        if (!flat && echoed && !zip) { dropped?.("postal-no-zip"); continue; }
+        if (!flat && echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
             dropped?.("postal-mismatch", echoed[0] === "*" ? undefined : echoed[0] === zip[0]);
             continue;
         }
@@ -175,7 +176,7 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
     }
     return null;
 }
-export function quotedShipping(item: Pick<EbayItem, "shippingOptions">): number | null {
+export function quotedShipping(item: Pick<EbayItem, "shippingOptions"> & { buyingOptions?: string[] }): number | null {
     return shippingQuote(item, configuredShippingZip());
 }
 
