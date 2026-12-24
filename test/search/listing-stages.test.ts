@@ -1,3 +1,5 @@
+import { anyCondition } from "../../shared/deals.ts";
+import { DEFAULT_SHIPPING_ZIP } from "../../shared/shipping-zip.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
@@ -28,7 +30,7 @@ test.after(() => {
 });
 
 const details: ListingDetails = { id: "v1|120000000009|0", title: "1999 Mewtwo 10/102 Base Set Unlimited Holo", url: "https://www.ebay.com/itm/120000000009",
-    images: [1, 2, 3].map(index => `https://i.ebayimg.com/images/g/stage${index}/s-l1600.jpg`), price: 25, shipping: 4, shippingDestination: null,
+    images: [1, 2, 3].map(index => `https://i.ebayimg.com/images/g/stage${index}/s-l1600.jpg`), price: 25, shipping: 4, shippingDestination: DEFAULT_SHIPPING_ZIP,
     buyingOption: "FIXED_PRICE", bids: 0, endTime: null, seller: { username: "fixture", feedbackPercentage: 99.9, feedbackScore: 100 },
     condition: "Ungraded", cardCondition: null, conditionNotes: [], availability: "ACTIVE",
     aspects: { "Card Name": "Mewtwo", "Card Number": "10/102", Set: "Base Set", "Year Manufactured": "1999" } };
@@ -602,7 +604,7 @@ test("a failed assessment after all photos load does not report a seller photo d
     assert.doesNotMatch(saved!.review.warnings.join(" "), /could not be loaded/i);
 });
 
-test("a failed combined response preserves accepted triage and never dispatches an AI repair", async () => {
+test("a failed combined response preserves accepted triage and is asked again at most once", async () => {
     for (const failure of ["transport", "invalid", "cancel"]) {
         const local = { ...input, searchId: failure === "transport" ? "a13e726a-0323-442a-bd36-e57d5bed6015" : failure === "invalid" ? "a23e726a-0323-442a-bd36-e57d5bed6015" : "a33e726a-0323-442a-bd36-e57d5bed6015" };
         let calls = 0;
@@ -619,7 +621,7 @@ test("a failed combined response preserves accepted triage and never dispatches 
         else await assert.rejects(reviewer({ ...local, mode: "deep" }, controller.signal));
         const saved = await readReviewContext(local.searchId, details.id);
         assert.equal(saved?.review.identityStatus, initial.identityStatus); assert.equal(saved?.review.conditionAssessment?.grade, null);
-        assert.equal(calls, 2);
+        assert.equal(calls, failure === "invalid" ? 3 : 2);
     }
 });
 
@@ -650,7 +652,7 @@ test("full identity survives invalid condition output without inventing a second
     const failed = await reviewer({ ...local, mode: "deep" });
     assert.equal(failed.analysisOutcome, "invalid-response"); assert.equal(failed.eligibleForComparison, false);
     assert.equal((await readReviewContext(local.searchId, details.id))?.review.identityAnalysis, "full-photo-assessment");
-    assert.equal(failed.conditionAssessment?.cgcGrade ?? null, null); assert.equal(cache.calls.length, 2);
+    assert.equal(failed.conditionAssessment?.cgcGrade ?? null, null); assert.equal(cache.calls.length, 3);
 });
 
 test("concrete full-photo concerns invalidate triage and cannot be erased by another unchanged pass", async () => {
@@ -1186,10 +1188,10 @@ test("one readable slab view replaces all raw grading and comparison calls, with
     const reviewer = createListingReviewer({ ...base, ...common, ...receiptStore(), ...cache,
         images: async urls => urls.map(url => ({ url, dataUrl: "data:image/jpeg;base64,YWJj" })) });
     const refresh = createOfferRefresher(common);
-    const evaluator = createDealEvaluator({ ready: async () => {}, now: () => now, details: byId, destination: () => null,
+    const evaluator = createDealEvaluator({ ready: async () => {}, now: () => now, details: byId, destination: () => DEFAULT_SHIPPING_ZIP,
         select: async () => assert.fail("No AI ranking"), verify: async () => assert.fail("No second opinion"),
         market: async request => { assert.equal(request.grader, "PSA"); return []; } });
-    const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: null,
+    const result = await runDealWorkflow({ searchId, query: "Mewtwo PSA 9", checkedAt: now.toISOString(), shippingDestination: DEFAULT_SHIPPING_ZIP,
         totalFound: rows.length, searched: rows.length, detailChecks: rows.length, identityCandidateIds: rows.map(row => row.id), excluded: 0, verified: [],
         candidates: rows.map(row => searchListingFromDetails(row, now.toISOString(), [])), best: null, notice: "" }, target, {
         graded(data, emit, signal) {
@@ -1491,7 +1493,7 @@ test("final graded offer pricing uses the fresh quote without accepting changed 
     const copy = { ...details, price: 400, shipping: 0, retrievedAt: now.toISOString(), condition: "Graded" };
     const target = parseCardSearch({ ...criteria, grader: "PSA", grade: "9", maxPrice: 430 });
     const review = await createListingReviewer({ ...base, details: async () => copy, read: async () => slabReading() })({ ...input, criteria: target });
-    const compare = (changes: Partial<ListingDetails>) => createDealEvaluator({ ready: async () => {}, destination: () => null,
+    const compare = (changes: Partial<ListingDetails>) => createDealEvaluator({ ready: async () => {}, destination: () => DEFAULT_SHIPPING_ZIP,
         now: () => now, context: async () => ({ version: 1, searchId: input.searchId, review, criteria: target }),
         details: async () => ({ ...copy, ...changes }), market: async () => [],
     })({ searchId: input.searchId, listingIds: [copy.id], criteria: target });
@@ -1625,6 +1627,19 @@ test("a delivery cost found after the full check makes the same reading comparab
     assert.equal(saved?.review.refreshedTerms?.total, 29);
 });
 
+test("a copy whose first grade misses the searched condition still waits for its delivery cost", async () => {
+    const local = { ...input, searchId: "0a3e726a-0323-442a-bd36-e57d5bed6016", criteria: parseCardSearch({ ...criteria, condition: "lightly-played" }) };
+    let shipping: number | null = null;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), save: saveReviewContext, readSaved: readReviewContext,
+        details: async () => ({ ...details, shipping }) });
+    await reviewer({ ...local, mode: "initial" });
+    assert.equal((await reviewer({ ...local, mode: "deep" })).awaitingDelivery, true);
+    shipping = 4;
+    const settled = await reviewer({ ...local, mode: "deep" });
+    assert.equal(settled.eligibleForComparison, false, "the first grade still says the wrong condition");
+    assert.equal(anyCondition(settled).eligibleForComparison, true, "nothing else keeps it from the stronger AI");
+});
+
 test("a delivery cost that puts the total outside the price range, or a listing that ended, is never comparable", async () => {
     for (const [index, [bounds, change]] of ([[{ minPrice: 30 }, {}], [{ maxPrice: 28 }, {}], [{}, { availability: "UNAVAILABLE" }], [{}, { availability: "UNKNOWN" }]] as const).entries()) {
         const local = { ...input, searchId: `0a3e726a-0323-442a-bd36-e57d5bed602${index}`, criteria: parseCardSearch({ ...criteria, ...bounds }) };
@@ -1680,4 +1695,89 @@ test("a 1st Edition stamp missed in the small first photo is settled by the full
         assert.equal(plain.initial.identityTriage, "rejected", title);
         assert.equal(plain.calls, 1, title);
     }
+});
+
+test("an Unlimited Base Set card misread as an early print in the small first photo is settled by the full photos", async () => {
+    // Hitmonchan 7/102, December 21: the first look quoted a 99 that isn't printed on two Unlimited copies.
+    const target = parseCardSearch({ name: "Hitmonchan", number: "7/102", set: "Base Set", finish: "holo", edition: "unlimited", condition: "any" });
+    const early = "\u00a91995, 96, 98, 99 Nintendo, Creatures, GAMEFREAK. \u00a91999 Wizards.", late = early.replace(", 99 ", " ");
+    const seen = (line: string) => {
+        const photo = (field: string, value: string, evidence = "Photo shows " + value) => ({ field, value, source: "photo", photoIndex: 1, evidence });
+        const mark = (feature: string, value: string, evidence: string) => ({ feature, value, photoIndices: [1], evidence });
+        const edition = line === early ? "shadowless" : "unlimited";
+        return { observations: [...Object.entries({ name: "Hitmonchan", number: "7/102", language: "English", set: "Base Set", finish: "holo" }).map(([field, value]) => photo(field, value)),
+            photo("edition", edition, "No stamp; no frame shadow")], issues: [], unreadableFields: ["year", "grader", "grade"],
+        printingAssessment: { release: "original-base-set", edition, confidence: "high", observations: [mark("anniversary-mark", "absent", "No Pikachu logo"), mark("expansion-symbol", "absent", "No symbol"),
+            mark("copyright-line", "present", line), mark("edition-stamp", "absent", "No 1 / EDITION stamp"), mark("artwork-shadow", line === early ? "absent" : "present", "Right and lower edges of the frame"),
+            mark("front-layout", "present", "Complete card front"), mark("variant-stamp", "absent", "No extra stamp")] } };
+    };
+    const look = async (title: string, full: string) => {
+        const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: {} }),
+            read: async (request: any) => request.schemaName === "listing_full_assessment_v2" ? fullOutput(seen(full) as any) : seen(early) });
+        const initial = await reviewer({ ...input, criteria: target });
+        return { initial, deep: await reviewer({ ...input, criteria: target, mode: "deep" }) };
+    };
+    const found = await look("Hitmonchan 7/102 Base Set Rare Holo", late);
+    assert.equal(found.initial.identityTriage, "plausible");
+    assert.equal(found.deep.eligibleForComparison, true);
+    const shadowless = await look("Hitmonchan 7/102 Base Set Rare Holo", early);
+    assert.equal(shadowless.deep.identityTriage, "rejected", "the full photos can still show an early print");
+    assert.equal(shadowless.deep.eligibleForComparison, false);
+    assert.equal((await look("Hitmonchan 7/102 Shadowless Holo", early)).initial.identityTriage, "rejected", "the title agrees with the reading");
+});
+
+// Pichu 12/111 Neo Genesis, December 23: eight English holos were removed by these readings.
+const pichu = parseCardSearch({ name: "Pichu", number: "12/111", set: "Neo Genesis", finish: "holo", edition: "any", condition: "any" });
+type Mark = [value: string, evidence: string];
+function pichuReading({ finish = "holo", foil = "Foil visible in illustration", set = "Neo Genesis", issues = [] as string[], confidence = "high",
+    logo = ["absent", "No Pikachu anniversary logo"] as Mark, symbol = ["present", "Neo Genesis symbol beside collector number"] as Mark,
+    edition = ["absent", "No 1 / EDITION stamp"] as Mark, stamp = ["absent", "No added event or promotional stamp"] as Mark | null } = {}) {
+    const photo = (field: string, value: string, evidence = "Photo shows " + value) => ({ field, value, source: "photo", photoIndex: 1, evidence });
+    const mark = (feature: string, [value, evidence]: Mark) => ({ feature, value, photoIndices: [1], evidence });
+    return { observations: [photo("name", "Pichu"), photo("number", "12/111"), photo("language", "English"), photo("finish", finish, foil),
+        { field: "set", value: set, source: "title", photoIndex: null, evidence: set }], issues, unreadableFields: ["year", "grader", "grade"],
+    printingAssessment: { release: logo[0] === "present" ? "celebrations" : "other", edition: null, confidence, observations: [mark("anniversary-mark", logo), mark("expansion-symbol", symbol),
+        mark("copyright-line", ["present", "1995-2000 Nintendo, Creatures, GAMEFREAK"]), mark("edition-stamp", edition), mark("front-layout", ["present", "Complete card front"]), ...(stamp ? [mark("variant-stamp", stamp)] : [])] } };
+}
+async function readPichu(first: ReturnType<typeof pichuReading>, full: ReturnType<typeof pichuReading>, title = "Pichu 12/111 Neo Genesis Holo Rare", images?: string[]) {
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: {}, ...(images && { images }) }),
+        read: async (request: any) => request.schemaName === "listing_full_assessment_v2" ? fullOutput(full as any) : first });
+    return { initial: await reviewer({ ...input, criteria: pichu }), deep: await reviewer({ ...input, criteria: pichu, mode: "deep" }) };
+}
+
+test("a mistaken flag, logo, stamp, foil or series note doesn't remove the right card", async () => {
+    const plain = pichuReading({ stamp: null });
+    for (const [name, first, full, title] of [
+        ["ordinary", plain, pichuReading()],
+        ["a logo beside the set's own symbol", pichuReading({ stamp: null, issues: ["special-printing"], logo: ["present", "Yellow Pikachu logo with red 30 on cheek"] }), pichuReading()],
+        ["a special printing flag with nothing seen", pichuReading({ stamp: null, issues: ["special-printing"] }), pichuReading()],
+        ["the 1st Edition stamp flagged as special", plain, pichuReading({ issues: ["special-printing"], edition: ["present", "Black 1 EDITION stamp below the artwork"], symbol: ["absent", "Rarity star only"] })],
+        ["creases noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Numerous deep fold creases and crumpling visibly cross the card front."] })],
+        ["a price sticker noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Turquoise stamp-like sticker marked MP- over the card front"] })],
+        ["a condition mark noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Blue “MP-” stamp at the upper right"] })],
+        ["foil only in the illustration", plain, pichuReading({ finish: "non-holo", foil: "Foil is visible within the illustration; surrounding card face is non-foil" })],
+        ["the series in place of the set", plain, pichuReading({ set: "Neo" }), "Pichu Holo Neo 12/111"],
+    ] as const) {
+        const { initial, deep } = await readPichu(first, full, title);
+        assert.equal(initial.identityTriage, "plausible", name);
+        assert.equal(deep.identityTriage, "plausible", name);
+        assert.notEqual(deep.verdict, "conflicting-evidence", name);
+        // Without a catalog here, only the seller's words name the set, and "Neo" leaves it open.
+        assert.equal(deep.eligibleForComparison, name !== "the series in place of the set", name);
+    }
+});
+
+test("a stock photo flag removes a copy only when the listing has few photos", async () => {
+    const flagged = pichuReading({ issues: ["stock-photo"] }), images = (count: number) => Array.from({ length: count }, (_, i) => `https://i.ebayimg.com/images/g/pichu${i}/s-l1600.jpg`);
+    assert.equal((await readPichu(pichuReading({ stamp: null }), flagged, undefined, images(5))).deep.identityTriage, "plausible");
+    assert.equal((await readPichu(pichuReading({ stamp: null }), flagged, undefined, images(2))).deep.identityTriage, "rejected");
+});
+
+test("a seen logo or added stamp, another number and a plain non-holo reading still count against a copy", async () => {
+    const plain = pichuReading({ stamp: null });
+    assert.equal((await readPichu(pichuReading({ stamp: null, logo: ["present", "Pikachu 25 anniversary logo"], symbol: ["absent", "No symbol"] }), pichuReading())).initial.identityTriage, "rejected");
+    assert.equal((await readPichu(plain, pichuReading({ logo: ["present", "Pikachu 25 anniversary logo"] }))).deep.identityTriage, "rejected", "the full photos show the logo");
+    for (const stamp of ["Prerelease stamp on the artwork", "League promo stamp with a scratch through it", "Prerelease stamp, partly under a sticker on the sleeve", "Red star stamp on the artwork"])
+        assert.equal((await readPichu(plain, pichuReading({ stamp: ["present", stamp] }))).deep.identityTriage, "rejected", stamp);
+    assert.equal((await readPichu(plain, pichuReading({ finish: "non-holo", foil: "No foil visible in the illustration" }))).deep.identityTriage, "rejected");
 });

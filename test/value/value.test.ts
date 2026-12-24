@@ -98,6 +98,8 @@ test("not the card: another number, slabs (words between grader and grade too), 
     const slab = (title: string, extra: Partial<SoldSale> = {}) => identityProblem(sale(1200, "2026-12-17", { title, grader: "PSA", grade: "8", ...extra }), printing, psa8);
     assert.equal(slab("Charizard 4/102 PSA 8 NM-MT"), null);
     assert.equal(slab("Charizard 4/102 PSA 9"), "other-grade");
+    for (const title of ["Charizard 4/102 PSA 8(OC)", "Charizard 4/102 PSA 8 (ST)", "Charizard 4/102 PSA NM-MT 8 MK"]) assert.equal(slab(title), "other-grade", title);
+    for (const title of ["Charizard 4/102 PSA 8 1st print", "Charizard 4/102 PSA 8 of 1999", "Charizard 4/102 PSA 8 St. Louis"]) assert.equal(slab(title), null, title);
     assert.equal(slab("Charizard 4/102 PSA 8", { grade: "9" }), "other-grade");
     assert.equal(identityProblem(sale(9000, "2026-12-17", { grader: "CGC", grade: "10", qualifier: "Pristine" }), printing,
         { kind: "graded", grader: "CGC", grade: "10", qualifier: null }), "other-grade");

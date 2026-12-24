@@ -1,4 +1,4 @@
-/* A bottom sheet on phones; from a tablet up, a popover hanging under the Find button. */
+/* A bottom sheet on phones; from a tablet up, a popover under the ZIP links it opens from. */
 .scrim { position: fixed; inset: 0; z-index: 30; background: var(--scrim); }
 .prompt { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding: var(--space-5) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom));
     border-radius: 20px 20px 0 0; background: var(--layer-3); box-shadow: var(--elev-3); animation: rise 220ms var(--ease-out); }
@@ -15,12 +15,10 @@
 .actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .locate { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: var(--text-sm); font-weight: 650; cursor: pointer; }
 .locate:disabled { opacity: .5; cursor: default; }
-.skip { margin-left: auto; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font: inherit; font-size: var(--text-sm); cursor: pointer; }
-.skip:hover { color: var(--text); }
-.save:focus-visible, .skip:focus-visible, .locate:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.save:focus-visible, .locate:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (min-width: 48rem) {
     .scrim { background: transparent; }
-    .prompt { position: absolute; left: auto; right: 14px; bottom: auto; top: 82px; width: 20rem; padding: var(--space-5); border-radius: 16px; box-shadow: var(--elev-3), inset 0 0 0 1px var(--border); animation-name: drop; }
+    .prompt { position: absolute; left: var(--space-5); right: auto; bottom: auto; top: 100%; width: 20rem; padding: var(--space-5); border-radius: 16px; box-shadow: var(--elev-3), inset 0 0 0 1px var(--border); animation-name: drop; }
     @keyframes drop { from { transform: translateY(-6px); opacity: 0; } }
 }
 @media (prefers-reduced-motion: reduce) { .prompt { animation: none; } }

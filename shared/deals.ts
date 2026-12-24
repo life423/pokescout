@@ -1,5 +1,5 @@
 import { matchesRawCondition, labelGrades, type CardSearchRequest } from "./card-search.ts";
-import { variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, variantStampState, type ListingOfferRefresh, type ListingReview } from "./listing-review.ts";
 import { cents } from "./money.ts";
 
 type Slab = NonNullable<ListingReview["slabLabel"]>;
@@ -146,8 +146,18 @@ export function withDelivery(review: ListingReview, terms: NonNullable<ListingRe
     if (!review.awaitingDelivery || terms.total === null) return review;
     const { awaitingDelivery: _, ...rest } = review;
     const open = (questions: string[]) => questions.filter(question => question !== DELIVERY_UNKNOWN);
-    return { ...rest, refreshedTerms: terms, eligibleForComparison: true, warnings: open(review.warnings),
+    return { ...rest, refreshedTerms: terms, eligibleForComparison: !review.warnings.includes(CONDITION_OUTSIDE_SEARCH), warnings: open(review.warnings),
         ...(review.remainingQuestions && { remainingQuestions: open(review.remainingQuestions) }) };
+}
+
+const STOCK_PHOTO = /^A photo may be a stock image|^Some photos are too unclear/;
+/** The same finished check with the searched condition left out, for a copy whose grade isn't settled yet. */
+export function anyCondition(review: ListingReview): ListingReview {
+    if (review.eligibleForComparison || !review.warnings.includes(CONDITION_OUTSIDE_SEARCH)) return review;
+    const open = (questions: string[]) => questions.filter(question => question !== CONDITION_OUTSIDE_SEARCH);
+    const remainingQuestions = open(review.remainingQuestions ?? review.warnings);
+    return { ...review, warnings: open(review.warnings), remainingQuestions, eligibleForComparison: review.verdict === "likely-match" &&
+        review.refreshedTerms?.availability === "ACTIVE" && review.refreshedTerms.total !== null && remainingQuestions.every(question => STOCK_PHOTO.test(question)) };
 }
 
 /** A decision is obsolete after any change to assessed quality, identity or money. */

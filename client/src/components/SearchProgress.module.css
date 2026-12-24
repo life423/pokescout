@@ -53,9 +53,10 @@
     width: 17px; height: 17px; border-radius: 50%; font-size: var(--text-xs); font-weight: 800;
     background: var(--stage-pick); color: var(--on-deal); box-shadow: 0 0 0 2px var(--layer-2);
 }
-.sheet li[data-verdict="unchecked"] .label, .sheet li[data-verdict="pass"][data-unquoted] .label { color: var(--warning); }
-/* Unsure: the photos could not settle it. Calm and still in the row, never ruled out. */
-.sheet li[data-verdict="unchecked"] .thumb { opacity: .85; box-shadow: 0 0 0 1px var(--warning); }
+.sheet li[data-verdict="pass"][data-unquoted] .label { color: var(--warning); }
+/* Still open: waiting for its next check, or its photos leave something out. Neutral and still in the row, never ruled out. */
+.sheet li[data-verdict="unchecked"] .label { color: var(--text-soft); }
+.sheet li[data-verdict="unchecked"] .thumb { opacity: .85; box-shadow: 0 0 0 1px var(--border); }
 .sheet li[data-verdict="fail"] { width: 0; margin-right: -10px; overflow: hidden; }
 .sheet li[data-verdict="fail"] .thumb { filter: grayscale(1) brightness(.55); box-shadow: 0 0 0 1px var(--border); animation: leave 900ms var(--ease-in-out) both; }
 .reason { position: absolute; left: 50%; bottom: 6px; padding: 2px 6px; transform: translateX(-50%); border-radius: var(--radius-pill); white-space: nowrap;

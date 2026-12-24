@@ -115,7 +115,7 @@ function Forecast({ auction, bid }: { auction: AuctionCard; bid: ReturnType<type
     const forecast = supportedForecast(auction);
     const evidence = auction.evidence;
     const nextLabel = evidence?.nextSource === "calculated" ? "Estimated next bid" : "Next bid";
-    const reason = evidence?.forecast === "printing" ? "Exact printing unconfirmed"
+    const reason = evidence?.forecast === "printing" ? "Printing not stated"
         : evidence?.forecast === "unlinked" ? "No sales link for this printing"
         : evidence?.forecast === "lookup-failed" ? "Sales lookup failed"
         : evidence?.forecast === "insufficient" ? "Too few matching sales" : "Matching price data unavailable";

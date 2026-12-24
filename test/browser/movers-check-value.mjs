@@ -49,11 +49,14 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     };
     await start();
     const tabs = page.getByRole("navigation", { name: "Workspace" });
-    const on = name => tabs.locator('[aria-current="page"]', { hasText: name }).waitFor();
+    // Movers has no tab on a phone: Value's stays lit, so its own headline says it is showing.
+    const moversTitle = page.getByRole("heading", { level: 1, name: /^Biggest (gainers|losers)/ });
+    const on = async name => { await tabs.locator('[aria-current="page"]', { hasText: name === "Movers" ? "Value" : name }).waitFor(); await moversTitle.waitFor({ state: name === "Movers" ? "visible" : "detached" }); };
+    const openMovers = async () => { await tabs.getByRole("button", { name: "Value" }).click(); await page.getByRole("button", { name: /^See all/ }).click(); await on("Movers"); };
     // A step back too many would come a moment later, so the page must still be there after it.
     const stays = async name => { await on(name); await page.waitForTimeout(300); await on(name); };
 
-    await tabs.getByRole("button", { name: "Movers" }).click();
+    await openMovers();
     await page.getByRole("button", { name: "Losers" }).filter({ visible: true }).click();
     const row = page.locator('[data-card="86550-holofoil"]'), details = page.getByRole("region", { name: "Jirachi details" });
     await row.click();
@@ -87,7 +90,7 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     await details.waitFor();
     // Opened afresh, Movers shows the list last chosen, with no card open.
     await tabs.getByRole("button", { name: "Find" }).click(); await on("Find");
-    await tabs.getByRole("button", { name: "Movers" }).click(); await on("Movers");
+    await openMovers();
     await page.locator('[data-card="86550-holofoil"]').waitFor();
     assert.deepEqual([lists.at(-1).direction, lists.at(-1).window], ["down", "24h"]);
     assert.equal(await page.getByRole("region", { name: /details$/ }).count(), 0);

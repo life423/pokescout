@@ -1,0 +1,157 @@
+import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-search.ts";
+import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
+import { anyCondition, supportedReview } from "../../shared/deals.ts";
+import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import { aiSpendingFailure } from "../ai/spending.ts";
+import { withAiUsageContext } from "../ai/usage-context.ts";
+import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
+    sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../ebay/card-damage.ts";
+import type { ListingDetails } from "../ebay/listings.ts";
+import { gradeListingPhotos } from "../grading/photo-grade.ts";
+import { withProviderContext } from "../lib/provider-context.ts";
+import { observedCrease } from "./listing-condition.ts";
+import { loadListingImages } from "./listing-images.ts";
+import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
+
+// The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The
+// Grade page's stronger AI then grades the cheapest copies confirmed as the right card, and its grade decides.
+
+/** At about 1.2 cents each, the strong grades of one search cost up to 24 cents (a December 23 decision). */
+export const STRONG_GRADE_COPIES = 20;
+/** In a search for one condition, copies whose title says they have it may take this many of those grades. The rest stay
+ * with the cheapest other copies: otherwise twenty cheap worn copies would use every grade, or a clean unlabelled one get none. */
+export const LIKELY_GRADE_COPIES = 15;
+/** A grade sets aside several times its cost while it runs, so only a few overlap. */
+export const STRONG_GRADE_WORKERS = 10;
+
+/** Damage that a photo grade doesn't look for by name. It keeps a copy out, whatever its grade. */
+export const sellerNamesDamage = (notes: readonly string[]) =>
+    sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes);
+/** The seller names a crease that the photo grade didn't find. */
+const unseenCrease = (notes: readonly string[], assessment: ConditionAssessment | undefined) =>
+    sellerDisclosesCardCrease(notes) && !assessment?.findings.some(observedCrease);
+
+/** Whether the seller's words leave a copy's photo grade believable. They never set a grade. */
+export function sellerWordsAllow({ title, cardCondition, conditionNotes }: Pick<ListingDetails, "title" | "cardCondition" | "conditionNotes">, review: ListingReview): boolean {
+    const assessment = review.conditionAssessment, notes = [title, ...conditionNotes];
+    if (sellerNamesDamage(notes) || unseenCrease(notes, assessment)) return false;
+    // A strong grade outweighs the seller's general condition words.
+    if (review.strongGrade) return true;
+    if (unresolvedEdgeMark(review, title, cardCondition)) return false;
+    if ((listedAsDamaged(title, cardCondition) || sellerDisclosesDamagedCondition(conditionNotes)) && assessment?.condition !== "damaged") return false;
+    if (assessment?.condition === "near-mint" || assessment?.condition === "mint") {
+        if (sellerDisclosesMintConflict(notes)) return false;
+        // Two flat views cannot resolve a large discrepancy with a specific seller disclosure.
+        if (review.photos.length <= 2 && /\b(?:MP|HP|(?:moderately|heavily)[ -]played)\s*$/i.test(title) &&
+            !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\d\s*HP\s*$|\//i.test(title.replace(/\d+\s*\/\s*\d+/g, ""))) return false;
+    }
+    return true;
+}
+
+/** The seller plainly says this copy is outside the searched condition. Those copies are graded last, never ruled out:
+ * otherwise a Near Mint search could spend every strong grade on the cheapest worn copies. */
+export function sellerSaysOutside(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
+    // A creased card is at best moderately played.
+    const fits = (condition: string, grade: number) => matchesRawCondition(criteria.condition, { condition, grade });
+    if (sellerDisclosesCardCrease([title]) && !["moderately-played", "heavily-played", "damaged"].some(condition => fits(condition, 4))) return true;
+    const field = sellerConditionClass(label), says = title.replace(/\d+\s*\/\s*\d+/g, "");
+    const claimed = listedAsDamaged(title, label) ? "damaged" : heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? "heavily-played"
+        : field === "moderately-played" || /\b(?:MP|moderately[ -]played)\b/i.test(says) && !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\//i.test(says) ? "moderately-played" : null;
+    return claimed !== null && !fits(claimed, 4);
+}
+
+/** The seller's title says this copy fits the one condition searched for. The app's grade still decides whether it does.
+ * eBay's own condition field doesn't count for the clean ones, because many sellers leave it at Near mint. */
+export function sellerSaysWithin(title: string, label: string | null | undefined, criteria: Pick<CardSearchRequest, "condition">): boolean {
+    const wanted = criteria.condition ?? "any";
+    if (wanted === "any" || wanted === "exclude-damaged" || sellerSaysOutside(title, label, criteria)) return false;
+    const says = title.replace(/\d+\s*\/\s*\d+/g, ""), field = sellerConditionClass(label);
+    if (/\b(?:not|no|non|isn'?t|almost|nearly)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/i.test(says)) return false;
+    const claims = [
+        ...(listedAsDamaged(title, label) ? [["damaged", 1] as const] : []),
+        ...(heavyPlayWord(title) || heavyPlayWord(label ?? "") || field === "heavily-played" ? [["heavily-played", 2] as const] : []),
+        ...(/\b(?:MP|moderately[ -]played)\b/i.test(says) || field === "moderately-played" ? [["moderately-played", 4] as const] : []),
+        ...(/\b(?:LP|lightly[ -]played)\b/i.test(says) || field === "lightly-played" ? [["lightly-played", 6] as const] : []),
+    ];
+    // A title such as "LP/NM" promises no more than its lower word. Few titles say Mint, so a Mint search starts with Near mint ones too.
+    if (!claims.length && /\b(?:near[ -]?mint|NM|mint)\b/i.test(says)) return ["mint", "near-mint", "mint-or-near-mint", "lightly-played-or-better", "moderately-played-or-better"].includes(wanted);
+    return claims.length > 0 && matchesRawCondition(wanted, { condition: claims[0]![0], grade: claims[0]![1] });
+}
+
+/** The full check confirmed the card, printing and offer, whatever its grade said. */
+export function confirmedCard(review: ListingReview | undefined, criteria: CardSearchRequest): review is ListingReview {
+    return Boolean(review && supportedReview(anyCondition(review), { ...criteria, condition: "any" }, true));
+}
+
+/** The photo numbers of the front and the back, as the full check described them. */
+function sides(review: ListingReview): [number, number] {
+    const photoOf = (area: "front" | "back") => review.conditionAssessment?.findings.find(item => item.area === area && item.photoIndices.length)?.photoIndices[0];
+    const front = photoOf("front") ?? 1, back = photoOf("back") ?? (front === 2 ? 1 : 2);
+    return front === back ? [1, 2] : [front, back];
+}
+
+/** At most this many of a listing's other photos go along as close-ups when its front and back weren't enough. */
+const EXTRA_PHOTOS = 4;
+/** The photos to send when the grader couldn't use a copy's front and back: another view of the side it asked for, the two sides
+ * swapped, or the same two with the listing's other photos. Null when the listing has nothing more to show. */
+export function otherPhotos(review: ListingReview, [front, back]: [number, number], retake: { problems: string[]; role: string } | null): [number, number, ...number[]] | null {
+    const rest = review.photos.map(photo => photo.index).filter(index => index !== front && index !== back), wrongSide = retake?.problems.includes("wrong-side");
+    if (retake?.role === "front" || retake?.role === "back") {
+        const shown = review.conditionAssessment?.findings.filter(item => item.area === retake.role).flatMap(item => item.photoIndices) ?? [];
+        const other = rest.find(index => shown.includes(index)) ?? (wrongSide ? rest[0] : undefined);
+        if (other !== undefined) return retake.role === "front" ? [other, back] : [front, other];
+    }
+    if (wrongSide) return [back, front];
+    return rest.length ? [front, back, ...rest.slice(0, EXTRA_PHOTOS)] : null;
+}
+
+/** The same finished check with the strong grade in place of the first one. */
+export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
+    const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
+    const settle = (assessment: ConditionAssessment) => normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment: assessment, photoAssessment: undefined, strongGrade: true });
+    const settled = settle(conditionAssessment);
+    // A Mint grade is dropped when the notes show any trace of wear. The copy is still a clean one, so it counts as near mint.
+    return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
+}
+
+const live = { images: loadListingImages, grade: gradeListingPhotos, read: readReviewContext, save: saveReviewContext };
+/** Grade one checked copy again from its full-size front and back, charged to its search. When those can't be graded, its other
+ * photos get one try. Null when no grade came back. */
+export function createStrongGrader(overrides: Partial<typeof live> = {}) {
+    const deps = { ...live, ...overrides };
+    return async (searchId: string, listingId: string, signal: AbortSignal): Promise<ListingReview | null> => {
+        const saved = await deps.read(searchId, listingId);
+        if (!saved || !confirmedCard(saved.review, saved.criteria)) return null;
+        if (saved.review.strongGrade) return saved.review;
+        const ask = async (photos: readonly number[]) => {
+            const urls = photos.flatMap(index => saved.review.photos.find(photo => photo.index === index)?.url ?? []);
+            if (urls.length < photos.length) return null;
+            return withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
+                const images = await deps.images(urls, signal, { maxImages: urls.length });
+                return deps.grade(images.map(image => image.dataUrl), { signal });
+            }));
+        };
+        const ungraded = (status: string, problems: string[] = []) => {
+            console.warn("strong-grade-missing", { searchId, listingId, status, problems });
+            return null;
+        };
+        try {
+            let photos: readonly number[] = sides(saved.review), result = await ask(photos);
+            if (result?.status === "retake" || result?.status === "ungradable") {
+                const more = otherPhotos(saved.review, photos as [number, number], result.retake);
+                if (more) { photos = more; result = await ask(photos); }
+            }
+            if (result?.status !== "graded" || !result.assessment) return ungraded(result?.status ?? "no-photo", result?.retake?.problems);
+            const review = withStrongGrade(saved.review, saved.criteria, result.assessment, photos);
+            // A grade and condition that contradict each other are no grade.
+            return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
+        } catch (error) {
+            signal.throwIfAborted();
+            // Without a strong grade the search still has its first ones. Broken accounting stops it.
+            if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+            console.warn("strong-grade-failed", { searchId, error: error instanceof Error ? error.name : "unknown" });
+            return null;
+        }
+    };
+}
+export const gradeStrongly = createStrongGrader();

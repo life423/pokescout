@@ -38,13 +38,13 @@ import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
 import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
-import { listingChatReady, selectedReference, interpretationText, photoCheckNote, cardTitle, splitTitle } from "../search-workflow";
+import { listingChatReady, selectedReference, interpretationText, photoCheckNote, checkCounts, cardTitle, splitTitle } from "../search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
 import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
-import { validShippingZip } from "../../../shared/shipping-zip.ts";
+import { DEFAULT_SHIPPING_PLACE, validShippingZip, type ShippingZip } from "../../../shared/shipping-zip.ts";
 import type { ListingReviewMode } from "../../../shared/listing-review.ts";
 import type { DealEvaluation } from "../../../shared/deals.ts";
 import type { ListingChatMessage, ListingChatResponse } from "../../../shared/listing-chat.ts";
@@ -178,9 +178,9 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const [searchStopped, setSearchStopped] = useState(false);
     const [zip, setZip] = useState<string | null>(null);
     const [shippingError, setShippingError] = useState(false);
-    // Searching with no ZIP asks for one first ("search"); the pin chip opens the same prompt to change it ("edit").
-    const [zipPrompt, setZipPrompt] = useState<false | "search" | "edit">(false);
-    const skippedZip = useRef(false);
+    // Nobody has to enter a ZIP to search: a starting one is used, with a line asking for theirs.
+    const [zipIsDefault, setZipIsDefault] = useState(false);
+    const [zipPrompt, setZipPrompt] = useState(false);
     const [destinationChanged, setDestinationChanged] = useState(false);
     const [submitted, setSubmitted] = useState("");
     const [candidatesOpen, setCandidatesOpen] = useState(false);
@@ -251,25 +251,25 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         const shipping = new AbortController();
         // A signed-out visitor has no delivery settings to read yet.
         if (gate?.signedOut) return () => { active = false; shipping.abort(); };
-        function acceptZip(value: string | null) {
+        function acceptZip({ zip: value, isDefault }: ShippingZip) {
             if (knownZip.current !== undefined && knownZip.current !== value) {
                 controller.current?.abort(); seq.current++; setBusy(false); setDestinationChanged(true);
                 clearReviews();
             }
-            knownZip.current = value; setZip(value); setShippingError(false);
+            knownZip.current = value; setZip(value); setZipIsDefault(!!isDefault); setShippingError(false);
         }
         async function loadZip() {
             const revision = ++shippingSequence;
             try {
                 const value = await fetchShippingDestination(shipping.signal);
                 if (!active || revision !== shippingSequence) return;
-                acceptZip(value.zip);
+                acceptZip(value);
             } catch { if (active && revision === shippingSequence) setShippingError(true); }
         }
         const saved = (event: Event) => {
             const destination = (event as CustomEvent<{ zip: string }>).detail?.zip;
             if (event.type === SHIPPING_DESTINATION_SAVED && validShippingZip(destination)) {
-                shippingSequence++; acceptZip(destination);
+                shippingSequence++; acceptZip({ zip: destination });
             } else void loadZip();
         };
         const storage = (event: StorageEvent) => { if (event.key === SHIPPING_DESTINATION_REVISION) void loadZip(); };
@@ -417,7 +417,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         if (budgetError) { focusOption("price"); return; }
         if (searchForm.current && !searchForm.current.reportValidity()) return;
         if (gate?.signedOut) { gate.onSignInNeeded(input.name.trim()); return; }
-        if (!selection && knownZip.current === null && !shippingError && !skippedZip.current) { setZipPrompt("search"); return; }
         clearReviews(); setCompletion(null); setCanContinue(true); setPlannedChecks(0); setCheckedPhotos([]); setAutoReviewNote("");
         if (selectedCatalogId || plan?.choices.length === 1) setChoicesOpen(false);
         controller.current?.abort();
@@ -713,8 +712,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     }, [busy, topPickId]);
     useSearchOrbit(searchBar, busy ? "running" : error ? "error" : completion === "complete" && recommendations.length > 0 ? "done" : "idle", phase);
     const checked = Object.values(reviewStates).flatMap(entry => entry.result ? [entry.result] : []);
-    const matchedCount = checked.filter(review => review.analysisOutcome === "assessed" && !excludedReview(review) &&
-        review.printingStatus !== "conflicting" && (review.identityTriage === "plausible" || review.identityStatus === "confirmed")).length;
+    const { matched: matchedCount, assessed: assessedCount } = checkCounts(checked);
     const invalidCount = checked.filter(review => review.analysisOutcome === "invalid-response").length;
     const missingPhotos = checked.filter(review => review.analysisOutcome === "no-usable-photos").length;
     const missingTotals = checked.filter(review => review.identityTriage === "plausible" && review.refreshedTerms?.total == null).length;
@@ -754,7 +752,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const priceOnlyCount = ranked?.rows.filter(priceOnly).length ?? 0;
     const setAside = ranked?.rows.filter(item => !priceOnly(item) && !deferred(item) && !checkedCopy(item.id) && !recommendations.some(pick => pick.listing.id === item.id)) ?? [];
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result || entry.otherCard).length;
-    const assessedCount = Object.values(reviewStates).filter(entry => entry.result?.reviewStage === "condition" && entry.result.analysisOutcome === "assessed").length;
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;
     const selectedArt = selectedCard && catalogArtwork(selectedCard, form.edition, form.finish);
@@ -809,7 +806,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                         <p>{result.detailChecks} detail checks{searchCost !== null && ` · ${searchCostText(searchCost.costUsd)}${searchCost.ebayCalls !== null ? ` · ${searchCost.ebayCalls.toLocaleString("en-US")} eBay ${searchCost.ebayCalls === 1 ? "call" : "calls"}` : ""}`}{searchBuild && ` · Build ${searchBuild}`}</p></div>}
                     <div className={styles.summaryActions}>
                         <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>
-                        {!gate?.signedOut && <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip} · Change` : "Add shipping ZIP"}</button>}
+                        {!gate?.signedOut && <button type="button" className={styles.quietButton} onClick={onShippingSettings}>{shippingError ? "Check shipping settings" : zip ? `Ships to ${zip} · ${zipIsDefault ? "Use your ZIP" : "Change"}` : "Add shipping ZIP"}</button>}
                     </div>
                 </> : null}
         </div>
@@ -842,16 +839,15 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </div></div>
             <div className={styles.terms}>
                 <button type="button" className={styles.term} aria-expanded={openOption === "type"} aria-controls="search-option-panel" onClick={event => openChoices("type", event.detail === 0)}><span>{listingType === "auction" ? "Auctions" : "Buy now"}</span></button>
-                {!gate?.signedOut && <button type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt("edit")}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
+                {!gate?.signedOut && <button type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
                     <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)} aria-label={everyPrompt ? "Hide details" : "Add a detail"}>{everyPrompt ? "Hide" : "+ Add"}</button>
                 </span>
             </div>
-        {zipPrompt && <ZipPrompt current={zip} onClose={() => setZipPrompt(false)}
-                onSaved={() => { const resume = zipPrompt === "search"; setZipPrompt(false); if (resume) void search(); }}
-                onSkip={zipPrompt === "search" ? () => { skippedZip.current = true; setZipPrompt(false); void search(); } : undefined} />}
+            {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
+        {zipPrompt && <ZipPrompt current={zip} isDefault={zipIsDefault} onClose={() => setZipPrompt(false)} />}
         </form>
         {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
             {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
@@ -932,7 +928,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
-            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "We couldn’t verify an offer for this printing and grade.") : incompleteRaw ? "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
+            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
             {/* Keep partial coverage visible even when the completed checks produced picks. */}
             <details className={styles.searchCoverage}><summary>What was checked</summary>

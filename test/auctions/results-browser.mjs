@@ -154,7 +154,7 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     await draw("unpriced");
     await visible("No estimate");
     assert.doesNotMatch(await first.innerText(), /Lightly played|too few/i);
-    for (const [cause, label] of [["printing", "Exact printing unconfirmed"], ["unlinked", "No sales link for this printing"],
+    for (const [cause, label] of [["printing", "Printing not stated"], ["unlinked", "No sales link for this printing"],
         ["lookup-failed", "Sales lookup failed"]]) {
         await draw(cause);
         await visible(label);

@@ -66,11 +66,18 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
         }
     });
 
-    await t.test("too few auctions draw no line, and mixed conditions ask for one", async () => {
+    await t.test("too few auctions for a line are labeled dots, and mixed conditions ask for one", async () => {
         const { page } = await open("few-auctions");
         await page.getByRole("button", { name: "Auction vs Buy It Now" }).click();
-        await page.getByText("Only 3 auction sales so far. A line needs 5.").waitFor();
+        await page.getByText("Each dot is one auction sale.").waitFor();
         assert.equal(await page.locator("polyline").count(), 1);
+        assert.equal(await page.locator("svg circle[data-kind=auction]").count(), 3);
+        assert.match(await page.locator("svg text[data-kind=auction]").first().innerHTML(), /^Auction \$\d+$/);
+        // Pointing beside a dot reads that dot.
+        const dot = await page.locator("svg circle[data-kind=auction]").first().boundingBox();
+        await page.mouse.move(dot.x - 3, dot.y + 40);
+        assert.match(await page.locator("[class*=tip]").first().innerText(), /Auction \$[\d.]+\s+one sale/);
+        await page.mouse.move(0, 0);
         await page.getByRole("button", { name: "Any condition", exact: true }).click();
         await page.getByText(/^Choose a condition or grade above to compare/).waitFor();
         assert.equal(await page.locator("polyline").count(), 0);
@@ -124,7 +131,7 @@ test("Check value leads with Pokescout's price, draws it as one unbroken line an
     await t.test("our price leads and fits at every width, with the chart beside it once there is room", async () => {
         const { page } = await open("types");
         const ours = page.locator("[class*=ours]").first();
-        assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20$/);
+        assert.match(await ours.innerText(), /^Pokescout price\s+Lightly Played\s+\$[\d.]+\s+Buy It Now, today\s+\$[\d.]+\s+At auction\s+From 27 Buy It Now sales · newest Dec 20\s+In a store\?$/);
         for (const width of [360, 390, 820, 1440, 2560]) {
             await page.setViewportSize({ width, height: 900 });
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "width " + width);

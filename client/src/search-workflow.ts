@@ -1,5 +1,5 @@
 import type { SearchListing } from "../../shared/card-search.ts";
-import { CONDITION_OUTSIDE_SEARCH, type ConditionAssessment } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, type ConditionAssessment, type ListingReview } from "../../shared/listing-review.ts";
 import type { InspectedArea } from "./search-progress-view.ts";
 import type { SearchPlan } from "../../shared/search-plan.ts";
 import { excludedReview, type ReviewEntry } from "../../shared/search-pipeline.ts";
@@ -82,10 +82,28 @@ function lensFindings(assessment: ConditionAssessment): Partial<Record<Inspected
     }
     return Object.fromEntries(Object.entries(worst).map(([area, severity]) => [area, SEVERITY_LABEL[severity!]]));
 }
+/** Copies that match so far, and how many of those have had their full check. Both count the same copies, so a copy
+ * the full check rules out leaves both and the second can never pass the first. */
+export function checkCounts(reviews: ListingReview[]): { matched: number; assessed: number } {
+    const matching = reviews.filter(review => review.analysisOutcome === "assessed" && !excludedReview(review) &&
+        review.printingStatus !== "conflicting" && (review.identityTriage === "plausible" || review.identityStatus === "confirmed"));
+    return { matched: matching.length, assessed: matching.filter(review => review.reviewStage === "condition").length };
+}
+/** What the photos leave out, for a copy whose full check could not settle it. It names the listing's gap and never calls the copy a wrong card. */
+function photoGap(review: ListingReview): string {
+    if (review.refreshedTerms && review.refreshedTerms.availability !== "ACTIVE") return "No longer for sale";
+    if (review.warnings?.includes(PRICE_OUTSIDE_SEARCH)) return "Outside your price range";
+    const open = review.unresolvedFields ?? [];
+    if (review.identityStatus === "unresolved" || open.length) return open.includes("number") || open.includes("name") ? "Card front hidden"
+        : open.includes("finish") ? "Finish hidden" : "Printing marks hidden";
+    if (review.conditionStatus === "complete") return "Needs more photos";
+    const hidden = (area: string) => review.conditionAssessment?.findings?.some(item => item.area === area && item.severity === "unassessable");
+    return hidden("corners") && hidden("edges") ? "Edges hidden" : "Wear hidden in photos";
+}
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {
     const review = entry.result;
-    if (entry.otherCard && !review) return { verdict: "fail", note: "Different card" };
+    if (entry.otherCard && !review) return { verdict: "fail", note: /isn't in English/.test(entry.error ?? "") ? "Not in English" : "Different card" };
     if (entry.unresolvedStage || !review || review.analysisOutcome === "invalid-response" || review.analysisOutcome === "no-usable-photos") return { verdict: "unchecked", note: "Skipped" };
     if (review.conditionStatus === "not-required") {
         const label = review.slabLabel;
@@ -95,9 +113,12 @@ export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" |
     if (!excludedReview(review)) {
         if (review.identityStatus === "confirmed" && review.conditionStatus === "complete" && review.warnings?.includes(CONDITION_OUTSIDE_SEARCH))
             return { verdict: "fail", note: "Different condition" };
-        if (review.identityStatus === "unresolved" || review.conditionStatus === "insufficient-evidence" ||
-            review.conditionStatus === "failed" || review.reviewStage === "condition" && review.eligibleForComparison === false)
-            return { verdict: "unchecked", note: "Not confirmed" };
+        // The first look reads one photo, so what it leaves open is the full check's job, not a verdict.
+        if (review.reviewStage === "identity" && review.identityStatus === "unresolved") return { verdict: "unchecked", note: "Full check next" };
+        // A copy that passed every check and only lacks a delivery cost is kept, with its item price.
+        if (review.identityStatus === "unresolved" || review.conditionStatus === "insufficient-evidence" || review.conditionStatus === "failed" ||
+            review.reviewStage === "condition" && review.eligibleForComparison === false && !review.awaitingDelivery)
+            return { verdict: "unchecked", note: photoGap(review) };
         const assessment = review.conditionAssessment, condition = assessment?.condition;
         return { verdict: "pass", note: condition ? `AI condition: ${condition[0]!.toUpperCase()}${condition.slice(1).replace(/-/g, " ")}` : "Your card",
             ...condition && { condition }, ...assessment?.findings?.length && { findings: lensFindings(assessment) } };

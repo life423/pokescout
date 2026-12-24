@@ -15,6 +15,7 @@ import { normalizedPhoto, photoEvidenceKey, searchPhotosFitDetails } from "../..
 import type { BuyingOption, Seller } from "../../shared/types.ts";
 import { money } from "../../shared/money.ts";
 import { cardSpecificNotes, hasSavedConditionExamples } from "../../shared/ebay-condition-notes.ts";
+import { withoutConditionWording } from "../../shared/condition-wording.ts";
 import { sellerImageUrls } from "./image-urls.ts";
 import { sellerHolderIssue } from "./holder.ts";
 import { createHash } from "node:crypto";
@@ -150,7 +151,7 @@ function listingDates(item: EbayItem) {
 }
 
 type ShippingDrop = "none" | "calculated-no-echo" | "calculated-no-zip" | "non-US" | "postal-no-zip" | "postal-mismatch" | "non-USD" | "invalid-cost";
-export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: string | null,
+export function shippingQuote(item: Pick<EbayItem, "shippingOptions"> & { buyingOptions?: string[] }, zip: string | null,
     dropped?: (reason: ShippingDrop, firstDigitMatches?: boolean) => void): number | null {
     if (!item.shippingOptions?.length) dropped?.("none");
     for (const option of item.shippingOptions ?? []) {
@@ -161,8 +162,10 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
         if (option.shippingCostType === "CALCULATED" && (!echoed || !/\d/.test(echoed))) {
             dropped?.("calculated-no-echo"); continue;
         }
-        if (echoed && !zip) { dropped?.("postal-no-zip"); continue; }
-        if (echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
+        // A flat or free rate is the same for every US ZIP, so only a calculated quote has to be for ours. Bids stay strict.
+        const flat = option.shippingCostType === "FIXED" && !item.buyingOptions?.includes("AUCTION");
+        if (!flat && echoed && !zip) { dropped?.("postal-no-zip"); continue; }
+        if (!flat && echoed && zip && (echoed.length !== 5 || ![...echoed].every((digit, i) => digit === "*" || digit === zip[i]))) {
             dropped?.("postal-mismatch", echoed[0] === "*" ? undefined : echoed[0] === zip[0]);
             continue;
         }
@@ -173,7 +176,7 @@ export function shippingQuote(item: Pick<EbayItem, "shippingOptions">, zip: stri
     }
     return null;
 }
-export function quotedShipping(item: Pick<EbayItem, "shippingOptions">): number | null {
+export function quotedShipping(item: Pick<EbayItem, "shippingOptions"> & { buyingOptions?: string[] }): number | null {
     return shippingQuote(item, configuredShippingZip());
 }
 
@@ -567,6 +570,42 @@ function validRecovery(held: ListingDetails, live: ListingDetails, zip: string |
         !live.fromSearchSummary && age >= 0 && age <= OFFER_QUOTE_MAX_AGE_MS &&
         live.price === held.price && live.price != null && live.price > 0 && live.shipping != null &&
         Number.isFinite(live.shipping) && live.shipping >= 0 && listingSourceFingerprint(live) === listingSourceFingerprint(held);
+}
+
+/** Seller pages one search may open to settle copies its photos left open. They share the delivery lookups'
+ * allowance, so most of that still goes to delivery costs. */
+export const SELLER_PAGE_CAP = 4;
+const sellerPages = new Map<string, number>();
+/** The seller's description as plain text, without markup or condition words. */
+export function sellerWords(description: string | undefined): string {
+    return withoutConditionWording((description ?? "").slice(0, 200_000).replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+        .replace(/<[^>]*>/g, " ").replace(/&(?:nbsp|amp|quot|apos|#39|#160);/gi, " ").replace(/\s+/g, " ")).slice(0, 1500);
+}
+/** The full eBay page of a copy a raw search left open: its item specifics and description. Null when this search has no
+ * call left for it, or the page now shows other photos. A delivery cost on the page is kept for the search. */
+export async function readSellerPage(id: string, fingerprint: string, signal?: AbortSignal): Promise<{ details: ListingDetails; words: string } | null> {
+    const scope = summaryScope(), zip = configuredShippingZip();
+    if (!scope || replayIgnoresCacheAge()) return null;
+    const held = await searchSummaryDetails(id);
+    if (!held || listingSourceFingerprint(held) !== fingerprint) return null;
+    if (!held.fromSearchSummary) return { details: held, words: "" };
+    const opened = sellerPages.get(scope) ?? 0;
+    if (opened >= SELLER_PAGE_CAP) return null;
+    if (sellerPages.size > 200) sellerPages.delete(sellerPages.keys().next().value!);
+    sellerPages.set(scope, opened + 1);
+    if ((await ebayUsage())?.braking) return null;
+    const item = await ebayGet<EbayItem>("/buy/browse/v1/item/" + encodeURIComponent(id), { signal, recoveryId: id });
+    const live = toListingDetails(item);
+    signal?.throwIfAborted();
+    if (listingSourceFingerprint(live) !== fingerprint) return null;
+    if (held.shipping == null && validRecovery(held, live, zip)) await updateSummaries(scope, async save => {
+        const rows = await readCache<SummaryPage>(summaryCacheKey(scope), 1), latest = rows?.[id]?.details;
+        if (!rows || !latest || latest.shipping != null || !validRecovery(latest, live, zip)) return;
+        rows[id] = { details: live, at: Date.now() };
+        await save(rows);
+        searchSummaries.set(summaryKey(scope, id), rows[id]);
+    }, signal);
+    return { details: live, words: sellerWords(item.description) };
 }
 
 /** Only invoked by the raw workflow after a copy's condition check. Persist attempts before

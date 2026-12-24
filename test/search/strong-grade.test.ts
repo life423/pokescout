@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseCardSearch } from "../../server/search/card-search.ts";
+import { confirmedCard, createStrongGrader, otherPhotos, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { normalizeSavedCondition } from "../../server/search/review-context.ts";
+import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import { clearStampArea } from "./printing-fixture.ts";
+
+const searchId = "a23e726a-0323-442a-bd36-e57d5bed6015", signal = new AbortController().signal;
+const criteria = (condition = "any") => parseCardSearch({ name: "Pikachu", number: "58/102", set: "Base Set", grader: "raw", condition });
+/** Every area seen, with one worn. The back is photo 1 and the front photo 2 in the listing; the grader's are in its own order. */
+const reading = (condition: ConditionAssessment["condition"], grade: number, corners: "none-visible" | "minor" | "moderate" = "none-visible", front = 1, back = 2): ConditionAssessment => ({
+    condition, grade, cgcGrade: grade + 0.5, summary: "Seen", confidence: "medium", coverage: { front: true, back: true, surface: true },
+    findings: [{ area: "front", detail: "Clean front", severity: "none-visible", photoIndices: [front] }, { area: "back", detail: "Clean back", severity: "none-visible", photoIndices: [back] },
+        { area: "surface", detail: "Clean foil", severity: "none-visible", photoIndices: [front] }, { area: "edges", detail: "Clean edges", severity: "none-visible", photoIndices: [front, back] },
+        { area: "corners", detail: "Corners seen", severity: corners, photoIndices: [back] }] });
+const checked = (assessment = reading("near-mint", 7, "minor", 2, 1)): ListingReview => ({ listingId: "v1|110000000001|0", checkedAt: "2026-12-23T20:00:00.000Z", sourceFingerprint: "f", verdict: "likely-match",
+    identityStatus: "confirmed", analysisOutcome: "assessed", mode: "deep", reviewStage: "condition", conditionStatus: "complete", identityAnalysis: "full-photo-assessment", reviewStatus: "complete",
+    printingAssessment: clearStampArea(), printingStatus: "not-required", summary: "", observations: [], warnings: [], remainingQuestions: [], unresolvedFields: [], limitations: "",
+    photos: [{ index: 1, url: "back.jpg" }, { index: 2, url: "front.jpg" }], reviewedPhotoCount: 2, eligibleForComparison: true, conditionAssessment: assessment,
+    refreshedTerms: { price: 20, shipping: 0, total: 20, shippingDestination: "60601", checkedAt: "2026-12-23T20:00:00.000Z", availability: "ACTIVE" } });
+const says = (title: string, cardCondition: string | null = null, conditionNotes: string[] = []) => ({ title: "Pikachu 58/102 Base Set " + title, cardCondition, conditionNotes });
+
+test("the strong grade replaces the first one, up or down, and settles the searched condition again", () => {
+    const outside = normalizeSavedCondition(criteria("near-mint"), checked(reading("lightly-played", 6, "moderate", 2, 1)));
+    assert.equal(outside.eligibleForComparison, false);
+    assert.ok(confirmedCard(outside, criteria("near-mint")), "a low first grade still leaves the card confirmed");
+    const raised = withStrongGrade(outside, criteria("near-mint"), reading("near-mint", 8, "minor"), [2, 1]);
+    assert.deepEqual([raised.strongGrade, raised.conditionAssessment!.grade, raised.eligibleForComparison, raised.warnings, raised.remainingQuestions], [true, 8, true, [], []]);
+    assert.deepEqual(raised.conditionAssessment!.findings.map(item => item.photoIndices), [[2], [1], [2], [2, 1], [1]], "findings cite the listing's own photos");
+    const lowered = withStrongGrade(checked(), criteria("near-mint"), reading("lightly-played", 5, "moderate"), [2, 1]);
+    assert.deepEqual([lowered.conditionAssessment!.grade, lowered.eligibleForComparison], [5, false]);
+    assert.equal(withStrongGrade(checked(), criteria(), reading("lightly-played", 5, "moderate"), [2, 1]).eligibleForComparison, true);
+});
+
+test("another open question keeps a copy unconfirmed", () => {
+    const row = normalizeSavedCondition(criteria("near-mint"), checked(reading("lightly-played", 6, "moderate", 2, 1)));
+    assert.equal(confirmedCard({ ...row, warnings: [...row.warnings, "Still unclear: set."], remainingQuestions: [...row.remainingQuestions!, "Still unclear: set."] }, criteria("near-mint")), false);
+    assert.equal(confirmedCard({ ...checked(), verdict: "unclear" }, criteria()), false);
+    assert.equal(confirmedCard(undefined, criteria()), false);
+});
+
+test("the front and back go to the grader in its order, once, and a failure leaves the first grade", async () => {
+    const review = checked(), sent: string[][] = [], stored: ListingReview[] = [];
+    const grader = (answer: () => unknown) => createStrongGrader({
+        read: async () => ({ criteria: criteria(), review: stored.at(-1) ?? review }), save: async (_id, _criteria, value) => { stored.push(value); return value; },
+        images: (async (urls: string[]) => { sent.push(urls); return urls.map(url => ({ url, dataUrl: "data:" + url })); }) as never,
+        grade: (async (images: string[]) => { assert.deepEqual(images, ["data:front.jpg", "data:back.jpg"]); return answer(); }) as never });
+    const ask = (answer: () => unknown) => grader(answer)(searchId, review.listingId, signal);
+    assert.equal(await ask(() => ({ status: "retake", assessment: null })), null);
+    assert.equal(await ask(() => { throw new Error("offline"); }), null);
+    assert.equal(stored.length, 0);
+    const graded = await ask(() => ({ status: "graded", assessment: reading("near-mint", 8, "minor") }));
+    assert.equal(graded!.conditionAssessment!.grade, 8);
+    assert.equal(await ask(assert.fail), graded, "a graded copy is not paid for again");
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back.jpg"]]);
+});
+
+test("a strong grade outweighs the seller's condition words, but not named damage it didn't find", () => {
+    const first = checked(), strong = { ...first, strongGrade: true };
+    for (const words of [says("Damaged"), says("MP"), says("", null, ["Whitening on the back edges"])]) {
+        assert.equal(sellerWordsAllow(words, first), false, words.title);
+        assert.equal(sellerWordsAllow(words, strong), true, words.title);
+    }
+    for (const notes of [["Card has tape on back"], ["Seller description: small crease on the back"], ["Paper loss on the back"]]) assert.equal(sellerWordsAllow(says("", null, notes), strong), false, notes[0]);
+});
+
+test("only plain words from the seller put a copy outside the searched condition", () => {
+    for (const [title, label, condition, outside] of [["Pikachu 58/102 MP", null, "near-mint", true], ["Pikachu 58/102 Holo", "Heavily played (Poor)", "near-mint", true], ["Pikachu Damaged", null, "exclude-damaged", true],
+        ["Pikachu HP", null, "heavily-played", false], ["Pikachu 60 HP", null, "near-mint", false], ["Pikachu LP/MP", null, "near-mint", false], ["Pikachu 58/102", null, "near-mint", false], ["Pikachu Damaged", null, "any", false]] as const)
+        assert.equal(sellerSaysOutside(title, label, { condition }), outside, `${title} ${label} ${condition}`);
+});
+
+test("the seller's title only says which copies are graded first in a search for one condition", () => {
+    for (const [title, label, condition, within] of [["Nidoking 11/102 NM", null, "near-mint", true], ["Near Mint Nidoking 11/102", null, "mint", true],
+        ["Nidoking 11/102 NM", null, "any", false], ["Nidoking 11/102 NM", null, "exclude-damaged", false], ["Nidoking 11/102", "Near mint or better", "near-mint", false],
+        ["Nidoking 11/102 LP/NM", null, "near-mint", false], ["Nidoking 11/102 LP/NM", null, "lightly-played-or-better", true], ["Nidoking not near mint", null, "near-mint", false],
+        ["Nidoking 11/102 NM creased", null, "near-mint", false], ["Nidoking LP", null, "lightly-played", true], ["Nidoking NM", null, "lightly-played", false],
+        ["Nidoking 90 HP", null, "heavily-played", false], ["Nidoking Damaged", null, "damaged", true]] as const)
+        assert.equal(sellerSaysWithin(title, label, { condition }), within, `${title} ${label} ${condition}`);
+    for (const [title, condition, outside] of [["Nidoking CREASED 11/102", "near-mint", true], ["Nidoking CREASED 11/102", "any", false],
+        ["Nidoking CREASED 11/102", "damaged", false], ["Nidoking no creases NM", "near-mint", false]] as const)
+        assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
+});
+
+test("a 9 with one trace of wear is kept as a near mint 8, not thrown away", () => {
+    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needs spotless corners.
+    const nine = reading("mint", 9); nine.findings = nine.findings.map(item => item.area === "corners" ? { ...item, severity: "trace" as never } : item);
+    const kept = withStrongGrade(checked(), criteria("near-mint"), nine, [2, 1]);
+    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [8, 8.5, "near-mint", true]);
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
+});
+
+test("photos the strong grader can't use are replaced by the listing's others once", async () => {
+    const two = checked(), photos = [...two.photos, { index: 3, url: "back-2.jpg" }, { index: 4, url: "corner.jpg" }], more = { ...two, photos, reviewedPhotoCount: 4,
+        conditionAssessment: { ...two.conditionAssessment!, findings: [...two.conditionAssessment!.findings, { area: "back" as const, detail: "Second view", severity: "none-visible" as const, photoIndices: [3] }] } };
+    const asks = (role: string, ...problems: string[]) => ({ role, problems });
+    // The front is photo 2 and the back photo 1.
+    assert.deepEqual(otherPhotos(more, [2, 1], asks("back", "blurry")), [2, 3], "another photo of the same side");
+    assert.deepEqual(otherPhotos(more, [2, 1], asks("front", "cropped")), [2, 1, 3, 4], "no other front, so the rest go along");
+    assert.deepEqual(otherPhotos(more, [2, 1], asks("front", "wrong-side")), [3, 1]);
+    assert.deepEqual(otherPhotos(two, [2, 1], asks("front", "wrong-side")), [1, 2]);
+    assert.equal(otherPhotos(two, [2, 1], asks("front", "cropped")), null);
+    const sent: string[][] = [];
+    const grader = (review: ListingReview, last: unknown) => createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+        images: (async (urls: string[]) => { sent.push(urls); return urls.map(url => ({ url, dataUrl: url })); }) as never,
+        grade: (async () => sent.length % 2 ? { status: "retake", retake: asks("back", "blurry"), assessment: null } : last) as never })(searchId, review.listingId, signal);
+    const graded = await grader(more, { status: "graded", assessment: reading("near-mint", 8, "minor") });
+    assert.equal(graded!.conditionAssessment!.grade, 8);
+    assert.deepEqual(graded!.conditionAssessment!.findings.find(item => item.area === "back")!.photoIndices, [3], "findings cite the photo that was used");
+    assert.equal(await grader(more, { status: "retake", retake: asks("back", "blurry"), assessment: null }), null);
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"], ["front.jpg", "back.jpg"], ["front.jpg", "back-2.jpg"]], "never a third try");
+});
+
+test("a seller's Heavily played lowers the first and the strong grade, and the app's own grade is kept", () => {
+    const listed = { ...checked(), listingSnapshot: { title: "Pikachu 58/102 Base Set", condition: "Heavily played (Poor)" } as ListingReview["listingSnapshot"] };
+    const first = normalizeSavedCondition(criteria(), listed);
+    assert.deepEqual([first.conditionAssessment!.condition, first.conditionAssessment!.grade, first.photoAssessment!.condition, first.photoAssessment!.grade], ["heavily-played", 4, "near-mint", 7]);
+    assert.equal(first.eligibleForComparison, true, "it stays in a search for any condition");
+    assert.deepEqual(normalizeSavedCondition(criteria(), first), first, "reading it again changes nothing");
+    const strong = withStrongGrade(first, criteria(), reading("near-mint", 8, "minor"), [2, 1]);
+    assert.deepEqual([strong.conditionAssessment!.grade, strong.photoAssessment!.grade], [4, 8]);
+    assert.equal(withStrongGrade(first, criteria(), reading("heavily-played", 3, "moderate"), [2, 1]).photoAssessment, undefined, "an old photo grade never stays beside a new one");
+    const nearMint = normalizeSavedCondition(criteria("near-mint"), listed);
+    assert.equal(nearMint.eligibleForComparison, false);
+    assert.ok(confirmedCard(nearMint, criteria("near-mint")), "still the right card");
+});

@@ -9,11 +9,11 @@ import { EndingAuctions } from "./EndingAuctions.tsx";
 import { FlipCardView } from "./FlipCardView.tsx";
 import { FlipBar } from "./FlipBar.tsx";
 import { CostsButton, FlipGoals, type GoalsProps } from "./FlipGoals.tsx";
-import { Checked, FlipResults, KeepLooking, LandedFlips, More, NewFlips, type Continue, type Hunt } from "./FlipResults.tsx";
+import { Checked, FlipResults, LandedFlips, NewFlips, NextSteps, type Continue, type Hunt } from "./FlipResults.tsx";
 import { Icon } from "./parts.tsx";
 import { keepLooking } from "./hunt.ts";
 import { loadFlips, type LoadOptions } from "./load.ts";
-import { readConditions, readSettings, saveConditions, saveSettings } from "./settings.ts";
+import { readAuctionTargets, readConditions, readSettings, saveAuctionTargets, saveConditions, saveSettings } from "./settings.ts";
 import styles from "./Flips.module.css";
 
 const SETS = [
@@ -55,7 +55,15 @@ export function FlipPage({ load = loadFlips }: {
     const again = useRef(false);
     const [run, setRun] = useState<Run | null>(null);
     const [pricing, setPricing] = useState<Continue["pricing"]>("idle"), pricingMore = useRef<AbortController | null>(null);
-    const [settings, setSettings] = useState<FlipSettings>(readSettings);
+    const [kept, setKept] = useState<FlipSettings>(readSettings), [bidTargets, setBidTargets] = useState(readAuctionTargets);
+    const auctions = auctionBatch(place.query) !== null;
+    const settings = useMemo(() => auctions ? { ...kept, targets: bidTargets } : kept, [auctions, kept, bidTargets]);
+    function changeSettings(next: FlipSettings) {
+        if (auctions) { setBidTargets(next.targets); saveAuctionTargets(next.targets); }
+        const usual = auctions ? { ...next, targets: kept.targets } : next;
+        setKept(usual);
+        saveSettings(usual);
+    }
     const [hunt, setHunt] = useState<Hunt>({ state: "idle" }), hunting = useRef<AbortController | null>(null);
     const [conditions, setConditions] = useState<FlipCondition[]>(readConditions);
     /** What's chosen right now, for work that outlives a render. Choosing something else never searches again by itself. */
@@ -189,23 +197,22 @@ export function FlipPage({ load = loadFlips }: {
     /** The answer in the chosen conditions. */
     const view = useMemo(() => market && inConditions(market, conditions), [market, conditions]);
     const entries = useMemo(() => (live ? inConditions({ label: "", cards: live }, conditions) : view)?.cards.map(card => cardFlips(card, settings)) ?? [], [live, view, conditions, settings]);
-    const auctions = auctionBatch(place.query) !== null;
     // A search that matches one card goes straight to it.
     const single = !landing && market?.cards.length === 1 && entries.length === 1 && !auctions && !isNewQuery(place.query) ? entries[0] : null;
     // A card that's open stays open, whatever conditions the list shows.
     const picked = place.card ? (live ?? market?.cards)?.find(({ id }) => id === place.card) : undefined, card = single ?? (picked && cardFlips(picked, settings));
     const graded = market?.cards.length ? market.cards.every(({ condition }) => condition.kind === "graded") : Boolean(typedSlab(place.query));
     const goals: GoalsProps = {
-        settings, onSettings: next => { setSettings(next); saveSettings(next); },
+        settings, onSettings: changeSettings,
         conditions: graded ? undefined : conditions, onConditions: next => { setConditions(next); saveConditions(next); },
     };
 
-    /** The search in the box is the one the bar shows, so its button steps back. */
-    const current = Boolean(run || stopped) && text.trim() === place.query;
+    /** The search in the box is the one on the page, so its button steps back and the page's own next step stands out. */
+    const typed = text.trim(), current = Boolean(place.query) && typed === place.query, typing = Boolean(place.query && typed) && !current;
     const tools = <div className={styles.tools}><form className={styles.search} role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); search(text); }}>
         <Icon name="search" size={22} />
-        <input type="search" value={text} onChange={event => setText(event.target.value)} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
-        <button type="submit" className={current ? styles.secondary : styles.primary} aria-disabled={!text.trim() || Boolean(run) && current}>Find flips</button>
+        <input type="search" name="flip-search" value={text} onChange={event => setText(event.target.value)} placeholder="Set or card name" aria-label="Set or card name" autoComplete="off" enterKeyHint="search" maxLength={200} />
+        <button type="submit" className={place.query && !typing ? styles.secondary : styles.primary} aria-disabled={!typed || Boolean(run) && current}>Find flips</button>
     </form><FlipGoals {...goals} /></div>;
 
     const sets = <ul className={styles.sets}>{SETS.map(({ name, query, art }) => <li key={name}><button type="button" onClick={() => search(query)}>
@@ -213,7 +220,7 @@ export function FlipPage({ load = loadFlips }: {
         <b>{name}</b>
     </button></li>)}</ul>;
 
-    return <div ref={page} className={styles.page}>
+    return <div ref={page} className={styles.page} data-typing={typing || undefined}>
         {(atStart ? fresh : market)?.sample && <p className={styles.sample}><b>Sample prices.</b> Real eBay listings aren't connected yet.</p>}
         {market?.partial && !landing && <p className={styles.sample}><b>Some cards are missing.</b> This search stopped early. Search again in a few minutes.</p>}
         {!place.query ? <>
@@ -231,7 +238,7 @@ export function FlipPage({ load = loadFlips }: {
             {sets}
         </> : <>
             {(!card || single) && tools}
-            {(run || stopped) && <FlipBar bar={run ? { state: "running", ...run } : { state: "stopped", error: pricing === "error" }} flips={bestCards(entries).length} onStop={stopRun} onContinue={keepChecking} />}
+            {(run || stopped) && <FlipBar bar={run ? { state: "running", ...run } : { state: "stopped", error: pricing === "error" }} flips={bestCards(entries).length} quiet={Boolean(card)} onStop={stopRun} onContinue={keepChecking} />}
             {landing && !card && !auctions && <LandedFlips entries={entries} onOpen={openCard} />}
             {result.state === "error" && <div className={styles.empty} role="alert">
                 <h1>Flips didn't load</h1><p className={styles.lead}>Check your connection and try again.</p>
@@ -242,7 +249,7 @@ export function FlipPage({ load = loadFlips }: {
             </div> : <div className={styles.empty}>
                 <h1>Nothing found for “{market.label}”</h1><p className={styles.lead}>{market.sample ? "The samples cover Delta Reign, 30th Celebration, its Classic Collection and McDonald's 2026." : market.label === "popular cards" ? "The list of fast-selling cards updates once a day. Until then, search a set or card." : "Check the spelling, or search the set's name."}</p>
             </div>)}
-            {view && single && <div className={styles.single}><Checked market={view} onAgain={searchAgain} />{!single.best && <KeepLooking {...carryOn} />}<More coverage={view.coverage} {...carryOn} /></div>}
+            {view && single && <div className={styles.single}><Checked market={view} onAgain={searchAgain} /><NextSteps market={view} found={Boolean(single.best)} {...carryOn} /></div>}
             {/* A bid isn't a price to buy at, so auctions have a list of their own, shown once the search has ended. */}
             {view && auctions && !run && !card && <EndingAuctions market={view} entries={entries} settings={settings} {...carryOn} />}
             {(card || view && !landing && !auctions && market!.cards.length > 0) && (card

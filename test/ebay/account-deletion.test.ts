@@ -332,6 +332,8 @@ test("waiting for searches as long as allowed, with updates restarting the scan,
     const nearlyDue = async () => { const saved = entry(complete + CLEAR_AHEAD_MS + 1); await live.read(saved); return saved; };
     await live.write(file("on record"), await nearlyDue());
     await old.write(file("missed"), await nearlyDue());
+    // The first save starts reading the record without waiting for it.
+    while (live.nextListing() === -Infinity) await new Promise(resolve => setImmediate(resolve));
     assert.equal(live.nextListing(), complete + 30 * minute);
     at = live.nextListing();
     paused = 0;

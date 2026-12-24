@@ -22,6 +22,11 @@
 @container (max-width: 30rem) { .ours { padding: var(--space-4); } .art { width: 5rem; } }
 .oursHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-weight: 750; }
 .ours .what { color: var(--text-soft); }
+.inStore { justify-self: start; min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--border-control); border-radius: 999px; background: transparent;
+    color: var(--text-soft); font: inherit; font-weight: 650; cursor: pointer; }
+.inStore:hover { color: var(--text); background: var(--surface-hover); }
+.inStore[aria-expanded="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--text); }
+.inStore:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ours .keyPokescout { width: 18px; height: 4px; margin: 0; }
 .prices { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-3); }
 .ours .big { font-size: clamp(3rem, 2.4rem + 3cqi, 4.75rem); font-weight: 820; letter-spacing: -.045em; line-height: .95; }
@@ -221,6 +226,11 @@
 .views button:hover:not([aria-pressed="true"]) { background: var(--surface-hover); }
 .views button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 30rem) { .views { justify-self: stretch; } .views button { flex: auto; padding: 0 var(--space-3); } }
+.saleDot, .dotLabel, .keyDot { --kind: var(--foil-gold); }
+.saleDot[data-kind="auction"], .dotLabel[data-kind="auction"], .keyDot[data-kind="auction"] { --kind: var(--foil-pink); }
+.saleDot { fill: var(--kind); stroke: var(--bg); stroke-width: 2; }
+.dotLabel { fill: var(--kind); stroke: var(--bg); stroke-width: 4; paint-order: stroke; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.keyDot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--kind); flex: none; }
 .sentence { margin: 0; min-height: 1.5em; color: var(--text-soft); line-height: 1.5; }
 @media (max-width: 40rem) { .sentence { font-size: var(--text-sm); } }
 .pickCondition { display: grid; place-content: center; min-height: 240px; margin: 0; padding: var(--space-5); color: var(--text-soft); text-align: center; }

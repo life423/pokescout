@@ -311,7 +311,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     identified: 4, matched: 2, assessed: 1, photos, listings: [], spots: [], onStop() {} }));
             });
             const progress = page.locator("#progressFixture");
-            await progress.getByText("Unsure", { exact: true }).first().waitFor({ timeout: 3000 });
+            await progress.getByText("Checked", { exact: true }).first().waitFor({ timeout: 3000 });
             const areas = progress.getByRole("complementary", { name: "Inspection lens" }).getByRole("list");
             assert.equal(await areas.locator('li[aria-current="step"]').count(), 1, "one current scan area");
             assert.equal(await areas.locator("small").count(), 0, "scan labels stay on a single row without reading subtitles");
@@ -330,16 +330,17 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
                     lens: rgb('aside[aria-label="Inspection lens"]', "backgroundColor"),
                     sweep: rgb('aside[aria-label="Inspection lens"] img + span', "backgroundColor"),
                     pass: label('[data-verdict="pass"]'),
-                    unsure: label('[data-verdict="unchecked"]'),
+                    open: label('[data-verdict="unchecked"]'),
                 };
             });
             for (const key of ["identity", "condition", "lens", "sweep"]) {
                 const [r, g, b] = colors[key];
                 assert.ok(b > r && g > r, key + " should use blue or cyan during scanning");
             }
-            const { pass, unsure } = colors;
+            const { pass, open } = colors;
             assert.ok(pass[1] > Math.max(pass[0], pass[2]), "accepted copies use green");
-            assert.ok(unsure[0] >= unsure[1] && unsure[1] > unsure[2], "uncertain copies use amber");
+            assert.ok(Math.max(...open) - Math.min(...open) < 60, "copies still open use a neutral color");
+            assert.equal(await progress.getByText(/unsure|not confirmed/i).count(), 0, "uncertainty is never shown");
             await progress.getByRole("button", { name: /ruled out/i }).click({ timeout: 3000 });
             await progress.getByRole("list", { name: "Listings ruled out" }).waitFor({ timeout: 3000 });
             await page.evaluate(() => window.removeProgress());

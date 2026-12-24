@@ -72,7 +72,7 @@ function Calculator({ entry, settings, change }: { entry: CardFlips; settings: F
             </div>
             {typedCents === null && <p id={help} className={styles.fieldError}>Enter a price like 57.50.</p>}
             <div className={styles.slider} data-bare={!marks.length || undefined} style={{ "--limit": at(limitCents), "--even": at(breakEvenCents) } as CSSProperties}>
-                <input type="range" aria-label="Price to try" min={low} max={high} step={STEP} value={Math.min(high, Math.max(low, payCents))} aria-valuetext={dollars(payCents)} onChange={event => pick(Number(event.target.value))} />
+                <input type="range" name="price-to-try" aria-label="Price to try" min={low} max={high} step={STEP} value={Math.min(high, Math.max(low, payCents))} aria-valuetext={dollars(payCents)} onChange={event => pick(Number(event.target.value))} />
                 {limitCents !== null && <button type="button" className={styles.tick} data-mark="limit" onClick={() => pick(limitCents)}>Pay up to<b>{dollars(limitCents)}</b></button>}
                 {breakEvenCents !== null && <button type="button" className={styles.tick} data-mark="even" onClick={() => pick(breakEvenCents)}>No profit<b>{dollars(breakEvenCents)}</b></button>}
             </div>

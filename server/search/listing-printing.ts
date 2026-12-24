@@ -93,6 +93,10 @@ export function rawBaseSetEdition(value: PrintingAssessment): PrintingAssessment
     if (print === "early" || !print && value.confidence === "high" && !obscured || value.edition === "first-edition") return value;
     return { ...value, edition: print, observations: value.observations.map(item => shadows.includes(item) ? { ...item, value: "unreadable" } : item) };
 }
+/** The reading calls the copy Shadowless and sees neither stamp nor shadow, but its copyright years are missing or say Unlimited.
+ * One dropped "99" makes that difference, so the years need a sharper reading before either name is trusted. */
+export const shadowlessYearsOpen = (value: PrintingAssessment | undefined): boolean => value?.release === "original-base-set" && value.edition === "shadowless" &&
+    featureState(value, "edition-stamp") === "absent" && featureState(value, "artwork-shadow") === "absent" && copyrightPrint(value) !== "early";
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 export function validatePrintingAssessment(input: unknown, photoCount: number): PrintingAssessment | null {
     if (!object(input) || Object.keys(input).length !== 4 || !RELEASES.includes(input.release as any) ||
@@ -131,12 +135,24 @@ export function validatePrintingAssessment(input: unknown, photoCount: number): 
     return value.release === "original-base-set" && value.edition === null ? { ...value, edition: observedBaseSetEdition(value) } : value;
 }
 
+const NINTENDO_YEARS = /\b1995\s*,\s*96\s*,\s*98(?:\s*,\s*99)?\s*,?\s+nintendo\b/i;
+/** A reading that quotes both halves of the vintage copyright line and finds no later mark describes the original
+ * release, even when it leaves the release name open. Every printing rule still has to pass afterwards. */
+export function namedOriginal(value: PrintingAssessment): PrintingAssessment {
+    if (value.release !== "unknown" || value.confidence === "low") return value;
+    const marks = withoutUnnamedSymbol(withoutCardMarks(value)), state = (feature: PrintingAssessment["observations"][number]["feature"]) => featureState(marks, feature);
+    const quoted = value.observations.some(item => item.feature === "copyright-line" && item.value === "present" && NINTENDO_YEARS.test(item.evidence) &&
+        /\b1999\s+wizards\b/i.test(item.evidence) && !/\b20(?:0[1-9]|[1-9]\d)\b/.test(item.evidence));
+    return quoted && state("front-layout") === "present" && state("anniversary-mark") === "absent" && state("expansion-symbol") === "absent"
+        ? { ...value, release: "original-base-set", edition: value.edition ?? observedBaseSetEdition(marks) } : value;
+}
+
 /** A seller's 1999/Base Set claim is not visual evidence of the release. */
 /** slabEvidence: "label" when the holder's own label names original Base Set
  * ("1999 POKEMON GAME" or "Base Set") on the photographed copy, "front" when a
  * clear front corroborates a matching slab, false otherwise. */
 export type SlabPrintingEvidence = false | "front" | "label";
-export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false): { supported: boolean; conflict: boolean; reasons: string[] } {
+export function baseSetPrintingGate(reading: PrintingAssessment | undefined, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false): { supported: boolean; conflict: boolean; reasons: string[] } {
     const value = reading ? withoutUnnamedSymbol(withoutCardMarks(reading)) : unknownPrinting();
     const state = (feature: PrintingAssessment["observations"][number]["feature"]) => featureState(value, feature);
     const reprint = ["celebrations", "base-set-2", "evolutions", "other"].includes(value.release);
@@ -156,7 +172,9 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
     const modernCopyright = copyright.some(item => /\b20(?:0[1-9]|[1-9]\d)\b/.test(item.evidence));
     // The card's full English front also identifies this numbered release
     // when only the Nintendo half of the vintage copyright is legible.
-    const nintendo = catalogFront && copyright.some(item => /\b(?:1995\s*,\s*96\s*,\s*98(?:\s*,\s*99)?|1999)\s+nintendo\b/i.test(item.evidence));
+    // The same line's Nintendo years are enough beside a photographed x/102 number.
+    const nintendo = catalogFront && copyright.some(item => /\b(?:1995\s*,\s*96\s*,\s*98(?:\s*,\s*99)?|1999)\s+nintendo\b/i.test(item.evidence)) ||
+        numberedFront && copyright.some(item => NINTENDO_YEARS.test(item.evidence));
     // The grader's label naming the original release is positive evidence. With it, a
     // feature the photos could not read is unsure, not a rejection: only a visible
     // reprint mark (above) or a modern copyright rules the copy out.
@@ -179,7 +197,7 @@ export function baseSetPrintingGate(reading: PrintingAssessment | undefined, req
 
 /** Known lookalike releases must be checked in both directions. Their shared
  * name/artwork/collector number cannot let an original pass a reprint request. */
-export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false): ReturnType<typeof baseSetPrintingGate> | null {
+export function printingGateForSet(reading: PrintingAssessment | undefined, requestedSet: string, requestedEdition: string, slabEvidence: SlabPrintingEvidence = false, catalogFront = false, numberedFront = false): ReturnType<typeof baseSetPrintingGate> | null {
     const normalized = plainText(requestedSet);
     if (!normalized) return null;
     // The 25th (Celebrations, 2021) and 30th (30th Celebration, 2026) Classic Collections
@@ -193,7 +211,7 @@ export function printingGateForSet(reading: PrintingAssessment | undefined, requ
     // ordinary imperfect photos still answer it.
     if (!anniversary && reading?.observations.some(item => item.feature === "anniversary-mark") && mark === "unreadable")
         return { supported: false, conflict: false, reasons: ["No seller photo shows the card front clearly enough to rule out an anniversary reprint."] };
-    if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition, slabEvidence, catalogFront);
+    if (["base", "base set"].includes(normalized)) return baseSetPrintingGate(reading, requestedEdition, slabEvidence, catalogFront, numberedFront);
     const expected = anniversary ? "celebrations"
         : /^(?:base set 2|base 2)$/.test(normalized) ? "base-set-2"
         : /^(?:xy )?evolutions$/.test(normalized) ? "evolutions" : null;

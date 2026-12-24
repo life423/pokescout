@@ -74,7 +74,7 @@ test("cards to beat fits every screen, never moves while the search runs and cro
                 const earlier = i - 2;
                 if (earlier >= 0 && earlier % 5 !== 1) {
                     assessed++;
-                    finish(earlier, earlier === 5 ? { verdict: "unchecked", note: "Not confirmed" } : { verdict: "pass", note: "Checked", condition: conditions[earlier % conditions.length] });
+                    finish(earlier, earlier === 5 ? { verdict: "unchecked", note: "Printing marks hidden" } : { verdict: "pass", note: "Checked", condition: conditions[earlier % conditions.length] });
                     // eBay's shipping quote arrives with the check for most copies.
                     if (earlier !== 4) listings = listings.map(row => row.id === "v" + earlier ? { ...row, delivered: true } : row);
                     await draw("assessed " + earlier);
@@ -182,6 +182,17 @@ test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ru
     const card = page.getByRole("button", { name: "Open the listing: Heavy wear, $30" });
     await card.tap(); await card.press("Enter"); await card.click();
     assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5", "v5"]);
+    // A mouse resting on the page never spoils a finger's tap, whether it moves before the finger lifts or just after.
+    await page.evaluate(() => { for (const type of ["pointerdown", "pointerup"]) document.addEventListener(type, event => {
+        if (event.pointerType === "touch") event.target.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, pointerType: "mouse", clientX: event.clientX + 60, clientY: event.clientY }));
+    }); });
+    await card.tap();
+    await page.waitForFunction(() => window.opened.length === 1);
+    await page.waitForTimeout(400);
+    // Nor does a finger that drifts a little.
+    await drag([12]);
+    await page.waitForFunction(() => window.opened.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.opened.splice(0)), ["v5", "v5"]);
 
     const count = page.getByRole("button", { name: /ruled out/ }), list = page.getByRole("list", { name: "Listings ruled out" }), top = () => page.locator("[data-stage]").evaluate(el => el.getBoundingClientRect().top);
     await count.waitFor();

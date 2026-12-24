@@ -74,10 +74,10 @@ const conciseQuestions: Record<string, string> = {
     [editionQuestion]: "Choose an edition in the search options to compare the same printing.",
     [finishQuestion]: "Choose a finish in the search options to compare the same printing.",
     "A photo may be a stock image; it does not establish the actual copy for sale.": "Possible stock photo; the pictured copy may differ from the card for sale.",
-    "The photos may show more than one card; they do not establish which copy is for sale.": "The photos may show multiple cards; the copy for sale is unclear.",
-    "Some photos are too unclear to establish the printing.": "The photos are too unclear to confirm the printing.",
+    "The photos may show more than one card; they do not establish which copy is for sale.": "The photos may show multiple cards; ask the seller which one is for sale.",
+    "Some photos are too unclear to establish the printing.": "The photos don’t show the printing marks clearly.",
     "The card condition is not confirmed by the seller.": "The seller has not specified the card’s condition.",
-    "Delivery cost is not confirmed for your destination.": "Shipping cost needs confirmation.",
+    "Delivery cost is not confirmed for your destination.": "eBay hasn’t given a shipping cost.",
     "No usable seller photos were available. Open the listing to inspect the available evidence.": "Photos could not be checked. Inspect the seller’s photos on eBay.",
 };
 function safeUrl(value: string | null, photo = false) {
@@ -132,7 +132,7 @@ function summarizeQuestions(questions: string[]) {
         }
         other.push(conciseQuestions[question] ?? question);
     }
-    return [...new Set([...other, ...(missing.size ? [`Still to confirm: ${[...missing].map(field => labels[field].toLowerCase()).join(", ")}.`] : [])])];
+    return [...new Set([...other, ...(missing.size ? [`Not shown in the listing: ${[...missing].map(field => labels[field].toLowerCase()).join(", ")}.`] : [])])];
 }
 
 function Photo({ url, alt, className }: { url: string | null; alt: string; className?: string }) {
@@ -286,7 +286,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const languageConflict = evidence.find(group => group.field === "language" && group.sources.some(source => source.relation === "conflicts"));
     const cautions = excluded ? [graderConflict ? `This is a ${/psa|professional sports/i.test(graderConflict.value) ? "PSA" : /cgc|certified guaranty/i.test(graderConflict.value) ? "CGC" : graderConflict.value}-graded card, outside your card-type filter.`
         : languageConflict ? `This card is in ${languageConflict.value}, outside your language selection.`
-        : detailedCautions.find(text => !text.startsWith("Still to confirm")) ?? "This listing does not meet your selected card requirements."] : detailedCautions;
+        : detailedCautions.find(text => !text.startsWith("Not shown in the listing")) ?? "This listing does not meet your selected card requirements."] : detailedCautions;
     const recommendationLabel = recommendation && slab ? (alternative ? gradedLabels[alternative] : "Best deal")
         : recommendation === "best-overall" ? "Best overall deal" : recommendation === "good-deal" ? "Good deal" : null;
     // A failed follow-up does not invalidate an unchanged, still-current deal decision.
@@ -301,7 +301,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                         : eligible ? null
                             : refine ? { label: `Choose ${refine === "edition" ? "an edition" : "a finish"} to compare`, tone: "running" }
                                 : conditionPending && identityConfirmed ? null
-                                : report ? { label: report.verdict === "likely-match" ? "Listing details need checking" : "Card details need confirmation", tone: "neutral" }
+                                : report ? { label: report.verdict === "likely-match" ? "Check the listing details" : "Some card details aren’t shown", tone: "neutral" }
                                     : null;
     const href = safeUrl(listing.url);
     const thumbnail = safeUrl(listing.image, true);

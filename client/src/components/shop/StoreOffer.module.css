@@ -1,0 +1,67 @@
+/* The in-store offer: a bottom sheet as tall as its content on a phone, a small panel under the Pokescout price above that. */
+.scrim { position: fixed; inset: 0; z-index: 30; background: var(--scrim); }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
+    padding: var(--space-3) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0; background: var(--layer-3); box-shadow: var(--elev-3); animation: rise 220ms var(--ease-out); }
+.sheet::before { content: ""; display: block; width: 40px; height: 4px; margin: 0 auto var(--space-3); border-radius: 2px; background: var(--border-control); }
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+
+.store { display: grid; gap: var(--space-4); min-width: 0; color: var(--text); }
+.store:not([data-phone]) { padding: var(--space-5); border-radius: var(--radius-card); background: var(--layer-3); box-shadow: var(--elev-2); animation: drop 180ms var(--ease-out); }
+@keyframes drop { from { transform: translateY(-6px); opacity: 0; } }
+.head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: calc(-1 * var(--space-2)); }
+.head h3 { font-size: var(--text-lg); font-weight: 760; }
+.close { display: grid; place-items: center; width: var(--tap); height: var(--tap); margin-right: calc(-1 * var(--space-2)); border: 0; border-radius: 50%; background: none; color: var(--quiet-action); font: inherit; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+.close:hover { color: var(--text); background: var(--surface-hover); }
+
+.field { display: grid; gap: var(--space-2); min-width: 0; }
+.label { color: var(--text-muted); font-size: var(--text-sm); font-weight: 650; }
+.slab { display: grid; gap: var(--space-1); font-weight: 750; }
+.chips, .segment { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.segment { flex-wrap: nowrap; }
+.chips button, .segment button { min-height: var(--tap); min-width: 52px; padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: 999px;
+    background: var(--surface); color: var(--text-soft); font: inherit; font-weight: 650; cursor: pointer; }
+.segment button { flex: 1; min-width: 0; padding: 0 var(--space-2); white-space: nowrap; }
+.chips button:hover, .segment button:hover { background: var(--surface-hover); color: var(--text); }
+.chips button[aria-pressed="true"], .segment button[aria-pressed="true"] { border-color: var(--chosen); background: var(--chosen-fill); color: var(--text); }
+.inputs { display: grid; gap: var(--space-4); }
+
+.dollar { display: flex; align-items: center; gap: var(--space-1); min-height: 52px; padding: 0 var(--space-3); border: 1px solid var(--border-control); border-radius: 12px;
+    background: var(--surface-image); font-size: 1.35rem; font-weight: 720; }
+.dollar > span { color: var(--text-muted); }
+.dollar:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.dollar[data-invalid] { border-color: var(--error); }
+.dollar input { flex: 1; width: 100%; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; outline: none; }
+.dollar input::placeholder { color: var(--text-muted); opacity: .6; }
+
+.answer { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.verdict { display: grid; gap: 2px; }
+.line { justify-self: start; margin-bottom: var(--space-2); padding: 4px var(--space-3); border-radius: 999px; background: var(--surface-raised); color: var(--text); font-weight: 760; }
+.verdict[data-tone="good"] .line { background: var(--chosen-fill); color: var(--chosen); }
+.verdict[data-tone="stop"] .line { background: color-mix(in oklab, var(--error) 22%, var(--surface)); color: var(--error-text); }
+.say { color: var(--text-soft); font-weight: 700; }
+.big { color: var(--section-value); font-size: clamp(2.75rem, 2.2rem + 2vw, 3.75rem); font-weight: 820; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+.verdict[data-tone="stop"] .big { color: var(--text); }
+.most { margin-top: var(--space-1); color: var(--text-muted); font-size: 1.05rem; }
+.most strong { color: var(--text); font-weight: 760; }
+.why { color: var(--text-soft); line-height: 1.45; }
+.note { color: var(--text-soft); line-height: 1.45; }
+.reasons summary { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--link); font-weight: 650; cursor: pointer; }
+.reasons ul { display: grid; gap: var(--space-2); margin: 0; padding-left: 1.2em; color: var(--text-soft); line-height: 1.45; }
+.waiting { display: grid; gap: var(--space-2); }
+.waiting span { height: 1.1rem; border-radius: 6px; background: var(--surface-raised); }
+.waiting span:first-child { width: 45%; height: 3rem; }
+
+.check { display: grid; gap: 2px; min-height: 52px; padding: var(--space-3) var(--space-4); border: 1px solid var(--border-control); border-radius: 12px; background: var(--surface);
+    color: var(--text); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.check:hover { background: var(--surface-hover); }
+.check span { color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
+.status { color: var(--text-soft); line-height: 1.45; }
+.small { color: var(--text-muted); font-size: var(--text-sm); line-height: 1.4; }
+.copy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: 12px; background: var(--surface); box-shadow: var(--elev-1); }
+.copyWhat { color: var(--text-muted); font-size: var(--text-sm); font-weight: 650; }
+.copyPrice { margin-top: 2px; font-size: 1.25rem; font-weight: 760; }
+.copyPrice span { display: block; margin-top: 2px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
+.copy a { display: grid; place-items: center; min-height: var(--tap); padding: 0 var(--space-4); border-radius: 999px; background: var(--text); color: var(--bg); font-weight: 700; text-decoration: none; }
+.store button:focus-visible, .copy a:focus-visible, .reasons summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .sheet, .store { animation: none; } }

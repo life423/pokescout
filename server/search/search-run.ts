@@ -25,6 +25,7 @@ import { searchRecordings, type RecordedJob, type SearchRecording, type SearchRe
 import { currentTerms, reviewListing, refreshListingOffer, ListingReviewError, CONDITION_PHOTO_LIMIT } from "./listing-review.ts";
 import { createRoom } from "../lib/concurrency.ts";
 import { evaluateCurrentDeals } from "./deal-evaluation.ts";
+import { gradeStrongly } from "./strong-grade.ts";
 import { saveAskingPrices } from "./asking-prices.ts";
 import { admitSearchReview, loadSearchInventory, saveSearchInventory, saveSearchWorkPlan } from "./search-work-plan.ts";
 import { selectGradedOffers } from "./graded/run.ts";
@@ -78,6 +79,7 @@ export interface SearchRunDependencies {
     admit: typeof admitSearchReview;
     refresh: typeof refreshListingOffer;
     compare: typeof evaluateCurrentDeals;
+    regrade: typeof gradeStrongly;
     graded: typeof selectGradedOffers;
     inventory: typeof loadSearchInventory;
     asks: typeof saveAskingPrices;
@@ -93,7 +95,7 @@ export interface SearchRunDependencies {
     finished?: (searchId: string, data: CardSearchResponse, outcome: WorkflowOutcome) => void;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
-    compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, workers: SEARCH_REVIEW_WORKERS,
+    compare: evaluateCurrentDeals, regrade: gradeStrongly, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, workers: SEARCH_REVIEW_WORKERS,
     recordings: searchRecordings, replay: () => replayMode(), record: () => recordingEnabled(), speed: () => replaySpeed() };
 
 /** Photos that full checks may hold in memory at once, over all searches. Each is about half a megabyte and is held
@@ -175,6 +177,9 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             },
             refresh: (listing, criteria, signal) => deps.refresh({ listingId: listing.id, searchId, criteria }, signal)
                 .catch(error => { signal.throwIfAborted(); return rethrow(offerFailure)(error); }),
+            // Both full-size photos stay in memory while the grade runs.
+            regrade: (listing, signal) => photoRoom(2, () => deps.regrade(searchId, listing.id, signal))
+                .catch(error => { signal.throwIfAborted(); throw reviewFailure(error); }),
             compare: async (criteria, listingIds, signal) => {
                 if (!listingIds.length) return null;
                 const compare = () => deps.compare({ searchId, criteria, listingIds }, signal);

@@ -37,6 +37,13 @@ export function listedAsDamaged(title: string, condition?: string | null): boole
     }));
 }
 
+/** The seller's own word for heavy play. "80 HP" is hit points, not a condition. */
+export function heavyPlayWord(value: string): string | undefined {
+    const text = value.replace(/(?<!\/)\b\d+\s*hp\b|\bhp\s*\d+\b/gi, "")
+        .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play|hp)\b/gi, "");
+    return /\b(?:heavily[ -]played|heavy play|hp)\b/i.exec(text)?.[0];
+}
+
 /** Buyer-facing warning. Do not convert the seller's words into a photo grade. */
 export function sellerDamageWarning(title: string, label: string | null | undefined): boolean {
     return sellerWarningText(title, label) !== null;
@@ -49,13 +56,8 @@ export function sellerWarningText(title: string, label?: string | null): string 
         const dmg = /\bdmg\b/i.test(title);
         return dmg ? "Seller’s title says “DMG” (damaged)." : "Seller’s title says “Damaged”.";
     }
-    function heavyPlay(value: string) {
-        const text = value.replace(/(?<!\/)\b\d+\s*hp\b|\bhp\s*\d+\b/gi, "")
-            .replace(/\b(?:not|no|without)\s+(?:heavily[ -]played|heavy play|hp)\b/gi, "");
-        return /\b(?:heavily[ -]played|heavy play|hp)\b/i.exec(text)?.[0];
-    }
-    if (heavyPlay(condition)) return `Seller’s condition is “${condition}”.`;
-    const word = heavyPlay(title);
+    if (heavyPlayWord(condition)) return `Seller’s condition is “${condition}”.`;
+    const word = heavyPlayWord(title);
     return word ? `Seller’s title says “${word}”${/^hp$/i.test(word) ? " (heavily played)" : ""}.` : null;
 }
 
@@ -69,4 +71,29 @@ export function sellerConditionClass(label: string | null | undefined): Conditio
     if (/\bheavily played\b|\bpoor\b/.test(value)) return "heavily-played";
     if (/\bdamaged\b/.test(value)) return "damaged";
     return null;
+}
+
+type Graded = { condition: ConditionClass | null; grade: number | null; cgcGrade?: number | null; summary: string };
+/** Best first, so a mixed title such as "HP/DMG" or "MP/HP" counts as the better of its words. */
+const BETTER_CLAIM = /\b(?:near[ -]?mint|nm|mint|excellent|lightly[ -]played|lp|moderately[ -]played|mp)\b/i;
+const NO_CLAIM = /\b(?:not|no|non|isn'?t|never)\s+(?:quite\s+)?(?:near[ -]?mint|nm|mint|lp|mp)\b/gi;
+/** The worst class a seller's own words leave open: "Heavily played" or "Damaged", from the condition field or the title. */
+export function sellerCeiling(title: string, label?: string | null): "heavily-played" | "damaged" | null {
+    const field = label ?? "", texts = [field, title].filter(text => heavyPlayWord(text) || listedAsDamaged(text));
+    if (!texts.length || texts.some(text => BETTER_CLAIM.test(text.replace(NO_CLAIM, "")))) return null;
+    return texts.some(text => heavyPlayWord(text)) ? "heavily-played" : "damaged";
+}
+
+/** A copy its seller calls Heavily played or Damaged is never shown as better than that. No seller's word raises a grade. */
+export function withinSellerCeiling<T extends Graded>(assessment: T, title: string, label?: string | null): T {
+    const ceiling = assessment.condition && assessment.grade !== null ? sellerCeiling(title, label) : null;
+    if (!ceiling) return assessment;
+    // The highest grades the photo rules allow a heavily played and a creased card.
+    const [psa, cgc] = ceiling === "damaged" ? [3, 3] : [4, 4.5];
+    const lower = ceiling === "damaged" || assessment.condition !== "damaged" ? ceiling : "damaged";
+    const cgcGrade = typeof assessment.cgcGrade === "number" ? Math.min(assessment.cgcGrade, cgc) : assessment.cgcGrade;
+    if (lower === assessment.condition && assessment.grade! <= psa && cgcGrade === assessment.cgcGrade) return assessment;
+    const reason = `The seller calls it ${ceiling.replace("-", " ")}, so it isn’t shown as better than that.`;
+    return { ...assessment, condition: lower, grade: Math.min(assessment.grade!, psa), ...(cgcGrade !== undefined && { cgcGrade }),
+        summary: assessment.summary.includes(reason) ? assessment.summary : `${assessment.summary} ${reason}`.trim() };
 }
