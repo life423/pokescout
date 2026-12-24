@@ -83,8 +83,16 @@ test("the seller's title only says which copies are graded first in a search for
         assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
 });
 
+test("a 9 with one trace of wear is kept as a near mint 8, not thrown away", () => {
+    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needs spotless corners.
+    const nine = reading("mint", 9); nine.findings = nine.findings.map(item => item.area === "corners" ? { ...item, severity: "trace" as never } : item);
+    const kept = withStrongGrade(checked(), criteria("near-mint"), nine, [2, 1]);
+    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [8, 8.5, "near-mint", true]);
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
+});
+
 test("photos the strong grader can't use are replaced by the listing's others once", async () => {
-    const two = checked(), photos = [...two.photos, { index: 3, url: "back-2.jpg" }, { index: 4, url: "corner.jpg" }], more = { ...two, photos,
+    const two = checked(), photos = [...two.photos, { index: 3, url: "back-2.jpg" }, { index: 4, url: "corner.jpg" }], more = { ...two, photos, reviewedPhotoCount: 4,
         conditionAssessment: { ...two.conditionAssessment!, findings: [...two.conditionAssessment!.findings, { area: "back" as const, detail: "Second view", severity: "none-visible" as const, photoIndices: [3] }] } };
     const asks = (role: string, ...problems: string[]) => ({ role, problems });
     // The front is photo 2 and the back photo 1.
