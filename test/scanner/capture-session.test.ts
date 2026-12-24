@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBundle, canFinishEarly, captureReducer, initialCapture, needsRetake, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
+import { buildBundle, canFinishEarly, captureReducer, initialCapture, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
 import { LAMP_PLAN } from "../../shared/scanner/capture-plan.ts";
 import { shot } from "./fixtures.ts";
