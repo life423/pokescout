@@ -1,0 +1,9 @@
+import type { Left } from "../cards-to-beat.ts";
+import { CardBack } from "./CardBack.tsx";
+
+/** The line beside "Cards to beat": what is left while the search runs, then what to know about its prices. */
+export function BeatStatus({ left, unchecked, unquoted, back }: { left?: Left; unchecked: number; unquoted: boolean; back: string }) {
+    const count = (value: number) => value.toLocaleString("en-US");
+    if (left) return left.count > 0 ? <><CardBack className={back} />{count(left.count)} {left.label}</> : "Picking the best deal";
+    return unchecked > 0 ? `${count(unchecked)} not checked` : unquoted ? "+ ship means shipping is unknown" : "Prices include shipping";
+}

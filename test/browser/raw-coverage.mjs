@@ -334,7 +334,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             const { pass, unsure } = colors;
             assert.ok(pass[1] > Math.max(pass[0], pass[2]), "accepted copies use green");
             assert.ok(unsure[0] >= unsure[1] && unsure[1] > unsure[2], "uncertain copies use amber");
-            await progress.getByRole("button", { name: /Ruled out/ }).click({ timeout: 3000 });
+            await progress.getByRole("button", { name: /ruled out/i }).click({ timeout: 3000 });
             await progress.getByRole("list", { name: "Listings ruled out" }).waitFor({ timeout: 3000 });
             await page.evaluate(() => window.removeProgress());
         }

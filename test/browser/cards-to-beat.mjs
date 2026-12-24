@@ -44,12 +44,15 @@ test("cards to beat fits every screen, never moves while the search runs and cro
                 const places = [...document.querySelectorAll('[aria-label="Cards to beat"] li')];
                 places.forEach((place, i) => {
                     const box = place.getBoundingClientRect();
-                    for (const text of place.querySelectorAll("h5, strong, small, article > div > span, article > span:first-child")) {
+                    for (const text of place.querySelectorAll("h5, strong, small, button span, article > div > span, article > span:first-child")) {
                         const range = document.createRange(); range.selectNodeContents(text);
                         for (const line of range.getClientRects()) if (line.width && (line.left < box.left - 1 || line.right > box.right + 1 || line.bottom > box.bottom + 1)) clipped.push(`${step}, spot ${i}: ${text.textContent}`);
                     }
                 });
-                return places;
+                // The phone ring's words sit under the cards; they get the section's width.
+                const section = document.querySelector('[aria-label="Cards to beat"]'), edge = section?.getBoundingClientRect();
+                for (const line of section?.querySelector("[data-stage]") ? section.querySelectorAll("p > *") : []) { const box = line.getBoundingClientRect(); if (box.left < edge.left - 1 || box.right > edge.right + 1) clipped.push(`${step}: ${line.textContent}`); }
+                return section ? [section, ...places] : places;
             };
             const draw = async (step, ms = 50) => {
                 root.render(React.createElement(SearchProgress, { stage, graded: Boolean(slab), found: 200, planned: prices.length, identified, matched, assessed, photos, listings, spots, onStop() {} }));
@@ -92,16 +95,17 @@ test("cards to beat fits every screen, never moves while the search runs and cro
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
         clipped.push(...await page.evaluate(() => window.finishSearch()));
         await shot("finished");
-        const winner = page.locator("li[data-won]");
-        assert.equal(await winner.count(), 1);
-        assert.match(await winner.innerText(), /Best deal[\s\S]*\$33/);
+        assert.equal(await page.locator("li[data-won]").count(), 1);
+        const ring = width <= 640 && !slab, winner = ring ? page.locator('[data-seat="0"][data-won]') : page.locator("li[data-won]");
+        assert.equal(await winner.count(), 1, "the winner is in front");
+        assert.match(await (ring ? page.getByRole("region", { name: "Cards to beat" }) : winner).innerText(), ring ? /\$33[\s\S]*Best deal/ : /Best deal[\s\S]*\$33/);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll at the finish");
         await page.close();
         assert.deepEqual(errors, []);
         assert.deepEqual(clipped, []);
         // A rounded line height can shift the page by one pixel; anything more counts as a move.
         const far = (a, b) => a.length !== b.length || a.some((value, i) => Math.abs(value - b[i]) > 1.5);
-        const moved = frames.filter((frame, i) => i && far(frame.boxes, frames[i - 1].boxes)).map(frame => frame.step);
+        const moved = frames.filter((frame, i) => i && far(frame.boxes, frames[i - 1].boxes)).map(frame => `${frame.step}: ${frame.boxes.slice(0, 4).map(Math.round)} after ${frames[frames.indexOf(frame) - 1].boxes.slice(0, 4).map(Math.round)}`);
         assert.deepEqual(moved, [], "spots hold their place and size");
     };
     const runs = [...SIZES.map(size => [size, "any"]), ...[SIZES[0], SIZES[2], SIZES[5], SIZES[9], SIZES[11]].flatMap(size => [[size, "mint-or-near-mint"], [size, "any", "PSA 10"]])];
@@ -110,4 +114,68 @@ test("cards to beat fits every screen, never moves while the search runs and cro
         try { await check(...run); } catch (error) { failures.push(`${run[0].join("×")} ${run[2] ?? run[1]}: ${error.message}`); }
     }));
     assert.deepEqual(failures, []);
+});
+
+test("on a phone the ring turns to a new leader, to a tap and to a swipe, and ruled-out photos open from the count", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width: 390, height: 1400 }, hasTouch: true });
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(5000);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:12px"></main>' });
+        if (url.pathname.startsWith("/favorites/")) return route.fulfill({ path: "client/public/favorites/base1-4.png" });
+        if (url.pathname === "/card-back.webp") return route.fulfill({ path: "client/public/card-back.webp" });
+        return route.continue();
+    });
+    await page.goto(origin);
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
+        const { CardsToBeat } = await import("/client/src/components/CardsToBeat.tsx");
+        const { searchSpots } = await import("/client/src/cards-to-beat.ts");
+        const root = createRoot(document.getElementById("root")), spots = searchSpots("any"), image = "/favorites/base1-4.png";
+        const cards = [["near-mint", 90], ["lightly-played", 60], ["lightly-played", 50], ["lightly-played", 70], ["moderately-played", 40], ["heavily-played", 30]];
+        const listings = cards.map(([, price], i) => ({ id: "v" + i, image, price, delivered: true }));
+        // kept: which cards have passed. Two more are always ruled out.
+        const photos = kept => [...cards.map(([condition], i) => ({ id: "v" + i, image, look: "condition", ...kept.includes(i) ? { verdict: "pass", condition } : { verdict: "busy" } })),
+            ...["Different card", "Different printing"].map((note, i) => ({ id: "x" + i, image, look: "identity", verdict: "fail", note }))];
+        window.search = kept => root.render(React.createElement(SearchProgress, { stage: "assessing", graded: false, found: 8, planned: 8, identified: 8, matched: 6, assessed: kept.length, photos: photos(kept), listings, spots, onStop() {} }));
+        window.finish = bestId => root.render(React.createElement(CardsToBeat, { spots, listings, photos: photos([0, 1, 2, 3, 4, 5]), bestId }));
+    });
+    const front = page.locator('[aria-label="Cards to beat"] button[aria-pressed="true"]');
+    const facing = async (name, step) => { try { await page.waitForFunction(name => document.querySelector('[aria-label="Cards to beat"] button[aria-pressed="true"]')?.ariaLabel.startsWith(name) && !document.getAnimations().some(a => a.id === "card-landing"), name); } catch { assert.fail(`${step}: expected ${name}, got ${await front.getAttribute("aria-label")}`); } };
+    const search = kept => page.evaluate(kept => window.search(kept), kept);
+    await search([]); await search([0]); await facing("Near mint or better, $90", "first copy");
+    await search([0, 1]); await facing("Lightly played, $60", "a new leader turns the ring");
+    await search([0, 1, 4]); await facing("Moderately played, $40", "and the next");
+    await search([0, 1, 4, 2]); await facing("Lightly played, $50", "a cheaper copy takes the top");
+    await page.getByRole("button", { name: /^Near mint or better/ }).tap(); await facing("Near mint or better", "tap");
+    await search([0, 1, 4, 2, 5]); await page.getByRole("button", { name: /^Heavy wear, \$30/ }).waitFor(); await facing("Near mint or better", "a stack turned to by hand stays in front");
+    const stage = await page.locator("[data-stage]").boundingBox();
+    const swipe = async by => { await page.mouse.move(stage.x + 180, stage.y + 90); await page.mouse.down(); await page.mouse.move(stage.x + 180 + by, stage.y + 95, { steps: 4 }); await page.mouse.up(); };
+    await swipe(-90); await facing("Lightly played", "swipe left");
+    await swipe(90); await swipe(90); await facing("Heavy wear", "swipe right wraps round");
+    await swipe(10); await facing("Heavy wear", "a nudge is not a swipe");
+
+    const count = page.getByRole("button", { name: /ruled out/ }), list = page.getByRole("list", { name: "Listings ruled out" }), top = () => page.locator("[data-stage]").evaluate(el => el.getBoundingClientRect().top);
+    await count.waitFor();
+    assert.ok((await count.boundingBox()).height >= 44);
+    const before = await top();
+    await count.tap(); await list.waitFor();
+    assert.equal(await list.getByRole("listitem").count(), 2);
+    assert.equal(await top(), before, "opening the list moves nothing");
+    if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/ruled-out-390.png" });
+    await page.evaluate(() => window.__pokescoutBack()); await list.waitFor({ state: "detached" });
+    await count.tap(); await list.waitFor(); await page.keyboard.press("Escape"); await list.waitFor({ state: "detached" });
+
+    await page.evaluate(() => window.finish("v2")); await facing("Lightly played, $50, best deal", "the winner comes to the front");
+    await page.getByRole("button", { name: /^Heavy wear/ }).tap(); await facing("Heavy wear", "other stacks can still be looked at");
+    await page.getByText("$20 less, more worn").waitFor();
+    assert.deepEqual(errors, []);
 });

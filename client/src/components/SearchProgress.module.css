@@ -21,7 +21,7 @@
 .headline h3 { font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; }
 .checkedCount { color: var(--verified); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.funnel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
+.funnel { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; color: var(--quiet-action); font-size: var(--text-sm); }
 .count { display: inline-flex; align-items: baseline; gap: 6px; }
 .count strong { color: var(--text); font-size: 1.125rem; font-weight: 700; font-stretch: 72%; font-variant-numeric: tabular-nums; }
 .arrow { align-self: center; width: 14px; height: 1px; background: var(--border-control); }
@@ -92,19 +92,33 @@
 .trayPhotos .chip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; padding: 1px 8px; overflow: hidden; border-radius: 10px; white-space: normal; text-align: center; }
 .trayPhotos li:focus-visible, .sheet li:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 8px; }
 
+/* Phones: the ruled-out count carries the pile and opens it over the panel, so nothing below moves. */
+.ruledCount { display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); margin: -9px 0; padding: 0 12px 0 8px; border: 0; border-radius: var(--radius-pill); background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.ruledCount::after { content: ""; width: 6px; height: 6px; margin-top: -4px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.ruledCount[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--border-control); color: var(--text); }
+.ruledCount[aria-expanded="true"]::after { margin-top: 4px; rotate: 225deg; }
+.ruledCount:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.ruledCount .count strong { color: var(--text-muted); }
+.ruledCount .stack { min-width: 0; min-height: 0; } .ruledCount .stack span + span { margin-left: -13px; } .ruledCount .stack img { width: 20px; height: 27px; border-radius: 3px; }
+.ruledList { position: absolute; z-index: 20; top: calc(100% + 10px); left: 0; right: 0; display: grid; gap: 14px; max-height: 340px; padding: 16px; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-card); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control), var(--lift-strong); }
+.reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.ruledList .trayPhotos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
+.ruledList .trayPhotos li { max-width: none; align-content: start; } .ruledList .trayPhotos img { width: 48px; height: 65px; opacity: .85; }
+.ruledList .trayPhotos .chip { padding: 0; border-radius: 0; background: none; box-shadow: none; white-space: normal; text-align: center; line-height: 1.25; }
+
 .stop { justify-self: start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--quiet-action); font-size: var(--text-sm); cursor: pointer; }
 .stop:hover { color: var(--text); }
 
-@media (max-width: 40rem) { .panel { padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; } .tray { padding-block: 4px; } .chips { display: none; }.stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
+@media (max-width: 40rem) { .panel { padding: 16px; } .panel:not([data-has-picks]) .headline { min-height: 59px; align-content: flex-start; } .panel:not([data-has-picks]) .funnel { min-height: 60px; align-content: flex-start; align-items: center; } .stageLabel { display: none; }.track li[aria-current="step"] .stageLabel { display: block; overflow: visible; } }
 
 @media (max-width: 26rem) { .panel:not([data-has-picks]) .headline { min-height: 84px; } }
 /* The smallest phones: the four counts keep two lines instead of growing to four. */
-@media (max-width: 22rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; font-size: var(--text-xs); white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; } }
+@media (max-width: 23rem) { .panel:not([data-has-picks]) .funnel { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 4px; font-size: var(--text-xs); white-space: nowrap; } .panel:not([data-has-picks]) .arrow { display: none; } .ruledCount { gap: 5px; padding: 0 8px 0 6px; } .ruledCount .count { gap: 4px; } .ruledCount .stack span + span { margin-left: -15px; } }
 
 /* Hover or focus a photo for a larger look. */
 .sheet li { cursor: zoom-in; }
 .sheet li:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-.preview { position: absolute; z-index: 6; translate: 0 -100%; width: 190px; aspect-ratio: 3 / 4; margin-left: -95px; border-radius: 12px; overflow: hidden; pointer-events: none;
+.preview { position: absolute; z-index: 21; translate: 0 -100%; width: 190px; aspect-ratio: 3 / 4; margin-left: -95px; border-radius: 12px; overflow: hidden; pointer-events: none;
     background: var(--surface-image); box-shadow: var(--lift-strong), 0 0 0 1px var(--sheen); animation: grow 200ms var(--ease-out) both; transform-origin: bottom center; }
 .preview img { width: 100%; height: 100%; object-fit: contain; }
 .previewNote { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 8px; background: color-mix(in oklch, var(--bg) 82%, transparent);

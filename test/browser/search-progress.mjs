@@ -95,6 +95,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         const mid = await landing.boundingBox();
         await capture("transfer");
         await page.evaluate(() => window.flight.finish());
+        await page.waitForFunction(() => !document.querySelector("[data-rest]"));
         const end = await landing.boundingBox();
         assert.ok(start.y < mid.y && mid.y < end.y);
         await page.getByText("1 copy", { exact: true }).waitFor();
@@ -105,7 +106,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         await page.emulateMedia({ reducedMotion: "reduce" });
         await update(["pass", "pass", "fail"]);
         await page.locator('[data-copy="0:v1|1|0"][data-lead]').waitFor();
-        await page.getByText("$35", { exact: true }).waitFor();
+        await page.getByText("$35", { exact: true }).first().waitFor();
         assert.equal(await flights(), 0);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await capture("landed");

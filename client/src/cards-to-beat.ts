@@ -2,6 +2,8 @@
 import type { RawConditionFilter } from "../../shared/card-search.ts";
 import { isKept, type CheckedPhoto, type PricedListing } from "./search-progress-view.ts";
 
+export const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: value % 1 ? 2 : 0 }).format(value);
+
 /** One place to win. conditions are the photo conditions that compete for it, or null when every kept copy does. */
 export interface Spot { name: string; conditions: readonly string[] | null }
 /** price is the delivered total when delivered, else the listed price with shipping still unknown. */
@@ -45,6 +47,13 @@ export interface Left { count: number; label: string }
 export function isBeaten(stacks: Copy[][], spot: number): boolean {
     const leader = stacks[spot]?.[0];
     return Boolean(leader?.delivered) && stacks.slice(0, spot).some(([rival]) => rival?.delivered && rival.price < leader!.price);
+}
+
+/** How a leader's price and condition compare with the winner's. The gap needs two delivered prices. */
+export function compare(lead: Copy, winner: Copy): { price: string; condition: string } | null {
+    if (!winner.delivered || !lead.delivered) return null;
+    const gap = Math.round((lead.price - winner.price) * 100) / 100;
+    return { price: gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`, condition: lead.spot < winner.spot ? "better card" : "more worn" };
 }
 
 /** What the search still has to look at: first looks at every listing, then condition checks of the copies that match.

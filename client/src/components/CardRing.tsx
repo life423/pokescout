@@ -1,0 +1,103 @@
+import { useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { compare, isBeaten, keptCopies, money, stackCopies, type Copy } from "../cards-to-beat.ts";
+import { Price, keyOf, takeoff, useLandings, type Fly } from "../card-landing.tsx";
+import { fallBack, largerPhoto } from "../listing-photo.ts";
+import { BeatStatus } from "./BeatStatus.tsx";
+import type { CardsToBeatProps } from "./CardsToBeat.tsx";
+import styles from "./CardRing.module.css";
+
+// Cards to beat on a phone: the same stacks, on a ring. The one in front is large enough to see. When a cheaper copy takes
+// the top of a stack the ring turns to it; a swipe or a tap on a price turns it by hand, and it then stays put until the
+// search has its winner.
+const SHORT: Record<string, string> = { "Near mint or better": "NM+", "Near mint": "NM", "Lightly played": "LP", "Moderately played": "MP", "Heavily played": "HP", "Heavy wear": "Heavy" };
+/** Copies drawn in each stack. */
+const DRAWN = 5;
+const SWIPE_PX = 28;
+
+/** The copy in flight is drawn over the ring, and lands where its stack rests once the ring has turned. */
+const fly: Fly = (section, target, id) => {
+    const stage = target.parentElement!.getBoundingClientRect(), height = target.offsetHeight, { from, seen, source } = takeoff(section, id);
+    const at = (box: { left: number; top: number; width: number; height: number }) => ({ x: box.left + box.width / 2 - stage.left - stage.width / 2, y: box.top + box.height / 2 - stage.top - target.offsetTop - height / 2, scale: box.height / height });
+    const start = from ? at(from) : { x: 0, y: -height * .7, scale: .6 }, end = at(section.querySelector("[data-rest]")!.getBoundingClientRect());
+    const pose = (x: number, y: number, scale: number, turn = 0, tilt = 0) => `translate(${x}px, ${y}px) scale(${scale}) rotateY(${turn}deg) rotateZ(${tilt}deg)`;
+    const lift: Keyframe[] = [{ transform: pose(start.x, start.y, start.scale), opacity: seen ? 1 : 0, easing: "ease-out" },
+        { offset: .18, transform: pose(start.x, start.y - 12, start.scale * 1.1, 0, -3), opacity: 1, easing: "cubic-bezier(.5,0,.2,1)" }];
+    const leads = target.dataset.lead !== undefined;
+    const card = target.animate(leads
+        ? [...lift, { offset: .8, transform: pose(end.x, end.y - 10, end.scale * 1.08, -16, 2), easing: "cubic-bezier(.3,0,.3,1)" }, { transform: pose(end.x, end.y, end.scale), opacity: 1 }]
+        // Not the cheapest: it tips away over the stack and slips in behind.
+        : [...lift, { offset: .74, transform: pose(end.x + 10, end.y - height * end.scale * .42, end.scale * .9, 22, 6), opacity: 1 }, { transform: pose(end.x + 8, end.y - 8, end.scale * .86, 30, 4), opacity: 0 }],
+    { duration: leads ? 760 : 700, id: "card-landing", fill: "forwards" });
+    return { card, source };
+};
+
+export function CardRing({ spots, listings, photos, left, bestId, unchecked = 0 }: CardsToBeatProps) {
+    const section = useRef<HTMLElement>(null), count = spots.length;
+    const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
+    const { placed, arriving } = useLandings(copies, count, section, fly);
+    const winner = left ? null : bestId;
+    const stacks = stackCopies(copies.filter(copy => placed.has(keyOf(copy))), count, winner);
+    const landed = stacks.map(stack => stack.filter(copy => keyOf(copy) !== arriving));
+    const crowned = winner ? landed.map(stack => stack[0]).find(copy => copy?.id === winner) : undefined;
+
+    // held: turned by hand. Whatever deserves the front takes it as it changes, so a later turn by hand is never undone by the same event.
+    const [{ front, held, cause }, setTurn] = useState({ front: 0, held: false, cause: "" });
+    const flying = copies.find(copy => keyOf(copy) === arriving), leads = flying !== undefined && stacks[flying.spot]![0] === flying;
+    const next = crowned ? { spot: crowned.spot, cause: "won " + crowned.id }
+        : leads ? { spot: flying.spot, cause: "leads " + flying.id }
+        : landed[front]!.length ? null : { spot: landed.findIndex(stack => stack.length), cause: "filled" };
+    if (next && next.spot >= 0 && next.cause !== cause && (crowned || !held)) setTurn({ front: next.spot, held: false, cause: next.cause });
+    const turnTo = (spot: number) => setTurn({ front: (spot + count) % count, held: true, cause });
+    /** 0 is in front, 1 and -1 beside it, 2 at the back. */
+    const seat = (spot: number) => { const steps = (spot - front + count) % count; return steps === count - 1 && count > 2 ? -1 : steps; };
+
+    // A finger on the front card tilts it and moves the light across the foil.
+    const swipe = useRef<number | null>(null);
+    const light = (event: PointerEvent<HTMLElement>) => {
+        const box = event.currentTarget.getBoundingClientRect(), x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+        for (const [name, value] of [["--tilt-x", `${(.5 - y) * 16}deg`], ["--tilt-y", `${(x - .5) * 30}deg`], ["--light-x", `${x * 100}%`], ["--light-y", `${y * 100}%`], ["--lit", "1"]] as const) event.currentTarget.style.setProperty(name, value);
+    };
+    const settle = (event: PointerEvent<HTMLElement>) => { swipe.current = null; for (const name of ["--tilt-x", "--tilt-y", "--lit"]) event.currentTarget.style.removeProperty(name); };
+
+    const lead = landed[front]![0], size = landed[front]!.length, won = crowned !== undefined && lead === crowned;
+    const gap = lead && crowned && !won ? compare(lead, crowned) : null;
+    return <section ref={section} className={styles.ring} aria-label="Cards to beat">
+        <div className={styles.head}>
+            <h4>Cards to beat</h4>
+            <p><BeatStatus left={left} unchecked={unchecked} unquoted={landed.some(stack => stack[0]?.delivered === false)} back={styles.back} /></p>
+        </div>
+        <div className={styles.stage} data-stage data-pair={count === 2 || undefined} aria-hidden="true" onPointerDown={event => { swipe.current = event.clientX; light(event); }} onPointerMove={light} onPointerLeave={settle} onPointerCancel={settle}
+            onPointerUp={event => {
+                const moved = swipe.current === null ? 0 : event.clientX - swipe.current;
+                if (Math.abs(moved) > SWIPE_PX) turnTo(front + (moved < 0 ? 1 : -1));
+                settle(event);
+            }}>
+            {spots.map(({ name }, spot) => <div key={name} className={styles.seat} data-seat={seat(spot)} data-won={crowned?.spot === spot || undefined}>
+                <div className={styles.stack}>
+                    {!landed[spot]!.length && <span className={styles.empty} />}
+                    {landed[spot]!.slice(0, DRAWN).map((copy, i) => <Photo key={copy.id} copy={copy} lead={i === 0} style={{ "--i": i } as CSSProperties} />)}
+                    {landed[spot]!.length > 0 && <span className={styles.foil} />}
+                </div>
+            </div>)}
+            {flying && <><span className={styles.seat} data-rest data-seat={seat(flying.spot)} /><Photo copy={flying} lead={leads} className={styles.flight} /></>}
+        </div>
+        <div className={styles.now}>
+            <p>{lead && <Price key={front} value={lead.price} />}<span>{spots[front]!.name}</span></p>
+            <p>{won ? <em>✓ Best deal</em> : !lead ? left ? "None yet" : "None found"
+                : [!lead.delivered && "+ ship", isBeaten(landed, front) ? "A better card costs less" : gap ? `${gap.price}, ${gap.condition}` : size === 1 ? "1 copy" : `Cheapest of ${size}`].filter(Boolean).join(" · ")}</p>
+        </div>
+        <ul className={styles.prices} style={{ "--spots": count } as CSSProperties}>
+            {spots.map(({ name }, spot) => {
+                const top = landed[spot]![0], best = crowned?.spot === spot;
+                return <li key={name} data-won={best || undefined}><button type="button" aria-label={[name, top ? `${money(top.price)}${top.delivered ? "" : " plus shipping"}` : "none yet", best && "best deal"].filter(Boolean).join(", ")} aria-pressed={spot === front} data-beaten={!best && isBeaten(landed, spot) || undefined} onClick={() => turnTo(spot)}>
+                    <span>{SHORT[name] ?? name}{top && !top.delivered && " + ship"}</span>{top ? <Price value={top.price} /> : <strong>–</strong>}
+                </button></li>;
+            })}
+        </ul>
+    </section>;
+}
+
+function Photo({ copy, lead, className, style }: { copy: Copy; lead: boolean; className?: string; style?: CSSProperties }) {
+    return <img data-copy={keyOf(copy)} data-lead={lead || undefined} className={className} style={style} src={copy.image} srcSet={`${copy.image} 170w, ${largerPhoto(copy.image)} 375w`} sizes="140px"
+        alt="" draggable={false} decoding="async" referrerPolicy="no-referrer" onError={event => fallBack(event.currentTarget, copy.image)} />;
+}

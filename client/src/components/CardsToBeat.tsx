@@ -1,95 +1,49 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { isBeaten, keptCopies, stackCopies, type Copy, type Left, type Spot } from "../cards-to-beat.ts";
+import { useMemo, useRef, type CSSProperties } from "react";
+import { compare, isBeaten, keptCopies, stackCopies, type Copy, type Left, type Spot } from "../cards-to-beat.ts";
 import type { CheckedPhoto, PricedListing } from "../search-progress-view.ts";
 import { fallBack, largerPhoto } from "../listing-photo.ts";
-import { reducedMotion, useRolling } from "../motion.ts";
+import { usePhone } from "../phone.ts";
+import { Price, keyOf, takeoff, useLandings, type Fly } from "../card-landing.tsx";
 import { CardBack } from "./CardBack.tsx";
+import { BeatStatus } from "./BeatStatus.tsx";
+import { CardRing } from "./CardRing.tsx";
 import styles from "./CardsToBeat.module.css";
 
 // Cards to beat: one spot per condition, held by its cheapest checked copy. A cheaper copy flies in and takes the spot;
 // the rest stack behind it. Spots are only leaders so far. The mint crown waits until every listing is checked.
-const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: value % 1 ? 2 : 0 }).format(value);
 /** Copies shown behind the leader. One more is drawn invisibly, so a copy pushed off the back fades out. */
 const BEHIND = 3;
-/** With more copies than this waiting to land, only new leaders still fly; the rest join their stacks at once, so the table keeps up with the search. */
-const MAX_WAITING = 3;
-const keyOf = (copy: Copy) => `${copy.spot}:${copy.id}`;
-
-function Price({ value }: { value: number }) {
-    const shown = useRolling(value, 500);
-    return <strong className={styles.price}>{money(Math.abs(shown - value) < .005 ? value : value < 20 ? Math.round(shown * 100) / 100 : Math.round(shown))}</strong>;
-}
-
-/** Copies take their places one at a time, or together with the next new leader when many are waiting. arriving is the one in flight: its picture is in the stack, its price is not in the words yet. */
-function useLandings(copies: Copy[], spots: number, section: React.RefObject<HTMLElement | null>) {
-    // Whatever is here on the first render is already in place.
-    const [placed, setPlaced] = useState<ReadonlySet<string>>(() => new Set(copies.map(keyOf)));
-    const [arriving, setArriving] = useState<string | null>(null);
-    const batch = useRef<string[]>([]);
-    const waiting = copies.map(keyOf).filter(key => !placed.has(key));
-    const gone = arriving !== null && !copies.some(copy => keyOf(copy) === arriving);
-
-    useLayoutEffect(() => {
-        if (gone) { setArriving(null); return; }
-        if (arriving !== null || !waiting.length) return;
-        const still = reducedMotion() || document.hidden, busy = waiting.length > MAX_WAITING;
-        const leaders = new Set(stackCopies(copies, spots).map(stack => stack[0] && keyOf(stack[0])));
-        const flying = still ? undefined : busy ? waiting.find(key => leaders.has(key)) : waiting[0];
-        batch.current = still ? waiting : busy ? waiting.filter(key => !leaders.has(key)) : [];
-        setPlaced(new Set([...placed, ...batch.current, ...flying ? [flying] : []]));
-        if (flying) setArriving(flying);
-    }, [waiting.join("|"), arriving, gone]);
-
-    useLayoutEffect(() => {
-        for (const key of batch.current.splice(0)) card(section.current, key)?.animate({ opacity: [0, 1] }, 200);
-    }, [placed]);
-
-    useLayoutEffect(() => {
-        if (arriving === null) return;
-        const flight = fly(section.current, arriving);
-        if (!flight) { setArriving(null); return; }
-        flight.card.onfinish = () => setArriving(null);
-        return () => { flight.card.onfinish = null; flight.card.cancel(); flight.source?.cancel(); };
-    }, [arriving]);
-    return { placed, arriving: gone ? null : arriving };
-}
-const card = (section: HTMLElement | null, key: string) => section?.querySelector<HTMLElement>(`[data-copy="${CSS.escape(key)}"]`) ?? null;
-
-/** Where a copy starts when its photo has already moved past the end of the photo row, relative to its spot. */
-const fromRowEnd = (row: DOMRect, box: DOMRect) => ({ x: row.right - 44 - box.left - box.width / 2, y: row.top + row.height / 2 - box.top - box.height / 2, scale: 44 / box.width });
-
 /** Lifts the checked photo out of the row above and sets it down on its spot: on top when it leads, else around the back. */
-function fly(section: HTMLElement | null, key: string) {
-    const target = card(section, key);
-    if (!section || !target) return null;
-    const box = target.parentElement!.getBoundingClientRect(), leads = target.dataset.lead !== undefined;
-    const row = section.parentElement?.querySelector<HTMLElement>("[data-inspection-row]"), edge = row?.getBoundingClientRect();
-    const source = row?.querySelector<HTMLElement>(`[data-photo-id="${CSS.escape(key.slice(key.indexOf(":") + 1))}"] img`), from = source?.getBoundingClientRect();
-    // A photo that has moved past the end of the row starts from where the row fades out. With no row on screen, the copy drops in from just above its spot.
-    const seen = from && edge && from.width > 0 && from.left >= edge.left && from.right < edge.left + edge.width * .92 && from.bottom > 0 && from.top < innerHeight;
-    const start = seen ? { x: from.left + from.width / 2 - box.left - box.width / 2, y: from.top + from.height / 2 - box.top - box.height / 2, scale: from.width / box.width }
-        : edge && edge.bottom > 0 && edge.top < innerHeight ? fromRowEnd(edge, box) : { x: 0, y: -box.height * .6, scale: .9 };
+const fly: Fly = (section, target, id) => {
+    const box = target.parentElement!.getBoundingClientRect(), leads = target.dataset.lead !== undefined, { from, seen, source } = takeoff(section, id);
+    const start = from ? { x: from.left + from.width / 2 - box.left - box.width / 2, y: from.top + from.height / 2 - box.top - box.height / 2, scale: from.width / box.width }
+        : { x: 0, y: -box.height * .6, scale: .9 };
     const at = (x: number, y: number) => `${x}px ${y}px`, tilt = start.x > 0 ? -5 : 5;
     const lift: Keyframe[] = [{ translate: at(start.x, start.y), scale: start.scale, rotate: "0deg", opacity: seen ? 1 : 0, filter: "none", zIndex: 20, easing: "ease-out" },
         { offset: .16, translate: at(start.x, start.y - 10), scale: start.scale * 1.08, rotate: `${tilt / 2}deg`, opacity: 1, filter: "none", zIndex: 20, easing: "cubic-bezier(.5,0,.2,1)" }];
     const over = { translate: at(14, -box.height * .52), scale: .96, rotate: "7deg", filter: "none" };
-    const flight = target.animate(leads
+    const card = target.animate(leads
         ? [...lift, { offset: .8, translate: "0px -6px", scale: 1.06, rotate: `${tilt / 4}deg`, zIndex: 20, easing: "cubic-bezier(.3,0,.3,1)" }, { zIndex: 20 }]
         // Not the cheapest: it rises over the stack, passes behind it and drops into place.
         : [...lift, { ...over, offset: .62, zIndex: 20, easing: "ease-in-out" }, { ...over, offset: .63, zIndex: 0, easing: "cubic-bezier(.3,0,.2,1)" }, { zIndex: 0 }],
     { duration: leads ? 640 : 760, id: "card-landing" });
-    const dim = seen ? source!.animate([{ filter: "brightness(.3)" }, { filter: "brightness(.3)", offset: .75 }, { filter: "none" }], 700) : undefined;
-    return { card: flight, source: dim };
-}
+    return { card, source };
+};
 
 /** left: what is still unchecked while the search runs; leave it out once the search is over and bestId names its winner.
  * unchecked: listings a finished search never reached. */
-export function CardsToBeat({ spots, listings, photos, left, bestId, unchecked = 0 }: {
-    spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number;
-}) {
+export interface CardsToBeatProps { spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null; unchecked?: number }
+
+/** Phones have no room for several stacks side by side, so there they turn on a ring. */
+export function CardsToBeat(props: CardsToBeatProps) {
+    const phone = usePhone();
+    return phone && props.spots.length > 1 ? <CardRing {...props} /> : <SpotRow {...props} />;
+}
+
+function SpotRow({ spots, listings, photos, left, bestId, unchecked = 0 }: CardsToBeatProps) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);
-    const { placed, arriving } = useLandings(copies, spots.length, section);
+    const { placed, arriving } = useLandings(copies, spots.length, section, fly);
     const winner = left ? null : bestId;
     const stacks = stackCopies(copies.filter(copy => placed.has(keyOf(copy))), spots.length, winner);
     const landed = stacks.map(stack => stack.filter(copy => keyOf(copy) !== arriving));
@@ -99,8 +53,7 @@ export function CardsToBeat({ spots, listings, photos, left, bestId, unchecked =
     return <section ref={section} className={styles.section} data-finished={!left || undefined} aria-label="Cards to beat">
         <div className={styles.head}>
             <h4>Cards to beat</h4>
-            <p>{!left ? unchecked > 0 ? `${unchecked.toLocaleString("en-US")} not checked` : unquoted ? "+ ship means shipping is unknown" : "Prices include shipping"
-                : left.count > 0 ? <><CardBack className={styles.miniBack} />{left.count.toLocaleString("en-US")} {left.label}</> : "Picking the best deal"}</p>
+            <p><BeatStatus left={left} unchecked={unchecked} unquoted={unquoted} back={styles.miniBack} /></p>
         </div>
         <div className={styles.table}>
             {left && <div className={styles.deck} data-empty={left.count === 0 || undefined} aria-hidden="true">
@@ -126,9 +79,9 @@ export function CardsToBeat({ spots, listings, photos, left, bestId, unchecked =
                                 {won && <span className={styles.sheen} />}
                             </span>
                             <div className={styles.facts}>{lead ? <>
-                                <span className={styles.total}><Price value={lead.price} />{!lead.delivered && <small>+ ship</small>}</span>
+                                <span className={styles.total}><Price className={styles.price} value={lead.price} />{!lead.delivered && <small>+ ship</small>}</span>
                                 <span className={styles.count}>{count === 1 ? "1 copy" : <><span className={styles.wide}>{won ? "Best" : "Cheapest"} of {count}</span><span className={styles.narrow}>{count} copies</span></>}</span>
-                                <Note lead={lead} beaten={beaten} crowned={won ? undefined : crowned} />
+                                {beaten ? <span key="beaten" className={styles.note}>A better card costs less</span> : !won && <Note lead={lead} crowned={crowned} />}
                             </> : <span className={styles.count}>None {left ? "yet" : "found"}</span>}</div>
                         </article>
                     </li>;
@@ -138,10 +91,8 @@ export function CardsToBeat({ spots, listings, photos, left, bestId, unchecked =
     </section>;
 }
 
-/** Why this spot didn't win, in a few words. The gap needs two delivered prices. */
-function Note({ lead, beaten, crowned }: { lead: Copy; beaten: boolean; crowned?: Copy }) {
-    if (beaten) return <span key="beaten" className={styles.note}>A better card costs less</span>;
-    if (!crowned?.delivered || !lead.delivered) return null;
-    const gap = Math.round((lead.price - crowned.price) * 100) / 100, better = lead.spot < crowned.spot;
-    return <span key="gap" className={styles.note}>{gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`}<span className={styles.wide}>, {better ? "better card" : "more worn"}</span></span>;
+/** How this spot's leader compares with the winner. */
+function Note({ lead, crowned }: { lead: Copy; crowned?: Copy }) {
+    const gap = crowned && compare(lead, crowned);
+    return gap ? <span key="gap" className={styles.note}>{gap.price}<span className={styles.wide}>, {gap.condition}</span></span> : null;
 }

@@ -3,7 +3,9 @@ import { STAGES, STAGE_INDEX, type SearchStage } from "../search-stages.ts";
 import { ruledOut, ruledOutReasons, type CheckedPhoto, type PricedListing } from "../search-progress-view.ts";
 import { leftToCheck, type Spot } from "../cards-to-beat.ts";
 import { fallBack, largerPhoto } from "../listing-photo.ts";
+import { useBack } from "../back.ts";
 import { reducedMotion, useRolling } from "../motion.ts";
+import { usePhone } from "../phone.ts";
 import { InspectionLens } from "./InspectionLens.tsx";
 import { CardsToBeat } from "./CardsToBeat.tsx";
 import styles from "./SearchProgress.module.css";
@@ -114,7 +116,14 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const hover = (photo: CheckedPhoto) => ({ tabIndex: 0, "aria-label": photo.verdict === "busy" ? taskLabel(photo) : photo.note,
         onMouseEnter: (event: { currentTarget: HTMLElement }) => show(photo, event.currentTarget), onFocus: (event: { currentTarget: HTMLElement }) => show(photo, event.currentTarget),
         onMouseLeave: () => setPreview(null), onBlur: () => setPreview(null) });
+    // Phones have no room for a separate tray, so the count itself opens the ruled-out photos over the panel.
+    const inCounts = usePhone() && !hasPicks, openCount = inCounts && trayOpen && tray.length > 0;
+    useBack(openCount, () => setTrayOpen(false), panel);
     const thumbnail = (photo: CheckedPhoto, size = 44) => <img src={photo.image} alt="" width={size} height={Math.round(size * 60 / 44)} loading="lazy" decoding="async" referrerPolicy="no-referrer" />;
+    const chip = ({ note, count }: { note: string; count: number }) => <span key={note} className={styles.chip}><span aria-hidden="true">−</span> {note} <b>{count}</b></span>;
+    const trayPhotos = <ul className={styles.trayPhotos} aria-label="Listings ruled out">
+        {tray.slice(0, TRAY_SIZE).map(photo => <li key={photo.id} {...hover(photo)}>{thumbnail(photo, 36)}<span className={styles.chip}>{photo.note}</span></li>)}
+    </ul>;
     return <div ref={panel} className={styles.panel} data-has-picks={hasPicks || undefined}>
         <p className={styles.visuallyHidden} role="status">{headline}</p>
         <ol className={styles.track} aria-label="Search progress">
@@ -126,12 +135,16 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
             })}
         </ol>
         <div className={styles.headline}><h3 aria-hidden="true">{headline}</h3>{progressCount && <span className={styles.checkedCount}>{progressCount}</span>}</div>
-        {found > 0 && <p className={styles.funnel}>
+        {found > 0 && <div className={styles.funnel} onKeyDown={event => { if (event.key === "Escape") setTrayOpen(false); }}>
             <Count color="var(--stage-search)" value={found} label="on eBay" />
             {!graded && (stage !== "searching" || identified > 0) && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--stage-confirm)" value={matched} label="possible matches" /></>}
             {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--verified)" value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
-            {tray.length > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--text-muted)" value={tray.length} label="ruled out" /></>}
-        </p>}
+            {tray.length > 0 && (inCounts ? <button type="button" className={styles.ruledCount} aria-expanded={openCount} onClick={() => setTrayOpen(!trayOpen)}>
+                <span className={styles.stack} aria-hidden="true">{tray.slice(0, 2).map(photo => <span key={photo.id}>{thumbnail(photo, 20)}</span>)}</span>
+                <span className={styles.count}><strong key={tray.length} className={styles.trayCount}>{tray.length.toLocaleString("en-US")}</strong>ruled out</span>
+            </button> : <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--text-muted)" value={tray.length} label="ruled out" /></>)}
+            {openCount && <div className={styles.ruledList}><div className={styles.reasons}>{reasons.map(chip)}</div>{trayPhotos}</div>}
+        </div>}
         {photos.length > 0 && <div className={styles.inspection}>
             <div className={styles.listings}>
                 <ul data-inspection-row className={styles.sheet} aria-label="Seller photos being checked">
@@ -141,16 +154,14 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
                     </li>)}
                 </ul>
                 {/* Here from the start, so the first ruled-out copy does not push cards to beat down. */}
-                {!hasPicks && <div className={styles.tray}>
+                {!hasPicks && !inCounts && <div className={styles.tray}>
                     <button type="button" className={styles.trayToggle} aria-expanded={trayOpen} disabled={!tray.length} onClick={() => setTrayOpen(!trayOpen)}>
                         <span className={styles.stack} aria-hidden="true">{tray.slice(0, 2).map(photo => <span key={photo.id}>{thumbnail(photo, 30)}</span>)}</span>
                         <span className={styles.trayTitle}>Ruled out · <strong key={tray.length} className={styles.trayCount}>{tray.length.toLocaleString("en-US")}</strong></span>
-                        <span className={styles.chips}>{reasons.slice(0, 3).map(({ note, count }) => <span key={note} className={styles.chip}><span aria-hidden="true">−</span> {note} <b>{count}</b></span>)}</span>
+                        <span className={styles.chips}>{reasons.slice(0, 3).map(chip)}</span>
                         {tray.length > 0 && <span className={styles.trayAction}>{trayOpen ? "Close tray" : "Open tray"}</span>}
                     </button>
-                    {trayOpen && <ul className={styles.trayPhotos} aria-label="Listings ruled out">
-                        {tray.slice(0, TRAY_SIZE).map(photo => <li key={photo.id} {...hover(photo)}>{thumbnail(photo, 36)}<span className={styles.chip}>{photo.note}</span></li>)}
-                    </ul>}
+                    {trayOpen && trayPhotos}
                 </div>}
             </div>
             {lensPhoto && <InspectionLens photo={lensPhoto} reviewing={reviewing} src={largerPhoto(lensPhoto.image)} onError={image => fallBack(image, lensPhoto.image)} />}
