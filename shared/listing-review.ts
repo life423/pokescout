@@ -64,6 +64,8 @@ export interface ListingReview {
     listingId: string;
     /** Visibility signal only. It cannot establish damage or lower a grade. */
     backBorderRisk?: "unresolved" | "interrupted";
+    /** The condition comes from the stronger AI's grade, not from the full check's own. */
+    strongGrade?: boolean;
     /** Authoritative getItem snapshot, independent of the AI's inspected photos. */
     listingSnapshot?: SearchListing;
     /** Fresh seller/structure/condition/quote checks stopped this row before AI. */
