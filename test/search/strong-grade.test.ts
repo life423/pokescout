@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseCardSearch } from "../../server/search/card-search.ts";
-import { confirmedCard, createStrongGrader, sellerSaysOutside, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
+import { confirmedCard, createStrongGrader, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import { clearStampArea } from "./printing-fixture.ts";
@@ -69,4 +69,16 @@ test("only plain words from the seller put a copy outside the searched condition
     for (const [title, label, condition, outside] of [["Pikachu 58/102 MP", null, "near-mint", true], ["Pikachu 58/102 Holo", "Heavily played (Poor)", "near-mint", true], ["Pikachu Damaged", null, "exclude-damaged", true],
         ["Pikachu HP", null, "heavily-played", false], ["Pikachu 60 HP", null, "near-mint", false], ["Pikachu LP/MP", null, "near-mint", false], ["Pikachu 58/102", null, "near-mint", false], ["Pikachu Damaged", null, "any", false]] as const)
         assert.equal(sellerSaysOutside(title, label, { condition }), outside, `${title} ${label} ${condition}`);
+});
+
+test("the seller's title only says which copies are graded first in a search for one condition", () => {
+    for (const [title, label, condition, within] of [["Nidoking 11/102 NM", null, "near-mint", true], ["Near Mint Nidoking 11/102", null, "mint", true],
+        ["Nidoking 11/102 NM", null, "any", false], ["Nidoking 11/102 NM", null, "exclude-damaged", false], ["Nidoking 11/102", "Near mint or better", "near-mint", false],
+        ["Nidoking 11/102 LP/NM", null, "near-mint", false], ["Nidoking 11/102 LP/NM", null, "lightly-played-or-better", true], ["Nidoking not near mint", null, "near-mint", false],
+        ["Nidoking 11/102 NM creased", null, "near-mint", false], ["Nidoking LP", null, "lightly-played", true], ["Nidoking NM", null, "lightly-played", false],
+        ["Nidoking 90 HP", null, "heavily-played", false], ["Nidoking Damaged", null, "damaged", true]] as const)
+        assert.equal(sellerSaysWithin(title, label, { condition }), within, `${title} ${label} ${condition}`);
+    for (const [title, condition, outside] of [["Nidoking CREASED 11/102", "near-mint", true], ["Nidoking CREASED 11/102", "any", false],
+        ["Nidoking CREASED 11/102", "damaged", false], ["Nidoking no creases NM", "near-mint", false]] as const)
+        assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
 });

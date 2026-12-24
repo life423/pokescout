@@ -10,7 +10,7 @@ import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
 import { titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
-import { confirmedCard, sellerNamesDamage, sellerSaysOutside, STRONG_GRADE_COPIES, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
+import { confirmedCard, LIKELY_GRADE_COPIES, sellerNamesDamage, sellerSaysOutside, sellerSaysWithin, STRONG_GRADE_COPIES, STRONG_GRADE_WORKERS } from "./strong-grade.ts";
 
 /** Delivered prices, in cents, of the copies a search confirmed as the right card. Once as many as the strong
  * grader takes are cheaper than a copy, that copy can no longer be graded, so its own checks are skipped. */
@@ -264,19 +264,24 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             events.reviewed(listing.id, reviews[listing.id]!, completed);
         }, listing => events.started(listing.id), signal, failed, () => reviewLimited || reviewTimedOut, workers);
     };
-    // Copies whose seller says they are outside the searched condition are graded last, so they don't count.
-    const confirmed = new Map<string, number>();
+    // Copies that are graded last or never don't count. In a search for one condition, copies said to have it are counted apart.
+    const confirmed = new Map<string, number>(), confirmedLikely = new Map<string, number>();
+    const likely = (listing: SearchListing) => sellerSaysWithin(listing.title, listing.condition, criteria);
+    const byPromise = (a: SearchListing, b: SearchListing) => Number(likely(b)) - Number(likely(a)) || byLowestCost(a, b);
     const recordConfirmed = (listing: SearchListing) => {
         const review = reviews[listing.id]?.result, total = review?.refreshedTerms?.total;
-        if (total != null && confirmedCard(review, criteria) && !sellerSaysOutside(listing.title, listing.condition, criteria)) confirmed.set(listing.id, Math.round(total * 100));
-        else confirmed.delete(listing.id);
+        confirmed.delete(listing.id); confirmedLikely.delete(listing.id);
+        if (total != null && confirmedCard(review, criteria) && !sellerNamesDamage([listing.title]) && !sellerSaysOutside(listing.title, listing.condition, criteria))
+            (likely(listing) ? confirmedLikely : confirmed).set(listing.id, Math.round(total * 100));
     };
     all.forEach(recordConfirmed);
-    const cheaperThan = (listing: SearchListing) => graded || replaySavedAiOnly() ? 0 : confirmedCheaper(confirmed.values(), atLeast(listing).total);
-    const enoughCheaper = (listing: SearchListing) => cheaperThan(listing) >= STRONG_GRADE_COPIES;
+    const cheaperThan = (listing: SearchListing) => graded || replaySavedAiOnly() ? 0 : confirmedCheaper((likely(listing) ? confirmedLikely : confirmed).values(), atLeast(listing).total);
+    /** The strong grades open to a copy's group. The other copies get what the likely ones confirmed so far leave over. */
+    const gradesFor = (listing: SearchListing) => likely(listing) ? LIKELY_GRADE_COPIES : STRONG_GRADE_COPIES - Math.min(LIKELY_GRADE_COPIES, confirmedLikely.size);
+    const enoughCheaper = (listing: SearchListing) => cheaperThan(listing) >= gradesFor(listing);
     /** Full checks to have underway for the next waiting copy: a few more than the grader still needs, so that
      * dearer copies don't start while cheaper ones are still being confirmed. */
-    const checksWanted = (next: SearchListing) => Math.min(conditionWorkers, Math.max(1, 2 * (STRONG_GRADE_COPIES - cheaperThan(next))));
+    const checksWanted = (next: SearchListing) => Math.min(conditionWorkers, Math.max(1, 2 * (gradesFor(next) - cheaperThan(next))));
     const looksUpDelivery = () => Boolean(services.recover && data.shippingDestination && criteria.set && criteria.number);
     /** Matching copies eBay gave no delivery cost for. Their photos are checked like any other copy's,
      * at the item price, and only those good enough to be a pick spend a delivery lookup. */
@@ -325,7 +330,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
     };
     const assess = async (queue: SearchListing[], quiet = false) => {
-        const pending = [...queue].sort(byLowestCost).filter(listing => {
+        const pending = [...queue].sort(byPromise).filter(listing => {
             if (failedListings.has(listing.id) || reviews[listing.id]?.unresolvedStage ||
                 options.restored && options.seed?.[listing.id]?.result?.mode === "deep") return false;
             if (attemptedConditions.has(JSON.stringify([listing.id, criteria]))) return false;
@@ -372,7 +377,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 if (!receipt || plausibleIdentity(receipt)) identities.push(listing);
             }
             // Reorder only waiting work when another page arrives. Keep both title groups in price order.
-            if (seen.size > prior && criteria.set && criteria.number) identities.splice(0, identities.length, ...prioritizeRawListings(identities, criteria));
+            if (seen.size > prior && criteria.set && criteria.number) {
+                const queue = prioritizeRawListings(identities, criteria);
+                identities.splice(0, identities.length, ...queue.filter(likely), ...queue.filter(row => !likely(row)));
+            }
             if (seen.size > prior) {
                 // A copy with no delivery cost needs two photos and a usable item price to become a pick.
                 // Its reason is kept with the search's results; it was never checked, so progress doesn't show it.
@@ -406,7 +414,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const worker = async () => {
             while (!signal.aborted && !fatal && !reviewLimited && !reviewTimedOut) {
                 // A search about to have enough copies keeps to the smaller pool; one that is not looks wide.
-                const hold = active >= conditionWorkers && enoughCopiesLikely(confirmed.size, checkedInFull, conditions.length + assessing);
+                const hold = active >= conditionWorkers && enoughCopiesLikely(confirmed.size + confirmedLikely.size, checkedInFull, conditions.length + assessing);
                 const condition = !hold && conditions.length > 0 && assessing < checksWanted(conditions[0]!) && (nextCondition || !identities.length);
                 const listing = hold ? undefined : condition ? conditions.shift() : identities.shift();
                 if (!listing) {
@@ -449,7 +457,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
-                        { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional, ...awaitingDelivery([listing])); conditions.sort(byLowestCost); }
+                        { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional, ...awaitingDelivery([listing])); conditions.sort(byPromise); }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
                 finally {
@@ -485,9 +493,11 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const outside = (row: SearchListing) => Number(sellerSaysOutside(row.title, row.condition, criteria));
         // The first grade can't say which copies fit the searched condition, so every confirmed one may be graded.
         const checked = Object.fromEntries(Object.entries(reviews).map(([id, entry]) => [id, entry.result ? { ...entry, result: anyCondition(entry.result) } : entry]));
-        const chosen = rankOffers(data, checked, { ...criteria, condition: "any" }, false).provisional
+        const ready = rankOffers(data, checked, { ...criteria, condition: "any" }, false).provisional
             .filter(row => (!selectedCandidates || selectedCandidates.has(row.id)) && confirmedCard(reviews[row.id]?.result, criteria) && !sellerNamesDamage([row.title]))
-            .sort((a, b) => outside(a) - outside(b) || byTotal(a, b)).slice(0, STRONG_GRADE_COPIES);
+            .sort((a, b) => outside(a) - outside(b) || byTotal(a, b));
+        const first = ready.filter(likely).slice(0, LIKELY_GRADE_COPIES), others = ready.filter(row => !likely(row));
+        const chosen = [...new Set([...first, ...others.slice(0, STRONG_GRADE_COPIES - first.length), ...ready])].slice(0, STRONG_GRADE_COPIES);
         const regraded: SearchListing[] = [];
         if (!chosen.length) return regraded;
         events.phase("assessing", chosen.length);
