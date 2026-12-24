@@ -25,6 +25,7 @@
     "handoff": "node scripts/handoff.mjs",
     "data:migrate": "node --import tsx scripts/migrate-local-data.mjs",
     "android": "npm --prefix mobile run android",
+    "local-db": "node --import tsx scripts/local-database.ts",
     "history": "node --import tsx scripts/history.ts",
     "photos": "node --import tsx scripts/photos.ts",
     "cards:intake": "node --import tsx scripts/card-intake.ts",
