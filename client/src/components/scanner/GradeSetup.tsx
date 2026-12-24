@@ -38,7 +38,7 @@ export function GradeSetup({ photos, camera, notes, onNotes, onStep, onStart, on
         <div className={styles.head}>
             <div>
                 <h1 className={styles.title}><span>Grade</span> a card</h1>
-                <p className={styles.lead}>Photograph your card for estimated PSA and CGC grades, its condition, what's holding it back, and what it's worth.</p>
+                <p className={styles.lead}>Photograph your card for its PSA and CGC grades, its condition, what's holding it back, and what it's worth.</p>
             </div>
             {myGrades}
         </div>

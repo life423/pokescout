@@ -18,7 +18,7 @@ import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
 import { readCache, writeCache } from "../../server/lib/cache.ts";
 import { CONDITION_LIMITS, DUAL_GRADE_CONDITION_INSTRUCTIONS } from "../../server/search/listing-condition.ts";
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
-import { areaNotes, conditionCode, parseCorrection } from "../../shared/photo-grade.ts";
+import { areaNotes, conditionCode, limitingArea, parseCorrection, type AreaSeverity } from "../../shared/photo-grade.ts";
 
 const jpeg = (seed: string) => `data:image/jpeg;base64,${Buffer.from(`photo-${seed}`.padEnd(30, "."), "utf8").toString("base64")}`;
 const assessment = (overrides: Record<string, unknown> = {}) => ({
@@ -549,4 +549,14 @@ test("a listing's photos are put in the grader's order, front and back first", a
     assert.deepEqual(sent, { images: ["c", "a", "b", "d"], roles: ["front", "back", "close-up", "close-up"], notes: null });
     assert.deepEqual([result.status, result.psa, result.reused], ["graded", 5, false]);
     await assert.rejects(gradeListingPhotos(["a"], { grade }), PhotoGradeInputError);
+});
+
+test("one area holds the grade back only when its wear is the worst and more than a tiny flaw", () => {
+    const areas = (...severities: (AreaSeverity | null)[]) => severities.map((severity, i) => ({ area: (["corners", "edges", "surface", "centering"] as const)[i]!, severity, notes: [] }));
+    assert.equal(limitingArea(areas("trace", "minor", "none-visible", "trace")), "edges");
+    assert.equal(limitingArea(areas("minor", "major", "moderate", null)), "edges");
+    assert.equal(limitingArea(areas("minor", "minor", "none-visible", "trace")), null, "two areas share the worst wear");
+    assert.equal(limitingArea(areas("trace", "none-visible", "none-visible", "none-visible")), null, "a tiny flaw");
+    assert.equal(limitingArea(areas("unassessable", null, "none-visible", null)), null);
+    assert.equal(limitingArea([]), null);
 });
