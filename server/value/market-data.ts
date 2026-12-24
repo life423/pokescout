@@ -1,3 +1,4 @@
+import { WINDOW_SALES, WINDOWS_DAYS } from "../../shared/sale-window.ts";
 import { seriesStore } from "./series-store.ts";
 import { CONDITION_ORDER, type ConditionPrice, type DailyPrice, type DailyVolume, type SaleType, type SoldSale } from "../../shared/market-value.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
@@ -85,12 +86,35 @@ export function parseVolume(body: unknown, variant: string, graded: boolean, unl
 
 export const VOLUME_PERIODS = [30, 90, 180, 365] as const;
 const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-/** PKMNPrices' daily eBay sale counts for one printing over the last `periodDays` days. Unfiltered (`unlabeled`), a day has a row per variant. */
+/** Days read before a chart's first one, so that day already has its whole two-week window, wherever the reader's day starts. */
+const LEAD_DAYS = 15;
+/** The most days read for a chart of each length: a quiet card's median reaches back up to 90 days, its last ten sales further. */
+const MOST_DAYS: Record<typeof VOLUME_PERIODS[number], number> = { 30: 90, 90: 180, 180: 365, 365: 365 };
+/** Days of sale counts to read for a chart: first the days it shows and their lead-in, then, only for a card too quiet for that, the most. */
+export const volumeReads = (periodDays: typeof VOLUME_PERIODS[number]) => ({ first: Math.min(periodDays + LEAD_DAYS, MOST_DAYS[periodDays]), most: MOST_DAYS[periodDays] });
+/** Whether a day on the chart would have to look further back than the days read, so its median could still change. */
+function looksFurtherBack(days: readonly DailyVolume[], from: string, readFrom: string, today: string): boolean {
+    const back = (date: string, count: number) => new Date(Date.parse(date) - count * 86_400_000).toISOString().slice(0, 10);
+    const priced = days.filter(item => item.median !== null);
+    for (let date = from; date <= today; date = back(date, -1)) {
+        const start = WINDOWS_DAYS.map(length => back(date, length - 1)).find(start =>
+            start < readFrom || priced.reduce((sum, item) => item.date >= start && item.date <= date ? sum + item.sales : sum, 0) >= WINDOW_SALES);
+        if (start === undefined || start < readFrom) return true;
+    }
+    return false;
+}
+/** PKMNPrices' daily eBay sale counts for a chart of the last `periodDays` days, with the days before it that its medians need.
+ * Unfiltered (`unlabeled`), a day has a row per variant. Every row costs a credit, so a busy card reads only a two-week lead-in;
+ * a quiet one, which has few rows to buy, reads further. */
 export async function loadVolume(cardId: number, variant: string, graded: boolean, periodDays: typeof VOLUME_PERIODS[number], series = seriesStore, unlabeled = false): Promise<DailyVolume[]> {
     const params = { currency: "usd", graded: String(graded), ...!unlabeled && { variant } };
-    const rows = await series.load(`value-series:v1:volume:${cardId}:${unlabeled ? "all" : variant.toLowerCase()}:${graded}`,
-        { path: `/cards/${cardId}/sales/volume`, params, rowsPerDay: volumeRowsPerDay(unlabeled), provisional: true, rowKey: row => `${row.date}|${row.currency}|${row.variant}|${row.graded}` }, periodDays);
-    return parseVolume({ data: rows }, variant, graded, unlabeled).filter(item => item.date >= since(periodDays));
+    const read = async (days: number) => {
+        const rows = await series.load(`value-series:v1:volume:${cardId}:${unlabeled ? "all" : variant.toLowerCase()}:${graded}`,
+            { path: `/cards/${cardId}/sales/volume`, params, rowsPerDay: volumeRowsPerDay(unlabeled), provisional: true, rowKey: row => `${row.date}|${row.currency}|${row.variant}|${row.graded}` }, days);
+        return parseVolume({ data: rows }, variant, graded, unlabeled).filter(item => item.date >= since(days));
+    };
+    const { first, most } = volumeReads(periodDays), days = await read(first);
+    return first < most && looksFurtherBack(days, since(periodDays + 1), since(first), since(0)) ? read(most) : days;
 }
 export const volumeRowsPerDay = (unlabeled: boolean) => unlabeled ? 2 : 1;
 

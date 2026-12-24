@@ -9,8 +9,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createPriceResearchBudget, PriceResearchBudgetError, reservePriceRequest, worstCaseCredits,
-    priceResearchSummary, assertPriceResearchAvailable, withPriceResearchSignal, getPriceResearchSignal } from "../../server/pricing/research-budget.ts";
-import { withProviderContext } from "../../server/lib/provider-context.ts";
+    priceResearchSummary, assertPriceResearchAvailable, withPriceResearchSignal, getPriceResearchSignal, scriptName } from "../../server/pricing/research-budget.ts";
+import { getBudgetContext, withProviderContext } from "../../server/lib/provider-context.ts";
 import { ROOT } from "../../server/lib/paths.ts";
 
 const execute = promisify(execFile);
@@ -304,4 +304,32 @@ test("the cap keeps a billed response's reserved worst case when its charge can'
     const second = await budget.reserve("/cards/1/listings/ebay?limit=20", context);
     await second.complete(Response.json({}, { headers: { "x-credits-charged": "20" } }), { data: [] });
     await assert.rejects(budget.reserve("/cards/1/listings/ebay?limit=20", context), (error: PriceResearchBudgetError) => error.reason === "LIMIT");
+});
+
+test("every charge is saved and logged with the feature it was for, and the outermost scope names it", async t => {
+    const directory = await temporary(t), searchId = randomUUID(), logged: Record<string, unknown>[] = [];
+    const budget = createPriceResearchBudget({ directory, logUse: use => { logged.push(use); } });
+    const answer = () => new Response("{}", { headers: { "x-credits-charged": "20", "x-credits-remaining": "900", "x-credits-balance": "5" } });
+    await withProviderContext({ searchId, feature: "flip" }, () => withProviderContext({ feature: "check-value" }, async () =>
+        (await budget.reserve("/cards/1/listings/ebay?limit=20", getBudgetContext())).complete(answer(), { data: Array(20).fill({}) })));
+    const [saved] = JSON.parse(await fs.readFile(fileFor(directory, searchId), "utf8")).attempts;
+    assert.equal(saved.feature, "flip");
+    assert.equal(saved.script, scriptName(), "a run that isn't the app keeps its own name");
+    assert.deepEqual(logged.map(({ feature, searchId, endpoint, credits, rows, remaining, balance }) => ({ feature, searchId, endpoint, credits, rows, remaining, balance })),
+        [{ feature: "flip", searchId, endpoint: "SOLD_LISTINGS", credits: 20, rows: 20, remaining: 900, balance: 5 }]);
+    assert.equal((await createPriceResearchBudget({ directory }).summary(searchId))?.reportedCredits, 20, "the record still reads back");
+    const unnamed = randomUUID();
+    await budget.reserve("/cards/1", { searchId: unnamed });
+    assert.equal(JSON.parse(await fs.readFile(fileFor(directory, unnamed), "utf8")).attempts[0].feature, "other");
+});
+
+test("records from before features were saved still read, and only scripts are named", async t => {
+    const directory = await temporary(t), searchId = randomUUID(), budget = createPriceResearchBudget({ directory });
+    await budget.reserve("/cards/1", { searchId });
+    const file = fileFor(directory, searchId), ledger = JSON.parse(await fs.readFile(file, "utf8"));
+    delete ledger.attempts[0].feature; delete ledger.attempts[0].script;
+    await fs.writeFile(file, JSON.stringify(ledger));
+    assert.equal((await budget.summary(searchId))?.used, 1);
+    for (const entry of ["/app/scripts/start.mjs", "/app/server/app.ts", "/app/scripts/search.mjs"]) assert.equal(scriptName(entry), undefined);
+    assert.equal(scriptName("/tmp/ask gap.ts"), "ask-gap");
 });

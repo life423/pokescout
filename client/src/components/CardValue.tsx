@@ -311,9 +311,6 @@ function Choices({ target, mint, onPick, onMint }: { target: ValueTarget; mint: 
 }
 
 const RANGES = [30, 90, 180, 365] as const;
-/** Days of eBay sale counts read for a range: the range and enough before it that its first day already has a full median
- * window. TCGplayer's history needs only the range itself. */
-const READ_DAYS: Record<typeof RANGES[number], 90 | 180 | 365> = { 30: 90, 90: 180, 180: 365, 365: 365 };
 /** The selection over time, in one of two views over the same days.
  * Market price: what it sold for on eBay, TCGplayer's daily price and, when given, Pokescout's estimate. A specific condition
  * or grade uses its own matching sales; Any condition uses PKMNPrices' daily medians of raw sales in every condition.
@@ -341,11 +338,11 @@ function TrendGraph({ value, settling, view, onView, mix, firstEdition }: { valu
         return () => controller.abort();
     }, [value.printing.catalogId, value.printing.finish, firstEdition, shares, range]);
     useEffect(() => {
-        // Raw cards use PKMNPrices' own daily counts. Their graded counts mix every grade, so a slab's graph counts its own sales.
+        // Raw cards use PKMNPrices' own daily counts, which come with the days before the range its first medians need. Their graded counts mix every grade, so a slab's graph counts its own sales.
         if (specific) { setVolume(null); return; }
         const controller = new AbortController();
         setVolume(null);
-        fetchSaleVolume(value.printing.catalogId, value.printing.finish, false, READ_DAYS[range], controller.signal, firstEdition)
+        fetchSaleVolume(value.printing.catalogId, value.printing.finish, false, range, controller.signal, firstEdition)
             .then(body => { if (!controller.signal.aborted) setVolume(body.days); },
                 () => { if (!controller.signal.aborted) setVolume("failed"); });
         return () => controller.abort();

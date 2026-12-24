@@ -22,7 +22,7 @@ export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalo
     return async (input: { name?: unknown; set?: unknown; number?: unknown; full?: unknown }, signal?: AbortSignal): Promise<CardPeek | null> => {
         const name = field(input.name, 120), set = field(input.set, 80), number = field(input.number, 25), full = input.full === "1";
         if (!name || !set && !number) return null;
-        return withProviderContext({ searchId: randomUUID() }, async () => {
+        return withProviderContext({ searchId: randomUUID(), feature: "card-preview" }, async () => {
             const records = async (free: boolean) => {
                 const found = await catalog({ name, set, number }, { signal, ...(free && { preferred: null }) });
                 // Two cards that fit are the picker's question. A picture here would be a guess.

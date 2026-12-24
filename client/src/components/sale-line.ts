@@ -1,3 +1,4 @@
+import { WINDOW_SALES, WINDOWS_DAYS } from "../../../shared/sale-window.ts";
 import type { DailyPrice } from "../../../shared/market-value.ts";
 
 const DAY_MS = 86_400_000;
@@ -7,8 +8,7 @@ const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 // Each day's window is the shortest of 14, 30, 60 or 90 days that holds 10 sales, so a quiet stretch doesn't swing on one sale. Sales from before the
 // range are read too, so the first day already has a full window. Where the card's history is younger than the window, the median is
 // of every sale so far. A quiet stretch keeps the last median once the first sale is available.
-const WINDOWS_DAYS = [14, 30, 60, 90] as const;
-export const WINDOW_SALES = 10;
+export { WINDOW_SALES };
 /** `window` is absent when the price is worked out the way the value is, from every counted sale up to that day, and when
  * 90 days hold too few sales, so the price rests on the `latest` ones instead. */
 export interface LinePoint extends DailyPrice { count: number; window?: number; latest?: true }

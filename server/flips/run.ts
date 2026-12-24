@@ -207,7 +207,7 @@ export interface FlipSearch {
 export async function startFlips(query: string, searchId: string, signal?: AbortSignal, dependencies: Partial<FlipDependencies> = {}): Promise<FlipSearch> {
     const { catalog, browse, quoteShipping, prices, photos, seller, now, creditCap, soon } = { ...LIVE, ...dependencies };
     // The AI limits of a raw search: 25 cents in all.
-    const within = <T>(id: string, work: () => Promise<T>) => withShippingDestination(() => withProviderContext({ searchId: id, creditCap, browseMode: "interactive-card-search" }, () => withAiUsageContext({ searchId: id, rawSearch: true }, work)));
+    const within = <T>(id: string, work: () => Promise<T>) => withShippingDestination(() => withProviderContext({ searchId: id, creditCap, feature: "flip", browseMode: "interactive-card-search" }, () => withAiUsageContext({ searchId: id, rawSearch: true }, work)));
 
     return within(searchId, async () => {
         const { label, target, cards, next, partial } = await catalog(query, signal);

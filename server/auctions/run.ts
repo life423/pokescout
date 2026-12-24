@@ -235,7 +235,7 @@ export async function findAuctions(request: AuctionRequest, searchId: string, em
     const criteria = parseCardSearch(request.criteria);
     // Every auction search, raw or graded, is held to the raw-search AI limits of 25 cents for the search and
     // 20 cents for its photo checks. The scope only tightens (usage-context.ts), so the photo checks keep it.
-    await withShippingDestination(() => withAiUsageContext({ searchId, rawSearch: true }, () => withProviderContext({ searchId, listingType: "auction", browseMode: "interactive-card-search" }, async () => {
+    await withShippingDestination(() => withAiUsageContext({ searchId, rawSearch: true }, () => withProviderContext({ searchId, feature: "auctions", listingType: "auction", browseMode: "interactive-card-search" }, async () => {
         const started = deps.now();
         let stopped: AuctionStop | null = null;
         // Prices load beside the eBay work, inside this search's own accounting: Value's PKMNPrices

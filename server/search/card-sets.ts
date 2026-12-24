@@ -69,7 +69,7 @@ export function createSetPictures({ sets = cardSets, picture = pkmnPricesPicture
     return async (input: { name?: unknown }, signal?: AbortSignal): Promise<Record<string, string | null>> => {
         const until = AbortSignal.any([AbortSignal.timeout(wait), ...(signal ? [signal] : [])]);
         const waiting = shownPicks(setPicks(await sets(input, until))).filter(pick => !pick.image).slice(0, PICTURES).map(shownCard), pictures: Record<string, string | null> = {};
-        await withProviderContext({ searchId: randomUUID() }, () => Promise.all(Array.from({ length: AT_ONCE }, async () => {
+        await withProviderContext({ searchId: randomUUID(), feature: "set-pictures" }, () => Promise.all(Array.from({ length: AT_ONCE }, async () => {
             for (let card = waiting.shift(); card && !until.aborted; card = waiting.shift()) try {
                 const key = `pkmnprices:set-picture:v1:${card.id}`, saved = await read(key, CARD_HOURS) as { url: string | null } | null;
                 const url = saved ? saved.url : await picture(card, until);

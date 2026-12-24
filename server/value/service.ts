@@ -8,7 +8,7 @@ import { requireSpendingLease } from "../lib/spending-lease.ts";
 import { randomUUID } from "node:crypto";
 import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { withPriceResearchSignal } from "../pricing/research-budget.ts";
-import { getProviderContext, withProviderContext } from "../lib/provider-context.ts";
+import { getProviderContext, withProviderContext, type CreditFeature } from "../lib/provider-context.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
@@ -30,7 +30,7 @@ import { READ_BATCH, readTitles } from "./condition.ts";
 import { estimateValue } from "./estimate.ts";
 import { pokescoutPrice } from "../../shared/pokescout-price.ts";
 import { closedDayEstimate, dayObservation, daySeries, readDays } from "./daily-estimate.ts";
-import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeRowsPerDay } from "./market-data.ts";
+import { loadConditionHistory, loadVolume, parseConditionPrices, VOLUME_PERIODS, volumeReads, volumeRowsPerDay } from "./market-data.ts";
 import { createSeriesStore, seriesRows, seriesStore } from "./series-store.ts";
 import { createSalesStore, salesStore } from "./sales-store.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
@@ -67,11 +67,13 @@ export function printingFrom(detail: unknown, finish: Finish, firstEdition = fal
 //  - a graph series: the card record and that range's rows.
 export const CREDIT_CAPS = { value: 121, prices: 2, find: 100 } as const;
 export const seriesCap = (days: number, rowsPerDay: number) => 1 + seriesRows(days, rowsPerDay) + 10;
-function scoped<T>(signal: AbortSignal | undefined, creditCap: number, work: () => Promise<T>): Promise<T> {
+/** A chart's sale counts: the first read, and the longer one a quiet card may need after it. */
+export const volumeCap = (period: Parameters<typeof volumeReads>[0]) => { const { first, most } = volumeReads(period), rows = volumeRowsPerDay(true); return seriesCap(first, rows) + (most > first ? seriesRows(most, rows) : 0); };
+function scoped<T>(signal: AbortSignal | undefined, feature: CreditFeature, creditCap: number, work: () => Promise<T>): Promise<T> {
     // A lookup inside another (finding a card's printings) spends under the outer one's cap.
     if (getProviderContext().creditCap !== undefined) return withPriceResearchSignal(signal, work);
     const searchId = randomUUID();
-    return withProviderContext({ searchId, creditCap }, () => withAiUsageContext({ searchId }, () => withPriceResearchSignal(signal, work)));
+    return withProviderContext({ searchId, creditCap, feature }, () => withAiUsageContext({ searchId }, () => withPriceResearchSignal(signal, work)));
 }
 const cardId = (catalogId: string) => {
     const match = /^pkmnprices-(\d{1,10})$/.exec(catalogId);
@@ -89,7 +91,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
     // A nested lookup (e.g. auctions) never reads or records the public graph.
     const standalone = getProviderContext().creditCap === undefined;
     const id = cardId(request.catalogId);
-    return scoped(signal, CREDIT_CAPS.value, async () => {
+    return scoped(signal, "check-value", CREDIT_CAPS.value, async () => {
         const start = performance.now();
         const detail = await get(`/cards/${id}?currency=usd`, 24);
         const detailDone = performance.now();
@@ -210,7 +212,7 @@ export function conditionMix(sales: readonly CheckedSale[]): Partial<Record<(typ
  * `photo: false` when the page already has the card's picture, or is waiting for it elsewhere. */
 export async function cardPrices(request: Omit<ValueRequest, "target"> & { photo?: boolean }, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto, log = logWrongEdition): Promise<CardPrices> {
     const id = cardId(request.catalogId);
-    return scoped(signal, CREDIT_CAPS.prices, async () => {
+    return scoped(signal, "check-value", CREDIT_CAPS.prices, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
         const finishes = finishesOf(detail);
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
@@ -224,7 +226,7 @@ export async function cardPrices(request: Omit<ValueRequest, "target"> & { photo
 /** Daily eBay sale counts for the trend graph, from PKMNPrices (kept per card in series-store.ts). Independent of the value. */
 export async function cardVolume(catalogId: string, finish: Finish, graded: boolean, periodDays: number, signal?: AbortSignal, get = pkmnPricesGet, firstEdition = false): Promise<DailyVolume[]> {
     const id = cardId(catalogId), period = seriesPeriod(periodDays);
-    return scoped(signal, seriesCap(period, volumeRowsPerDay(true)), async () => {
+    return scoped(signal, "check-value-chart", volumeCap(period), async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
         const printing = printingFrom(detail, finish, firstEdition);
         return loadVolume(id, printing.variant, graded, period, seriesFor(get), !firstEdition && hasFirstEdition(detail, finish));
@@ -234,7 +236,7 @@ export async function cardVolume(catalogId: string, finish: Finish, graded: bool
 /** TCGplayer's daily price for one condition, for the trend graph: PKMNPrices doesn't split eBay sales by condition. */
 export async function conditionHistory(catalogId: string, finish: Finish, condition: ConditionCode, periodDays: number, signal?: AbortSignal, get = pkmnPricesGet, firstEdition = false): Promise<DailyPrice[]> {
     const id = cardId(catalogId), period = seriesPeriod(periodDays);
-    return scoped(signal, seriesCap(period, 1), async () => {
+    return scoped(signal, "check-value-chart", seriesCap(period, 1), async () => {
         const printing = printingFrom(await get(`/cards/${id}?currency=usd`, 24), finish, firstEdition);
         return loadConditionHistory(id, printing.variant, condition, period, seriesFor(get));
     });
@@ -374,7 +376,7 @@ async function undatedCard(input: string, signal: AbortSignal | undefined, print
 }
 const EX_ERA_SET = /\bEX\s+(?=(?:Ruby (?:&|and) Sapphire|Sandstorm|Dragon|Team Magma vs\.? Team Aqua|Hidden Legends|Fire ?Red (?:&|and) Leaf ?Green|Team Rocket Returns|Deoxys|Emerald|Unseen Forces|Delta Species|Legend Maker|Holon Phantoms|Crystal Guardians|Power Keepers)\b)/i;
 async function findTypedCard(input: string, signal: AbortSignal | undefined, deps: { plan: typeof planValueSearch; printings: typeof printingOptions; get: typeof pkmnPricesGet }): Promise<CardFind> {
-    return scoped(signal, CREDIT_CAPS.find, async () => {
+    return scoped(signal, "check-value", CREDIT_CAPS.find, async () => {
         const explicit = titleEdition(input);
         let plan: Awaited<ReturnType<typeof planValueSearch>>;
         try { plan = await deps.plan({ input }, signal); }
@@ -453,7 +455,7 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
  * first, with that finish's other editions behind it; a printing the record doesn't name leaves its finishes to choose from.
  * It opens on Near Mint, the price those lists show. Null when the catalog has no record under that id. */
 export async function findListedCard({ tcgplayerId, printing }: ListedCard, input: string, signal?: AbortSignal, get = pkmnPricesGet): Promise<CardFind | null> {
-    return scoped(signal, CREDIT_CAPS.find, async () => {
+    return scoped(signal, "check-value", CREDIT_CAPS.find, async () => {
         // The same request the Movers pictures make, so its week-long cache usually answers.
         const listed = await get("/cards?" + new URLSearchParams({ tcg_player_id: tcgplayerId, per_page: "1", page: "1" }), 24 * 7);
         const row = object(listed) && Array.isArray(listed.data) ? listed.data[0] : null;
@@ -534,7 +536,7 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
     // Finishes and editions come from the record's own price variants (one cached call each), never guessed:
     // a Shadowless record prices 1st Edition and Unlimited separately, so each is its own choice.
     const options = (choices: CatalogChoice[]) => startPrintings(choices, get);
-    return scoped(signal, CREDIT_CAPS.find, async () => {
+    return scoped(signal, "check-value", CREDIT_CAPS.find, async () => {
         // "1999 Charizard holo": only TCGdex knows release years. Find the printing there, then its PKMNPrices record.
         const words = card.name.normalize("NFKC");
         let year: number | null;

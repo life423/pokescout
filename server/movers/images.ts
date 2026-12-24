@@ -239,7 +239,7 @@ export async function resolveMoverImages(snapshot: MoversSnapshot, options: {
         }
     };
     // One accounted PKMNPrices scope per run; each lookup's worst case is one credit.
-    if (batch.length) await withProviderContext({ searchId, creditCap: cap }, run);
+    if (batch.length) await withProviderContext({ searchId, creditCap: cap, feature: "movers-pictures" }, run);
     await saving;
     // Cards PKMNPrices already answered, but whose rows still have no picture: TCGdex only.
     const rest = backupBatch.filter(id => !inBatch.has(id));

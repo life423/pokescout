@@ -396,7 +396,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const finishTiming = startSearchTiming(searchId);
             const work = () => withAiUsageContext(deps.reviewTimeMs === undefined ? { searchId, buyNow: true } :
                 { searchId, learning: true, rawSearch: true }, () => execute(run, job));
-            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
+            run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId, feature: "find" }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
                 () => {},
                 error => {
                     if (controller.signal.aborted) emit(run, { type: "stopped" });

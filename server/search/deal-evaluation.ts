@@ -458,7 +458,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
     return async (value: unknown, signal?: AbortSignal): Promise<DealEvaluation> => {
         const { searchId, criteria, listingIds } = input(value);
         signal?.throwIfAborted();
-        return withShippingDestination(() => withProviderContext({ searchId }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" }, async () => {
+        return withShippingDestination(() => withProviderContext({ searchId, feature: "find" }, () => withAiUsageContext({ searchId, rawSearch: criteria.grader === "raw" }, async () => {
             await deps.ready(); signal?.throwIfAborted();
             const destination = deps.destination(), now = deps.now();
             let cursor = 0, failure: unknown;

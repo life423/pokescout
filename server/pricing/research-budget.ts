@@ -39,6 +39,9 @@ interface Attempt {
     rows: number | null;
     /** The most this request could cost, counted against the scope's cap until its charge is known. */
     worstCase?: number;
+    /** What it was spent for: the part of the app, and the script when one ran it. Older records have neither. */
+    feature?: string;
+    script?: string;
 }
 type Ledger = { searchId: string; attempts: Attempt[] } & (
     { version: 1; limit: number } | { version: 2; limit: null; historicalLimit: number | null }
@@ -47,7 +50,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const HASH = /^[a-f0-9]{64}$/;
 const LISTING = /^[a-zA-Z0-9_|:-]{1,200}$/;
 const HEADERS = new Set(["x-credits-charged", "x-credits-limit", "x-credits-remaining", "x-credits-balance", "x-credits-reset", "x-rate-limit", "x-rate-remaining", "x-rate-reset"]);
-const ATTEMPT_KEYS = new Set(["id", "requestHash", "endpoint", "listingId", "reservedAt", "completedAt", "state", "status", "headers", "rows", "worstCase"]);
+const ATTEMPT_KEYS = new Set(["id", "requestHash", "endpoint", "listingId", "reservedAt", "completedAt", "state", "status", "headers", "rows", "worstCase", "feature", "script"]);
+const LABEL = /^[\w.-]{1,80}$/;
+// The app's own entry points. Anything else that spends credits is a script, and its name is kept with the charge.
+const APP_ENTRIES = new Set(["app", "start", "search"]);
+export function scriptName(entry = process.argv[1]): string | undefined {
+    const name = entry && path.parse(entry).name.replace(/[^\w.-]+/g, "-").slice(0, 80);
+    return name && !APP_ENTRIES.has(name) ? name : undefined;
+}
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -111,7 +121,8 @@ function validAttempt(value: unknown): value is Attempt {
         !date(attempt.reservedAt) || !["PENDING", "COMPLETE", "UNRESOLVED"].includes(attempt.state) ||
         !attempt.headers || typeof attempt.headers !== "object" || Array.isArray(attempt.headers) ||
         Object.entries(attempt.headers).some(([key, value]) => !HEADERS.has(key) || !count(value)) ||
-        attempt.rows !== null && !count(attempt.rows) || attempt.worstCase !== undefined && !count(attempt.worstCase)) return false;
+        attempt.rows !== null && !count(attempt.rows) || attempt.worstCase !== undefined && !count(attempt.worstCase) ||
+        [attempt.feature, attempt.script].some(label => label !== undefined && (typeof label !== "string" || !LABEL.test(label)))) return false;
     if (attempt.state === "COMPLETE") return date(attempt.completedAt) && Number.isInteger(attempt.status) && attempt.status! >= 100 && attempt.status! <= 599;
     return attempt.completedAt === null && attempt.status === null && attempt.rows === null && Object.keys(attempt.headers).length === 0;
 }
@@ -133,8 +144,8 @@ function summarize(ledger: Ledger): PricingResearchUsage {
 // This local namespace is derived from the configured key, not a provider
 // account identity. Key rotation/independent replicas need shared authority;
 // neither a calendar change nor a process restart resets this search ledger.
-export function createPriceResearchBudget({ directory, now = Date.now, providerKey, observeProviderUsage = recordProviderUsage }: {
-    directory: string; now?: () => number; providerKey?: string; observeProviderUsage?: typeof recordProviderUsage;
+export function createPriceResearchBudget({ directory, now = Date.now, providerKey, observeProviderUsage = recordProviderUsage, logUse = use => console.info("price-credits", JSON.stringify(use)) }: {
+    directory: string; now?: () => number; providerKey?: string; observeProviderUsage?: typeof recordProviderUsage; logUse?: (use: Record<string, unknown>) => void;
 }) {
     const locked = createKeyedLock();
     const fileFor = (id: string) => path.join(directory, `${hash(id)}.json`);
@@ -176,9 +187,10 @@ export function createPriceResearchBudget({ directory, now = Date.now, providerK
         },
         async reserve(path: string, context: ProviderContext, signal?: AbortSignal): Promise<PriceRequestReservation> {
             requireSpendingLease();
-            signal?.throwIfAborted(); const id = scope(context.searchId), target = request(path);
+            signal?.throwIfAborted(); const id = scope(context.searchId), target = request(path), script = scriptName();
             const attempt: Attempt = { ...target, id: randomUUID(), listingId: context.listingId && LISTING.test(context.listingId) ? context.listingId : null,
-                reservedAt: new Date(now()).toISOString(), completedAt: null, state: "PENDING", status: null, headers: {}, rows: null, worstCase: worstCaseCredits(path) };
+                reservedAt: new Date(now()).toISOString(), completedAt: null, state: "PENDING", status: null, headers: {}, rows: null, worstCase: worstCaseCredits(path),
+                feature: context.feature ?? "other", ...(script && { script }) };
             const cap = context.creditCap ?? Infinity;
             await edit(id, async ledger => {
                 signal?.throwIfAborted();
@@ -209,6 +221,9 @@ export function createPriceResearchBudget({ directory, now = Date.now, providerK
                         await writeJsonAtomic(fileFor(id), ledger);
                         return { headers: { ...saved.headers }, completedAt: saved.completedAt! };
                     });
+                    // One log line per charge, so the hosted app's credits can be added up by feature without opening its files.
+                    if (observation) logUse({ feature: attempt.feature!, ...(script && { script }), searchId: id, endpoint: attempt.endpoint, credits: result.headers["x-credits-charged"] ?? null,
+                        rows: result.rows, remaining: result.headers["x-credits-remaining"] ?? null, balance: result.headers["x-credits-balance"] ?? null });
                     // Record only a newly completed durable response. Its reset
                     // seconds belong to that observation time, not a later poll.
                     // Monitoring never turns an accepted paid response into an
