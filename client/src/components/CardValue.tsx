@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
-import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
+import { mixedPrice, pricesLookWrong, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
 import { centralDay } from "../central-day.ts";
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
@@ -247,7 +247,7 @@ function Estimates({ edition, target, current, rawAnswer, tcgplayer, error, onRe
         const mixed = rawAnswer ? mixedPrice(tcgplayer, rawAnswer.mix) : null;
         const sorted = tcgplayer.map(row => row.price).sort((a, b) => a - b);
         tcg = mixed !== null ? <><p className={styles.price} key={"t" + key} data-reveal>{money(mixed)}</p>
-                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>Market price for the same condition mix</p></>
+                <p className={styles.basis} title={mixText(rawAnswer!.mix)}>{pricesLookWrong(tcgplayer) ? "One of TCGplayer's prices for this card looks wrong" : "Market price for the same condition mix"}</p></>
             : sorted.length && sorted[0] === sorted.at(-1) ? <><p className={styles.price}>{money(sorted[0]!)}</p>
                 <p className={styles.basis}>Market price · {tcgplayer.length === 1 ? CONDITION_NAMES[tcgplayer[0]!.condition] : "All listed conditions"}</p></>
             : sorted.length ? <><p className={styles.price} key="t-range">{money(sorted[0]!)} – {money(sorted.at(-1)!)}</p>

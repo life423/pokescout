@@ -7,7 +7,7 @@ import { titleCondition, createTitleReader, type TitleRead } from "../../server/
 import { decidePrintings } from "../../server/value/printing.ts";
 import { estimateValue } from "../../server/value/estimate.ts";
 import { capWeights, priceOn, weightedMedian } from "../../shared/sale-price.ts";
-import { mixedPrice, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
+import { mixedPrice, pricesLookWrong, type CardPrinting, type SoldSale, type ValueTarget } from "../../shared/market-value.ts";
 
 // Recorded PKMNPrices responses for Base Set Charizard (December 2026). No live calls.
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`../fixtures/value/${name}`, import.meta.url), "utf8"));
@@ -319,4 +319,13 @@ test("audit fixes: hit points don't hide a condition, another Pokemon under an e
         { source: "tcgplayer", currency: "USD", condition: "Near Mint", variant: "Holofoil", market_price: 900, created_at: "2026-12-01T00:00:00Z" },
         { source: "tcgplayer", currency: "USD", condition: "Near Mint", variant: "Holofoil", market_price: 1000, created_at: "2026-12-18T00:00:00Z" }] };
     assert.equal(parseConditionPrices(detail, "Holofoil")[0]!.price, 1000);
+});
+
+test("a condition priced over four times the next one down marks the prices as wrong", () => {
+    const prices = (values: [string, number][]) => values.map(([condition, price]) => ({ condition, price })) as Parameters<typeof pricesLookWrong>[0];
+    assert.equal(pricesLookWrong(prices([["NM", 3699.99], ["LP", 4799.87], ["MP", 470], ["HP", 294], ["DMG", 246]])), true);
+    assert.equal(pricesLookWrong(prices([["DMG", 246], ["HP", 294], ["MP", 470], ["LP", 640], ["NM", 799.68]])), false);
+    assert.equal(pricesLookWrong(prices([["NM", 300], ["LP", 246], ["MP", 244], ["HP", 285]])), false);
+    assert.equal(pricesLookWrong(prices([["NM", 300]])), false);
+    assert.equal(pricesLookWrong([]), false);
 });

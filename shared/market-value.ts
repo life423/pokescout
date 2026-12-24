@@ -148,6 +148,13 @@ export interface CardValue {
 /** TCGplayer's side alone, which comes back at once while the eBay sales are read. */
 export interface CardPrices { printing: CardPrinting; tcgplayer: ConditionPrice[] }
 
+/** True when a better condition is priced over four times the next one down: one of the two is wrong. Real cards stay under
+ * three times (46 cards checked), while a card nobody lists can hold a price many times too high. */
+export function pricesLookWrong(prices: readonly { condition: ConditionCode; price: number }[]): boolean {
+    const ordered = CONDITION_ORDER.flatMap(condition => prices.find(row => row.condition === condition) ?? []);
+    return ordered.some((row, index) => index > 0 && ordered[index - 1]!.price > 4 * row.price);
+}
+
 /** TCGplayer's prices weighted by a condition mix: "any condition" compared like for like. Null without the prices to do it. */
 export function mixedPrice(prices: readonly { condition: ConditionCode; price: number }[], mix: Partial<Record<ConditionCode, number>>): number | null {
     const entries = Object.entries(mix).filter(([, share]) => (share ?? 0) > 0) as [ConditionCode, number][];

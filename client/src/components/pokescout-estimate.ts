@@ -6,16 +6,32 @@ import { pokescoutPrice } from "../../../shared/pokescout-price.ts";
 
 export interface PokescoutDay extends DailyPrice { basis: PokescoutPrice["basis"]; salesUsed: number; lastSale: string | null }
 
+/** A market price more than this many times the day before's is a wrong listing or its correction, not a move in value. In
+ * a year of daily prices for 46 cards it happened once. */
+const WRONG_JUMP = 2.5;
+/** Each day's market price as a share of the latest one, stepping over days when it jumped too far to be real. */
+function marketMoves(daily: readonly DailyPrice[]): Map<string, number> {
+    const moves = new Map<string, number>();
+    let share = 1;
+    for (let index = daily.length - 1; index >= 0; index--) {
+        const day = daily[index]!, next = daily[index + 1];
+        const step = next ? day.price / next.price : 1;
+        if (step <= WRONG_JUMP && step >= 1 / WRONG_JUMP) share *= step;
+        moves.set(day.date, share);
+    }
+    return moves;
+}
+
 /** One price for every day from the first one that can be priced to today, so the line never breaks; it ends on the price
  * the server gave. The market price behind each earlier day is today's, moved the way TCGplayer's daily price moved. */
 export function pokescoutLine(target: ValueTarget, counted: readonly CheckedSale[], today: PokescoutPrice, tcgplayer: readonly DailyPrice[], days: readonly string[]): PokescoutDay[] {
-    const daily = new Map(tcgplayer.map(day => [day.date, day.price])), latest = tcgplayer.at(-1)?.price;
+    const moves = marketMoves(tcgplayer);
     const point = (date: string, { price, basis, salesUsed, lastSale }: PokescoutPrice) => ({ date, price, basis, salesUsed, lastSale });
     const line: PokescoutDay[] = [];
     days.forEach((date, index) => {
         if (index === days.length - 1) { line.push(point(date, today)); return; }
-        const then = daily.get(date), known = then !== undefined && !!latest;
-        const market = today.market === null ? null : known ? today.market * then / latest : today.market;
+        const move = moves.get(date), known = move !== undefined;
+        const market = today.market === null ? null : today.market * (move ?? 1);
         const price = pokescoutPrice(target, counted, date, market);
         // Nothing sold yet and no price on record for the day: today's market price says nothing about it.
         if (price && (price.basis !== "market" || known)) line.push(point(date, price));

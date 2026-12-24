@@ -25,6 +25,12 @@ test("an earlier day's market price moves the way TCGplayer's did", () => {
     assert.deepEqual(pokescoutLine(lp, [], today, [], days(1, 4)).map(day => day.date), [date(4)]);
 });
 
+test("a wrong market price that appears or is corrected overnight doesn't bend our line", () => {
+    const today = pokescoutPrice(lp, [], date(4), 100)!, line = (prices: number[]) => pokescoutLine(lp, [], today, prices.map((price, index) => ({ date: date(index + 1), price })), days(1, 4)).map(day => day.price);
+    assert.deepEqual(line([800, 800, 3700, 3700]), [91, 91, 91, 91]);
+    assert.deepEqual(line([400, 800, 3700, 800]), [45.5, 91, 91, 91]);
+});
+
 test("what a price rests on is said in words", () => {
     const text = (basis: "buy-it-now" | "all-sales" | "market", salesUsed: number, lastSale: string | null = date(2)) => basisText({ basis, salesUsed, lastSale }, value => value.slice(5));
     assert.equal(text("buy-it-now", 1), "1 Buy It Now sale · newest 12-02");
