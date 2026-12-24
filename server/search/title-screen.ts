@@ -8,7 +8,9 @@ import { claimsFirstEdition, numberInTitle } from "./listing-title.ts";
 // measured on 130 saved searches against what the photos went on to show. Rules that would have skipped right cards are
 // left out: Base Set 2, another set's total ("Alakazam 1/102 Base Set 2"), reverse holo, grades ("PSA 1 contender") and EX or GX.
 
-const LANGUAGES = /\b(japanese|japan|jpn|korean|chinese|german|french|italian|spanish|portuguese|dutch)\b/;
+// Short tags and foreign words were measured the same way. "DE", "IT", "carta" and "edizione" alone are left out: English cards use them too.
+const LANGUAGES = /\b(japanese|japenese|japan|jpn|jap|jp|sv2a|korean|kor|kr|chinese|german|ger|deutsche?|french|fr|italian|italian[oa]|ita|prima edizione|spanish|portuguese|dutch)\b/;
+const ENGLISH = /\b(?:english|eng|inglese)\b/;
 const FOREIGN_SCRIPT = /[\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]/;
 
 /** One digit changed, added or left out, as in 11/111 or 124/102 for 10/111 and 24/102. */
@@ -36,12 +38,18 @@ function otherCardNumber(row: SearchListing, criteria: CardSearchRequest): strin
     return another ? numbers[0]!.text.replace(/\s+/g, "") : null;
 }
 
+/** Older Japanese cards print a Pokedex number instead of a set number, and sellers copy it: "Slowking No.199". */
+function pokedexNumber(row: SearchListing, criteria: CardSearchRequest): boolean {
+    const wanted = normalizeCardNumber(criteria.number), named = /\bno\.?\s*(\d{3})\b/i.exec(row.title);
+    return wanted?.total != null && named != null && Number(named[1]) !== wanted.number && !numberInTitle(row.title).length;
+}
+
 /** Why the title names a card other than the one requested, or null when the photos should decide. */
 export function titleNamesOtherCard(row: SearchListing, criteria: CardSearchRequest): string | null {
     if (criteria.grader && criteria.grader !== "raw") return null;
     const title = plainText(row.title), language = LANGUAGES.exec(title);
     const denied = language && /\b(?:not|no|non)\s+$/.test(title.slice(0, language.index));
-    if ((language && !denied || FOREIGN_SCRIPT.test(row.title)) && !/\benglish\b/.test(title)) return "The title says this card isn't in English.";
+    if ((language && !denied || FOREIGN_SCRIPT.test(row.title) || pokedexNumber(row, criteria)) && !ENGLISH.test(title)) return "The title says this card isn't in English.";
     const number = otherCardNumber(row, criteria);
     if (number) return `The title names card ${number}, a different card.`;
     const product = criteria.set ? namedOtherProduct(row, criteria) : null;
