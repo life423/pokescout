@@ -88,3 +88,29 @@ test("the stronger look is paid for only when a copy passed everything else and 
             { area: "corners", detail: "A crease crosses the top left corner.", photoIndices: [1], severity: "major" }, { area: "surface", detail: "Light wear.", photoIndices: [3], severity: "minor" }] } });
     assert.deepEqual([damaged?.[0], looks.length], ["DMG", 1]);
 });
+
+test("a Base Set copy sold as Unlimited is checked again as the Shadowless card its photos show", async () => {
+    const seen = (feature: string, value: string, evidence: string) => ({ feature, value, photoIndices: [1], evidence });
+    const base = { ...PRINTING, name: "Blastoise", number: "2/102", set: "Base Set", edition: null } as FoilPrinting;
+    const twin = { guide: { HP: 250 }, printing: { ...base, catalogId: "pkmnprices-19079", cardId: 19079, set: "Base Set (Shadowless)", edition: "shadowless" as const } };
+    const check = async ({ shadow = "absent", years = "Copyright reads 1995, 96, 98, 99 Nintendo.", known = true } = {}) => {
+        const editions: (string | undefined)[] = [];
+        const found = await checkPhotos(base, { kind: "raw" }, listing.id, "b23e726a-0323-442a-bd36-e57d5bed6015", undefined, {
+            review: async ({ criteria }) => {
+                editions.push(criteria.edition);
+                const fits = criteria.edition === "shadowless";
+                return { listingId: listing.id, verdict: fits ? "likely-match" : "unclear", observations: [{ field: "number", value: "2/102", source: "photo", photoIndex: 1, evidence: "" }], photos: [{ index: 1, url: listing.images[0]! }],
+                    conditionAssessment: { condition: "heavily-played", grade: 4 }, eligibleForComparison: fits,
+                    printingAssessment: { release: "original-base-set", edition: "shadowless", confidence: "medium", observations: [seen("edition-stamp", "absent", "No stamp."), seen("artwork-shadow", shadow, "The frame edge."), seen("copyright-line", "present", years)] } } as never;
+            },
+            details: async () => listing, passes: (_listing, review) => Boolean(review?.eligibleForComparison), number: async () => "2/102",
+            strong: async () => ({ photos: [1, 2], status: "ungradable" }), ...(known && { shadowless: async () => twin }) });
+        return { found, editions };
+    };
+    const shadowless = await check();
+    assert.deepEqual([shadowless.found?.printing, shadowless.found?.condition, shadowless.editions], [twin, "HP", ["unlimited", "shadowless", "shadowless"]]);
+    // With a shadow, with Unlimited's years, or with no such card in the catalog, it stays the card it was.
+    assert.equal((await check({ shadow: "present" })).found, null);
+    assert.equal((await check({ years: "Copyright reads 1995, 96, 98 Nintendo." })).found, null);
+    assert.deepEqual((await check({ known: false })).editions, ["unlimited", "unlimited"]);
+});

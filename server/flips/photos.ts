@@ -10,16 +10,18 @@ import { passesPhotoChecks } from "../search/deal-evaluation.ts";
 import { reviewListing } from "../search/listing-review.ts";
 import { strongLook, withStrongGrade } from "../search/strong-grade.ts";
 import { normalizeObservedFinish } from "../search/identity-values.ts";
+import { observedBaseSetEdition } from "../search/listing-printing.ts";
 import { listingSourceFingerprint } from "../search/listing-source.ts";
 import { printedName } from "../identity/catalog-name.ts";
-import type { FlipKind, FoilPrinting } from "./match.ts";
+import { shadowlessTwin } from "./catalog.ts";
+import type { FlipKind, FlipPrinting, FoilPrinting } from "./match.ts";
 import { printedNumber } from "./number.ts";
 import { logStage } from "./stages.ts";
 
 // Find's own photo checks on a would-be flip: is it this card, and what condition do the photos
 // show? A title can promise more than the card delivers, and a flip bought on that loses money.
 
-export interface PhotoCheck { condition: ConditionCode | null; shippingCents: number | null; itemCents: number }
+export interface PhotoCheck { condition: ConditionCode | null; shippingCents: number | null; itemCents: number; /** The printing the photos show, when it isn't the one the title names. */ printing?: FlipPrinting }
 export interface PhotoDependencies {
     review(input: { criteria: CardSearchRequest; listingId: string; searchId: string; mode: "initial" | "deep" }, signal?: AbortSignal): Promise<ListingReview>;
     details(id: string, options: { maxAgeHours: number; signal?: AbortSignal }): Promise<ListingDetails>;
@@ -28,6 +30,8 @@ export interface PhotoDependencies {
     number: typeof printedNumber;
     /** The stronger AI's look at the front and back. */
     strong: typeof strongLook;
+    /** Finds a Base Set card's Shadowless printing. Without it, a Shadowless copy sold as Unlimited is only another card. */
+    shadowless?: typeof shadowlessTwin;
 }
 const LIVE: PhotoDependencies = { review: reviewListing, details: getListingDetails, passes: passesPhotoChecks, number: printedNumber, strong: strongLook };
 
@@ -61,16 +65,32 @@ export function withKnownAnswers(review: ListingReview, listing: ListingDetails,
         ? { ...review, eligibleForComparison: true, remainingQuestions: [], warnings: review.warnings.filter(warning => !known(warning)) } : review;
 }
 
+/** The photos show the Shadowless print of a Base Set card: no stamp, no shadow behind the picture, and nothing in the years that says Unlimited. */
+const looksShadowless = ({ printingAssessment: seen }: ListingReview) => seen?.release === "original-base-set" && observedBaseSetEdition(seen) === "shadowless";
+
 /** The copy's condition and current price from its photos and full listing, whichever of them says it's in worse shape, or null when it shouldn't be bought as this card. */
-export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, { review, details, passes, number, strong }: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+export async function checkPhotos(printing: FoilPrinting, target: FlipKind, listingId: string, searchId: string, signal?: AbortSignal, dependencies: PhotoDependencies = LIVE): Promise<PhotoCheck | null> {
+    const { review, details, passes, number, strong, shadowless } = dependencies;
     const no = (why: string, facts: object = {}) => { logStage(searchId, "photos", { itemId: listingId, passed: false, why, ...facts }); return null; };
     const criteria = flipCriteria(printing, target), input = { criteria, listingId, searchId };
     const ruledOut = (result: ListingReview) => result.preflightExcluded || result.identityTriage === "rejected" || result.identityStatus === "conflicting" ||
         // A copy without foil is still another card.
         printing.onlyFoil === true && Boolean(result.observations?.some(({ field, value }) => field === "finish" && normalizeObservedFinish(value) === "non-holo"));
-    let result = await review({ ...input, mode: "initial" }, signal);
+    /** Checks the copy again as the Shadowless card, which asks for clearer proof of the years and can cost several times more. */
+    const asShadowless = async (result: ListingReview): Promise<PhotoCheck | null | undefined> => {
+        if (!shadowless || target.kind !== "raw" || criteria.edition !== "unlimited" || !looksShadowless(result)) return undefined;
+        const twin = await shadowless(printing, signal);
+        if (!twin) return undefined;
+        logStage(searchId, "photos", { itemId: listingId, soldAs: "unlimited", photosShow: "shadowless" });
+        const found = await checkPhotos(twin.printing, target, listingId, searchId, signal, { ...dependencies, shadowless: undefined });
+        return found && { ...found, printing: twin };
+    };
+    let result = await review({ ...input, mode: "initial" }, signal), other = await asShadowless(result);
+    if (other !== undefined) return other;
     if (ruledOut(result)) return no("another card or printing", { look: "first" });
     if (target.kind === "raw") result = await review({ ...input, mode: "deep" }, signal);
+    other = await asShadowless(result);
+    if (other !== undefined) return other;
     if (ruledOut(result)) return no("another card or printing", { look: "full" });
     // An answer that couldn't be used, or photos that didn't download, say nothing about the copy.
     if (result.analysisOutcome === "invalid-response" || result.analysisOutcome === "no-usable-photos" && (result.photoCoverage?.failed ?? 0) > 0) throw new Error("The photos couldn't be checked this time.");
@@ -111,3 +131,5 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
     logStage(searchId, "photos", { itemId: listingId, passed: true, first: seen, seen: shows, said, stronger, ...found });
     return found;
 }
+/** The same check for a search that can price a Base Set copy as the Shadowless card its photos show. */
+export const checkAsPrinted: typeof checkPhotos = (printing, target, listingId, searchId, signal, dependencies = { ...LIVE, shadowless: shadowlessTwin }) => checkPhotos(printing, target, listingId, searchId, signal, dependencies);

@@ -19,9 +19,9 @@ import { withProviderContext } from "../lib/provider-context.ts";
 import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { browsePage } from "../search/card-search.ts";
 import { flipCatalog } from "./catalog.ts";
-import { matchListings, type FlipItem, type FlipKind, type MatchedListing } from "./match.ts";
+import { matchListings, type FlipItem, type FlipKind, type FlipPrinting, type MatchedListing } from "./match.ts";
 import { flipPrices, type ResaleKey, type ResaleResult } from "./price.ts";
-import { askSeller, checkPhotos } from "./photos.ts";
+import { askSeller, checkAsPrinted, checkPhotos, type PhotoCheck } from "./photos.ts";
 import { countBy, logStage } from "./stages.ts";
 import { byWorth, FLIP_CARDS, flipParameters, PHOTO_CHECKS, type FlipCandidate } from "./search.ts";
 
@@ -54,7 +54,7 @@ export interface FlipDependencies {
     onProgress?: OnProgress;
 }
 export type OnProgress = (progress: FlipProgress) => void;
-export const FLIP_LIVE: FlipDependencies = { catalog: flipCatalog, browse: browsePage, quoteShipping: item => quotedShipping(item as Parameters<typeof quotedShipping>[0]), prices: flipPrices, photos: checkPhotos, seller: askSeller, now: () => new Date(), creditCap: FLIP_CREDIT_CAP, auctions: false, callsMade: 0 };
+export const FLIP_LIVE: FlipDependencies = { catalog: flipCatalog, browse: browsePage, quoteShipping: item => quotedShipping(item as Parameters<typeof quotedShipping>[0]), prices: flipPrices, photos: checkAsPrinted, seller: askSeller, now: () => new Date(), creditCap: FLIP_CREDIT_CAP, auctions: false, callsMade: 0 };
 
 /** One printing with its matched copies, grouped by condition (or under the slab). */
 interface Group { candidate: FlipCandidate; entry: FlipCandidate["printings"][number]; copies: Map<ResaleKey, MatchedListing[]> }
@@ -157,7 +157,7 @@ const PRICE_TRIES = 2;
  * A copy in worse shape than its title says moves to the condition it's really in; one that fails is left out for good, and one
  * there was no budget or time left to check stays out of `shown` until a later round. `opens` is how many listings may be read.
  * `onCheck` hears of each check as it starts and ends, with what could be shown by then. */
-async function checkFlips({ priced, checked, tried, auctions }: Findings, wanted: readonly FlipCondition[], target: FlipKind, opens: number, check: (group: Group, id: string) => ReturnType<typeof checkPhotos>, seller: (id: string) => Promise<ConditionCode | null>, onCheck: (state: CheckState) => void, signal?: AbortSignal, soon?: AbortSignal): Promise<{ stops: unknown[]; shown: Shown; unchecked: { key: ResaleKey; stated: boolean }[] }> {
+async function checkFlips({ priced, checked, tried, auctions }: Findings, wanted: readonly FlipCondition[], target: FlipKind, opens: number, check: (group: Group, id: string) => Promise<(PhotoCheck & { /** The card the photos show it to be, already priced. */ group?: Group }) | null>, seller: (id: string) => Promise<ConditionCode | null>, onCheck: (state: CheckState) => void, signal?: AbortSignal, soon?: AbortSignal): Promise<{ stops: unknown[]; shown: Shown; unchecked: { key: ResaleKey; stated: boolean }[] }> {
     const order: readonly ResaleKey[] = FLIP_CONDITIONS, opened = new Set<string>();
     let photosLeft = PHOTO_CHECKS, looked = 0;
     const kind = (key: ResaleKey) => target.kind === "graded" ? { kind: "graded" as const, grader: target.grader, grade: target.grade } : { kind: "raw" as const, label: key };
@@ -243,7 +243,7 @@ async function checkFlips({ priced, checked, tried, auctions }: Findings, wanted
             // Photos can lower the title's condition, never raise it.
             if (!found || found.condition === "DMG") return;
             const key = found.condition && order.indexOf(found.condition) > order.indexOf(copy.key) ? found.condition : copy.key;
-            put(copy.group, key, { ...match, checked: true, listing: { ...match.listing, itemCents: found.itemCents, shippingCents: found.shippingCents ?? match.listing.shippingCents } });
+            put(found.group ?? copy.group, key, { ...match, ...(found.group && { printing: found.group.entry.printing }), checked: true, listing: { ...match.listing, itemCents: found.itemCents, shippingCents: found.shippingCents ?? match.listing.shippingCents } });
         }).map(async (settling, index) => {
             await settling;
             const { id, stated } = batch[index]!;
@@ -348,7 +348,24 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
             }];
         }));
 
-        const pictured = ({ candidate, entry: { printing } }: Group) => ({ name: printing.name, imageUrl: pictureOf(printing, lists.get(candidate)!) });
+        const pictured = ({ candidate, entry: { printing } }: Group) => ({ name: printing.name, imageUrl: pictureOf(printing, lists.get(candidate) ?? []) });
+
+        /** The priced group of a card that only a copy's photos brought up. */
+        const groupFor = async (id: string, entry: FlipPrinting, signal?: AbortSignal): Promise<Group> => {
+            const mine = ({ entry: { printing } }: Group) => printing.catalogId === entry.printing.catalogId && printing.variant === entry.printing.variant;
+            const known = groups.find(mine), price = known && priced.has(known) ? null : await prices(entry.printing, target, signal);
+            // Another copy may have brought it up meanwhile.
+            let group = known ?? groups.find(mine);
+            if (!group) {
+                const candidate: FlipCandidate = { cardId: entry.printing.cardId, printings: [entry] };
+                groups.push(group = { candidate, entry, copies: new Map() });
+            }
+            if (price && !priced.has(group)) {
+                priced.set(group, price);
+                logStage(id, "price", { card: `${entry.printing.name} ${entry.printing.number} ${entry.printing.set}`, foundIn: "photos", prices: price.prices });
+            }
+            return group;
+        };
 
         /** Prices up to `count` more cards, then checks the copies that look like flips. */
         const round = async (id: string, wanted: readonly FlipCondition[], count: number, opens: number, signal?: AbortSignal, soon?: AbortSignal, listen?: OnProgress): Promise<FlipMarket> => {
@@ -385,13 +402,16 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
             })));
             if (errors.length && priced.size === before) throw errors.at(-1);
 
-            const { stops, shown, unchecked } = await checkFlips(findings, wanted, target, opens, (group, listing) => photos(group.entry.printing, target, listing, id, signal), async listing => {
+            const { stops, shown, unchecked } = await checkFlips(findings, wanted, target, opens, async (group, listing) => {
+                const found = await photos(group.entry.printing, target, listing, id, signal);
+                return found?.printing ? { ...found, group: await groupFor(id, found.printing, signal) } : found;
+            }, async listing => {
                 const said = await seller(listing, signal);
                 logStage(id, "seller", { itemId: listing, said });
                 return said;
             }, ({ shown, now, ...counts }) => tell(listen, { stage: "photos", ...counts, ...(now && { now: pictured(now) }), flips: cardsFrom(shown()).filter(card => cardFlips(card, ANY_FLIP).best) }), signal, soon);
             const found = cardsFrom(shown);
-            const waiting = new Set(open()), left = waiting.size, done = shown.size, unpriced = plan.order.some(group => !priced.has(group) && failed.has(group));
+            const waiting = new Set(open()), left = waiting.size, done = plan.order.filter(group => shown.has(group)).length, unpriced = plan.order.some(group => !priced.has(group) && failed.has(group));
             const best = found.map(card => cardFlips(card)).flatMap(({ best, limitCents }) => best ? [{ itemId: best.copy.itemId, verdict: best.verdict, limitCents, profitCents: best.profitCents, days: best.daysToSell }] : []);
             logStage(id, "answer", { ...(id !== searchId && { continues: searchId }), groups: groups.length, priced: done, notPriced: left, unchecked: unchecked.length, ...(wanted.length && { conditions: wanted }), flips: best });
             return { label, cards: found, searchedAt, checked: lists.size, ...(auctions && { auctions }), ...(next && { next }), ...((partial || failures.length > 0 || unread.length > 0 || unpriced || outOfCredits || stops.length > 0) && { partial: true }),

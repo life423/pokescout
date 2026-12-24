@@ -518,7 +518,9 @@ function printingIssues({ issues, printingAssessment }: Extraction): Extraction[
     const stamps = printingAssessment?.observations.filter(item => item.feature === "variant-stamp" && item.value === "present") ?? [];
     const inspected = printingAssessment?.observations.some(item => item.feature === "variant-stamp" && item.value !== "unreadable");
     // The 1st Edition stamp is the ordinary print's own, and a set code or a crease is no stamp at all.
-    const ordinary = stamps.length > 0 || printingAssessment?.observations.some(item => item.feature === "edition-stamp" && item.value === "present");
+    // So is the missing shadow of a Shadowless copy, an edition of its own.
+    const ordinary = stamps.length > 0 || printingAssessment?.observations.some(item => item.feature === "edition-stamp" && item.value === "present") ||
+        printingAssessment?.release === "original-base-set" && observedBaseSetEdition(printingAssessment) === "shadowless";
     const explained = inspected && ordinary && !stamps.some(isAddedStamp) && anniversaryMarkState(printingAssessment!) === "absent";
     return explained ? issues.filter(issue => issue !== "special-printing") : issues;
 }

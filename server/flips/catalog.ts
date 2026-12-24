@@ -98,6 +98,13 @@ export async function vintageCards(get: CatalogDependencies["get"] = pkmnPricesG
     })));
     return found.flat().map(row => ({ cardId: row.id as number, tcgplayerId: String(row.tcg_player_id) }));
 }
+/** The Shadowless record of a Base Set card, which sellers often list as Unlimited. Null when the catalog has no price for it. */
+export async function shadowlessTwin({ name, number, finish }: FlipPrinting["printing"], signal?: AbortSignal, { get, printings }: Pick<CatalogDependencies, "get" | "printings"> = { get: pkmnPricesGet, printings: printingOptions }): Promise<FlipPrinting | null> {
+    const option = (await printings({ name, number, set: "Base Set (Shadowless)" }, signal)).find(({ set }) => /shadowless/i.test(set));
+    if (!option) return null;
+    const entries = pricedPrintings(await get(`/cards/${option.catalogId.split("-")[1]}?currency=usd`, 24));
+    return entries.find(({ printing }) => printing.edition === "shadowless" && printing.finish === finish && printing.number === number) ?? null;
+}
 /** Fast-selling cards with every printing's catalog price, busiest first. */
 export async function popularCandidates(cards: readonly (PopularCard | CatalogCard)[], get: CatalogDependencies["get"] = pkmnPricesGet, signal?: AbortSignal): Promise<{ cards: FlipCandidate[]; missed: number }> {
     const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();

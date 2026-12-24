@@ -170,3 +170,14 @@ test("an auction ending days from now isn't shown because it also has a Buy It N
     const { market } = await run([live], [far]);
     assert.deepEqual(market.cards.flatMap(card => card.listings.map(({ itemId }) => itemId)), [live.itemId]);
 });
+
+test("an auction whose photos show the Shadowless card is priced as that card", async () => {
+    const live = auction(1, 20, 2), twin = candidate(501).printings[0]!, asked: number[] = [];
+    twin.printing = { ...twin.printing, set: "Base Set (Shadowless)", edition: "shadowless" };
+    const { market } = await run([live], [], {
+        prices: async printing => { asked.push(printing.cardId); return { prices: { NM: { cents: 20_000, source: "pokescout", sales: 40, windowDays: 90 }, HP: { cents: printing.cardId === 501 ? 30_000 : 4_000, source: "pokescout", sales: 40, windowDays: 90 } }, image: null }; },
+        photos: async () => ({ condition: "HP", shippingCents: 500, itemCents: 4500, printing: twin }) });
+    const card = market.cards.find(({ listings }) => listings.some(({ itemId }) => itemId === live.itemId))!;
+    assert.deepEqual([card.set, card.resale?.cents, card.condition], ["Base Set (Shadowless)", 30_000, { kind: "raw", label: "Heavily Played" }]);
+    assert.deepEqual([asked, flips(market), market.checked], [[1, 501], [live.itemId], 3]);
+});

@@ -957,3 +957,17 @@ test("the raw edition stamp cannot erase another photo conflict or bypass varian
         assert.equal(rawStampReview("present", { claim: "1st Edition", ...options }).eligibleForComparison, false);
     assert.equal(rawStampReview("absent", { edition: "any", photoEdition: "first-edition" }).eligibleForComparison, false);
 });
+
+test("a Shadowless copy flagged as special only for its missing shadow is the ordinary Shadowless card", () => {
+    const target = parseCardSearch({ name: "Blastoise", number: "2/102", set: "Base Set (Shadowless)", edition: "shadowless", finish: "holo", condition: "any" });
+    const seller = { ...details, title: "Blastoise 2/102 Base Set Unlimited Holo Rare", aspects: { "Card Name": "Blastoise", "Card Number": "2/102", Set: "Base Set" } };
+    const read = (years: string, stamp: "present" | "absent" = "absent") => reconcileListingReading({ observations: [photo("name", "Blastoise"), photo("number", "2/102"), photo("language", "English"), photo("finish", "holo"), photo("edition", "shadowless")],
+        issues: ["special-printing"], printingAssessment: { ...originalPrinting(), edition: "shadowless", confidence: "medium", observations: [
+            ...originalPrinting().observations.filter(({ feature }) => feature !== "artwork-shadow" && feature !== "copyright-line"),
+            { feature: "copyright-line", value: "present", photoIndices: [1], evidence: years }, { feature: "artwork-shadow", value: "absent", photoIndices: [1], evidence: "No printed drop shadow along the frame edges." },
+            { feature: "variant-stamp", value: stamp, photoIndices: [1], evidence: stamp === "present" ? "Prerelease stamp on the artwork" : "No added stamp." }] } }, seller, target, photos, at);
+    const early = read("Copyright reads 1995, 96, 98, 99 Nintendo.");
+    assert.deepEqual([early.verdict, early.printingStatus, early.eligibleForComparison], ["likely-match", "supported", true]);
+    assert.equal(read("Copyright reads 1995, 96, 98, 99 Nintendo.", "present").eligibleForComparison, false, "an added stamp");
+    assert.equal(read("Copyright reads 1995, 96, 98 Nintendo.").eligibleForComparison, false, "Unlimited's years");
+});
