@@ -68,15 +68,15 @@ export interface Continue { onAgain: () => void; onMore: () => void; pricing: "i
 
 /** Where "Keep looking" is: how many searches it has finished, or the batch to carry on from. */
 export interface Hunt { state: "idle" | "looking" | "paused" | "finished" | "error"; done?: number; next?: number }
-export function KeepLooking({ hunt: { state, done = 0 }, onLook, onStop }: Pick<Continue, "hunt" | "onLook" | "onStop">) {
+function KeepLooking({ hunt: { state, done = 0, next }, popular, quiet, onLook, onStop }: Pick<Continue, "hunt" | "onLook" | "onStop"> & { /** The search on the page is of fast-selling cards too, so this carries on with it. */ popular: boolean; quiet: boolean }) {
     const looking = state === "looking";
     return <div className={styles.more}>
         {looking ? <button type="button" className={styles.secondary} onClick={onStop}>Stop</button>
-            : state !== "finished" && <button type="button" className={styles.primary} onClick={onLook}>Keep looking</button>}
+            : state !== "finished" && <button type="button" className={quiet ? styles.secondary : styles.primary} onClick={onLook}>{popular || next ? "Keep looking" : "Check fast-selling cards"}</button>}
         <p role="status">{looking ? `Checking fast-selling cards, search ${done + 1} of up to ${HUNT_SEARCHES}. Each takes about 40 seconds.`
             : state === "paused" ? "Still no flips after more fast-selling cards. You can keep going from here."
             : state === "finished" ? "Every fast-selling card has been checked. None is a flip right now."
-            : state === "error" ? "That didn't finish. Try again in a minute." : `Checks fast-selling cards until one is a flip, up to ${HUNT_SEARCHES} searches.`}</p>
+            : state === "error" ? "That didn't finish. Try again in a minute." : `${popular || next ? "Goes on through fast-selling cards" : "Looks beyond this search"} until one is a flip, up to ${HUNT_SEARCHES} searches.`}</p>
     </div>;
 }
 
@@ -89,16 +89,23 @@ export function Checked({ market: { searchedAt, checked = 0 }, title, onAgain }:
     </div>;
 }
 /** How much of what's for sale has been priced, and the way to price more of it. */
-export function More({ coverage, pricing, onMore }: Pick<FlipMarket, "coverage"> & Pick<Continue, "pricing" | "onMore">) {
+function More({ coverage, pricing, main = false, onMore }: Pick<FlipMarket, "coverage"> & Pick<Continue, "pricing" | "onMore"> & { /** The page's main next step. */ main?: boolean }) {
     // While it runs, the bar at the top says how it's going.
     if (!coverage || pricing === "loading") return null;
     const { next, priced, cards, uncheckedCopies } = coverage;
     return <div className={styles.more}>
-        <button type="button" className={styles.secondary} onClick={onMore}>{next ? `Price ${next} more card${next === 1 ? "" : "s"}` : "Check more copies"}</button>
+        <button type="button" className={main ? styles.primary : styles.secondary} onClick={onMore}>{next ? `Price ${next} more card${next === 1 ? "" : "s"}` : "Check more copies"}</button>
         <p role="status">{pricing === "error" ? "That didn't finish. Try again in a minute." : <>
             {priced < cards && <span>{priced} of {cards} cards priced, likeliest flips first.</span>}
             {uncheckedCopies > 0 && <span> {uncheckedCopies} cheap {uncheckedCopies === 1 ? "copy still needs" : "copies still need"} a photo check.</span>}</>}</p>
     </div>;
+}
+
+/** What to do after an answer. Without a flip, the cards left in this search come before fast-selling ones, and one step stands out. */
+export function NextSteps({ market: { label, coverage }, found, ...carryOn }: { market: FlipMarket; found: boolean } & Continue) {
+    const popular = label === "popular cards", looking = carryOn.hunt.state === "looking", more = !looking && Boolean(coverage), here = !popular && more;
+    const rest = more && <More coverage={coverage} main={here && !found} {...carryOn} />;
+    return <>{here && rest}{!found && <KeepLooking popular={popular} quiet={here} {...carryOn} />}{!here && rest}</>;
 }
 
 interface Results { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; /** Undefined for slabs. */ conditions?: readonly FlipCondition[]; /** Other places to look, for a search without flips. */ elsewhere: ReactNode; onOpen: (id: string) => void }
@@ -106,7 +113,7 @@ export function FlipResults({ market, entries, settings, conditions, elsewhere, 
     const [order, setOrder] = useState<FlipOrder>("profit");
     const flips = bestCards(entries, order);
     if (!flips.length) return <NoFlips market={market} settings={settings} conditions={conditions} elsewhere={elsewhere} {...carryOn} />;
-    const { label, coverage } = market, rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
+    const { label } = market, rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
     // The offers get their own heading, which says that each one depends on its seller.
     const split = firstOffer >= 0 ? firstOffer : rest.length;
     const list = (from: number, to: number) => <ol className={styles.rows}>{rest.slice(from, to).map((entry, index) => <Row key={entry.card.id} entry={entry} rank={from + index + 2} onOpen={onOpen} />)}</ol>;
@@ -123,7 +130,7 @@ export function FlipResults({ market, entries, settings, conditions, elsewhere, 
                 {split < rest.length && <><div className={styles.group}><h4>Worth an offer</h4><p>Too expensive at the asking price. Each one is a flip only if the seller accepts your offer.</p></div>{list(split, rest.length)}</>}
             </section>}
         </div>
-        <More coverage={coverage} {...carryOn} />
+        <NextSteps market={market} found {...carryOn} />
     </>;
 }
 
@@ -161,7 +168,7 @@ function NoFlips({ market, settings, conditions = [], elsewhere, ...carryOn }: O
         <Checked market={market} title={`No flips in ${label} ${coverage ? "so far" : "today"}`} onAgain={carryOn.onAgain} />
         <section className={styles.none} aria-label="No flips">
             <div><h2>{head}</h2><p>{body}</p></div>
-            <div><KeepLooking {...carryOn} />{carryOn.hunt.state !== "looking" && <More coverage={coverage} {...carryOn} />}</div>
+            <div><NextSteps market={market} found={false} {...carryOn} /></div>
         </section>
         <h3>Or try a set</h3>
         {elsewhere}
