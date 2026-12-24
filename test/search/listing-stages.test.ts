@@ -1,3 +1,4 @@
+import { anyCondition } from "../../shared/deals.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
@@ -1623,6 +1624,19 @@ test("a delivery cost found after the full check makes the same reading comparab
     const saved = await readReviewContext(local.searchId, details.id);
     assert.equal(saved?.review.eligibleForComparison, true, "the comparison reads the saved review");
     assert.equal(saved?.review.refreshedTerms?.total, 29);
+});
+
+test("a copy whose first grade misses the searched condition still waits for its delivery cost", async () => {
+    const local = { ...input, searchId: "0a3e726a-0323-442a-bd36-e57d5bed6016", criteria: parseCardSearch({ ...criteria, condition: "lightly-played" }) };
+    let shipping: number | null = null;
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), ...analysisCache(), save: saveReviewContext, readSaved: readReviewContext,
+        details: async () => ({ ...details, shipping }) });
+    await reviewer({ ...local, mode: "initial" });
+    assert.equal((await reviewer({ ...local, mode: "deep" })).awaitingDelivery, true);
+    shipping = 4;
+    const settled = await reviewer({ ...local, mode: "deep" });
+    assert.equal(settled.eligibleForComparison, false, "the first grade still says the wrong condition");
+    assert.equal(anyCondition(settled).eligibleForComparison, true, "nothing else keeps it from the stronger AI");
 });
 
 test("a delivery cost that puts the total outside the price range, or a listing that ended, is never comparable", async () => {

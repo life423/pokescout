@@ -146,7 +146,7 @@ export function withDelivery(review: ListingReview, terms: NonNullable<ListingRe
     if (!review.awaitingDelivery || terms.total === null) return review;
     const { awaitingDelivery: _, ...rest } = review;
     const open = (questions: string[]) => questions.filter(question => question !== DELIVERY_UNKNOWN);
-    return { ...rest, refreshedTerms: terms, eligibleForComparison: true, warnings: open(review.warnings),
+    return { ...rest, refreshedTerms: terms, eligibleForComparison: !review.warnings.includes(CONDITION_OUTSIDE_SEARCH), warnings: open(review.warnings),
         ...(review.remainingQuestions && { remainingQuestions: open(review.remainingQuestions) }) };
 }
 
