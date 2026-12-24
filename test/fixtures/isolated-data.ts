@@ -9,7 +9,8 @@ const previous = process.env.POKEMON_FLIPPER_DATA_DIR;
 export const isolatedDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pokemon-offline-test-"));
 process.env.POKEMON_FLIPPER_DATA_DIR = isolatedDataDir;
 after(() => {
-    fs.rmSync(isolatedDataDir, { recursive: true, force: true });
+    // A background save may still be writing here, so a folder that refills is removed again.
+    fs.rmSync(isolatedDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (previous === undefined) delete process.env.POKEMON_FLIPPER_DATA_DIR;
     else process.env.POKEMON_FLIPPER_DATA_DIR = previous;
 });
