@@ -36,9 +36,9 @@ const setName = (option: PrintingOption) => option.set.replace(/\s*\((?:shadowle
 /** `preset`: printings already found (a photo scan, a typed search), so no lookup is needed. `more`: the catalog had more matches than shown.
  * `target`: the condition or grade someone typed; it opens on that, and the condition buttons already show it.
  * `editionFromPhoto`: the preset's order puts the edition a photo points to first. */
-export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, remember }: {
+export function CardValueLookup({ scanId, card, finish, suggestions = [], target, preset, more = false, editionFromPhoto = false, remember, foldSales }: {
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
-    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; remember?: boolean;
+    scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; remember?: boolean; foldSales?: boolean;
 }) {
     const [found, setFound] = useState<PrintingOption[] | null>(null);
     const options = preset ?? found;
@@ -108,6 +108,6 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         </div>}
         {chosen && !picking && <CardValuePanel key={optionKey(chosen)} catalogId={chosen.catalogId} finish={chosen.finish} firstEdition={chosen.firstEdition}
             card={chosen} onChangePrinting={cards.length > 1 ? () => setPicking(true) : undefined}
-            initialTarget={target ?? suggestions[0]?.target} suggestions={suggestions} remember={remember} />}
+            initialTarget={target ?? suggestions[0]?.target} suggestions={suggestions} remember={remember} foldSales={foldSales} />}
     </div>;
 }

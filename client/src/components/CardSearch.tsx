@@ -35,6 +35,8 @@ import { StatusIcon } from "./StatusIcon";
 import { LiveRanking } from "./LiveRanking";
 import { SlabLabel } from "./SlabLabel";
 import { Drawer } from "./Drawer";
+import { OpenInPlace } from "./OpenInPlace";
+import { usePhone } from "../phone";
 import { AnyCardValue } from "./CardValue";
 import { CardValueLookup } from "./ScanValue";
 import { SearchListingCard as ListingCard, type ReviewState, type ReviewControls } from "./SearchListingCard";
@@ -158,6 +160,10 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const showAuctionWindow = (windowHours: AuctionWindow) => { auctionWindow.current = windowHours; void auctions.start({ ...auctions.state.request!, windowHours, preparationId: undefined }); };
     const [valueOpen, setValueOpen] = useState(false);
     const [favoriteValue, setFavoriteValue] = useState<Favorite | null>(null);
+    // The price lookup opens in the page: in place of the card's box, or under the favorites.
+    const phone = usePhone();
+    const valueLink = useRef<HTMLButtonElement>(null);
+    const favoriteLink = useRef<HTMLElement>(null);
     // Listings queued for confirming, and the latest seller photos being checked, for the searching panel.
     const [plannedChecks, setPlannedChecks] = useState(0);
     const [checkedPhotos, setCheckedPhotos] = useState<CheckedPhoto[]>([]);
@@ -315,7 +321,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const peek = useCardPeek(gate?.signedOut || !boxText ? null : { name: wantedCard.name, set: wantedCard.set, number: wantedCard.number }, showsCard);
     function clearReviews() {
         // Auctions found for the last card, filters or ZIP never stay under changed ones.
-        auctions.reset(); setOpenId(null);
+        auctions.reset(); setOpenId(null); setValueOpen(false); setFavoriteValue(null);
         setSearchCost(null); setSearchBuild(undefined);
         rememberSearch(null); setResumeId(null);
         chatRequests.current.forEach(request => request.abort()); chatRequests.current.clear(); setDealEvaluation(null); setRecentSales(undefined);
@@ -765,6 +771,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const identifiedCount = Object.values(reviewStates).filter(entry => entry.result || entry.otherCard).length;
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;
+    const valueCard = plan && !choicesOpen && selectedCard?.catalogId.startsWith("pkmnprices-") ? selectedCard : null;
     const selectedArt = selectedCard && catalogArtwork(selectedCard, form.edition, form.finish);
     const known = peek.card ?? selectedCard, knownSet = known?.set || shown.set || filledSet, finishes = known?.finishes ?? [];
     // What is still open and could matter for this card. A detail already chosen always shows.
@@ -860,7 +867,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
         {zipPrompt && <ZipPrompt current={zip} isDefault={zipIsDefault} onClose={() => setZipPrompt(false)} />}
         </form>
-        {plan && selectedCard && !choicesOpen && <section className={styles.yourCard} aria-labelledby="your-card-name">
+        {plan && selectedCard && !choicesOpen && !(valueOpen && !phone) && <section className={styles.yourCard} aria-labelledby="your-card-name">
             {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
             {selectedArt && <StockPhoto {...selectedArt} where="find" className={styles.artGlow} alt="" aria-hidden="true" referrerPolicy="no-referrer" />}
             <CatalogArtwork key={`art-${selectedCard.catalogId}`} card={selectedCard} edition={form.edition} finish={form.finish} pulled={pulledCard === selectedCard.catalogId} />
@@ -880,18 +887,21 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                         <span>{card.name}, {card.set} {card.number}</span></button>)}
                     {plan.choices.length > 4 ? <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(true)}>See all {plan.choices.length}</button> : plan.choices.length <= 1 && <button type="button" className={styles.quietButton} onClick={() => { searchField.current?.focus(); searchField.current?.select(); }}>Edit the search</button>}
                 </div>
-                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
+                {!gate?.signedOut && selectedCard.catalogId.startsWith("pkmnprices-") && <button ref={valueLink} type="button" className={`${styles.quietButton} ${styles.goLink} ${styles.valueLink}`} onClick={() => setValueOpen(true)}>See its value</button>}
                 {plan.requiresReview && !busy && !result && <p className={styles.nextHint}>{form.finish === "any" && selectedCard.finishes.length !== 1 ? "Choose a finish above, then find deals." : "If this is your card, find deals."}</p>}
             </div>
         </section>}
-        {selectedCard?.catalogId.startsWith("pkmnprices-") && <Drawer open={valueOpen} onClose={() => setValueOpen(false)} title={`${selectedCard.name} · ${selectedCard.set} ${selectedCard.number}`}>
-            {valueOpen && <AnyCardValue key={JSON.stringify([selectedCard.catalogId, form.finish, form.edition])}
-                catalogId={selectedCard.catalogId} finishes={selectedCard.finishes}
-                edition={form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : selectedCard.edition}
+        {valueCard && <OpenInPlace open={valueOpen} onClose={() => setValueOpen(false)} title={`${valueCard.name} · ${valueCard.set} ${valueCard.number}`}
+            label="The card you're after" closeLabel="Close price lookup" className={styles.lookupRoom} returnFocus={valueLink}>
+            {/* The card's own light, as in the box this takes the place of, but dimmer: there is small text all over it. */}
+            {selectedArt && !phone && <StockPhoto {...selectedArt} where="find" className={`${styles.artGlow} ${styles.artGlowDim}`} alt="" aria-hidden="true" referrerPolicy="no-referrer" />}
+            <AnyCardValue key={JSON.stringify([valueCard.catalogId, form.finish, form.edition])} foldSales={!phone}
+                catalogId={valueCard.catalogId} finishes={valueCard.finishes}
+                edition={form.edition === "first-edition" || form.edition === "shadowless" || form.edition === "unlimited" ? form.edition : valueCard.edition}
                 finish={form.finish !== "any" ? form.finish as "holo" : undefined}
                 target={slab && ["PSA", "CGC", "BGS"].includes(slab.grader) ? { kind: "graded", grader: slab.grader as "PSA", grade: slab.grade, qualifier: null }
-                    : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />}
-        </Drawer>}
+                    : { kind: "raw", condition: valueConditionForFilter(form.condition as RawConditionFilter) ?? "any" }} />
+        </OpenInPlace>}
         {plan && !choosingPrinting && !(selectedCard && !choicesOpen) && <section className={`${styles.interpretation} ${plan.choices.length && !selectedCard ? styles.pickPrompt : ""}`} aria-label="Choose your card">
             <div className={styles.selectionHeader}><h3 ref={planHeading} tabIndex={-1}>{plan.choices.length > 0 && !selectedCard && <span className={styles.pickBadge}>Step 2</span>}{plan.choices.length ? "Which card is yours?" : "Check your search"}</h3>
                 {selectedCard && <button type="button" className={styles.quietButton} onClick={() => setChoicesOpen(false)}>Keep {selectedCard.name}</button>}</div>
@@ -978,10 +988,16 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         </div>
         {showSummary && statusBlock}
         </div>}
-        {!result && !busy && !plan && <FavoriteCards onChoose={chooseFavorite} onValue={gate?.signedOut ? undefined : setFavoriteValue} />}
-        <Drawer open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}>
-            {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} />}
-        </Drawer>
+        {!result && !busy && !plan && <>
+            <FavoriteCards onChoose={chooseFavorite} valued={favoriteValue?.id} onValue={gate?.signedOut ? undefined : (card, opener) => {
+                favoriteLink.current = opener;
+                setFavoriteValue(open => open?.id === card.id ? null : card);
+            }} />
+            <OpenInPlace open={favoriteValue !== null} onClose={() => setFavoriteValue(null)} title={favoriteValue ? `${favoriteValue.name} · ${favoriteValue.set} ${favoriteValue.number}` : ""}
+                label="What it's worth" closeLabel="Close price lookup" className={styles.lookupRoom} returnFocus={favoriteLink}>
+                {favoriteValue && <CardValueLookup card={favoriteValue} finish={favoriteValue.finish as "holo"} foldSales={!phone} />}
+            </OpenInPlace>
+        </>}
         <Drawer wide open={openCard !== null} onClose={closeListing} title="Listing details">
             {/* The rest of the seller's photos cost an eBay call, so they wait until the search no longer needs its calls. */}
             {openCard && <ListingCard key={openCard.listing.id} {...openCard} review={{ ...openCard.review, ...(busy && { onLoadDetails: undefined }) }}
