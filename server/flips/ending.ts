@@ -57,8 +57,9 @@ export async function startEndingAuctions(query: string, searchId: string, signa
         /** Fast-selling cards first, then the older sets' cards, which are only looked up once a batch gets that far. */
         let all: Parameters<typeof candidates>[0] = fast, older = false;
         for (;; batch++) {
+            signal?.throwIfAborted();
             const from = (batch - 1) * AUCTION_CARDS;
-            if (!older && fast.length && from + AUCTION_CARDS > fast.length) {
+            if (!older && from + AUCTION_CARDS > fast.length) {
                 const have = new Set(fast.map(({ tcgplayerId }) => tcgplayerId));
                 all = [...fast, ...(await vintage(undefined, signal)).filter(({ tcgplayerId }) => !have.has(tcgplayerId))];
                 older = true;
@@ -84,7 +85,7 @@ export async function startEndingAuctions(query: string, searchId: string, signa
         }
         const auctions = new Map(ending.map(({ card, items }) => [String(flipParameters(card, { kind: "raw" })), items]));
         const search = await startFlips(query, searchId, signal, { ...given, auctions: true, callsMade: calls,
-            catalog: async () => ({ label: "auctions ending soon", target: { kind: "raw" }, cards: ending.map(({ card }) => card), ...(unread > 0 && { partial: true }), ...((!older || batch * AUCTION_CARDS < all.length) && fast.length > 0 && { next: auctionQuery(batch + 1) }) }),
+            catalog: async () => ({ label: "auctions ending soon", target: { kind: "raw" }, cards: ending.map(({ card }) => card), ...(unread > 0 && { partial: true }), ...((!older || batch * AUCTION_CARDS < all.length) && { next: auctionQuery(batch + 1) }) }),
             // The copies already for sale, which the auction's winner will compete with, and the auctions read above.
             browse: async (parameters, stop) => ({ itemSummaries: [...(await browse(parameters, stop)).itemSummaries ?? [], ...auctions.get(String(parameters)) ?? []] }) });
         /** The cards whose auctions were read, not only those that had one worth a closer look. */

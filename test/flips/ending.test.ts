@@ -156,3 +156,11 @@ test("after the fast-selling cards come the older sets' cards, each once and onl
     const found = await run([auction(1, 20, 2)], [], { popular, vintage: async () => { throw new Error("read too early"); } });
     assert.equal(found.market.next, "Auctions ending soon 2");
 });
+
+test("without a fast-selling list the older sets are searched, and with neither the search ends", async () => {
+    const asked: number[] = [], candidates: EndingDependencies["candidates"] = async cards => { asked.push(cards.length); return { cards: [], missed: 0 }; };
+    const none = await run([], [], { popular: async () => [], candidates });
+    assert.deepEqual([asked, none.market.cards, none.market.next], [[0], [], undefined]);
+    await run([], [], { popular: async () => [], candidates, vintage: async () => [{ cardId: 1, tcgplayerId: "v1" }] });
+    assert.deepEqual(asked, [0, 1]);
+});
