@@ -34,9 +34,13 @@ test("every page names itself in the browser tab, and a phone's tabs never cover
     const tabs = page.getByRole("navigation", { name: "Workspace" });
     const titled = async title => { await page.waitForFunction(title => document.title === title, `Pokescout · ${title}`).catch(async () => assert.fail(`${title} is titled ${await page.title()}`)); };
     const clear = async (name, last) => {
-        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        await page.waitForTimeout(100);
-        const end = await last.evaluate(el => el.getBoundingClientRect().bottom), top = (await tabs.boundingBox()).y;
+        // Content still arriving can push the end down after the scroll, so only an overlap that stays counts.
+        let end, top;
+        for (let tries = 0; tries < 20 && !(end <= top); tries++) {
+            await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+            await page.waitForTimeout(100);
+            end = await last.evaluate(el => el.getBoundingClientRect().bottom); top = (await tabs.boundingBox()).y;
+        }
         assert.ok(end <= top, `${name} ends at ${end}, the tabs start at ${top}`);
     };
     await open("");
