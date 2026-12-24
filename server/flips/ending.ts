@@ -28,12 +28,13 @@ const LEAST_CARDS = 4;
 /** Cards whose number has no total or prefix (Ancient Mew 1) can't share a search, so each gets one with its name and set. */
 const OWN_SEARCHES = 4;
 
+/** Every printing of each card. The fast-selling list names one, but its 1st Edition or reverse holo can end just as cheap. */
+const allPrintings = (cards: readonly FlipCandidate[]): FlipCandidate[] => [...new Map(cards.map(({ cardId, printings }) => [cardId, { cardId, printings }])).values()];
 /** The card's own auctions, with what each costs now and the catalog's price for its condition. */
 function auctionsOf(card: FlipCandidate, items: readonly FlipItem[], now: Date, quoteShipping: FlipDependencies["quoteShipping"]): { guide: number; costCents: number; ends: number }[] {
     return matchListings(items, card.printings, { kind: "raw" }, now, quoteShipping, undefined, true).flatMap(({ printing, condition, listing }) => {
         const guide = condition && card.printings.find(entry => entry.printing === printing)!.guide[condition];
-        const wanted = card.only?.includes(printing.variant) ?? true;
-        return wanted && listing.auction && guide ? [{ guide, costCents: delivered(listing), ends: Date.parse(listing.auction.endsAt) }] : [];
+        return listing.auction && guide ? [{ guide, costCents: delivered(listing), ends: Date.parse(listing.auction.endsAt) }] : [];
     });
 }
 /** The goals each search's log compares, so real auctions show what others would let through. Only the first decides anything. */
@@ -53,7 +54,7 @@ export async function startEndingAuctions(query: string, searchId: string, signa
         let batch = auctionBatch(query) ?? 1, calls = 0, unread = 0, covered = 0, ending: { card: FlipCandidate; items: readonly FlipItem[]; ends: number }[] = [];
         // A batch with nothing worth bidding on spends little, so the search carries on while another batch fits.
         for (;; batch++) {
-            const from = (batch - 1) * AUCTION_CARDS, { cards, missed } = await candidates(all.slice(from, from + AUCTION_CARDS), undefined, signal);
+            const from = (batch - 1) * AUCTION_CARDS, { cards: listed, missed } = await candidates(all.slice(from, from + AUCTION_CARDS), undefined, signal), cards = allPrintings(listed);
             const shared = numberGroups(cards), grouped = new Set(shared.flatMap(group => group.cards)), alone = cards.filter(card => !grouped.has(card));
             const groups = [...shared, ...alone.slice(0, OWN_SEARCHES).map(card => ({ query: flipQuery(card.printings[0]!.printing, { kind: "raw" }), cards: [card] }))];
             const read = await readGroups(groups, async group => {

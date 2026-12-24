@@ -20,7 +20,7 @@ export const US_SALES_ENOUGH = 20;
 const GRADERS = /\b(?:psa|spa|cgc|bgs|beckett|sgc|ace|tag|ags|gma|mnt|hga|pca|dcm)\s*(?:(?:gem\s*(?:mint|mt)|blue|mint|nm[\s-]?mt|ex[\s-]?mt|vg[\s-]?ex|ex|vg|good|fair|poor|authentic|grade[d]?)\s*)?\d{1,2}(?:\.5)?\b/i;
 // PSA's own label wording with the grader left out ("BLASTOISE-HOLO #2 NM 7") or one we don't know ("GEM MINT MEW 10"): each grade word goes with one number. Not a fraction or a count.
 const PSA_LABEL = /\b(?:gem\s*(?:mt|mint)(?:\s+[a-z]+){0,2}\s*(?:9(?:\.5)?|10)|mint\s*9|(?:nm|near[\s-]?mint)\s*7|vg\s*3)\b(?!\.\d|\s*(?:[/%-]|of\b|x\b))/i;
-const LOT = /\b(?:lot|bundle|playset|binder|set of|\d+\s?x|x\s?\d+|\d+\s?cards)\b/i;
+const LOT = /\b(?:lot|bundle|playset|binder|set of|(?!1\s?x)\d+\s?x|x\s?(?!1\b)\d+|(?!1\s)\d+\s?cards)\b/i;
 const ALTERED = /\b(?:proxy|replica|custom|fan[\s-]?art|orica|fake|altered|trimmed|signed|auto(?:graph(?:ed)?)?|sketch|remarque|reprint|metal|gold[\s-]?(?:plated|foil card)|jumbo|oversized?)\b/i;
 // PSA's flaw letters after a grade ("8(OC)", "PSA 8 MK"): such a slab sells well under the plain grade. "ST" and "OF" need their brackets, being words too.
 const QUALIFIER = /\b(?:10|[1-9])\s*(?:\(\s*(?:OC|MC|MK|PD|ST|OF)\s*\)|(?:OC|MC|MK|PD)\b)/i;

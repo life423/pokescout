@@ -674,3 +674,9 @@ test("conditions reach the search as known codes, and one saved answer serves ev
         assert.deepEqual(started, [["NM", "MP"], ["HP"], [], []]);
     } finally { server.close(); }
 });
+
+test("the full number stands in for a missing \"ex\", and a hoped-for grade isn't a slab", () => {
+    const blastoise = [card("Blastoise ex", "200/165", "151")];
+    assert.deepEqual(match(["Blastoise 200/165 Near Mint", "Blastoise 151 Near Mint", "Blastoise V 200/165 Near Mint", "Dark Blastoise 200/165 Near Mint"], blastoise).map(Boolean), [true, false, false, false]);
+    assert.deepEqual(match(["Blastoise ex 200/165 NM PSA 10 potential", "PSA 10 contender Blastoise ex 200/165 NM", "Blastoise ex 200/165 PSA 10"], blastoise).map(Boolean), [true, true, false]);
+});

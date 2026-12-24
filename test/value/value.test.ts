@@ -89,6 +89,8 @@ test("not the card: another number, slabs (words between grader and grade too), 
     assert.equal(check("Charizard 4/102 Holo Moderately Played Trimmed"), "altered");
     assert.equal(check("Charizard 4/102 Base Set 4th Print UK"), "special-printing");
     assert.equal(check("Charizard 4/102 Base Set Holo", { grader: "PSA", grade: "8" }), "other-grade");
+    for (const title of ["1x Charizard 4/102 Base Set Holo", "LP x 1 Charizard 4/102 Holo"]) assert.equal(check(title), null, title);
+    for (const title of ["2x Charizard 4/102 Holo", "11x Charizard 4/102 Holo", "Charizard 4/102 Holo x2", "Charizard 4/102 x 12"]) assert.equal(check(title), "lot", title);
     assert.equal(check("Charizard ex TAG TEAM Holo 4/102"), null);
     assert.equal(check("Charizard 4/102 Base Set Holo Unlimited LP"), null);
     // The title read catches what the rules miss.

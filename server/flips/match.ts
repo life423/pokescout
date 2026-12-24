@@ -90,16 +90,23 @@ function finishFits(title: string, finish: CardPrinting["finish"]): boolean {
     if (reverse) return false;
     return finish === "holo" ? !plain : plain || !/\bholo/i.test(title);
 }
+/** The title names the card. With the full number in it, sellers often leave the "ex" out. */
+function namesIt(title: string, name: string, { number }: CardPrinting): boolean {
+    const plain = name.replace(/ ex$/, "");
+    return namesCard(words(title), name) || plain !== name && number.includes("/") && title.replace(/\s/g, "").includes(number) && namesCard(words(title), plain) && !wrongForm(title, plain);
+}
 function fits(title: string, printing: CardPrinting): boolean {
     const name = canonicalCatalogName(printing.name);
-    if (!namesCard(words(title), name) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(title, printing.finish)) return false;
+    if (!namesIt(title, name, printing) || wrongForm(title, name) || !namesPrinting(title, printing) || !finishFits(title, printing.finish)) return false;
     return !NOVELTY.test(title) && !OTHER_LANGUAGE.test(title) && !JAPANESE_SET.test(title) && editionFits(title, printing.edition) && originalFits(title, printing.set);
 }
+/** "PSA 10 potential" is a raw card and a hopeful seller. */
+const HOPES = /\b(?:(?:psa|cgc|bgs)\s*\d{1,2}(?:\.5)?\s*(?:potential|contender|candidate|worthy|ready|quality)|(?:potential|possible)\s+(?:psa|cgc|bgs)\s*\d{1,2}(?:\.5)?)\b/ig;
 /** A listing in the shape the sale checks read. */
 function asSale(item: FlipItem, id: number, day: string): SoldSale {
-    const slab = typedSlab(item.title!);
+    const title = item.title!.replace(HOPES, " "), slab = typedSlab(title);
     // "Lv.X 143/147" reads as "x 143", a lot of 143 cards.
-    return { id, title: item.title!.replace(/\blv\.?[\s-]*x\b/ig, "LVX"), price: Number(item.price!.value), currency: "USD", soldOn: day, saleType: "fixed_price", grader: slab?.grader ?? null, grade: slab?.grade ?? null,
+    return { id, title: title.replace(/\blv\.?[\s-]*x\b/ig, "LVX"), price: Number(item.price!.value), currency: "USD", soldOn: day, saleType: "fixed_price", grader: slab?.grader ?? null, grade: slab?.grade ?? null,
         qualifier: null, variant: null, attribution: "unknown", sellerCountry: "US", url: null, itemId: item.itemId };
 }
 const isAuction = (item: FlipItem) => Boolean(item.buyingOptions?.includes("AUCTION"));

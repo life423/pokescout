@@ -109,7 +109,7 @@ test("a card whose number has no total gets a search of its own by name and set"
 });
 
 test("a batch with nothing to bid on leads to the next one, while its calls fit", async () => {
-    const popular = async () => Array.from({ length: AUCTION_CARDS * 5 }, (_, index) => ({ tcgplayerId: String(index), printing: "Holofoil", price: 200, sales30d: 50 }));
+    const popular = async () => Array.from({ length: AUCTION_CARDS * 9 }, (_, index) => ({ tcgplayerId: String(index), printing: "Holofoil", price: 200, sales30d: 50 }));
     const live = auction(2, 20, 2), batches: number[] = [];
     const candidates: EndingDependencies["candidates"] = async cards => { batches.push(cards.length); return { cards: [candidate(batches.length)], missed: 0 }; };
     const { market } = await run([live], [], { popular, candidates });
@@ -136,4 +136,11 @@ test("an auction with no shipping quote costs the usual guess more", async () =>
     // $116.08 delivered is the limit at $200, and unquoted shipping is taken as $7.
     const live = auction(1, 109, 2), over = auction(2, 109.5, 2);
     assert.deepEqual((await run([live, over], [], { quoteShipping: () => null })).checked, [live.itemId]);
+});
+
+test("a card's other printings count too, so a cheap 1st Edition auction isn't missed", async () => {
+    const card = candidate(1), first = { ...card.printings[0]!, guide: { NM: 400 }, printing: { ...card.printings[0]!.printing, edition: "first-edition" as const, variant: "1st Edition Holofoil" } };
+    const live = auction(1, 80, 2, "1st Edition NM");
+    const { market } = await run([live], [], { candidates: async () => ({ cards: [{ ...card, printings: [card.printings[0]!, first], only: ["Holofoil"] }, { ...card, printings: [card.printings[0]!, first], only: ["1st Edition Holofoil"] }], missed: 0 }) });
+    assert.deepEqual([flips(market), market.checked], [[live.itemId], 1]);
 });
