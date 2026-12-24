@@ -16,6 +16,10 @@ export function fileLeaseBusy(error: unknown): boolean {
 // stolen: spending and quota ledgers must not be refilled on a guess.
 const BREAK_STALE_MS = 60_000;
 
+// A container restarted in place keeps its host name and gives the app the same PID again, so a
+// lock left by the killed copy looks like our own. One written before this process started isn't.
+const PROCESS_STARTED = Date.now() - process.uptime() * 1000;
+
 function processGone(pid: number): boolean {
     try { process.kill(pid, 0); return false; }
     catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
@@ -35,8 +39,9 @@ function staleLock(content: string, now = Date.now()): boolean {
     if (!owner) return false;
     const takeover = takeoverMs();
     if (takeover !== null && owner.host !== os.hostname() && typeof owner.at === "number" && now - owner.at > takeover) return true;
-    return Number.isSafeInteger(owner.pid) && (owner.pid as number) > 0 && owner.host === os.hostname() &&
-        processGone(owner.pid as number);
+    if (!Number.isSafeInteger(owner.pid) || (owner.pid as number) <= 0 || owner.host !== os.hostname()) return false;
+    if (owner.pid === process.pid) return typeof owner.at === "number" && owner.at < PROCESS_STARTED - 1000;
+    return processGone(owner.pid as number);
 }
 
 /** Remove `lock` only if it still holds the same stale content. A short

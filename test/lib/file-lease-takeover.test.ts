@@ -11,7 +11,7 @@ test("a lock from a replaced container is recovered only when takeover is config
     const lock = path.join(dir, "ledger.json.lock");
     const previous = process.env.POKESCOUT_LEASE_TAKEOVER_MS;
     t.after(() => { if (previous === undefined) delete process.env.POKESCOUT_LEASE_TAKEOVER_MS; else process.env.POKESCOUT_LEASE_TAKEOVER_MS = previous; });
-    const write = (at: number, host = "old-replica") => fs.writeFile(lock, JSON.stringify({ nonce: "n", pid: process.pid, host, at }));
+    const write = (at: number, host = "old-replica", pid = process.pid) => fs.writeFile(lock, JSON.stringify({ nonce: "n", pid, host, at }));
 
     delete process.env.POKESCOUT_LEASE_TAKEOVER_MS;
     await write(Date.now() - 3_600_000);
@@ -20,7 +20,7 @@ test("a lock from a replaced container is recovered only when takeover is config
     process.env.POKESCOUT_LEASE_TAKEOVER_MS = "300000";
     await write(Date.now() - 60_000);
     assert.equal(await recoverStaleLock(lock), false, "a recent lock is kept");
-    await write(Date.now() - 600_000, os.hostname());
+    await write(Date.now() - 600_000, os.hostname(), process.ppid);
     assert.equal(await recoverStaleLock(lock), false, "a live owner on this host keeps its lock, however old");
     await write(Date.now() - 600_000);
     assert.equal(await recoverStaleLock(lock), true);

@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { withFileLease } from "../../server/lib/file-lease.ts";
+import { recoverStaleLock, withFileLease } from "../../server/lib/file-lease.ts";
 
 async function scratch(t: test.TestContext) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "file-lease-"));
@@ -26,6 +26,18 @@ test("a lock left by a stopped process on this machine is recovered", async t =>
         return "ran";
     }, { timeoutError }), "ran");
     await assert.rejects(fs.access(file + ".lock"));
+});
+
+test("a lock left by a killed copy with the same PID is recovered, but this process's own lock is not", async t => {
+    const file = await scratch(t);
+    const lock = file + ".lock";
+    t.mock.method(console, "error", () => {});
+    const write = (at: number) => fs.writeFile(lock, JSON.stringify({ nonce: "x", pid: process.pid, host: os.hostname(), at }));
+    await write(Date.now());
+    assert.equal(await recoverStaleLock(lock), false);
+    await write(Date.now() - process.uptime() * 1000 - 10_000);
+    assert.equal(await withFileLease(file, async () => "ran", { timeoutError }), "ran");
+    await assert.rejects(fs.access(lock));
 });
 
 test("a live owner keeps its lease, even when the lock is old", async t => {
