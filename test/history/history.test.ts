@@ -165,7 +165,7 @@ async function server(store: ReturnType<typeof pastSearches>, grades: SavedGrade
     await once(listener, "listening");
     const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
     return { as: (id?: string) => { account = id ? { id } : undefined; }, close: () => listener.close(),
-        text: async (url: string, body: unknown) => (await fetch(base + url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).text(),
+        text: async (url: string, body: unknown, accept = "*/*") => (await fetch(base + url, { method: "POST", headers: { "content-type": "application/json", accept }, body: JSON.stringify(body) })).text(),
         call: async (url: string, method = "GET", body?: unknown) => { const answer = await fetch(base + url, { method, ...(body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) }); return { status: answer.status, body: await answer.json() as any }; } };
 }
 const grade = (n: number, at: string): SavedGrade => ({ id: uuid(900 + n), gradedAt: at, title: null, card: { name: "Umbreon VMAX", set: "Evolving Skies", number: "215/203" }, psa: 9, cgc: 9.5, condition: "NM", thumbnailUrl: null, notes: null, answers: [] });
@@ -225,6 +225,10 @@ test("a flip answer is saved for the person who asked; seeing it again, or prici
         assert.equal(new Set(ids.slice(0, 3)).size, 1);
         assert.notEqual(ids[3], ids[0]);
         assert.equal(saved[2]![1].copies.length, 2);
+        // The page reads its answer as it comes in; that one is saved too, and names no seller either.
+        assert.doesNotMatch(await app.text("/api/flips/search", { query: "delta reign", fresh: true }, "application/x-ndjson"), new RegExp(key("alice")));
+        assert.equal(saved.length, 5);
+        assert.equal(new Set(saved.map(([, row]) => row.entry.id)).size, 3);
     } finally { app.close(); }
 });
 

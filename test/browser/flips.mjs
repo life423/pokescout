@@ -200,6 +200,99 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     answer = { status: 502, json: { error: "down" } };
     await live();
     await heading("Flips didn't load");
+    // A streamed answer: steps first, then the market. An error line, or a stream that ends early, is a failed load.
+    const streamed = events => ({ status: 200, contentType: "application/x-ndjson", body: events.map(event => JSON.stringify(event) + "\n").join("") });
+    answer = streamed([{ id: "a" }, { market: { label: "Test Set", partial: true, cards: [] } }]);
+    await live();
+    await page.getByText("Some cards are missing.").waitFor();
+    for (const events of [[{ id: "a" }, { error: "down" }], [{ id: "a" }]]) {
+        answer = streamed(events);
+        await live();
+        await heading("Flips didn't load");
+    }
+});
+
+test("a flip search shows its progress, lands flips as they pass, and can be stopped and carried on", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0], page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(7000);
+    await page.route("**/*", route => new URL(route.request().url()).pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main style="max-width:1880px;margin:auto;padding:16px"></main>' }) : route.continue());
+    const open = async () => {
+        await page.goto(origin + "?view=flip&q=Delta+Reign");
+        await page.evaluate(async () => {
+            const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+            const { FlipPage } = await import("/client/src/components/flips/FlipPage.tsx");
+            const { sampleMarket } = await import("/client/src/components/flips/sample.ts");
+            const market = { ...await sampleMarket("Delta Reign"), checked: 22 }, base = { stage: "listings", cards: 0, read: 0, listings: 0, toPrice: 8, priced: 0, underLimit: 0, toCheck: 0, checked: 0, now: null, flips: [] };
+            window.runs = [];
+            window.step = change => window.runs.at(-1).options.onProgress({ ...base, ...change, flips: market.cards.slice(0, change.flips ?? 0) });
+            window.end = (flips, rest = {}) => window.runs.at(-1).resolve({ ...market, ...rest, cards: market.cards.slice(0, flips) });
+            const load = (query, signal, options) => new Promise((resolve, reject) => { window.runs.push({ query, options, resolve, reject }); });
+            createRoot(document.querySelector("main")).render(React.createElement(FlipPage, { load }));
+        });
+    };
+    const bar = page.getByRole("region", { name: "Search progress" }), says = text => bar.getByText(text, { exact: true }).waitFor(), step = change => page.evaluate(next => window.step(next), change);
+    const button = name => page.getByRole("button", { name, exact: true }), rows = page.locator("main button[data-card]"), coverage = { priced: 8, cards: 12, next: 4, uncheckedCopies: 1 };
+
+    await open();
+    await says("Finding the cards");
+    // The search in the box is under way, so asking for it again does nothing.
+    await button("Find flips").click({ force: true });
+    await page.getByLabel("Set or card name").press("Enter");
+    assert.equal(await page.evaluate(() => window.runs.length), 1);
+    await step({ cards: 22, read: 12, listings: 1742 });
+    await says("Reading what's for sale on eBay");
+    await says("1,742 listings");
+    await says("12 of 22 cards");
+    await step({ stage: "prices", cards: 22, priced: 3 });
+    await says("3 of 8 priced");
+    await step({ stage: "photos", cards: 22, underLimit: 3, toCheck: 3, checked: 1, flips: 1 });
+    await says("1 checked, 2 left");
+    assert.equal(await rows.count(), 1);
+    assert.equal(await page.getByText("Best flip").count(), 0, "no best one until everything is checked");
+    // A flip opens while the search goes on, and Back returns to it.
+    await rows.first().click();
+    await page.getByRole("heading", { level: 1, name: "Raikou ex" }).waitFor();
+    await step({ stage: "photos", cards: 22, underLimit: 3, toCheck: 3, checked: 2, flips: 2 });
+    await says("2 checked, 1 left");
+    await page.goBack();
+    await page.waitForFunction(() => document.querySelectorAll("main button[data-card]").length === 2);
+
+    // Stop keeps what landed, in place; a failed round can be tried again; the rest lands above the finish.
+    await button("Stop").click();
+    await says("Stopping");
+    assert.equal(await page.evaluate(() => window.runs[0].options.stop.aborted), true);
+    await page.evaluate(coverage => window.end(2, { coverage, partial: true }), coverage);
+    await says("2 flips kept");
+    assert.deepEqual([await rows.count(), await page.getByText("Some cards are missing.").count(), await page.getByText("Best flip").count()], [2, 0, 0]);
+    await button("Keep checking").click();
+    assert.equal(await page.evaluate(() => window.runs[1].options.more), true);
+    assert.equal(await rows.count(), 2, "kept flips stay while it carries on");
+    await page.evaluate(() => window.runs[1].reject(new Error("offline")));
+    await says("That didn't finish");
+    await button("Try again").click();
+    await step({ stage: "photos", cards: 22, underLimit: 1, toCheck: 1, checked: 1, flips: 3 });
+    await page.waitForFunction(() => document.querySelectorAll("main button[data-card]").length === 3);
+
+    // The finished page waits while someone is moving about, then the bar becomes one line.
+    await page.evaluate(() => window.end(3));
+    for (let move = 0; move < 12; move++) { await page.mouse.move(300 + move, 400); await page.waitForTimeout(120); }
+    assert.equal(await bar.count(), 1);
+    await page.getByRole("heading", { level: 1, name: "3 flips in Delta Reign" }).waitFor();
+    await page.getByText(/^22 checked/).waitFor();
+    assert.equal(await bar.count(), 0);
+    await page.getByRole("region", { name: "Best flip" }).waitFor();
+
+    // Stopped before anything was read, there is nothing to carry on from, so it starts again.
+    await open();
+    await button("Stop").click();
+    await page.evaluate(() => window.runs[0].reject(new Error("stopped")));
+    await says("No flips yet");
+    await button("Keep checking").click();
+    await says("Finding the cards");
+    assert.equal(await page.evaluate(() => window.runs[1].options.more ?? false), false);
 });
 
 test("on a phone, a cost to correct and its message stay clear of the keyboard and the Save row", async t => {

@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import express from "express";
-import { bestCards, cardFlips, FLIP_DEFAULTS } from "../../shared/calculators/market.ts";
+import { bestCards, cardFlips, FLIP_DEFAULTS, type FlipMarket } from "../../shared/calculators/market.ts";
 import { roomFor } from "../../shared/calculators/costs.ts";
 import { daysToSell } from "../../shared/calculators/flip.ts";
+import { FLIP_STAGES, type FlipEvent, type FlipProgress, type FlipStage } from "../../shared/flips.ts";
 import type { CardPrinting, CardValue } from "../../shared/market-value.ts";
 import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
@@ -439,12 +440,13 @@ test("when time runs out the search ends with what it has, and later rounds pick
     const after = await checked.more(MORE);
     assert.deepEqual([after.coverage, worthBuying(after.cards)], [undefined, 1]);
 
-    // Out of time while reading eBay: the cards that were read are kept and the search says some are missing.
+    // Out of time while reading eBay: the cards that were read are kept, the search says some are missing, and the next round reads them.
     const reading = new AbortController(), lists = market(12);
     let read = 0;
-    const some = await startFlips("test set", SEARCH, undefined, { ...lists.dependencies, soon: reading.signal, browse: async parameters => { if (++read > 4) { setTimeout(() => reading.abort(), 5); return never(); } return lists.dependencies.browse(parameters); } });
+    const some = await startFlips("test set", SEARCH, undefined, { ...lists.dependencies, soon: reading.signal, browse: async parameters => { if (++read > 4 && !reading.signal.aborted) { setTimeout(() => reading.abort(), 5); return never(); } return lists.dependencies.browse(parameters); } });
     assert.deepEqual([some.market.cards.length, some.market.partial, some.market.coverage], [4, true, { priced: 0, cards: 4, next: 4, uncheckedCopies: 0 }]);
-    assert.equal(worthBuying((await some.more(MORE)).cards), 4);
+    const rest = await some.more(MORE);
+    assert.deepEqual([rest.checked, rest.partial, rest.coverage?.cards, worthBuying(rest.cards), new Set(lists.calls.browse).size, lists.calls.browse.length], [12, undefined, 12, 8, 12, 12]);
     await assert.rejects(startFlips("test set", SEARCH, undefined, { ...market(2).dependencies, soon: AbortSignal.abort() }));
 });
 
@@ -454,6 +456,67 @@ test("cheaper copies with no stated condition are mentioned, not counted in the 
     // $5 shipping puts the last two at $119 and $121, against a $120 resale price.
     assert.equal(cards[0]!.unstatedCopies, 2);
     assert.equal(cardFlips(cards[0]!).daysToSell, 1);
+});
+
+test("a running search says where it is, and shows a flip only once its photos passed", async () => {
+    const steps: FlipProgress[] = [], checking = new Set<string>(), passed = new Set<string>();
+    const { dependencies } = market(12);
+    const { market: answer } = await startFlips("test set", SEARCH, undefined, { ...dependencies, onProgress: step => {
+        steps.push(step);
+        for (const { listings } of step.flips) for (const { itemId, unchecked } of listings) assert.ok(unchecked || passed.has(itemId), "a copy still being checked isn't shown as passed");
+    }, photos: async (printing, target, id, ...rest) => {
+        assert.ok(!checking.has(id));
+        checking.add(id);
+        await new Promise(resolve => setTimeout(resolve, checking.size * 3));
+        passed.add(id);
+        // The first card's copy turns out damaged.
+        return { ...await dependencies.photos(printing, target, id, ...rest), ...(checking.size === 1 && { condition: "DMG" as const }) };
+    } });
+    assert.deepEqual([...new Set(steps.map(({ stage }) => stage))], FLIP_STAGES);
+    assert.deepEqual([steps[0]!.cards, steps[1]!.cards, steps[1]!.read], [0, 12, 0]);
+    const last = (stage: FlipStage) => steps.findLast(step => step.stage === stage)!;
+    assert.deepEqual([last("listings").read, last("listings").listings, last("listings").now?.name], [12, 24, "Pikachu"]);
+    assert.deepEqual([last("prices").priced, last("prices").toPrice], [8, 8]);
+    assert.deepEqual([last("photos").checked, last("photos").toCheck, last("photos").underLimit], [8, 8, 8]);
+    const landed = steps.map(({ flips }) => flips.length).filter((count, index, all) => count !== all[index - 1]);
+    assert.ok(landed.length > 3 && landed.every((count, index) => count === index), "flips arrive one at a time and stay");
+    assert.deepEqual(last("photos").flips, answer.cards.filter(card => cardFlips(card).best), "the last step is the answer");
+    // A page that went away doesn't stop the search.
+    await startFlips("test set", SEARCH, undefined, { ...market(1).dependencies, onProgress: () => { throw new Error("gone"); } });
+});
+
+test("a streamed search reports each step, and Stop ends it with the flips it has", async t => {
+    const { dependencies } = market(6);
+    let held = 0, passed = 0;
+    const find = createFlipSearches({ start: (query, id, signal, options) => startFlips(query, id, signal, { ...dependencies, ...options, photos: async (...input) => {
+        if (passed >= 2 && !options?.soon?.aborted) { held++; return new Promise<never>(() => {}); }
+        passed++;
+        return dependencies.photos(...input);
+    } }) });
+    const server = express().use(express.json()).use("/", flipsRouter({ enabled: true, find })).listen(0, "127.0.0.1");
+    t.after(() => server.close());
+    await new Promise(resolve => server.once("listening", resolve));
+    const post = (path: string, body: unknown, accept = "application/x-ndjson") => fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: accept }, body: JSON.stringify(body) });
+    const events: FlipEvent[] = [];
+    const response = await post("/search", { query: "Test Set" });
+    let buffer = "", stopped = false;
+    for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+        buffer += chunk;
+        const lines = buffer.split("\n");
+        buffer = lines.pop()!;
+        events.push(...lines.map(line => JSON.parse(line) as FlipEvent));
+        const last = events.at(-1)!;
+        if (!stopped && "progress" in last && last.progress.flips.length === 2) {
+            stopped = true;
+            assert.equal((await post("/stop", { id: (events[0] as { id: string }).id })).status, 204);
+        }
+    }
+    const answer = events.at(-1) as { market: FlipMarket };
+    assert.ok(held > 0 && "id" in events[0]!);
+    assert.deepEqual([worthBuying(answer.market.cards), answer.market.coverage?.uncheckedCopies, answer.market.partial], [2, 4, undefined]);
+    // The plain answer is the saved one, and asking for more checks the copies that were left.
+    assert.deepEqual(await (await post("/search", { query: "Test Set" }, "application/json")).json(), answer.market);
+    assert.equal((await post("/stop", { id: "unknown" })).status, 204);
 });
 
 test("a recent answer is given again; asking afresh, or a late return, searches again", async () => {

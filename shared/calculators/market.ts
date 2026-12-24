@@ -56,6 +56,8 @@ export interface FlipMarket {
     partial?: boolean;
     /** When eBay was read. */
     searchedAt?: string;
+    /** Cards whose listings were read. */
+    checked?: number;
     /** Set while there are cards or copies left to check. */
     coverage?: FlipCoverage;
     /** The search that checks the next batch of cards, when there is one. */

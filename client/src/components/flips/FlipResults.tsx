@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { planned, type FlipOrder } from "../../../../shared/calculators/flip.ts";
 import { bestCards, type CardFlips, type FlipMarket, type FlipSettings } from "../../../../shared/calculators/market.ts";
 import { HUNT_SEARCHES } from "./hunt.ts";
 import { ago, clock, days, dollars, signed, wait, wholePercent } from "./format.ts";
-import { Art, Condition, EbayLink, Estimated, Goals, Icon, Split } from "./parts.tsx";
+import { Art, Condition, EbayLink, Estimated, Icon, Split } from "./parts.tsx";
 import styles from "./Flips.module.css";
 
 const ORDERS: { value: FlipOrder; label: string }[] = [{ value: "profit", label: "Most profit" }, { value: "return", label: "Best return" }, { value: "fastest", label: "Fastest" }];
@@ -40,7 +40,7 @@ function Hero({ entry, onOpen }: { entry: CardFlips; onOpen: (id: string) => voi
     </section>;
 }
 
-function Row({ entry, rank, fresh = false, onOpen }: { entry: CardFlips; rank: number; /** Says when the copy was listed. */ fresh?: boolean; onOpen: (id: string) => void }) {
+function Row({ entry, rank, fresh = false, onOpen }: { entry: CardFlips; /** Left out while more flips may still come. */ rank?: number; /** Says when the copy was listed. */ fresh?: boolean; onOpen: (id: string) => void }) {
     const { card } = entry, { best, listedAt, offer, payCents, shippingCents, deliveredCents, profitCents, returnRate } = plan(entry);
     const pay = dollars(offer ? payCents : deliveredCents);
     return <li><button type="button" className={styles.row} data-card={card.id} onClick={() => onOpen(card.id)}>
@@ -78,37 +78,37 @@ export function KeepLooking({ hunt: { state, done = 0 }, onLook, onStop }: Pick<
     </div>;
 }
 
-/** When eBay was read, and how much of what's for sale has been priced. */
-export function Checked({ market: { searchedAt, coverage }, onAgain }: { market: FlipMarket; onAgain: () => void }) {
-    if (!searchedAt) return null;
-    const { priced = 0, cards = 0, uncheckedCopies = 0 } = coverage ?? {};
-    return <p className={styles.checked}>
-        {priced < cards && <span>{priced} of {cards} cards priced, likeliest flips first.</span>}
-        {uncheckedCopies > 0 && <span>{uncheckedCopies} cheap {uncheckedCopies === 1 ? "copy still needs" : "copies still need"} a photo check.</span>}
-        <span>Checked at {clock(searchedAt)}.</span>
-        <button type="button" className={styles.link} onClick={onAgain}>Search again</button>
-    </p>;
+/** When eBay was read. On a finished search `title` makes it the page's one line of heading, so the flips sit right under it. */
+export function Checked({ market: { searchedAt, checked = 0 }, title, onAgain }: { market: FlipMarket; title?: string; onAgain: () => void }) {
+    return <div className={styles.checked}>
+        {title && <h1 tabIndex={-1}>{title}</h1>}
+        {searchedAt && <><p>{title ? checked > 1 ? `${checked} checked` : "Checked" : checked > 1 ? `${checked} cards checked` : "Checked"} <span className={styles.when}>at {clock(searchedAt)}</span></p>
+            <button type="button" className={styles.link} onClick={onAgain}>Search again</button></>}
+    </div>;
 }
+/** How much of what's for sale has been priced, and the way to price more of it. */
 export function More({ coverage, pricing, onMore }: Pick<FlipMarket, "coverage"> & Pick<Continue, "pricing" | "onMore">) {
-    if (!coverage) return null;
-    const { next } = coverage, busy = pricing === "loading";
+    // While it runs, the bar at the top says how it's going.
+    if (!coverage || pricing === "loading") return null;
+    const { next, priced, cards, uncheckedCopies } = coverage;
     return <div className={styles.more}>
-        <button type="button" className={styles.secondary} aria-disabled={busy} onClick={() => { if (!busy) onMore(); }}>{next ? `Price ${next} more card${next === 1 ? "" : "s"}` : "Check more copies"}</button>
-        <p role="status">{busy ? `${next ? "Pricing" : "Checking"} now. This can take a minute.` : pricing === "error" ? "That didn't finish. Try again in a minute." : ""}</p>
+        <button type="button" className={styles.secondary} onClick={onMore}>{next ? `Price ${next} more card${next === 1 ? "" : "s"}` : "Check more copies"}</button>
+        <p role="status">{pricing === "error" ? "That didn't finish. Try again in a minute." : <>
+            {priced < cards && <span>{priced} of {cards} cards priced, likeliest flips first.</span>}
+            {uncheckedCopies > 0 && <span> {uncheckedCopies} cheap {uncheckedCopies === 1 ? "copy still needs" : "copies still need"} a photo check.</span>}</>}</p>
     </div>;
 }
 
-export function FlipResults({ market, entries, settings, onGoals, onOpen, ...carryOn }: { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; onGoals: () => void; onOpen: (id: string) => void } & Continue) {
+export function FlipResults({ market, entries, settings, onOpen, ...carryOn }: { market: FlipMarket; entries: CardFlips[]; settings: FlipSettings; onOpen: (id: string) => void } & Continue) {
     const [order, setOrder] = useState<FlipOrder>("profit");
     const flips = bestCards(entries, order);
-    if (!flips.length) return <NoFlips market={market} entries={entries} settings={settings} onGoals={onGoals} onOpen={onOpen} {...carryOn} />;
+    if (!flips.length) return <NoFlips market={market} entries={entries} settings={settings} onOpen={onOpen} {...carryOn} />;
     const { label, coverage } = market, rest = flips.slice(1), firstOffer = rest.findIndex(entry => entry.best!.verdict === "offer");
     // The offers get their own heading, unless the best flip is an offer too and so is everything after it.
     const split = firstOffer >= 0 && flips[0].best!.verdict === "buy" ? firstOffer : rest.length;
     const list = (from: number, to: number) => <ol className={styles.rows}>{rest.slice(from, to).map((entry, index) => <Row key={entry.card.id} entry={entry} rank={from + index + 2} onOpen={onOpen} />)}</ol>;
     return <>
-        <div className={styles.titleRow}><div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>{flips.length} flip{flips.length === 1 ? "" : "s"} in {label}</h1></div><Goals settings={settings} onChange={onGoals} /></div>
-        <Checked market={market} onAgain={carryOn.onAgain} />
+        <Checked market={market} title={`${flips.length} flip${flips.length === 1 ? "" : "s"} in ${label}`} onAgain={carryOn.onAgain} />
         <div className={styles.results}>
             <Hero entry={flips[0]} onOpen={onOpen} />
             {rest.length > 0 && <section aria-label="More flips">
@@ -124,6 +124,17 @@ export function FlipResults({ market, entries, settings, onGoals, onOpen, ...car
     </>;
 }
 
+/** Flips as they pass every check, in the rows the finished page uses and in the order they arrived, so nothing moves. The best one is only named at the end. */
+export function LandedFlips({ entries, onOpen }: { entries: CardFlips[]; onOpen: (id: string) => void }) {
+    const arrived = useRef<string[]>([]), flips = bestCards(entries);
+    for (const { card } of flips) if (!arrived.current.includes(card.id)) arrived.current.push(card.id);
+    const landed = arrived.current.flatMap(id => flips.find(({ card }) => card.id === id) ?? []);
+    return <section className={styles.landed} aria-label="Flips found so far">
+        <p className={styles.srOnly} role="status">{landed.length > 0 && `${landed.length} flip${landed.length === 1 ? "" : "s"} found so far`}</p>
+        {landed.length > 0 && <><Columns /><ol className={styles.rows}>{landed.map(entry => <Row key={entry.card.id} entry={entry} onOpen={onOpen} />)}</ol></>}
+    </section>;
+}
+
 const Columns = () => <div className={styles.columns} aria-hidden="true"><span /><span /><span>Card</span><span>Buy for</span><span>Pay up to</span><span>Resell for</span><span>Sells in</span><span>You make</span><span /></div>;
 
 /** What the watch for new listings has found, on the start page. */
@@ -137,14 +148,13 @@ export function NewFlips({ entries, watch, onOpen }: { entries: CardFlips[]; wat
 }
 
 /** Only flips lead to eBay, so an empty search says so and offers to look further instead of listing cards that lose money. */
-function NoFlips({ market, settings, onGoals, ...carryOn }: Parameters<typeof FlipResults>[0]) {
+function NoFlips({ market, settings, ...carryOn }: Parameters<typeof FlipResults>[0]) {
     const { label, coverage } = market;
     const { minProfitCents, minReturn, sellWithinDays } = settings.targets;
     return <div className={styles.empty}>
         <div><p className={styles.section}>Flip a card</p><h1 tabIndex={-1}>No flips in {label} {coverage ? "so far" : "today"}</h1></div>
         <p className={styles.lead}>{coverage?.priced === 0 ? "Time ran out before any card was priced. What's for sale is saved, so you can carry on from here."
             : `Nothing ${coverage ? "checked so far" : "for sale right now"} makes ${dollars(minProfitCents)} and ${wholePercent(minReturn)} within ${wait(sellWithinDays)}, after fees, tax and postage.`}</p>
-        <Goals settings={settings} onChange={onGoals} />
         <KeepLooking {...carryOn} />
         {carryOn.hunt.state !== "looking" && <More coverage={coverage} {...carryOn} />}
         <Checked market={market} onAgain={carryOn.onAgain} />

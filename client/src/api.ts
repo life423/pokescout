@@ -111,6 +111,33 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     }) as T;
 }
 
+const LINES = "application/x-ndjson";
+const inLines = (response: Response) => Boolean(response.body && response.headers.get("content-type")?.includes(LINES));
+/** The JSON lines of a streamed answer, in the groups they arrive in. */
+async function* readGroups<T>(response: Response): AsyncGenerator<T[]> {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    try {
+        while (true) {
+            const chunk = await reader.read(), lines = (buffer += chunk.value ?? "").split("\n");
+            buffer = chunk.done ? "" : lines.pop()!;
+            yield lines.filter(line => line.trim()).map(line => JSON.parse(line) as T);
+            if (chunk.done) return;
+        }
+    } finally { reader.releaseLock(); }
+}
+async function* readLines<T>(response: Response): AsyncGenerator<T> {
+    for await (const group of readGroups<T>(response)) yield* group;
+}
+/** A request answered line by line. An answer that comes whole is one line. */
+export async function* requestLines<T>(url: string, init: RequestInit): AsyncGenerator<T> {
+    const headers = new Headers(init.headers);
+    headers.set("Accept", LINES);
+    const response = await reach(url, { ...init, headers });
+    if (!response.ok) throw await refusal(response, init.signal);
+    if (inLines(response)) yield* readLines<T>(response); else yield await response.json() as T;
+}
+
 /** A private image under /api, which needs the app's marker header. */
 export async function fetchImage(url: string, signal?: AbortSignal): Promise<Blob> {
     const response = await reach(url, { signal });
@@ -139,31 +166,23 @@ function findPrintings<T extends { options: PrintingOption[] }>(url: string, bod
     return throughUpdates(() => readPrintings<T>(url, body, signal, onFound), signal);
 }
 async function readPrintings<T extends { options: PrintingOption[] }>(url: string, body: unknown, signal?: AbortSignal, onFound?: (found: T) => void): Promise<T> {
-    const response = await reach(url, { method: "POST", headers: { "Content-Type": "application/json", ...onFound && { Accept: "application/x-ndjson" } },
+    const response = await reach(url, { method: "POST", headers: { "Content-Type": "application/json", ...onFound && { Accept: LINES } },
         body: JSON.stringify(body), signal, cache: "no-store" });
     if (!response.ok) throw await refusal(response, signal);
-    if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "", found: T | undefined;
+    if (!inLines(response)) return response.json();
+    let found: T | undefined;
     const place = (index: number, image: string | null) => { found = { ...found!, options: found!.options.map((option, at) => at === index ? { ...option, image, photo: image ? undefined : "none" } : option) }; };
     try {
-        while (true) {
-            const chunk = await reader.read();
-            buffer += chunk.value ?? "";
-            const lines = buffer.split("\n");
-            buffer = chunk.done ? "" : lines.pop()!;
-            for (const line of lines) {
-                if (!line.trim()) continue;
-                const event = JSON.parse(line);
-                if (event.found) found = event.found as T;
+        for await (const events of readGroups<{ found?: T; index: number; image: string | null }>(response)) {
+            for (const event of events) {
+                if (event.found) found = event.found;
                 else if (found) place(event.index, event.image);
             }
             if (found && !signal?.aborted) onFound?.(found);
-            if (chunk.done) break;
         }
     } catch (error) {
         if (signal?.aborted) throw error;
-    } finally { reader.releaseLock(); }
+    }
     if (!found) throw new AppUnreachable("The answer was interrupted. Try again.");
     // A picture that never came is not worth asking for the card again.
     found.options.forEach((option, index) => { if (option.photo === "waiting") place(index, null); });
@@ -173,30 +192,20 @@ export function fetchCardValue(input: { catalogId: string; finish?: string; firs
     return throughUpdates(() => readCardValue(input, signal, onPrimary), signal);
 }
 async function readCardValue(input: { catalogId: string; finish?: string; firstEdition?: boolean; target: ValueTarget; /** Adds it to the person's history. */ remember?: boolean }, signal?: AbortSignal, onPrimary?: (value: CardValue) => void): Promise<CardValue> {
-    const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    const response = await reach("/api/value", { method: "POST", headers: { "Content-Type": "application/json", Accept: LINES },
         body: JSON.stringify(input), signal, cache: "no-store" });
     if (!response.ok) throw await refusal(response, signal);
-    if (!response.body || !response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "", primary: CardValue | undefined;
+    if (!inLines(response)) return response.json();
+    let primary: CardValue | undefined;
     try {
-        while (true) {
-            const chunk = await reader.read();
-            buffer += chunk.value ?? "";
-            const lines = buffer.split("\n");
-            buffer = chunk.done ? "" : lines.pop()!;
-            for (const line of lines) {
-                if (!line.trim()) continue;
-                const event = JSON.parse(line);
-                if (!primary && event.value) { primary = event.value as CardValue; onPrimary?.(primary); }
-                else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout } };
-            }
-            if (chunk.done) break;
+        for await (const event of readLines<Pick<CardValue, "sold"> & { value?: CardValue; pokescout?: CardValue["pokescout"] }>(response)) {
+            if (!primary && event.value) { primary = event.value; onPrimary?.(primary); }
+            else if (primary && Array.isArray(event.sold)) return { ...primary, sold: event.sold, ...event.pokescout !== undefined && { pokescout: event.pokescout } };
         }
     } catch (error) {
         if (signal?.aborted) throw error;
         if (!primary) throw new AppUnreachable("The value response was interrupted. Try again.");
-    } finally { reader.releaseLock(); }
+    }
     if (primary) return primary;
     throw new AppUnreachable("The value response was interrupted. Try again.");
 }
