@@ -105,8 +105,8 @@ test("not the card: another number, slabs (words between grader and grade too), 
 
 test("PSA's label wording with no grader named is a slab, and a card number or count beside a condition isn't", () => {
     const problem = (title: string, own = printing) => identityProblem(sale(200, "2026-12-01", { title }), own, raw("NM"));
-    for (const title of ["POKEMON 1999 CHARIZARD-HOLO #4 NM 7", "1999 Pokemon Game Charizard Holo #4 Mint 9", "Charizard-Holo #4 GEM MT 10"]) assert.equal(problem(title), "graded-as-raw", title);
-    for (const title of ["Charizard Holo Base Set NM 4/102", "Charizard 4/102 NM 7 pictures ungraded", "Charizard Base Set NM/LP", "Charizard 4/102 Near Mint 1999"]) assert.equal(problem(title), null, title);
+    for (const title of ["POKEMON 1999 CHARIZARD-HOLO #4 NM 7", "1999 Pokemon Game Charizard Holo #4 Mint 9", "Charizard-Holo #4 GEM MT 10", "Charizard 4/102 GEM MINT MEW 10", "Charizard 4/102 PSA GEM MT 10", "Charizard 4/102 CGC BLUE 9.5", "Charizard 4/102 SPA 10", "Charizard 4/102 DCM Gem Mint 9"]) assert.equal(problem(title), "graded-as-raw", title);
+    for (const title of ["Charizard Holo Base Set NM 4/102", "Charizard 4/102 NM 7 pictures ungraded", "Charizard Base Set NM/LP", "Charizard 4/102 Near Mint 1999", "Charizard Gem Mint 4/102"]) assert.equal(problem(title), null, title);
     assert.equal(problem("Pokemon Base Set Hitmonchan Holo NM 7", { ...printing, name: "Hitmonchan", number: "7/102" }), null);
 });
 
