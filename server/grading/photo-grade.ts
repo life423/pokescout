@@ -1,9 +1,10 @@
 import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { parseCaptureHints, type CaptureHint } from "../../shared/scanner/capture-bundle.ts";
+import { isLamp, LAMP_KINDS } from "../../shared/scanner/capture-plan.ts";
 import { CONDITION_LIMITS, FINE_SEVERITIES, DUAL_GRADE_CONDITION_INSTRUCTIONS, DUAL_GRADE_CONDITION_SCHEMA, validateConditionAssessment, validDualGradeConditionShape, observedCrease, unresolvedPhotoFold } from "../search/listing-condition.ts";
 import { gradeStore as defaultGradeStore, sha256, type GradeReceipt, type GradeRequest, type GradeStore } from "../ai/grade-store.ts";
 import { runUserPhotoGrade, GRADE_MODEL } from "../ai/text.ts";
-import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
+import { MAX_CLOSE_UPS, PHOTO_PROBLEMS, areaNotes, conditionCode, wearSummary, type LampChoice, type PhotoGradeResult, type PhotoProblem, type PhotoRole } from "../../shared/photo-grade.ts";
 
 // The in-person grader. A user photographs their own card, as many shots as they
 // like (front, back, close-ups of corners, edges and surface), and the same
@@ -114,6 +115,12 @@ export function parsePhotos(input: unknown): CardPhotos {
     const emptyHints = value.capture == null || Array.isArray(value.capture) && value.capture.length === 0;
     const capture = emptyHints ? undefined : parseCaptureHints(value.capture, images.length);
     if (capture === null) throw new PhotoGradeInputError("The photo guide doesn't match these photos. Check the selected views.");
+    if (capture) {
+        // The two lamp photos are compared with each other and with the front, so a copy of either proves nothing.
+        const lamps = images.filter((_, index) => index === 0 || isLamp(capture[index]!.kind)).map(image => photoBytes(image as string));
+        if (lamps.some((photo, index) => lamps.slice(index + 1).some(other => other.equals(photo))))
+            throw new PhotoGradeInputError("Two of these photos are the same. Take one with the lamp on the left and one with it on the right.");
+    }
     // Plain face labels add no information. Keep the original cache key for
     // those repeats, including callers that uploaded generic close-ups.
     const informative = capture?.some((hint, i) => hint.kind !== roles[i] || hint.issues.length);
@@ -121,9 +128,11 @@ export function parsePhotos(input: unknown): CardPhotos {
 }
 
 const photoBytes = (image: string) => Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
+const LAMP_GUIDE = `"lamp-left" and "lamp-right" show the front again with one lamp low at that side and other lights off, so uneven brightness and long shadows are expected and are not wear. Low light shows hairline scratches, print lines and small dents that flat light hides: search both photos for them. A mark at the same spot on the artwork in both photos is on the card. A bright patch that moves with the lamp is a reflection. A crisp line that shows from one side only can still be a real scratch, because it catches light from one direction: report it as one-angle.`;
 export const photoPrompt = (roles: PhotoRole[], ownerNotes?: string | null, capture?: CaptureHint[]) => JSON.stringify({
     ownerNotes: ownerNotes || null, task: "in-person-grade",
     ...(capture && { captureGuide: "Requested views and possible image quality problems only. Corner views target the front. Check the images yourself. These hints never establish card identity, visibility, damage or grade." }),
+    ...(capture?.some(hint => isLamp(hint.kind)) && { lampGuide: LAMP_GUIDE }),
     photos: roles.map((role, index) => ({ photo: index + 1, is: role, capture: capture?.[index] })),
 });
 
@@ -271,6 +280,16 @@ export function photoGradeResult(id: string, output: unknown, roles: PhotoRole[]
         card, condition: conditionCode(assessment.condition), psa: assessment.grade, cgc: assessment.cgcGrade ?? null,
         confidence: assessment.confidence, summary: wearSummary(areas, assessment.findings.some(observedCrease)), areas,
     };
+}
+
+/** A 10 needs the two lamp photos on the Grade page. Without them the page either asks for them, giving no grade yet,
+ * or grades the card as a 9 at most. Every other result, and a caller that made no choice, passes through unchanged. */
+export function withLampRule<T extends Pick<PhotoGradeResult, "status" | "card" | "condition" | "psa" | "cgc" | "summary" | "areas">>(result: T, capture: CaptureHint[] | undefined, choice: LampChoice | null): T {
+    if (!choice || result.status !== "graded" || Math.max(result.psa ?? 0, result.cgc ?? 0) < 10 ||
+        LAMP_KINDS.every(kind => capture?.some(hint => hint.kind === kind))) return result;
+    if (choice === "ask") return { ...result, status: "lamp", condition: null, psa: null, cgc: null, areas: [], summary: "Add the two lamp photos to finish this grade." };
+    return { ...result, psa: result.psa === null ? null : Math.min(result.psa, 9), cgc: result.cgc === null ? null : Math.min(result.cgc, 9.5),
+        summary: `${result.summary} A 10 needs the two lamp photos.`.trim() };
 }
 
 export interface GradeRun { output: unknown; reused: boolean; receipt: GradeReceipt | null }

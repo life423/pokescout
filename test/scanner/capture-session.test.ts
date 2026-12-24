@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBundle, captureReducer, initialCapture, needsRetake, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
+import { buildBundle, canFinishEarly, captureReducer, initialCapture, needsRetake, readyToSend, resumeCapture, stepIndex, type CaptureAction, type CaptureState } from "../../shared/scanner/capture-session.ts";
 import { validateCaptureBundle } from "../../shared/scanner/capture-bundle.ts";
+import { LAMP_PLAN } from "../../shared/scanner/capture-plan.ts";
 import { shot } from "./fixtures.ts";
 
 const run = (state: CaptureState, ...actions: CaptureAction[]) => actions.reduce(captureReducer, state);
@@ -146,4 +147,16 @@ test("capture session: opening at a step from the photo guide keeps earlier phot
     const stray = resumeCapture({ holder: "top-loader", startAt: "tilt", shots: [shot("tilt")], at: "2026-12-21T10:00:00Z" });
     assert.equal(stray.current, "front", "a step not in this plan opens at the first step");
     assert.deepEqual(stray.shots, {}, "and photos from outside the plan are dropped");
+});
+
+test("the lamp steps walk left then right, keep one photo when stepping out, and leave the other photos to the page", () => {
+    const start = resumeCapture({ startAt: "lamp-left", steps: LAMP_PLAN, shots: [shot("front"), shot("back")], at: AT });
+    assert.deepEqual([start.current, start.shots, canFinishEarly(start)], ["lamp-left", {}, false]);
+    const left = run(start, { type: "take", shot: shot("lamp-left") });
+    assert.deepEqual([left.current, canFinishEarly(left)], ["lamp-right", true]);
+    assert.deepEqual(Object.keys(run(left, { type: "back" }).shots), ["lamp-left"]);
+    assert.equal(run(left, { type: "take", shot: shot("lamp-right") }).screen, "review");
+    assert.equal(run(start, { type: "skip" }).current, "lamp-right");
+    const retake = resumeCapture({ startAt: "lamp-left", steps: LAMP_PLAN, shots: [shot("lamp-left"), shot("lamp-right")], at: AT });
+    assert.equal(run(retake, { type: "take", shot: shot("lamp-left") }).screen, "review");
 });

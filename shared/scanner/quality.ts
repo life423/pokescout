@@ -4,7 +4,7 @@
 // grader makes every condition call. Pure math on a small grey frame, so the same code
 // runs in the browser, in the Android WebView and in tests.
 
-import { isHardHolder, type Holder, type ShotKind } from "./capture-plan.ts";
+import { isHardHolder, isLamp, type Holder, type ShotKind } from "./capture-plan.ts";
 
 /** Bumped whenever a threshold or rule changes, so a bundle says which checks passed it. */
 export const CHECK_VERSION = "scanner-quality-3";
@@ -35,6 +35,10 @@ export const SCAN_ISSUE_TEXT: Record<ScanIssue, string> = {
     "no-shine": "No shine on the foil yet. Tilt the card toward a light.",
     "shine-unchanged": "This looks like the front photo. Tilt the card until the shine moves.",
 };
+
+/** What to do about an issue. A lamp photo is lit by one low lamp on purpose, so its light is fixed by moving the lamp. */
+export const issueText = (kind: ShotKind, issue: ScanIssue) => isLamp(kind) && issue === "too-dark" ? "Too dark. Bring the lamp a little closer."
+    : isLamp(kind) && issue === "too-bright" ? "Too bright. Move the lamp back a little." : SCAN_ISSUE_TEXT[issue];
 
 export interface QualityMetrics {
     /** Mean grey level of the checked area. */
@@ -69,7 +73,8 @@ export interface ShotContext {
 export const DEFAULT_INSET = 0.06 / 1.12;
 
 const LIMITS = {
-    dark: 45, bright: 228,
+    // One lamp in a dark room lights a card less than daylight does.
+    dark: 45, lampDark: 25, bright: 228,
     sharp: 40, labelSharp: 70, cornerSharp: 30,
     clip: 250, glareWarn: 0.015, glareRetake: 0.06, holderGlareRetake: 0.14, hotspotRetake: 0.5,
     shine: 235, shineMin: 0.004, shineMax: 0.4, shineMove: 6,
@@ -229,7 +234,7 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
     };
     const retake: ScanIssue[] = [], warn: ScanIssue[] = [];
 
-    if (metrics.brightness < LIMITS.dark) retake.push("too-dark");
+    if (metrics.brightness < (isLamp(kind) ? LIMITS.lampDark : LIMITS.dark)) retake.push("too-dark");
     else if (metrics.brightness > LIMITS.bright) warn.push("too-bright");
 
     const sharpNeeded = kind === "slab-label" ? LIMITS.labelSharp : isCorner(kind) ? LIMITS.cornerSharp : LIMITS.sharp;
@@ -244,7 +249,7 @@ export function assessShot(frame: LumaFrame, context: ShotContext): QualityRepor
         const change = context.reference ? frameChange(frame, context.reference, inside) : null;
         metrics.shineChange = change === null ? null : round(change);
         if (change !== null && change < LIMITS.shineMove) retake.push("shine-unchanged");
-    } else {
+    } else if (!isLamp(kind)) { // A side lamp is meant to shine across the card.
         // Plastic throws its own reflections; they rarely hide the card, so they only warn unless they cover a lot of it.
         const glareIssue: ScanIssue = plastic ? "glare-on-holder" : "glare";
         const glareRetake = plastic ? LIMITS.holderGlareRetake : LIMITS.glareRetake;

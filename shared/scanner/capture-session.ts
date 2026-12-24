@@ -48,8 +48,10 @@ export function initialCapture(holder: Holder = "none", holo = false): CaptureSt
  * Opens the camera straight at one step, keeping photos already taken (from the Grade page's photo
  * guide, where each step is a button). After that photo it carries on to the next open step.
  */
-export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string; reviewAfterFaces?: boolean; replace?: CapturedShot }): CaptureState {
-    const base = initialCapture(options.holder, options.holo);
+export function resumeCapture(options: { holder?: Holder; holo?: boolean; startAt: ShotKind; shots?: readonly CapturedShot[]; at: string; reviewAfterFaces?: boolean; replace?: CapturedShot;
+    /** Walk these steps instead of the holder's own (the lamp photos before a 10). */
+    steps?: readonly CaptureStep[] }): CaptureState {
+    const initial = initialCapture(options.holder, options.holo), base = options.steps ? { ...initial, plan: [...options.steps] } : initial;
     const shots = Object.fromEntries((options.shots ?? []).filter(shot => base.plan.some(step => step.kind === shot.kind)).map(shot => [shot.kind, shot])) as CaptureState["shots"];
     const startAt = base.plan.some(step => step.kind === options.startAt) ? options.startAt : base.plan[0]!.kind;
     const plan = base.plan.map((step, index) => {
@@ -127,7 +129,7 @@ export function captureReducer(state: CaptureState, action: CaptureAction): Capt
 
 export const stepIndex = (state: CaptureState) => state.plan.findIndex(step => step.kind === state.current);
 /** Whether the viewfinder may offer "Done": every required photo is already in. */
-export const canFinishEarly = (state: CaptureState) => state.screen === "shoot" && canFinish(state.plan, taken(state));
+export const canFinishEarly = (state: CaptureState) => state.screen === "shoot" && taken(state).size > 0 && canFinish(state.plan, taken(state));
 export const readyToSend = (state: CaptureState) => state.screen === "review" && canFinish(state.plan, taken(state)) &&
     !(state.shots.front && repeatsOtherFace(state.shots, "front", state.shots.front.image.dataUrl));
 /** Photos the checks wanted retaken, in plan order. */

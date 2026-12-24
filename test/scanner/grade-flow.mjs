@@ -19,7 +19,7 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
     const page = await browser.newPage({ hasTouch: mobile, isMobile: mobile, reducedMotion: "reduce",
         viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
     page.setDefaultTimeout(6500);
-    const posts = [], errors = [];
+    const posts = [], choices = [], errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", async route => {
         const url = new URL(route.request().url());
@@ -28,6 +28,7 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
             ? route.fulfill({ status: 503, json: { error: "offline" } }) : route.fulfill({ json: allowance });
         if (url.pathname === "/api/photo-grade" && route.request().method() === "POST") {
             posts.push(route.request().postDataJSON().photos);
+            choices.push(route.request().postDataJSON().lamp);
             const json = await (replies.shift() ?? retake);
             return route.fulfill({ json, status: json.error ? 502 : 200 });
         }
@@ -78,7 +79,7 @@ async function openGrade(t, mobile, replies = [retake], unavailable = false) {
         } } });
         (await import("/test/scanner/real-grade.jsx")).mount();
     });
-    return { page, posts, errors };
+    return { page, posts, choices, errors };
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: typeof name === "string" });
@@ -359,5 +360,83 @@ test("desktop duplicate uploads, server failure, retry and result retake preserv
     assert.equal(posts[0].capture[2].issues.includes("corner-missing"), false);
     assert.equal(posts[1].front, posts[2].front);
     assert.notEqual(posts[1].back, posts[2].back);
+    assert.deepEqual(errors, []);
+});
+
+const lampAsk = { ...graded, id: "ask", status: "lamp", psa: null, cgc: null, condition: null, areas: [], summary: "Add the two lamp photos to finish this grade.", savedToGrades: false };
+const lampLayouts = [[360,740],[390,844],[820,1180],[1440,900],[2560,1300]];
+
+test("a possible 10 asks for two lamp photos on a phone, then grades with them", async t => {
+    const { page, posts, errors } = await openGrade(t, true, [lampAsk, { ...graded, psa: 10, cgc: 10 }]);
+    const [front, , back] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back]);
+    await button(page, "Grade my card").first().tap();
+    const heading = page.getByRole("heading", { name: "Two lamp photos for a 10" });
+    await heading.waitFor();
+    const skip = await button(page, "Finish without them").boundingBox();
+    assert.ok(skip.y >= 0 && skip.y + skip.height <= 844, "both buttons in the first screen: " + JSON.stringify(skip));
+    await checkLayout(page, "lamp-ask-phone", [[360,740],[820,1180],[390,844]]);
+    await button(page, "Take the lamp photos").tap();
+    await page.getByText("Lamp on the left · 1 of 2").waitFor();
+    await page.locator("video").waitFor();
+    assert.equal(await button(page, "Done").count(), 0);
+    await page.evaluate(() => window.paint("front", -110));
+    await page.waitForTimeout(1200);
+    assert.ok(await page.getByText("Lamp on the left · 1 of 2").isVisible(), "a lamp photo never takes itself");
+    assert.equal(await page.getByText("No glare").count(), 0);
+    await button(page, "Take the left lamp photo").tap();
+    await page.getByText("Lamp on the right · 2 of 2").waitFor();
+    await button(page, "Back").tap();
+    await page.getByText(/One photo is in/).waitFor();
+    assert.ok(await page.evaluate(() => window.streams.every(s => !s.active)), "the camera stops between photos");
+    await checkLayout(page, "lamp-one-phone", [[390,844]]);
+    await button(page, "Take the other photo").tap();
+    await page.getByText("Lamp on the right · 2 of 2").waitFor();
+    await page.locator("video").waitFor();
+    await page.evaluate(() => window.paint("front", -90));
+    await page.waitForTimeout(350);
+    await button(page, "Take the right lamp photo").tap();
+    await button(page, "Finish my grade").waitFor();
+    assert.equal(await button(page, "Finish without them").count(), 0);
+    await checkLayout(page, "lamp-done-phone", [[360,740],[390,844]]);
+    await button(page, "Finish my grade").tap();
+    await page.getByText("Why this grade").waitFor();
+    assert.deepEqual(posts.map(p => p.capture.map(c => c.kind)), [["front", "back"], ["front", "back", "lamp-left", "lamp-right"]]);
+    assert.equal(new Set([posts[1].front, ...posts[1].closeUps]).size, 3);
+    assert.deepEqual(errors, []);
+});
+
+test("on a computer the lamp photos are chosen as files, a copy is refused, and an error keeps them", async t => {
+    const { page, posts, choices, errors } = await openGrade(t, false, [lampAsk, { error: "Try again shortly." }]);
+    const [front, , back, extra, next] = await prints(page);
+    const picker = page.locator("input[type=file]");
+    await picker.setInputFiles([front, back]);
+    await button(page, "Grade my card").first().click();
+    await button(page, "Choose lamp photos").waitFor();
+    await checkLayout(page, "lamp-ask", lampLayouts);
+    await picker.setInputFiles([extra, extra]);
+    await page.getByRole("alert").getByText(/same photo again/).waitFor();
+    await button(page, "Choose the other photo").waitFor();
+    await picker.setInputFiles([next]);
+    await button(page, "Finish my grade").waitFor();
+    await checkLayout(page, "lamp-done", lampLayouts);
+    await button(page, "Retake lamp on the left").waitFor();
+    await button(page, "Finish my grade").click();
+    await page.getByRole("alert").getByText("Try again shortly.").waitFor();
+    await button(page, "Finish my grade").waitFor();
+    assert.equal(posts[1].closeUps.length, 2);
+    assert.deepEqual(choices, ["ask", "ask"]);
+    assert.deepEqual(errors, []);
+});
+
+test("finishing without the lamp photos says so to the server and shows the grade", async t => {
+    const { page, posts, choices, errors } = await openGrade(t, true, [lampAsk, { ...graded, psa: 9, cgc: 9.5 }]);
+    const [front, , back] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back]);
+    await button(page, "Grade my card").first().tap();
+    await button(page, "Finish without them").tap();
+    await page.getByText("Why this grade").waitFor();
+    assert.deepEqual(choices, ["ask", "skip"]);
+    assert.deepEqual(posts[1], posts[0]);
     assert.deepEqual(errors, []);
 });

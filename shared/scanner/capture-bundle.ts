@@ -3,7 +3,7 @@
 // The client builds it with no network calls; the server's identity and grading services
 // read it. validateCaptureBundle is the trust boundary: run it on anything that arrives.
 
-import { capturePlan, HOLDERS, SHOT_KINDS, throughHolder, type Holder, type ShotKind } from "./capture-plan.ts";
+import { capturePlan, HOLDERS, isLamp, SHOT_KINDS, throughHolder, type Holder, type ShotKind } from "./capture-plan.ts";
 import { CHECK_VERSION, SCAN_ISSUES, type QualityReport, type ScanIssue } from "./quality.ts";
 
 export const CAPTURE_BUNDLE_VERSION = 1;
@@ -35,7 +35,7 @@ export function parseCaptureHints(value: unknown, count: number): CaptureHint[] 
     for (const [index, entry] of value.entries()) {
         if (!isObject(entry) || entry.kind !== "close-up" && (!oneOf(SHOT_KINDS, entry.kind) || seen.has(entry.kind))) return null;
         const { kind, issues } = entry;
-        if (index === 0 ? kind !== "front" : index === 1 ? kind !== "back" : !(kind.startsWith("corner-") || kind === "tilt" || kind === "close-up")) return null;
+        if (index === 0 ? kind !== "front" : index === 1 ? kind !== "back" : !(kind.startsWith("corner-") || kind === "tilt" || isLamp(kind) || kind === "close-up")) return null;
         if (!Array.isArray(issues) || issues.length > SCAN_ISSUES.length || !issues.every(issue => oneOf(SCAN_ISSUES, issue))) return null;
         if (kind !== "close-up") seen.add(kind);
         result.push({ kind, issues: SCAN_ISSUES.filter(issue => issues.includes(issue)) });

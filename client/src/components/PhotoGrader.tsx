@@ -2,15 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { entryState, pushEntry } from "../back.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { canScanCards, imageFiles } from "../photo-capture.ts";
-import { CONDITION_CODES, CONDITION_NAMES, limitingArea, type AreaSeverity, type ConditionCode, type PhotoProblem } from "../../../shared/photo-grade.ts";
+import { CONDITION_CODES, CONDITION_NAMES, limitingArea, type AreaSeverity, type ConditionCode, type LampChoice, type PhotoProblem } from "../../../shared/photo-grade.ts";
 import { captureHint, type CapturedShot } from "../../../shared/scanner/capture-bundle.ts";
 import { repeatsOtherFace } from "../../../shared/scanner/capture-session.ts";
 import { likelySamePrint } from "../../../shared/scanner/face-match.ts";
-import type { ShotKind } from "../../../shared/scanner/capture-plan.ts";
-import { assessShot, SCAN_ISSUE_TEXT } from "../../../shared/scanner/quality.ts";
+import { isLamp, LAMP_KINDS, LAMP_PLAN, type ShotKind } from "../../../shared/scanner/capture-plan.ts";
+import { assessShot, issueText } from "../../../shared/scanner/quality.ts";
 import { GradeSetup } from "./scanner/GradeSetup";
 import { GUIDE_STEPS } from "./scanner/PhotoGuide";
 import { GuidedCapture } from "./scanner/GuidedCapture";
+import { LampStep } from "./scanner/LampStep";
 import { unchangedEvidence, type GradeReview } from "./scanner/ReviewScreen";
 import { referenceFor, stillFromFile } from "./scanner/frames";
 import { NotesAnswered, GradeResultActions } from "./scanner/NotesAnswered";
@@ -40,15 +41,22 @@ function allowanceText(allowance: PhotoGradeAllowance | null): string | null {
 }
 
 type Shots = Partial<Record<ShotKind, CapturedShot>>;
-const orderedShots = (shots: Shots) => GUIDE_STEPS.flatMap(kind => shots[kind] ?? []);
-const shotName = (shot: CapturedShot) => shot.unassigned ? "close-up " + (GUIDE_STEPS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
+const orderedShots = (shots: Shots) => [...GUIDE_STEPS, ...LAMP_KINDS].flatMap(kind => shots[kind] ?? []);
+const withoutLamps = (shots: Shots): Shots => Object.fromEntries(Object.entries(shots).filter(([kind]) => !isLamp(kind)));
+const shotName = (shot: CapturedShot) => isLamp(shot.kind) ? shot.kind.replace("lamp-", "") + " lamp photo" : shot.unassigned ? "close-up " + (GUIDE_STEPS.indexOf(shot.kind) - 1) : shot.kind.replaceAll("-", " ");
+/** A lamp photo that is the same file as the other one, or as the front, shows nothing new. */
+function repeatedLamp(shots: Shots, kind: ShotKind): string | null {
+    const url = shots[kind]?.image.dataUrl;
+    const same = url && ([...LAMP_KINDS, "front"] as const).some(other => other !== kind && shots[other]?.image.dataUrl === url);
+    return same ? "That's the same photo again. Move the lamp and take a new one." : null;
+}
 /** Stays mounted while another page is open (`active` false), so photos taken for a grade and a grade in progress are kept. */
 export function PhotoGrader({ active = true }: { active?: boolean }) {
     const [shots, setShots] = useState<Shots>({});
     const [rejected, setRejected] = useState<CapturedShot>();
     const [unresolved, setUnresolved] = useState<GradeReview["unresolved"]>();
     const [notes, setNotes] = useState("");
-    const [phase, setPhase] = useState<"setup" | "grading" | "history" | "result">("setup");
+    const [phase, setPhase] = useState<"setup" | "lamp" | "grading" | "history" | "result">("setup");
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
     /** The result on screen was opened from My grades, so Back returns there. */
     const [saved, setSaved] = useState(false);
@@ -82,10 +90,14 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     const target = useRef<ShotKind | undefined>(undefined);
     const picker = useRef<HTMLInputElement>(null);
     const abort = useRef<AbortController | null>(null);
+    /** Where grading started, so cancelling or an error returns there. */
+    const from = useRef<"setup" | "lamp">("setup");
     const loading = useRef(false);
     const mobile = canScanCards();
     const ordered = orderedShots(shots);
     const pending = rejected && !shots[rejected.kind] ? rejected : undefined;
+    /** The lamp photos belong to the card they were taken of: kept through a requested retake, dropped when the person changes a photo. */
+    const keptLamps = rejected ? Object.fromEntries(LAMP_KINDS.flatMap(kind => shots[kind] ? [[kind, shots[kind]]] : [])) as Shots : {};
     const generic = new Set(ordered.filter(s => s.unassigned).map(s => s.kind));
     if (pending?.unassigned) generic.add(pending.kind);
     const photos = Object.fromEntries(ordered.map(shot => [shot.kind, shot.image.dataUrl]));
@@ -110,7 +122,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
         loading.current = true;
         setReading(true);
         try {
-            const next = { ...shots };
+            const next = { ...withoutLamps(shots), ...keptLamps };
             for (const [i, file] of files.slice(0, slots.length).entries()) {
                 const key = slots[i]!;
                 const { image, luma } = await stillFromFile(file);
@@ -135,17 +147,39 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
         } catch (e) { setError(e instanceof Error ? e.message : "Choose another photo."); }
         finally { loading.current = false; setReading(false); }
     }
+    /** The two lamp photos from files: the named one, else the missing ones in order. */
+    async function placeLamps(files: File[], kind?: ShotKind) {
+        const slots = kind ? [kind] : LAMP_KINDS.filter(key => !shots[key]);
+        if (loading.current || !files.length) return;
+        if (!slots.length) { setError("Choose Retake on the photo you want to replace."); return; }
+        setError(null);
+        loading.current = true;
+        setReading(true);
+        const next = { ...shots };
+        try {
+            for (const [i, file] of files.slice(0, slots.length).entries()) {
+                const key = slots[i]!, { image, luma } = await stillFromFile(file);
+                if (!luma) throw new Error("That photo couldn't be read. Choose another.");
+                next[key] = { kind: key, capturedAt: new Date().toISOString(), image, source: "file", retakes: shots[key] ? shots[key]!.retakes + 1 : 0,
+                    quality: assessShot(luma, { kind: key, holder: "none", checkFraming: false }) };
+                const problem = repeatedLamp(next, key);
+                if (problem) { delete next[key]; throw new Error(problem); }
+            }
+        } catch (e) { setError(e instanceof Error ? e.message : "Choose another photo."); }
+        finally { setShots(next); loading.current = false; setReading(false); }
+    }
+    const addFiles = (files: File[], kind?: ShotKind) => phase === "lamp" ? placeLamps(files, kind) : place(files, kind);
     useEffect(() => {
-        if (!active || phase !== "setup" || camera) return;
+        if (!active || phase !== "setup" && phase !== "lamp" || camera) return;
         const paste = (event: ClipboardEvent) => {
             if ((event.target as HTMLElement)?.closest("textarea,input,[contenteditable]")) return;
             const files = imageFiles(event.clipboardData?.items);
-            if (files.length) { event.preventDefault(); void place(files); }
+            if (files.length) { event.preventDefault(); void addFiles(files); }
         };
         const drop = (event: DragEvent) => {
             if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
             event.preventDefault();
-            if (event.type === "drop") void place(imageFiles(event.dataTransfer.files));
+            if (event.type === "drop") void addFiles(imageFiles(event.dataTransfer.files));
         };
         window.addEventListener("paste", paste);
         window.addEventListener("drop", drop);
@@ -158,7 +192,7 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     }
     function step(kind: ShotKind) {
         if (reading) return;
-        setPhase("setup");
+        setPhase(isLamp(kind) ? "lamp" : "setup");
         if (mobile) setCamera(kind);
         else upload(kind);
     }
@@ -169,27 +203,29 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
         if (gradeView) window.history.go(gradeView === "saved" ? -2 : -1);
         setShots({}); setRejected(undefined); setUnresolved(undefined); setNotes(""); setPreview(null); setCamera(null); setError(null); setResult(null); setSaved(false); setPhase("setup");
     }
-    async function grade(current: Shots) {
+    async function grade(current: Shots, lamp: LampChoice = "ask") {
         const front = current.front?.image.dataUrl, back = current.back?.image.dataUrl;
-        if (!front || !back || loading.current || phase !== "setup" || (abort.current && !abort.current.signal.aborted)) return;
+        if (!front || !back || loading.current || phase !== "setup" && phase !== "lamp" || (abort.current && !abort.current.signal.aborted)) return;
         if (unchangedEvidence(current, unresolved)) return;
-        if (rejected && (!current[rejected.kind] || current[rejected.kind]?.image.dataUrl === rejected.image.dataUrl)) {
+        if (rejected && !(lamp === "skip" && isLamp(rejected.kind)) && (!current[rejected.kind] || current[rejected.kind]?.image.dataUrl === rejected.image.dataUrl)) {
             setError("Replace the " + shotName(rejected) + " before grading."); return;
         }
         if (repeatsOtherFace(current, "front", front)) { setError("The two photos match. Add a different photo of the back."); return; }
         const submitted = orderedShots(current);
         const controller = abort.current = new AbortController();
+        from.current = phase;
         setError(null); setPhase("grading");
         try {
             const graded = await gradeCardPhotos({ front, back, capture: submitted.map(captureHint),
-                notes: notes.trim() || null, closeUps: submitted.slice(2).map(s => s.image.dataUrl) }, controller.signal);
+                notes: notes.trim() || null, closeUps: submitted.slice(2).map(s => s.image.dataUrl) }, lamp, controller.signal);
             if (controller.signal.aborted) return;
             setRejected(undefined);
+            if (graded.status === "lamp") { setUnresolved(undefined); setPhase("lamp"); return; }
             setUnresolved(graded.status !== "graded" && !graded.retake ? { shots: submitted, reason: graded.summary } : undefined);
             setResult(graded); setSaved(false); setPreview(front); setPhase("result");
             if (graded.allowance) setAllowance(graded.allowance);
         } catch (e) {
-            if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : "Try grading again."); setPhase("setup"); }
+            if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : "Try grading again."); setPhase(from.current); }
         } finally { if (abort.current === controller) abort.current = null; }
     }
     const mine = () => {
@@ -202,21 +238,33 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
         setResult(opened); setSaved(true); setPreview(url); setPhase("result");
     }} />;
     if (phase === "grading") return <div className={styles.grader}><Grading photo={photos.front} count={ordered.length}
-        onCancel={() => { abort.current?.abort(); setPhase("setup"); }} /></div>;
+        onCancel={() => { abort.current?.abort(); setPhase(from.current); }} /></div>;
     // The camera never runs behind another page.
+    if (camera && active && isLamp(camera)) return <GuidedCapture key="lamp" startAt={camera} steps={LAMP_PLAN} shots={ordered}
+        onCancel={taken => {
+            const next = { ...shots, ...taken }, repeated = LAMP_KINDS.find(kind => repeatedLamp(next, kind));
+            if (repeated) { setError(repeatedLamp(next, repeated)); delete next[repeated]; }
+            setShots(next); setCamera(null);
+        }} onSend={() => {}} />;
     if (camera && active) return <GuidedCapture startAt={camera} shots={ordered} holo
-        grade={{ notes, onNotes: setNotes, allowance: allowanceText(allowance), replace: rejected, unresolved }}
-        onCancel={draft => { setShots(draft); setCamera(null); }}
+        grade={{ notes, onNotes: setNotes, allowance: allowanceText(allowance), replace: rejected,
+            unresolved: unresolved && { ...unresolved, shots: unresolved.shots.filter(shot => !isLamp(shot.kind)) } }}
+        onCancel={draft => { setShots({ ...draft, ...keptLamps }); setCamera(null); }}
         onSend={bundle => {
-            const next: Shots = Object.fromEntries(bundle.shots.map(s => [s.kind, s]));
+            const next: Shots = { ...Object.fromEntries(bundle.shots.map(s => [s.kind, s])), ...keptLamps };
             setShots(next); setCamera(null);
             void grade(next);
         }} />;
+    const messages = <>
+        {error && <p role="alert" tabIndex={-1} ref={alert}><strong className={styles.error}><span aria-hidden="true">✕</span> {error.text}</strong></p>}
+        {ordered.filter(s => s.quality.issues.length && isLamp(s.kind) === (phase === "lamp"))
+            .map(s => <p key={s.kind}>{shotName(s)} · {issueText(s.unassigned ? "front" : s.kind, s.quality.issues[0]!)}</p>)}
+    </>;
     return <>
         <input hidden type="file" accept="image/*" multiple ref={picker} onChange={e => {
             const files = Array.from(e.target.files ?? []);
             e.target.value = "";
-            if (files.length) void place(files, target.current);
+            if (files.length) void addFiles(files, target.current);
         }} />
         {phase === "result" && result ? <div className={`${styles.grader} ${styles.wide}`}><Result result={result} front={preview}
             retakeName={i => ordered[i - 1] && shotName(ordered[i - 1]!)} onRetake={i => {
@@ -227,16 +275,17 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
                 step(shot.kind);
             }}
             onAgain={reset} onMyGrades={mine} /></div> :
-        <GradeSetup photos={photos} camera={mobile} notes={notes} onNotes={setNotes} onStep={step} generic={generic}
+        phase === "lamp" ? <LampStep photos={photos} camera={mobile} busy={reading}
+            onTake={kind => mobile ? step(kind ?? LAMP_KINDS.find(key => !shots[key]) ?? "lamp-left") : upload(kind)}
+            onFinish={() => void grade(shots)} onSkip={() => void grade(withoutLamps(shots), "skip")}
+            message={messages} /> :
+        <GradeSetup photos={Object.fromEntries(Object.entries(photos).filter(([kind]) => !isLamp(kind)))} camera={mobile} notes={notes} onNotes={setNotes} onStep={step} generic={generic}
             replacement={pending && shotName(pending)}
             unresolved={unchangedEvidence(shots, unresolved) ? unresolved?.reason : undefined}
             onStart={() => mobile ? step(pending?.kind ?? GUIDE_STEPS.find(k => !shots[k]) ?? "front") : upload()}
             onUpload={() => upload()} onFiles={files => void place(files)} onGrade={() => void grade(shots)} busy={reading}
-            onRemove={kind => { setShots(current => ({ ...current, [kind]: undefined })); setError(null); }}
-            allowance={allowanceText(allowance)} message={<>
-                {error && <p role="alert" tabIndex={-1} ref={alert}><strong className={styles.error}><span aria-hidden="true">✕</span> {error.text}</strong></p>}
-                {ordered.filter(s => s.quality.issues.length).map(s => <p key={s.kind}>{shotName(s)} · {SCAN_ISSUE_TEXT[s.quality.issues[0]!]}</p>)}
-            </>} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}
+            onRemove={kind => { setShots(current => ({ ...withoutLamps(current), ...keptLamps, [kind]: undefined })); setError(null); }}
+            allowance={allowanceText(allowance)} message={messages} myGrades={<button type="button" disabled={reading} className={guide.secondary} onClick={mine}>My grades</button>} />}
     </>;
 }
 
