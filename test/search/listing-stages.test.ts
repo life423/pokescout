@@ -1752,6 +1752,8 @@ test("a mistaken flag, logo, stamp, foil or series note doesn't remove the right
         ["a special printing flag with nothing seen", pichuReading({ stamp: null, issues: ["special-printing"] }), pichuReading()],
         ["the 1st Edition stamp flagged as special", plain, pichuReading({ issues: ["special-printing"], edition: ["present", "Black 1 EDITION stamp below the artwork"], symbol: ["absent", "Rarity star only"] })],
         ["creases noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Numerous deep fold creases and crumpling visibly cross the card front."] })],
+        ["a price sticker noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Turquoise stamp-like sticker marked MP- over the card front"] })],
+        ["a condition mark noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Blue “MP-” stamp at the upper right"] })],
         ["foil only in the illustration", plain, pichuReading({ finish: "non-holo", foil: "Foil is visible within the illustration; surrounding card face is non-foil" })],
         ["the series in place of the set", plain, pichuReading({ set: "Neo" }), "Pichu Holo Neo 12/111"],
     ] as const) {
@@ -1774,7 +1776,7 @@ test("a seen logo or added stamp, another number and a plain non-holo reading st
     const plain = pichuReading({ stamp: null });
     assert.equal((await readPichu(pichuReading({ stamp: null, logo: ["present", "Pikachu 25 anniversary logo"], symbol: ["absent", "No symbol"] }), pichuReading())).initial.identityTriage, "rejected");
     assert.equal((await readPichu(plain, pichuReading({ logo: ["present", "Pikachu 25 anniversary logo"] }))).deep.identityTriage, "rejected", "the full photos show the logo");
-    for (const stamp of ["Prerelease stamp on the artwork", "League promo stamp with a scratch through it"])
+    for (const stamp of ["Prerelease stamp on the artwork", "League promo stamp with a scratch through it", "Prerelease stamp, partly under a sticker on the sleeve", "Red star stamp on the artwork"])
         assert.equal((await readPichu(plain, pichuReading({ stamp: ["present", stamp] }))).deep.identityTriage, "rejected", stamp);
     assert.equal((await readPichu(plain, pichuReading({ finish: "non-holo", foil: "No foil visible in the illustration" }))).deep.identityTriage, "rejected");
 });
