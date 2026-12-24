@@ -27,5 +27,5 @@ export async function printedNumber(photoUrl: string, signal?: AbortSignal, { im
     const closeUps = await numberCloseUps(Buffer.from(photo!.dataUrl.split(",")[1]!, "base64"));
     const answer = await read({ instructions: INSTRUCTIONS, prompt: "The card front, then its lower left and lower right enlarged.", schemaName: "printed_card_number_v1", schema: SCHEMA,
         images: [photo!.dataUrl, ...closeUps.map(image => `data:image/jpeg;base64,${image.toString("base64")}`)] }, signal, "Check listing photo") as { number?: unknown } | null;
-    return typeof answer?.number === "string" && normalizeCardNumber(answer.number) ? answer.number.trim() : null;
+    return typeof answer?.number === "string" && normalizeCardNumber(answer.number)?.number ? answer.number.trim() : null;
 }
