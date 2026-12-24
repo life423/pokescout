@@ -97,6 +97,7 @@ export const PRIVACY: LegalDocument = {
 <li>Account details: while your account is open.</li>
 <li>Sign-in sessions: up to 30 days.</li>
 <li>Free search records: about 30 days.</li>
+<li>Your past searches and what they found: until you remove them from your history. The eBay listings in them can be opened for six hours.</li>
 <li>Grade a card photos and grades: kept indefinitely to improve grading.</li>
 </ul>` },
         { title: "Your choices", html: `<ul>

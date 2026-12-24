@@ -89,6 +89,8 @@ export interface SearchRunDependencies {
     replay?: () => ReplayMode;
     record?: () => boolean;
     speed?: () => number;
+    /** Told once about each run that ended with an outcome. */
+    finished?: (searchId: string, data: CardSearchResponse, outcome: WorkflowOutcome) => void;
 }
 const defaults: SearchRunDependencies = { search: searchCards, review: reviewListing, admit: admitSearchReview, refresh: refreshListingOffer,
     compare: evaluateCurrentDeals, graded: selectGradedOffers, inventory: loadSearchInventory, asks: saveAskingPrices, workers: SEARCH_REVIEW_WORKERS,
@@ -408,6 +410,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
                 run.done = true; run.listeners.clear(); workingRuns--;
                 if (!run.replaySource) void auditSearch(run).catch(() => {});
                 const last = run.events.at(-1);
+                if (last?.type === "outcome" && run.data && !run.replaySource) deps.finished?.(searchId, run.data, last.outcome);
                 // However the search ended, its checked copies are real asking prices. A stopped one checked too few.
                 if (!run.replaySource && deps.replay!() === "off" && last?.type === "outcome" && run.data)
                     void deps.asks(searchId, last.outcome, run.data).catch(() => console.error("The day's asking prices weren't saved"));

@@ -64,7 +64,7 @@ test("Check value and Buy on eBay leave Movers for the right page, and Back retu
     assert.deepEqual(finds[0].card, { tcgplayerId: "86550", printing: "Holofoil" });
     assert.match(finds[0].input, /Jirachi.*8\/101/);
     assert.equal(await page.getByText("Which printing is it?").count(), 0);
-    assert.deepEqual(valued[0], { catalogId: "pkmnprices-8", finish: "holo", firstEdition: false, target: { kind: "raw", condition: "NM" } });
+    assert.deepEqual(valued[0], { catalogId: "pkmnprices-8", finish: "holo", firstEdition: false, target: { kind: "raw", condition: "NM" }, remember: true });
 
     // Back: the same list, with the card still open and in view.
     await page.goBack(); await stays("Movers");

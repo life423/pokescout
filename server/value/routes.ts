@@ -12,8 +12,11 @@ import type { ListedCard } from "../../shared/movers/types.ts";
 import { cardPrices, cardVolume, conditionHistory, findCardForValue, findListedCard, printingOptions, valueCard, ValueInputError } from "./service.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
+import { valueRecord } from "../history/record.ts";
+import { remember, type PastSearches } from "../history/store.ts";
 
-// POST /api/value             { catalogId, finish?, firstEdition?, target }   one card's value and every sale behind it
+// POST /api/value             { catalogId, finish?, firstEdition?, target, remember? }   one card's value and every sale behind it
+//                             (`remember`: the person looked it up on Check value, so it joins their history)
 // GET  /api/value/prices      ?catalogId&finish&firstEdition                TCGplayer's prices alone, at once, while the sales are read
 // POST /api/value/find        { input, card? }                             free text read the way Find a card reads it, or the exact card Movers listed
 // POST /api/value/printings   { name, number?, set? }                      the printings a card could be
@@ -64,7 +67,7 @@ export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers,
 // The per-lookup limit still applies to everyone, including on a sales backfill.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
-export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }) {
+export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }, history?: Pick<PastSearches, "save">) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
     router.use(async (_req, res, next) => {
@@ -94,6 +97,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
             const value = await deps.value({ catalogId, finish: finishOf(req.body?.finish), firstEdition: req.body?.firstEdition === true,
                 target, ...(stream && { onPrimary }) }, signal);
             if (signal.aborted) return;
+            if (history && req.body?.remember === true) void remember(history, res.locals.account?.id, () => valueRecord(value, new Date()));
             if (res.headersSent) res.end(JSON.stringify({ sold: value.sold, pokescout: value.pokescout }) + "\n");
             else res.json(value);
         } catch (error) {

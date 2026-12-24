@@ -37,6 +37,9 @@ import { aiSpending } from "./ai/spending.ts";
 import { createBalanceStore } from "./accounts/balance.ts";
 import { createFavorites } from "./favorites.ts";
 import { replayMode, replayStatus, withReplayProviders } from "./lib/dev-replay.ts";
+import { findRecord } from "./history/record.ts";
+import { historyRoutes } from "./history/routes.ts";
+import { pastSearches, remember } from "./history/store.ts";
 import { replayPlanner, searchRecordings } from "./search/search-recordings.ts";
 import { prepareCardSearch } from "./search/plan.ts";
 import { gradeHistoryRoutes } from "./grading/saved-grades.ts";
@@ -150,14 +153,17 @@ app.use(["/api/photo-grade", "/api/value", "/api/auctions", "/api/card-search"],
 });
 app.use("/api/photo-grade", photoGradeRoutes({ balance }));
 app.use("/api/my-grades", gradeHistoryRoutes());
-app.use("/api/value", valueRoutes());
+const history = pastSearches();
+app.use("/api/history", historyRoutes({ searches: history }));
+app.use("/api/value", valueRoutes(undefined, history));
 // Biggest movers: reads the saved daily snapshot only; the scan runs on its own schedule (MOVERS_ENABLED).
 app.use("/api/movers", createMoversRouter());
 let moversSchedule: MoversSchedule | null = null;
 // Flip a card: administrators only, and only with FLIPS_ENABLED=true.
-app.use("/api/flips", accounts.requireAdmin, flipsRouter({ shutdownSignal: shutdown.signal }));
-app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal }));
-app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
+app.use("/api/flips", accounts.requireAdmin, flipsRouter({ shutdownSignal: shutdown.signal, history }));
+app.use("/api/auctions", auctionsRouter({ access: searchAccess, shutdownSignal: shutdown.signal, ...(!replaying && { history }) }));
+app.use("/api/card-search", cardSearchRoutes({ shutdownSignal: shutdown.signal, access: searchAccess,
+    run: { finished: (searchId, data, outcome) => { void balance.owner(searchId).then(owner => remember(history, owner, () => findRecord(searchId, data, outcome, new Date()))).catch(() => {}); } }, ...(replaying && { prepare: replayPlanner(prepareCardSearch) }) }));
 // The local Sandbox buyer grant is shared by the installation. Only admins manage it.
 app.delete("/api/sniper/:id", async (req, res, next) => {
     if ((await auctionSniper.list()).some(job => job.id === req.params.id && job.mode === "sandbox"))

@@ -4,6 +4,8 @@ import { parseCardSearch, SearchInputError } from "../search/card-search.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
 import { auctionWindow, type AuctionEvent, type AuctionRequest } from "../../shared/auctions/types.ts";
 import { auditSearch, beginAudit, type AuctionAudit } from "../db/search-audit.ts";
+import { auctionRecord } from "../history/record.ts";
+import { remember, type PastSearches } from "../history/store.ts";
 import { findAuctions } from "./run.ts";
 
 // POST /api/auctions/run: one auctions search, streamed as NDJSON events (shared/auctions/types.ts).
@@ -23,7 +25,7 @@ export function parseAuctionRequest(body: unknown): AuctionRequest {
     return { criteria: parseCardSearch(input.criteria), catalogId, windowHours, ...(preparationId && { preparationId }), ...(skip.length && { skip }) };
 }
 
-export function auctionsRouter({ access, shutdownSignal, find = findAuctions, audit = auditSearch }: { audit?: typeof auditSearch; access?: SearchAccess; shutdownSignal?: AbortSignal; find?: typeof findAuctions } = {}) {
+export function auctionsRouter({ access, shutdownSignal, find = findAuctions, audit = auditSearch, history }: { history?: Pick<PastSearches, "save">; audit?: typeof auditSearch; access?: SearchAccess; shutdownSignal?: AbortSignal; find?: typeof findAuctions } = {}) {
     const router = Router();
     router.post("/run", async (req, res) => {
         res.set("Cache-Control", "no-store");
@@ -58,6 +60,8 @@ export function auctionsRouter({ access, shutdownSignal, find = findAuctions, au
                 summary.status = !event.stopped ? "complete" : event.stopped === "interrupted" ? "interrupted" : "limited";
                 summary.reason = event.stopped ?? undefined;
                 summary.shown = event.shown;
+                // One that broke off isn't an answer, and "Check more" adds to a search that is already there.
+                if (history && !request.skip && event.stopped !== "interrupted") void remember(history, res.locals.account?.id, () => auctionRecord(searchId, request, event, new Date()));
             }
         };
         try { await find(request, searchId, send, signal); }

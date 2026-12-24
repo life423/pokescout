@@ -1,4 +1,5 @@
 import { auctionStop } from "../auctions/stops.ts";
+import { sellerKey } from "../db/observations.ts";
 import { cardFlips, FLIP_DEFAULTS, isFlip, type FlipCard, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
 import { FLIP_COSTS, RESALE_ROOM } from "../../shared/calculators/costs.ts";
 import { mostToPay, saleProceeds } from "../../shared/calculators/flip.ts";
@@ -197,6 +198,8 @@ async function checkFlips({ priced, checked, tried }: Progress, target: FlipKind
 /** A finished search, and how to carry on with the cards it didn't get to. */
 export interface FlipSearch {
     market: FlipMarket;
+    /** Each listing's seller, as the fingerprint an eBay account deletion names. Never sent to the page. */
+    sellers: ReadonlyMap<string, string>;
     /** Prices the next few cards and checks the copies still waiting, without reading eBay's lists again. */
     more: (searchId: string, signal?: AbortSignal, soon?: AbortSignal) => Promise<FlipMarket>;
 }
@@ -210,7 +213,7 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
         const { label, target, cards, next, partial } = await catalog(query, signal);
         const wanted = byWorth(cards).slice(0, FLIP_CARDS), searchedAt = now().toISOString();
         logStage(searchId, "cards", { label, kind: target.kind, found: cards.length, searched: wanted.map(({ printings }) => `${printings[0]!.printing.name} ${printings[0]!.printing.number}`) });
-        const failures: unknown[] = [];
+        const failures: unknown[] = [], sellers = new Map<string, string>();
         let stopped = false, answered = 0;
 
         const eBay = createLimiter(5);
@@ -222,6 +225,10 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
                 answered++;
                 const items = page.itemSummaries ?? [], out: string[] = [], { printing } = candidate.printings[0]!;
                 const matched = matchListings(items, candidate.printings, target, now(), quoteShipping, (_, reason) => { out.push(reason); });
+                for (const { itemId, seller } of items) {
+                    const key = sellerKey({ username: seller?.username ?? null });
+                    if (key) sellers.set(itemId, key);
+                }
                 logStage(searchId, "listings", { card: `${printing.name} ${printing.number}`, set: printing.set, read: items.length, kept: matched.length, noCondition: matched.filter(({ stated }) => !stated).length, leftOut: countBy(out) });
                 return [{ candidate, matched }];
             } catch (error) {
@@ -296,6 +303,7 @@ export async function startFlips(query: string, searchId: string, signal?: Abort
                 ...((left > 0 || unchecked > 0) && { coverage: { priced: done, cards: plan.order.length, next: Math.min(left, PRICED_CARDS), uncheckedCopies: unchecked } }) };
         };
         return {
+            sellers,
             market: await round(searchId, plan.first, EBAY_SEARCH_CALL_CAP - wanted.length, signal, soon),
             more: (id, stop, late) => within(id, () => round(id, PRICED_CARDS, PHOTO_CHECKS, stop, late)),
         };

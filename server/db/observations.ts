@@ -207,6 +207,7 @@ export async function purgeObservations(keys: string[]) {
     INSERT dbo.seller_erasure(fingerprint) SELECT DISTINCT value FROM OPENJSON(@keys)
       WHERE NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=value);
     ${tables.map(t => "DELETE FROM dbo." + t + " WHERE seller_key IN (SELECT value FROM OPENJSON(@keys));").join("\n")}
+    DELETE FROM dbo.saved_search_copies WHERE seller_key IN (SELECT value FROM OPENJSON(@keys));
     COMMIT;`);
     await purgeHistory(pool, keys);
 }

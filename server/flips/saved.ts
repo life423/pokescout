@@ -10,7 +10,12 @@ const KEEP_SEARCHES = 10;
 /** Time for new work; what's under way after it gets the rest of the request's time to finish and be saved. */
 export const WORK_MS = 100_000;
 
-interface Saved { search: FlipSearch; market: FlipMarket; at: number; running?: Promise<FlipMarket> }
+/** Which search an answer came from, for the person's history. */
+export interface FlipSource { id: string; sellers: ReadonlyMap<string, string> }
+const sources = new WeakMap<FlipMarket, FlipSource>();
+export const flipSource = (market: FlipMarket) => sources.get(market);
+
+interface Saved { id: string; search: FlipSearch; market: FlipMarket; at: number; running?: Promise<FlipMarket> }
 export interface FlipRequest {
     /** Search again even when a saved answer is recent. */
     fresh?: boolean;
@@ -27,7 +32,8 @@ export interface FlipSignals {
 export function createFlipSearches({ start = startFlips, now = Date.now, workMs = WORK_MS }: { start?: typeof startFlips; now?: () => number; workMs?: number } = {}) {
     const searches = new Map<string, Saved>();
     async function begin(key: string, query: string, asked: AbortSignal, soon: AbortSignal): Promise<Saved> {
-        const search = await start(query, randomUUID(), asked, { soon }), saved: Saved = { search, market: search.market, at: now() };
+        const id = randomUUID(), search = await start(query, id, asked, { soon }), saved: Saved = { id, search, market: search.market, at: now() };
+        sources.set(saved.market, { id, sellers: search.sellers });
         searches.delete(key);
         searches.set(key, saved);
         for (const old of [...searches.keys()].slice(0, -KEEP_SEARCHES)) searches.delete(old);
@@ -41,7 +47,7 @@ export function createFlipSearches({ start = startFlips, now = Date.now, workMs 
         if (!more || !current.market.coverage) return current.market;
         // Asked twice, it runs once. It's paid work someone asked for, so it finishes and is saved even if they leave.
         return current.running ??= current.search.more(randomUUID(), server, soon)
-            .then(market => { current.at = now(); return current.market = market; })
+            .then(market => { current.at = now(); sources.set(market, { id: current.id, sellers: current.search.sellers }); return current.market = market; })
             .finally(() => { delete current.running; });
     };
 }

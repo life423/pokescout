@@ -4,6 +4,7 @@ import { cardFlips, isFlip, type FlipCard, type FlipMarket } from "../../shared/
 import { MAX_OFFER_DISCOUNT } from "../../shared/calculators/flip.ts";
 import type { ConditionCode } from "../../shared/photo-grade.ts";
 import { NEW_QUERY } from "../../shared/flips.ts";
+import { LISTINGS_SHOWN_MS } from "../../shared/history.ts";
 import { auctionStop } from "../auctions/stops.ts";
 import { EbayError } from "../ebay/api.ts";
 import { nextEbayReset } from "../ebay/daily-budget.ts";
@@ -38,8 +39,7 @@ export const WATCH_DAILY_CALLS = 700;
 /** The watch waits unless this share of the day's eBay calls and price credits is left for everything else. */
 const KEEP_SHARE = 0.5;
 const DAILY_CREDITS = 20_000;
-/** eBay's data may not be shown once it's older than this. */
-const SHOW_FOR_MS = 6 * 60 * 60_000;
+const SHOW_FOR_MS = LISTINGS_SHOWN_MS;
 const KEEP_HANDLED = 1_000;
 /** A copy whose check keeps failing is given up after this many. */
 const MAX_TRIES = 6;

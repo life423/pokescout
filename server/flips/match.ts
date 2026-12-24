@@ -21,7 +21,7 @@ export interface FlipItem {
     itemGroupType?: string;
     itemEndDate?: string;
     itemCreationDate?: string;
-    seller?: { feedbackPercentage?: string };
+    seller?: { username?: string; feedbackPercentage?: string };
     image?: { imageUrl?: string };
 }
 /** `onlyFoil`: the catalog has no other finish of this card, so "holo" and "reverse holo" both mean this one. */

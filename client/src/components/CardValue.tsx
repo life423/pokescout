@@ -58,9 +58,11 @@ const mixText = (mix: CardValue["mix"]) => Object.entries(mix).sort((a, b) => b[
 /** What the panel shows of the card before its value arrives. */
 export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; edition?: CardValue["printing"]["edition"]; image: string | null }
 
-export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting }: {
+export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, remember = false }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
     card?: ValueCard; expectedEdition?: ValueCard["edition"]; onChangePrinting?: () => void;
+    /** The person looked this card up themselves, so it joins their history. */
+    remember?: boolean;
 }) {
     // Opens on "Any condition" unless a scan or a search named one.
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? ANY);
@@ -92,7 +94,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
         for (const item of wanted) {
             const key = targetKey(item);
             if (answers.current.has(key) && !waiting.current.has(key)) continue;
-            fetchCardValue({ catalogId, finish, firstEdition, target: item }, controller.signal, result => {
+            fetchCardValue({ catalogId, finish, firstEdition, target: item, ...(remember && sameTarget(item, target) && { remember }) }, controller.signal, result => {
                 if (controller.signal.aborted) return;
                 waiting.current.add(key);
                 answers.current.set(key, result);
