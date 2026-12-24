@@ -61,3 +61,14 @@ test("other requests, such as a purchase or a bid, are never sent twice", async 
     await assert.rejects(request("/api/sniper", { method: "POST" }), ApiRequestError);
     assert.equal(calls(), 1);
 });
+
+test("late card pictures fill in one by one, and a line cut off by an update leaves the rest without one", async t => {
+    const option = { catalogId: "pkmnprices-1", image: null, photo: "waiting" };
+    const lines = (...events: unknown[]) => new Response(events.map(event => JSON.stringify(event) + "\n").join(""), { headers: { "Content-Type": "application/x-ndjson" } });
+    const calls = play(t, [() => lines({ found: { input: "chansey", options: [option, option] } }, { index: 1, image: "https://x.test/b.webp" })]);
+    const seen: unknown[] = [];
+    const found = await findCardForValue("chansey", undefined, undefined, partial => seen.push(partial.options.map(item => item.photo ?? item.image)));
+    assert.deepEqual(seen[0], ["waiting", "https://x.test/b.webp"]);
+    assert.deepEqual(found.options.map(item => item.photo ?? item.image), ["none", "https://x.test/b.webp"]);
+    assert.equal(calls(), 1, "the card is not asked for again");
+});

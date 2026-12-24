@@ -9,6 +9,7 @@ import { basisText, pokescoutLine, spreadLabels } from "./pokescout-estimate.ts"
 import { rollingMedian, WINDOW_SALES, type LinePoint } from "./sale-line.ts";
 import { dollars, paceSentence, saleSample, typeSentence } from "./sale-sentences.ts";
 import styles from "./CardValue.module.css";
+import { EmptyPhoto } from "./EmptyPhoto.tsx";
 import { StockPhoto } from "./StockPhoto.tsx";
 
 // One card's value, laid out by Andrew's rules for this page:
@@ -56,7 +57,9 @@ function nearbyGrades(target: Extract<ValueTarget, { kind: "graded" }>): ValueTa
 const mixText = (mix: CardValue["mix"]) => Object.entries(mix).sort((a, b) => b[1]! - a[1]!).map(([code, share]) => `${percent(share!)} ${code}`).join(", ");
 
 /** What the panel shows of the card before its value arrives. */
-export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; edition?: CardValue["printing"]["edition"]; image: string | null }
+export interface ValueCard { name: string; set: string; number: string; finish: keyof typeof FINISH_NAMES; firstEdition?: boolean; edition?: CardValue["printing"]["edition"]; image: string | null;
+    /** Its picture is still on its way, or was waited for and there is none. */
+    photo?: "waiting" | "none" }
 
 export function CardValuePanel({ catalogId, finish, expectedEdition, firstEdition = expectedEdition === "first-edition", initialTarget, suggestions = [], card, onChangePrinting, remember = false }: {
     catalogId: string; finish?: string; firstEdition?: boolean; initialTarget?: ValueTarget; suggestions?: ValueSuggestion[];
@@ -81,7 +84,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     // TCGplayer's side first: one cached catalog read, so it shows while the eBay sales are still being read.
     useEffect(() => {
         const controller = new AbortController();
-        fetchCardPrices({ catalogId, finish, firstEdition }, controller.signal).then(result => { if (!controller.signal.aborted) setPrices(result); }, () => {});
+        fetchCardPrices({ catalogId, finish, firstEdition, ...card && { photo: false } }, controller.signal).then(result => { if (!controller.signal.aborted) setPrices(result); }, () => {});
         return () => controller.abort();
     }, [catalogId, finish, firstEdition]);
     const waiting = useRef(new Set<string>());
@@ -129,9 +132,10 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     return <section className={styles.frame} aria-label="Card value" aria-busy={loading}><div className={styles.panel}>
         <div className={styles.side}>
             {identity && <div className={styles.identity}>
-                <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
+                {identity.photo === "waiting" ? <EmptyPhoto className={styles.art} waiting /> : <StockPhoto where="check-value" printing={{ catalogId, name: identity.name, set: identity.set, number: identity.number || null,
                     edition: requestedEdition ?? (edition === "1st Edition" ? "first-edition" : edition === "Shadowless" ? "shadowless" : "unlimited"),
-                    finish: identity.finish }} sources={[identity.image]} className={styles.art} alt={`${identity.name}, ${identity.set}`} />
+                    finish: identity.finish }} sources={[identity.image]} className={styles.art} alt={`${identity.name}, ${identity.set}`}
+                    fallback={identity.photo === "none" ? <EmptyPhoto className={styles.art}>No picture yet</EmptyPhoto> : null} />}
                 <div className={styles.named}>
                     <h3>{identity.name}</h3>
                     <p>{[set, edition, identity.number, FINISH_NAMES[identity.finish]].filter(Boolean).join(" · ")}</p>

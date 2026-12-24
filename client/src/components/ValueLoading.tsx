@@ -1,3 +1,4 @@
+import { EmptyPhoto } from "./EmptyPhoto.tsx";
 import styles from "./ValueLoading.module.css";
 
 /** Check value's wait while the card is found: the three steps, then an outline of the result in the
@@ -10,7 +11,7 @@ export function ValueLoading({ query }: { query: string }) {
             <li>TCGplayer price</li>
         </ol>
         <div className={styles.hero} aria-hidden="true">
-            <div className={styles.identity}><span className={styles.art} /><span className={styles.name}><i /><i /></span></div>
+            <div className={styles.identity}><EmptyPhoto className={styles.art} waiting /><span className={styles.name}><i /><i /></span></div>
             <div className={styles.block}>
                 <span className={styles.ours}><b>Pokescout price</b><i /><i /></span>
                 <div className={styles.estimates}>

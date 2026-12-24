@@ -206,8 +206,9 @@ export function conditionMix(sales: readonly CheckedSale[]): Partial<Record<(typ
     return mix;
 }
 
-/** TCGplayer's prices and the printing, without the eBay sales: one cached catalog read, so the page shows them at once. */
-export async function cardPrices(request: Omit<ValueRequest, "target">, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto, log = logWrongEdition): Promise<CardPrices> {
+/** TCGplayer's prices and the printing, without the eBay sales: one cached catalog read, so the page shows them at once.
+ * `photo: false` when the page already has the card's picture, or is waiting for it elsewhere. */
+export async function cardPrices(request: Omit<ValueRequest, "target"> & { photo?: boolean }, signal?: AbortSignal, get = pkmnPricesGet, label = labelCatalogPhoto, log = logWrongEdition): Promise<CardPrices> {
     const id = cardId(request.catalogId);
     return scoped(signal, CREDIT_CAPS.prices, async () => {
         const detail = await get(`/cards/${id}?currency=usd`, 24);
@@ -215,7 +216,7 @@ export async function cardPrices(request: Omit<ValueRequest, "target">, signal?:
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
-        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
+        printing.image = request.photo === false ? null : await photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
         return { printing, tcgplayer: parseConditionPrices(detail, printing.variant) };
     });
 }
@@ -287,9 +288,21 @@ const backupFor = (get: typeof pkmnPricesGet): BackupLookup | undefined => get !
     return Promise.race([asked, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 2_000); })]).finally(() => clearTimeout(timer));
 };
 
+// A first look at a stock photo takes seconds, so choices are found without waiting for it: they carry no picture until withPhotos.
+const photos = new WeakMap<PrintingOption, Promise<string | null>>();
+/** The picture each choice is still waiting for, by its place in the list. */
+export const waitingPhotos = (options: readonly PrintingOption[]) => options.flatMap((option, index) => {
+    const photo = photos.get(option);
+    return photo ? [{ index, photo }] : [];
+});
+/** The same choices once every picture is in. */
+export const withPhotos = (options: readonly PrintingOption[]): Promise<PrintingOption[]> =>
+    Promise.all(options.map(async option => ({ ...option, image: await photos.get(option) ?? option.image })));
+
 /** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately.
  * Each choice shows the record's stock photo only when the photo shows that choice's edition. */
-export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto, logWrong: LogWrongEdition = logWrongEdition): Promise<PrintingOption[]> {
+export const printingsFromChoices = async (...args: Parameters<typeof startPrintings>): Promise<PrintingOption[]> => withPhotos(await startPrintings(...args));
+export async function startPrintings(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto, logWrong: LogWrongEdition = logWrongEdition): Promise<PrintingOption[]> {
     // A record's printings share one photo and one check: log a wrong edition once per photo and edition.
     const logged = new Set<string>();
     const log: LogWrongEdition = async entry => { if (logged.has(entry.url + entry.wanted)) return; logged.add(entry.url + entry.wanted); await logWrong(entry); };
@@ -308,8 +321,12 @@ export async function printingsFromChoices(choices: readonly CatalogChoice[], ge
             return detail && hasFirstEdition(detail, finish)
                 ? [standard, { ...base, finish, firstEdition: true, edition: "first-edition" as const }] : [standard];
         });
-        return Promise.all(printings.map(async option => ({ ...option,
-            image: await photoForPrinting({ ...base, finish: option.finish, image: choice.image ?? null }, option.edition, { label: once, log, backup: backupFor(get) }) })));
+        return printings.map(printing => {
+            const option: PrintingOption = { ...printing, image: null };
+            photos.set(option, photoForPrinting({ ...base, finish: option.finish, image: choice.image ?? null }, option.edition, { label: once, log, backup: backupFor(get) })
+                .catch(error => { console.warn("Printing photo failed:", error instanceof Error ? error.message : error); return null; }));
+            return option;
+        });
     }));
     return lists.flat();
 }
@@ -377,7 +394,7 @@ async function findTypedCard(input: string, signal: AbortSignal | undefined, dep
         const dated = year != null;
         if (dated) checkDatedCatalog(plan.catalogStatus);
         const choices = dated ? plan.choices.filter(choice => matchesRequest(criteria, choice, year)) : plan.choices;
-        let options = await printingsFromChoices(choices, deps.get);
+        let options = await startPrintings(choices, deps.get);
         // A match only TCGdex knew (no price record yet in hand) is looked up in the price catalog by name and number.
         if (!options.length) for (const choice of choices.slice(0, 4)) {
             const found = await deps.printings({ name: choice.name, number: dated ? criteria.number || choice.number : choice.number,
@@ -444,7 +461,7 @@ export async function findListedCard({ tcgplayerId, printing }: ListedCard, inpu
         const detail = await get(`/cards/${row.id}?currency=usd`, 24), finishes = finishesOf(detail);
         if (!finishes.length) return null;
         const { catalogId, number, set, image } = printingFrom(detail, finishes[0]!);
-        const options = await printingsFromChoices([{ catalogId, name: printedCatalogName(detail as Json), number, set, edition: catalogEdition(set), year: null, finishes,
+        const options = await startPrintings([{ catalogId, name: printedCatalogName(detail as Json), number, set, edition: catalogEdition(set), year: null, finishes,
             ...(image && { image }), sourceUrl: `https://api.pkmnprices.com/v1/cards/${row.id}` }], get);
         const plain = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
         const variants = priceVariants(detail), named = variants.find(variant => plain(variant.label) === plain(printing)) ?? (variants.length === 1 ? variants[0] : undefined);
@@ -516,7 +533,7 @@ export async function printingOptions(card: CardQuery, signal?: AbortSignal, res
     if (!card.name?.trim()) throw new ValueInputError("The card's name is needed to find its printing.");
     // Finishes and editions come from the record's own price variants (one cached call each), never guessed:
     // a Shadowless record prices 1st Edition and Unlimited separately, so each is its own choice.
-    const options = (choices: CatalogChoice[]) => printingsFromChoices(choices, get);
+    const options = (choices: CatalogChoice[]) => startPrintings(choices, get);
     return scoped(signal, CREDIT_CAPS.find, async () => {
         // "1999 Charizard holo": only TCGdex knows release years. Find the printing there, then its PKMNPrices record.
         const words = card.name.normalize("NFKC");

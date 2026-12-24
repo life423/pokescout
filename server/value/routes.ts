@@ -9,7 +9,7 @@ import { PriceResearchBudgetError } from "../pricing/research-budget.ts";
 import { CONDITION_CODES, type ConditionCode } from "../../shared/photo-grade.ts";
 import type { CardValue, ValueTarget } from "../../shared/market-value.ts";
 import type { ListedCard } from "../../shared/movers/types.ts";
-import { cardPrices, cardVolume, conditionHistory, findCardForValue, findListedCard, printingOptions, valueCard, ValueInputError } from "./service.ts";
+import { cardPrices, cardVolume, conditionHistory, findCardForValue, findListedCard, printingOptions, valueCard, ValueInputError, waitingPhotos, withPhotos, type PrintingOption } from "./service.ts";
 import { SearchInterpretationError } from "../search/interpret.ts";
 import { SearchInputError } from "../search/card-search.ts";
 import { valueRecord } from "../history/record.ts";
@@ -67,6 +67,25 @@ export const PROVIDER_OUT = "PKMNPrices, the price service behind these numbers,
 // The per-lookup limit still applies to everyone, including on a sales backfill.
 export const VALUE_CREDIT_RESERVE = 2_000;
 
+/** How long the choices wait for their pictures: ones already checked are in by then, and the page gets everything at once. */
+const PHOTO_GRACE_MS = 100;
+/** The printing choices at once, then a line for each picture as it comes in. A page that doesn't ask for lines gets one answer with every picture. */
+async function sendPrintings(req: Request, res: Response, signal: AbortSignal, found: { options: PrintingOption[] }) {
+    const all = withPhotos(found.options);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ready = req.get("accept") !== "application/x-ndjson" ||
+        await Promise.race([all.then(() => true), new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), PHOTO_GRACE_MS); })]);
+    clearTimeout(timer);
+    if (ready) { const options = await all; if (!signal.aborted) res.json({ ...found, options }); return; }
+    if (signal.aborted) return;
+    const waiting = waitingPhotos(found.options), late = new Set(waiting.map(item => item.index));
+    const line = (value: unknown) => { if (!signal.aborted) res.write(JSON.stringify(value) + "\n"); };
+    res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
+    line({ found: { ...found, options: found.options.map((option, index) => late.has(index) ? { ...option, photo: "waiting" } : option) } });
+    await Promise.all(waiting.map(async ({ index, photo }) => line({ index, image: await photo })));
+    if (!signal.aborted) res.end();
+}
+
 export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find: findCardForValue, listed: findListedCard, printings: printingOptions, volume: cardVolume, history: conditionHistory, creditsLeft: pkmnPricesCreditsLeft, scan: scanForValue }, history?: Pick<PastSearches, "save">) {
     const router = Router();
     router.use((_req, res, next) => { res.set({ "Cache-Control": "no-store" }); next(); });
@@ -108,7 +127,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
     router.get("/prices", async (req: Request, res: Response) => {
         if (typeof req.query.catalogId !== "string") { res.status(400).json({ error: "Choose a card." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.prices({ catalogId: req.query.catalogId, finish: finishOf(req.query.finish), firstEdition: req.query.firstEdition === "true" }, signal)); }
+        try { res.json(await deps.prices({ catalogId: req.query.catalogId, finish: finishOf(req.query.finish), firstEdition: req.query.firstEdition === "true", ...(req.query.photo === "no" && { photo: false }) }, signal)); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/find", async (req: Request, res: Response) => {
@@ -117,7 +136,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const signal = abortOnClose(res);
         try {
             const card = listedCard(req.body?.card);
-            res.json(card && await deps.listed(card, input, signal) || await deps.find(input, signal));
+            await sendPrintings(req, res, signal, card && await deps.listed(card, input, signal) || await deps.find(input, signal));
         }
         catch (error) {
             if (!signal.aborted && error instanceof SearchInputError) { res.status(422).json({ error: error.message }); return; }
@@ -130,7 +149,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         const name = text(req.body?.name, 120);
         if (!name) { res.status(400).json({ error: "The card's name is needed to find its printing." }); return; }
         const signal = abortOnClose(res);
-        try { res.json({ options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }); }
+        try { await sendPrintings(req, res, signal, { options: await deps.printings({ name, number: text(req.body?.number, 40), set: text(req.body?.set, 120) }, signal) }); }
         catch (error) { failure(res, error, signal); }
     });
     router.post("/scan/choice", (req: Request, res: Response) => {
@@ -141,7 +160,7 @@ export function valueRoutes(deps = { value: valueCard, prices: cardPrices, find:
         let photo: string;
         try { photo = readCardPhoto(req.body?.photo); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Take a photo of the card." }); return; }
         const signal = abortOnClose(res);
-        try { res.json(await deps.scan(photo, signal)); }
+        try { await sendPrintings(req, res, signal, await deps.scan(photo, signal)); }
         catch (error) {
             if (error instanceof CardScanUnreadable) { res.status(422).json({ error: error.message }); return; }
             const spending = aiSpendingFailure(error);

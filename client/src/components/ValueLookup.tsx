@@ -47,7 +47,8 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
         const controller = restart();
         setScan(null);
         setTyped({ phase: "finding", text: query });
-        try { setTyped({ phase: "done", text: query, result: await findCardForValue(query, controller.signal, card), id: ++searches.current }); }
+        const id = ++searches.current, show = (result: CardFind) => setTyped({ phase: "done", text: query, result, id });
+        try { show(await findCardForValue(query, controller.signal, card, show)); }
         catch (reason) { if (!controller.signal.aborted) setTyped({ phase: "failed", text: query, card, error: reason instanceof Error ? reason.message : "That card couldn't be found. Try again." }); }
     }
     function startScan() {
@@ -59,7 +60,8 @@ export function ValueLookup({ initialQuery, initialCard }: { initialQuery?: stri
         const controller = restart();
         setTyped(null);
         setScan({ phase: "reading", photo });
-        try { setScan({ phase: "done", photo, result: await scanCardForValue(photo.dataUrl, controller.signal) }); }
+        const show = (result: CardScanResult) => setScan({ phase: "done", photo, result });
+        try { show(await scanCardForValue(photo.dataUrl, controller.signal, show)); }
         catch (reason) { if (!controller.signal.aborted) setScan({ phase: "failed", photo, error: reason instanceof Error ? reason.message : "The card couldn't be read. Try again." }); }
     }
     async function picked(files: FileList | null) {

@@ -15,6 +15,7 @@ import { reprintScan } from "./backup-scans.ts";
 import type { BackupLookup } from "../movers/tcgdex-images.ts";
 import { stampMatch } from "./edition-stamp.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
+import { createSharedWork } from "../lib/shared-work.ts";
 import { logWrongEdition, type LogWrongEdition, type WrongEdition } from "./wrong-edition-log.ts";
 
 // Catalogs keep one photo per card even when the card was printed in 1st Edition, Unlimited
@@ -85,7 +86,10 @@ async function askAboutPhoto(bytes: Buffer, kind: string, signal?: AbortSignal):
         ? { firstEditionStamp: output.firstEditionStamp, artworkShadow: output.artworkShadow, copyrightNintendo99: output.copyrightNintendo99 } : null;
 }
 
-export async function readPhoto(url: string, signal?: AbortSignal): Promise<PhotoReading | null> {
+const shareReading = createSharedWork();
+/** One look per photo, even when a card's choices, prices and value all ask for it at once. */
+export const readPhoto = (url: string, signal?: AbortSignal): Promise<PhotoReading | null> => shareReading(url, shared => lookAtPhoto(url, shared), signal);
+async function lookAtPhoto(url: string, signal: AbortSignal): Promise<PhotoReading | null> {
     const saved = await savedReading(url);
     if (saved) return saved;
     // Check 5's other answers only need the shape compared, which is free.
@@ -94,7 +98,7 @@ export async function readPhoto(url: string, signal?: AbortSignal): Promise<Phot
     // Image hosts often redirect to a storage server and label files as generic binary data,
     // so follow secure redirects and read the image type from the file's own first bytes.
     // TCGdex also serves each card at high resolution; small printed marks need it.
-    const response = await fetch(url.replace(/^(https:\/\/assets\.tcgdex\.net\/.+)\/low\.webp$/, "$1/high.webp"), { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]) });
+    const response = await fetch(url.replace(/^(https:\/\/assets\.tcgdex\.net\/.+)\/low\.webp$/, "$1/high.webp"), { redirect: "follow", signal: AbortSignal.any([AbortSignal.timeout(10_000), signal]) });
     if (!response.ok || !response.url.startsWith("https://")) throw new Error(`the photo could not be downloaded (HTTP ${response.status})`);
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length || bytes.length > 4 * 1024 * 1024) throw new Error("the photo is empty or too large");

@@ -4,6 +4,7 @@ import { fetchPrintingOptions, type PrintingOption, type PhotoGradeResult } from
 import { CardValuePanel, FINISH_NAMES, type ValueSuggestion } from "./CardValue";
 import type { ValueTarget } from "../../../shared/market-value.ts";
 import styles from "./ScanValue.module.css";
+import { EmptyPhoto } from "./EmptyPhoto.tsx";
 import { StockPhoto } from "./StockPhoto.tsx";
 
 // A card's value from what we know of it (name, number, set): find its exact printing in the
@@ -39,10 +40,14 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
     card: { name: string; number?: string | null; set?: string | null }; finish?: PrintingOption["finish"]; suggestions?: ValueSuggestion[]; target?: ValueTarget;
     scanId?: string; preset?: PrintingOption[]; more?: boolean; editionFromPhoto?: boolean; remember?: boolean;
 }) {
-    const [options, setOptions] = useState<PrintingOption[] | null>(null);
-    const [chosen, setChosen] = useState<PrintingOption | null>(null);
+    const [found, setFound] = useState<PrintingOption[] | null>(null);
+    const options = preset ?? found;
+    // The choice is kept by name, not as an object: its picture can arrive after it was picked.
+    const [chosenKey, setChosenKey] = useState<string | null>(null);
+    const only = options?.length && options.every(option => cardKey(option) === cardKey(options[0]!)) ? options[0]! : null;
+    const chosen = options?.find(option => optionKey(option) === chosenKey) ?? only;
     function select(option: PrintingOption) {
-        setChosen(option);
+        setChosenKey(optionKey(option));
         if (scanId && preset) void saveScanChoice(scanId, preset.indexOf(option)).catch(() => {});
     }
     const [picking, setPicking] = useState(false);
@@ -55,17 +60,12 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
         return [...groups.values()];
     }, [options]);
     useEffect(() => {
-        setOptions(null); setChosen(null); setPicking(false); setError(null);
-        const settle = (list: PrintingOption[]) => {
-            setOptions(list);
-            if (list.length && list.every(option => cardKey(option) === cardKey(list[0]!))) setChosen(list[0]!);
-        };
-        if (preset) { settle(preset); return; }
+        setFound(null); setChosenKey(null); setPicking(false); setError(null);
+        if (preset) return;
         const controller = new AbortController();
-        fetchPrintingOptions(card, controller.signal).then(body => {
-            // A known finish narrows the choices, unless no printing has it.
-            settle(finish && body.options.some(option => option.finish === finish) ? body.options.filter(option => option.finish === finish) : body.options);
-        }, reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "The card's printing couldn't be found."); });
+        // A known finish narrows the choices, unless no printing has it.
+        const show = (body: { options: PrintingOption[] }) => setFound(finish && body.options.some(option => option.finish === finish) ? body.options.filter(option => option.finish === finish) : body.options);
+        fetchPrintingOptions(card, controller.signal, show).then(show, reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "The card's printing couldn't be found."); });
         return () => controller.abort();
     }, [lookupKey]);
 
@@ -87,9 +87,9 @@ export function CardValueLookup({ scanId, card, finish, suggestions = [], target
                 const first = group[0]!, editionsHere = EDITIONS.filter(([edition]) => group.some(option => editionOf(option) === edition)).map(([, label]) => label);
                 return <button key={cardKey(first)} type="button" className={styles.option}
                     aria-pressed={chosen ? group.some(option => optionKey(option) === optionKey(chosen)) : false} onClick={() => { select(first); setPicking(false); }}>
-                    <StockPhoto where="check-value" printing={{ catalogId: first.catalogId, name: first.name, set: first.set,
+                    {first.photo === "waiting" ? <EmptyPhoto className={styles.noArt} waiting /> : <StockPhoto where="check-value" printing={{ catalogId: first.catalogId, name: first.name, set: first.set,
                         number: first.number || null, edition: editionOf(first), finish: first.finish }} sources={[first.image]}
-                        alt="" loading="lazy" fallback={<span className={styles.noArt} aria-hidden="true" />} />
+                        alt="" loading="lazy" fallback={<EmptyPhoto className={styles.noArt} />} />}
                     <span className={styles.optionText}><strong>{first.name}</strong><span>{setName(first)}</span>
                         <small>{first.number} · {FINISH_NAMES[first.finish]}{group.length > 1 ? ` · ${editionsHere.join(", ")}` : first.firstEdition ? " · 1st Edition" : ""}</small></span>
                 </button>;
