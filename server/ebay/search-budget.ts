@@ -62,7 +62,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
             const id = requireBrowseSearchId(searchId), ledger = await read(id);
             return { searchId: id, limit: EBAY_SEARCH_CALL_CAP, remaining: Math.max(0, EBAY_SEARCH_CALL_CAP - ledger.used), used: ledger.used };
         },
-        reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true, recoveryId, rawVerification }: { rawVerification?: boolean; capped?: boolean; recoveryId?: string } = {}): Promise<void> {
+        reserve(searchId: string | undefined, reserveDaily: () => Promise<void>, signal?: AbortSignal, { capped = true, recoveryId, rawVerification, heldCalls = 0 }: { rawVerification?: boolean; heldCalls?: number; capped?: boolean; recoveryId?: string } = {}): Promise<void> {
             const id = requireBrowseSearchId(searchId);
             return serial(id, async () => {
                 await requireSpendingLeaseAsync();
@@ -73,7 +73,7 @@ export function createSearchBrowseBudget({ directory }: { directory: string }) {
                         signal?.throwIfAborted();
                         // The hard cap is checked under the search's lease, so parallel workers,
                         // retries and other processes can never push one search past it.
-                        if (capped && ledger.used >= EBAY_SEARCH_CALL_CAP) throw new EbaySearchCapError();
+                        if (capped && ledger.used >= EBAY_SEARCH_CALL_CAP - heldCalls) throw new EbaySearchCapError();
                         if (rawVerification && ledger.used >= EBAY_SEARCH_CALL_CAP - 10)
                             throw new EbaySearchBudgetError("Remaining calls reserved for final price checks.", "QUOTA");
                         if (recoveryId !== undefined) {
@@ -115,5 +115,5 @@ export function browseSearchAllowance() { return currentBudget().status(getBudge
  * auction's price check is not a search: it is counted under the auction, uncapped, and
  * still stops at the app's daily reserve. */
 export function reserveSearchBrowseRequest(reserveDaily: () => Promise<void>, signal?: AbortSignal, recoveryId?: string) {
-    return currentBudget().reserve(getBudgetContext().searchId, reserveDaily, signal, { recoveryId, rawVerification: getProviderContext().rawVerification, capped: getProviderContext().auctionCheck !== true });
+    return currentBudget().reserve(getBudgetContext().searchId, reserveDaily, signal, { recoveryId, rawVerification: getProviderContext().rawVerification, heldCalls: getProviderContext().heldCalls, capped: getProviderContext().auctionCheck !== true });
 }

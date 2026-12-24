@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-/** Raw searches, learning runs and auctions have a hard 25-cent OpenAI ceiling. */
-export interface AiUsageContext { searchId?: string; listingId?: string; watchBudgetId?: string; rawSearch?: boolean; learning?: boolean }
+/** Raw work has a hard 25-cent OpenAI ceiling: auctions, flips and learning runs. Only `buyNow`, set by the
+ * Find search itself, raises it, for an ungraded search that isn't a learning run. */
+export interface AiUsageContext { searchId?: string; listingId?: string; watchBudgetId?: string; rawSearch?: boolean; learning?: boolean; buyNow?: boolean }
 const context = new AsyncLocalStorage<AiUsageContext>();
 
 // Nested listing work inherits its search without changing concurrent requests.
@@ -21,8 +22,8 @@ export function getAiUsageContext(): AiUsageContext {
 // Watched searches keep separate discovery IDs but share the initiating
 // search's provider allowances, including nested per-listing work.
 export function getBudgetContext(): AiUsageContext {
-    const { searchId, listingId, watchBudgetId, rawSearch, learning } = getAiUsageContext();
-    return { searchId: watchBudgetId ?? searchId, listingId, ...(learning && { learning }), ...(rawSearch && { rawSearch }) };
+    const { searchId, listingId, watchBudgetId, rawSearch, learning, buyNow } = getAiUsageContext();
+    return { searchId: watchBudgetId ?? searchId, listingId, ...(learning && { learning }), ...(rawSearch && { rawSearch }), ...(buyNow && { buyNow }) };
 }
 
 // Dispatch-only cancellation is separate from usage attribution: AbortSignals

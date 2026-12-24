@@ -1,6 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../../shared/card-search.ts";
-import { applyOfferRefresh, dealCriteriaKey, dealEvidenceKey, supportedReview, type DealEvaluation } from "../../../shared/deals.ts";
-import { GRADED_TIME_BUDGET_MS, GRADED_WORKERS, PHOTO_CHECK_WORKERS, PHOTO_LOOKAHEAD, SECOND_LOOK_LIMIT, planGradedWork, gradedCutoff, priceFloor, quoteExpired,
+import { applyOfferRefresh, dealCriteriaKey, dealEvidenceKey, GRADED_PICK_LIMIT, supportedReview, type DealEvaluation } from "../../../shared/deals.ts";
+import { GRADED_WORKERS, PHOTO_CHECK_WORKERS, PHOTO_LOOKAHEAD, SECOND_LOOK_LIMIT, planGradedWork, gradedCutoff, priceFloor, quoteExpired,
     type GradedEvent, type GradedOutcome } from "../../../shared/graded-queue.ts";
 import type { ListingOfferRefresh, ListingReview } from "../../../shared/listing-review.ts";
 import { SEARCH_POOL_SIZE, meetsSellerFeedbackFloor } from "../../../shared/search-candidates.ts";
@@ -12,6 +12,7 @@ import { ebayBudgetFailure } from "../../ebay/daily-budget.ts";
 import { searchCapReached } from "../../ebay/search-budget.ts";
 import { OFFER_QUOTE_MAX_AGE_MS } from "../../ebay/listings.ts";
 import { configuredShippingZip, withShippingDestination } from "../../ebay/shipping-destination.ts";
+import { withProviderContext } from "../../lib/provider-context.ts";
 import { createSharedWork } from "../../lib/shared-work.ts";
 import { StorageUnavailableError } from "../../storage/config.ts";
 import { getSearchListingDetails, parseCardSearch, SearchInputError } from "../card-search.ts";
@@ -28,7 +29,8 @@ interface Services {
     now(): number;
     /** Phase 1: the lead photo. Without it every copy goes straight to the price queue. */
     check?(row: SearchListing, criteria: Required<CardSearchRequest>, signal: AbortSignal): Promise<PhotoCheck>;
-    quote(row: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<SearchListing>;
+    /** `held` eBay calls must stay unspent: a pick found over five minutes ago needs one at the final price check. */
+    quote(row: SearchListing, criteria: CardSearchRequest, signal: AbortSignal, held: number): Promise<SearchListing>;
     /** secondLook asks for a fresh, focused label read of a copy the first read left unsure. */
     review(row: SearchListing, criteria: CardSearchRequest, mode: "initial", signal: AbortSignal, secondLook?: ListingReview["labelUnsure"]): Promise<ListingReview>;
     refresh(row: SearchListing, criteria: CardSearchRequest, signal: AbortSignal): Promise<ListingOfferRefresh>;
@@ -43,7 +45,6 @@ interface Services {
 export async function runGradedSelection(data: CardSearchResponse, input: CardSearchRequest, services: Services,
     emit: Emit, signal: AbortSignal): Promise<GradedOutcome> {
     const criteria = parseCardSearch(input);
-    const started = services.now();
     const allowed = new Set(data.identityCandidateIds);
     // The original listing rows, by id: the start of the queue and the price each failure is judged at.
     const listings = new Map([...data.verified, ...data.candidates].map(row => [row.id, row]));
@@ -69,7 +70,6 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
     const accepted = new Map<string, ListingReview>();
     const retried = new Set(services.retried), changed = new Set<string>(), failures = new Set<string>();
     let limited = false, lastPreview = "";
-    const timeUp = () => services.now() - started >= GRADED_TIME_BUDGET_MS;
     // A quoted total (or, before a quote, the item price) that could still tie or beat the last pick.
     const couldPlace = (row: SearchListing) => {
         const cutoff = gradedCutoff([...accepted.values()]);
@@ -131,7 +131,7 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         // Unsure is never a rejection. A copy that could still make the picks gets
         // one focused second look; a copy shown to be wrong never does.
         if (review.labelUnsure && review.analysisOutcome === "assessed" && !supportedReview(review, criteria, true) &&
-            secondLooks < SECOND_LOOK_LIMIT && !timeUp() && couldPlace(row)) {
+            secondLooks < SECOND_LOOK_LIMIT && couldPlace(row)) {
             secondLooks++;
             review = await services.review(row, criteria, "initial", signal, review.labelUnsure);
             signal.throwIfAborted();
@@ -147,7 +147,7 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         preview();
     };
     const quote = async (row: SearchListing) => {
-        const listing = await services.quote(row, criteria, signal);
+        const listing = await services.quote(row, criteria, signal, Math.min(GRADED_PICK_LIMIT, accepted.size));
         signal.throwIfAborted();
         if (listing.id !== row.id || !listing.gradedQuote || quoteExpired(listing, services.now(), OFFER_QUOTE_MAX_AGE_MS))
             throw new Error("Unusable listing quote.");
@@ -233,12 +233,11 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         }
     };
     const remaining = () => checkable() >= 0 || (() => { const work = plan(GRADED_WORKERS); return work.reviews.length + work.quotes.length > 0; })();
-    let expired = false;
     const drain = async () => {
         for (;;) {
             signal.throwIfAborted();
             if (stopped) break;
-            if (!limited && !(expired ||= timeUp())) fill();
+            if (!limited) fill();
             if (!active.size) break;
             await Promise.race(active);
         }
@@ -248,7 +247,7 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         preview();
     };
     let triedFallback = false, fallbackFailed = false;
-    const needsFallback = () => !triedFallback && !!services.fallback && !limited && !timeUp() && !data.partialReason &&
+    const needsFallback = () => !triedFallback && !!services.fallback && !limited && !data.partialReason &&
         data.searched >= data.totalFound && allowed.size < SEARCH_POOL_SIZE && !remaining() && gradedCutoff([...accepted.values()]) === undefined;
     let evaluation: DealEvaluation | null = null;
     for (;;) {
@@ -285,12 +284,11 @@ export async function runGradedSelection(data: CardSearchResponse, input: CardSe
         for (const [id, previous] of accepted) if (!retained.has(id)) publish(previous, false);
         if (evaluation.evidence.some(e => !accepted.has(e.listingId) || dealEvidenceKey(accepted.get(e.listingId)!) !== e.key))
             throw new Error("The final listing evidence changed.");
-        if (limited || (expired ||= timeUp()) || (!remaining() && !needsFallback())) break;
+        if (limited || (!remaining() && !needsFallback())) break;
         preview();
     }
     const hasPicks = Boolean(evaluation?.recommendations.length);
     if (limited) return { status: "limited", note: "This comparison covers the listings checked within the search budget.", evaluation };
-    if (expired && remaining()) return { status: "limited", note: "The search reached its time limit. Picks cover the lowest prices checked so far.", evaluation };
     // A copy that could not be checked only makes the result partial when it could have
     // changed the picks: priced within the final cutoff, and not a title that suggests another printing.
     const cutoff = gradedCutoff([...accepted.values()]);
@@ -345,7 +343,8 @@ export const selectGradedOffers = createGradedStream((searchId, emit, signal) =>
         now: Date.now, retried, fallback,
         check: (row, criteria, signal) => checkListingPhoto(searchId, row, criteria, signal),
         schedule: (ids, changed) => scheduleGradedBatch(searchId, ids, changed),
-        quote: (row, criteria, signal) => getSearchListingDetails({ searchId, criteria, listingId: row.id, quoteOnly: true }, signal),
+        quote: (row, criteria, signal, heldCalls) => withProviderContext({ heldCalls }, () =>
+            getSearchListingDetails({ searchId, criteria, listingId: row.id, quoteOnly: true }, signal)),
         review: async (row, criteria, mode, signal, secondLook) => {
             // Resume a settled stage under the same quote. Later quotes go
             // through the normal gallery hash and compatible receipt checks.

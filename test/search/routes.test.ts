@@ -1,3 +1,4 @@
+import { streamSearchRun } from "../../client/src/search-run.ts";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -58,6 +59,46 @@ test("a search run streams every stage from the server, checks ownership and kee
     assert.equal(replay.at(-1).type, "outcome");
     assert.equal(replay.at(-1).outcome.status, "no-eligible");
     assert.equal(runs, 1);
+});
+
+test("a search longer than one connection continues on the next one: nothing is lost, repeated or started again", async t => {
+    const id = "5b3a2c1d-0e9f-4a8b-8c7d-6e5f4a3b2c1d";
+    const criteria = { name: "Charizard", number: "4/102", set: "Base Set", year: 1999, grader: "PSA", grade: "9", minPrice: null, maxPrice: null };
+    const data = { searchId: id, query: "Charizard", checkedAt: "2026-11-27T16:00:00Z", shippingDestination: null, totalFound: 0, searched: 0,
+        detailChecks: 0, excluded: 0, verified: [], candidates: [], best: null, identityCandidateIds: [] };
+    let runs = 0;
+    const app = express().use(express.json()).use("/api/card-search", cardSearchRoutes({ followMs: 60, run: {
+        inventory: (async () => ({ data, criteria })) as any,
+        graded: async (_search, emit) => {
+            runs++;
+            for (let i = 0; i < 12; i++) { emit({ type: "started", id: String(i) }); await new Promise(resolve => setTimeout(resolve, 25)); }
+            // A partial end is the one a plain reattach would start over.
+            return { status: "partial", note: "Some listings could not be checked.", evaluation: null };
+        },
+    } }));
+    const server = app.listen(0, "127.0.0.1"); await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, real = globalThis.fetch;
+    const bodies: any[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        // The last connection opens only after the search has already finished.
+        if (bodies.length === 3) await new Promise(resolve => setTimeout(resolve, 400));
+        return real(origin + url, init);
+    });
+    const started: string[] = [], none = () => {};
+    let batches = 0;
+    const result = await streamSearchRun("run/continue", { searchId: id }, { batch: () => { batches++; }, phase: none, reviewed: none, resolved: none, preview: none,
+        started: listingId => started.push(listingId) }, AbortSignal.timeout(8000));
+    assert.equal(result.kind === "outcome" && result.outcome.status, "partial");
+    assert.deepEqual(started, Array.from({ length: 12 }, (_, i) => String(i)));
+    assert.equal(batches, 1);
+    assert.equal(runs, 1);
+    assert.ok(bodies.length >= 3);
+    assert.ok(bodies.slice(1).every(body => body.searchId === id && body.from.run === bodies[1].from.run && body.from.after > 0));
+    // A place in a run this server doesn't hold, such as after an update, starts from the beginning instead.
+    const bad = await real(`${origin}/api/card-search/run/continue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ searchId: id, from: { run: 1, after: -1 } }) });
+    assert.equal(bad.status, 400);
 });
 
 test("a second tab replays progress and shares one job until the last subscriber leaves", async () => {

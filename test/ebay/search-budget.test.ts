@@ -218,6 +218,15 @@ test("[critical:recovery] parallel quote workers share five durable slots and pr
     assert.deepEqual(await open().status("next"), usage("next", 20));
 });
 
+test("a graded quote never spends the calls its picks still need for the final price check", async t => {
+    const budget = createSearchBrowseBudget({ directory: await temporary(t) }), daily = async () => {};
+    for (let n = 0; n < EBAY_SEARCH_CALL_CAP - 3; n++) await budget.reserve("graded", daily, undefined, { heldCalls: 3 });
+    // The search ends the same way it does at the full cap: with what it has.
+    await assert.rejects(budget.reserve("graded", daily, undefined, { heldCalls: 3 }), EbaySearchCapError);
+    for (let n = 0; n < 3; n++) await budget.reserve("graded", daily);
+    await assert.rejects(budget.reserve("graded", daily), EbaySearchCapError);
+});
+
 test("[critical:verification] parallel optional raw verification leaves ten calls for finalists and replacements", async t => {
     const directory = await temporary(t);
     const a = createSearchBrowseBudget({ directory }), b = createSearchBrowseBudget({ directory });

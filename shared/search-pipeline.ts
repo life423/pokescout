@@ -30,6 +30,11 @@ export type SearchRunEvent =
     | { type: "outcome"; outcome: WorkflowOutcome }
     | { type: "stopped" }
     | { type: "error"; message: string };
+/** A place in one run's events. A follower that reconnects names it to receive only what came after. */
+export interface RunPosition { run: string; after: number }
+/** Hosting ends any request after about four minutes, and a search can run longer. The server ends each
+ * stream before that with this line, and the browser follows the same run from the same place. */
+export type StreamHandover = { type: "reconnect"; searchId: string; from: RunPosition };
 
 export function reviewCandidates(result: CardSearchResponse): SearchListing[] {
     const rows = new Map([...result.verified, ...result.candidates].map(item => [item.id, item]));

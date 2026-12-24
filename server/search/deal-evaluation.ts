@@ -44,12 +44,14 @@ import { pkmnPricesGet } from "../pricing/pkmnprices.ts";
 import { PriceResearchBudgetError, withPriceResearchSignal } from "../pricing/research-budget.ts";
 
 export const MARKET_CONTEXT_BUDGET_MS = 15_000;
-export const VERIFY_BUDGET_MS = 120_000, VERIFY_ROUNDS = 10, VERIFY_MAX_COPIES = 60;
+export const VERIFY_ROUNDS = 10, VERIFY_MAX_COPIES = 60;
 /** Copies re-graded by the stronger model before the picks are chosen (December 18 decision). */
 export const VERIFY_FRONT_COUNT = 20;
 const object = (value: unknown): value is Record<string, any> => value !== null && typeof value === "object" && !Array.isArray(value);
 export class DealEvaluationError extends Error {}
-type Candidate = { details: ListingDetails; review: ListingReview };
+/** `held`: the offer is this search's own saved copy, a delivery quote recovered along the way included. It can be
+ * compared for as long as the search keeps it, so a long search doesn't drop it: picks are read live before they show. */
+type Candidate = { details: ListingDetails; review: ListingReview; held?: boolean };
 interface SelectionRequest { prompt: string; instructions: string; schemaName: string; schema: Record<string, unknown> }
 interface Dependencies {
     saveAsk: (row: AskSummary) => void;
@@ -166,7 +168,7 @@ function current(candidate: Candidate, criteria: Required<CardSearchRequest>, de
     if (!terms ||
         listingSourceFingerprint(details) !== review.sourceFingerprint || details.shippingDestination !== destination || terms.shippingDestination !== destination ||
         terms.availability !== "ACTIVE" || details.availability !== "ACTIVE" ||
-        !Number.isFinite(quoteTime) || now - quoteTime > (allowHeldSummary && details.fromSearchSummary ? SUMMARY_MAX_AGE_MS : OFFER_QUOTE_MAX_AGE_MS) || quoteTime > now + 30_000 ||
+        !Number.isFinite(quoteTime) || now - quoteTime > (allowHeldSummary && candidate.held ? SUMMARY_MAX_AGE_MS : OFFER_QUOTE_MAX_AGE_MS) || quoteTime > now + 30_000 ||
         details.price !== terms.price || details.shipping !== terms.shipping || terms.price === null || terms.shipping === null || terms.total === null ||
         !Number.isFinite(terms.price) || !Number.isFinite(terms.shipping) || !Number.isFinite(terms.total) || terms.price <= 0 || terms.shipping < 0 ||
         Math.round((terms.price + terms.shipping) * 100) !== Math.round(terms.total * 100) ||
@@ -475,7 +477,12 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                         signal?.throwIfAborted();
                         if (failure || !saved || dealCriteriaKey(saved.criteria) !== dealCriteriaKey(criteria) || !supportedReview(saved.review, criteria, true)) continue;
                         let details: ListingDetails;
-                        try { details = (criteria.grader === "raw" ? await deps.summary(id) : null) ?? await deps.details(id, signal); }
+                        let held = false;
+                        try {
+                            const summary = criteria.grader === "raw" ? await deps.summary(id) : null;
+                            held = Boolean(summary);
+                            details = summary ?? await deps.details(id, signal);
+                        }
                         catch (error) {
                             signal?.throwIfAborted();
                             // At the search's eBay call cap, a copy without a held result is left out of the comparison.
@@ -485,7 +492,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                             continue;
                         }
                         signal?.throwIfAborted();
-                        const candidate = { details, review: saved.review };
+                        const candidate: Candidate = { details, review: saved.review, held };
                         if (criteria.grader !== "raw") {
                             const prior = saved.review.refreshedTerms;
                             if (!prior || prior.shippingDestination !== destination || details.id !== id || saved.review.listingId !== id) continue;
@@ -606,7 +613,6 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
             // first ones. The first model grades generously, so re-graded copies often fall and
             // unchecked ones rise into the front: the front is ranked again until its copies are
             // all re-graded. The picks are then chosen, and any unchecked pick is re-graded too.
-            const budget = signal ? AbortSignal.any([signal, AbortSignal.timeout(VERIFY_BUDGET_MS)]) : AbortSignal.timeout(VERIFY_BUDGET_MS);
             const checked = new Set<string>(), verifiedReviews: ListingReview[] = [];
             let pool = candidates;
             // Measurement overrides; the defaults are the December 18 decision.
@@ -616,7 +622,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     a.candidate.details.id.localeCompare(b.candidate.details.id))
                 .slice(0, frontCount).map(({ candidate }) => candidate.details.id);
             let selected: Awaited<ReturnType<typeof choose>> | null = null;
-            for (let round = 0; deps.verifyEnabled && round < VERIFY_ROUNDS && !budget.aborted && checked.size < maxCopies; round++) {
+            for (let round = 0; deps.verifyEnabled && round < VERIFY_ROUNDS && checked.size < maxCopies; round++) {
                 const fresh = (selected ? selected.picks.map(pick => pick.listingId) : front()).filter(id => !checked.has(id))
                     .slice(0, maxCopies - checked.size);
                 if (!fresh.length) {
@@ -625,7 +631,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     continue;
                 }
                 fresh.forEach(id => checked.add(id));
-                const corrected = (await Promise.all(fresh.map(listingId => deps.verify({ searchId, listingId, criteria, mode: "verify" }, budget)
+                const corrected = (await Promise.all(fresh.map(listingId => deps.verify({ searchId, listingId, criteria, mode: "verify" }, signal)
                     .catch(error => {
                         if (signal?.aborted) throw error;
                         const guard = aiSpendingFailure(error);
@@ -645,7 +651,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     pool = pool.map(row => ({ ...row, review: corrected.find(review => review.listingId === row.details.id) ?? row.review }))
                         .filter(row => current(row, criteria, destination, now.getTime(), true));
                 }
-                if (selected && (corrected.length || budget.aborted)) selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
+                if (selected && corrected.length) selected = pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
             }
             selected ??= pool.length ? await choose(pool) : { picks: [], omittedAlternatives: 0, comparisons: {} };
             if (verifiedReviews.length) {

@@ -136,6 +136,29 @@ test("learning photo checks leave the final comparison room inside the same 25 c
     assert.equal(summary.capUsd, 0.25);
 });
 
+test("an ungraded Find search may use a dollar, keeps five cents for its comparison, and lends that limit to nothing else", async () => {
+    const directory = path.join(isolatedDataDir, randomUUID());
+    const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });
+    const guard = open(), find = { ...context(), buyNow: true };
+    await guard.configure({ paused: false, perSearchCapUsd: null });
+    const chunk = { ...body, max_output_tokens: 180_000 };
+    const results = await Promise.allSettled(Array.from({ length: 14 }, () => guard.reserve(chunk, find, "review", undefined, 1000)));
+    assert.ok(results.some(r => r.status === "rejected" && r.reason.code === "AI_BUDGET"), "photo checks still stop");
+    const checked = await guard.summary(find.searchId);
+    assert.ok(checked.committedUsd > 0.80 && checked.committedUsd <= 0.95, String(checked.committedUsd));
+    // A restarted app and later work without the flag keep this search's own limit.
+    await open().reserve({ ...body, max_output_tokens: 4000 }, { searchId: find.searchId, rawSearch: true }, "compare");
+    const after = await open().summary(find.searchId);
+    assert.equal(after.capUsd, 1);
+    assert.ok(after.committedUsd <= 1);
+    // Auctions, flips (no flag) and learning runs stay at 25 cents.
+    for (const other of [context(), { ...context(), learning: true }, { ...context(), learning: true, buyNow: true }]) {
+        await guard.reserve(body, other, "review", undefined, 1000);
+        assert.equal((await guard.summary(other.searchId)).capUsd, 0.25);
+        await assert.rejects(guard.reserve({ ...body, max_output_tokens: 500_000 }, other, "review", undefined, 1000), { code: "AI_BUDGET" });
+    }
+});
+
 test("learning searches share one 25 cent OpenAI ceiling across concurrent checks, selection and restart", async () => {
     const directory = path.join(isolatedDataDir, randomUUID());
     const open = () => createAiSpendingGuard({ directory, holdWaitMs: 0 });

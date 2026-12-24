@@ -5,7 +5,7 @@ import { recoverFinalistQuote } from "../ebay/listings.ts";
 import { configuredShippingZip, shippingSource } from "../ebay/shipping-destination.ts";
 import { activeSellerPrivacy } from "../ebay/seller-privacy.ts";
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
-import { applyListingSnapshot, groupIdentifiedPrintings, type PrintingGroup, type ReviewEntry, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
+import { applyListingSnapshot, groupIdentifiedPrintings, type PrintingGroup, type ReviewEntry, type RunPosition, type SearchRunEvent, type WorkflowOutcome, type WorkflowPhase } from "../../shared/search-pipeline.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import { EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
@@ -16,6 +16,7 @@ import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { parseCardSearch, searchCards, SearchInputError } from "./card-search.ts";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { recordingEnabled, replayMode, replaySpeed, ReplayBlockedError, type ReplayMode } from "../lib/dev-replay.ts";
 import { benchmarkEvidence, localBenchmarkEvidence, type BenchmarkEvidence } from "./benchmark-evidence.ts";
@@ -41,6 +42,8 @@ interface Run {
     revision?: Promise<number>;
     metrics: RunMetrics;
     searchId: string;
+    /** Tells this run apart from a later continuation of the same search. */
+    key: string;
     events: SearchRunEvent[];
     listeners: Set<(event: SearchRunEvent) => void>;
     controller: AbortController;
@@ -366,7 +369,7 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             const controller = new AbortController();
             const stop = () => controller.abort();
             shutdownSignal?.addEventListener("abort", stop, { once: true });
-            const run: Run = { searchId, metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
+            const run: Run = { searchId, key: randomUUID(), metrics: {}, events: [], listeners: new Set(), controller, finished: Promise.resolve(), done: false,
                 data: previous?.data, criteria: previous?.criteria, reviews: previous?.reviews ?? {}, groups: previous?.groups ?? [],
                 times: [], startedAt: performance.now(), revision: deps.replay!() === "off" ? beginAudit() : undefined, replaySource: previous?.replaySource };
             const recording = deps.recordings && deps.record!() ? deps.recordings : null;
@@ -380,8 +383,8 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             }
             runs.set(searchId, run);
             workingRuns++;
-            const work = () => deps.reviewTimeMs === undefined ? execute(run, job) :
-                withAiUsageContext({ searchId, learning: true, rawSearch: true }, () => execute(run, job));
+            const work = () => withAiUsageContext(deps.reviewTimeMs === undefined ? { searchId, buyNow: true } :
+                { searchId, learning: true, rawSearch: true }, () => execute(run, job));
             run.finished = withProviderContext({ browseMode: "interactive-card-search", searchId }, () => run.benchmark ? run.benchmark.run(work) : work()).then(
                 () => {},
                 error => {
@@ -412,15 +415,26 @@ export function createSearchRuns(dependencies: Partial<SearchRunDependencies> = 
             await this.redactSellers(searchId);
             return () => runs.get(searchId) === original && !original.controller.signal.aborted && this.replayable(searchId);
         },
-        /** Replay this run's events, then follow it until it ends. Returns null when no run is known. */
-        watch(searchId: string, listener: (event: SearchRunEvent) => void): { done: Promise<void>; close: () => void } | null {
+        /** Whether this place is in the run the search still holds, working or finished. */
+        holds(searchId: string, from: RunPosition) {
+            const run = runs.get(searchId);
+            return Boolean(run && run.key === from.run && from.after <= run.events.length);
+        },
+        /** Where a follower that has seen every event so far would pick up again. */
+        position(searchId: string): RunPosition | null {
+            const run = runs.get(searchId);
+            return run ? { run: run.key, after: run.events.length } : null;
+        },
+        /** Replay this run's events (or those after `from`), then follow it until it ends. Returns null when no run is known. */
+        watch(searchId: string, listener: (event: SearchRunEvent) => void, from?: RunPosition): { done: Promise<void>; close: () => void } | null {
             const run = runs.get(searchId);
             if (!run) return null;
+            const missed = from && this.holds(searchId, from) ? run.events.slice(from.after) : run.events;
             // Each batch supersedes the earlier growing inventory. On reattach,
             // send the latest inventory once before replaying the review events.
-            const latestBatch = run.events.findLast(event => event.type === "batch");
+            const latestBatch = missed.findLast(event => event.type === "batch");
             let sentBatch = false;
-            for (const event of run.events) {
+            for (const event of missed) {
                 if (event.type === "batch") {
                     if (!sentBatch && latestBatch) { listener(latestBatch); sentBatch = true; }
                 } else listener(event);

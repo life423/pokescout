@@ -68,10 +68,17 @@ export function aiSpendingFailure(error: unknown): AiSpendingError | null {
 
 /** A configured limit can further restrict the built-in search allowances. */
 export const AI_SEARCH_HARD_CAP_USD = 5;
-/** All ungraded searches, including administrators, stop at this amount. */
+/** Raw work, including administrators', stops at this amount unless it is a Find search. */
 export const RAW_SEARCH_HARD_CAP_USD = STAGE_CEILINGS.compare;
 /** Leave room for the final comparison after photo reviews stop. */
 export const RAW_REVIEW_CAP_USD = STAGE_CEILINGS.review;
+/** An ungraded Find search may cost up to this while its time limit is off (December 23 decision),
+ * so one with hundreds of listings can check them all. The goal is still 25 cents. */
+export const FIND_SEARCH_CAP_USD = 1;
+export const FIND_REVIEW_CAP_USD = FIND_SEARCH_CAP_USD - (RAW_SEARCH_HARD_CAP_USD - RAW_REVIEW_CAP_USD);
+/** The saved scope decides, so later chat and other processes keep the search's own limit. */
+const rawCapFor = (account: Account | undefined, photo = false) => account?.buyNow && !account.learning
+    ? photo ? FIND_REVIEW_CAP_USD : FIND_SEARCH_CAP_USD : photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
 // USD per million tokens for the models this app calls.
 const RATES: Record<string, { input: number; cached: number; write: number; output: number }> = {
     "gpt-5.4-mini": { input: 0.75, cached: 0.075, write: 0.75, output: 4.5 },
@@ -88,7 +95,7 @@ const TOKENS_PER_IMAGE = 3000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Control { version: 1; paused: boolean; perSearchCapUsd: number | null; pauseReason?: string }
-interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean }
+interface Account { spentUsd: number; heldUsd: number; attempts: number; open: Record<string, number>; rawSearch?: boolean; learning?: boolean; buyNow?: boolean }
 interface DailyBudget { day: string; committedUsd: number }
 interface Book { daily?: DailyBudget; version: 2; searches: Record<string, Account> }
 export interface AiReservation { searchId: string; attemptId: string; model: string; stage?: SearchSpendStage; budgetDay?: string; bounded?: boolean }
@@ -332,6 +339,11 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
                 return accounting("The search's AI spending records are invalid. No paid request was sent.");
             if (current.rawSearch !== undefined && typeof current.rawSearch !== "boolean") return accounting("The search's AI spending scope is invalid.");
             if (current.learning !== undefined && typeof current.learning !== "boolean") return accounting("Invalid learning scope.");
+            if (current.buyNow !== undefined && typeof current.buyNow !== "boolean") return accounting("Invalid search scope.");
+            if (context.buyNow && context.rawSearch && !current.buyNow) {
+                current.buyNow = true;
+                edit.dirty = true;
+            }
             if (context.learning && !current.learning) {
                 current.learning = true;
                 edit.dirty = true;
@@ -353,8 +365,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const estimate = raw || stage === "prepare" ? reserveRawRequestUsd(body, countedInputTokens, processing) : baseEstimate;
             const projected = money(current.spentUsd + current.heldUsd + estimate);
             const photo = stage === "review" || stage === "verify";
-            // Learning, raw Buy Now and all auctions share the same hard ceiling.
-            const rawCap = photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
+            const rawCap = rawCapFor(current, photo);
             if ((raw || stage === "prepare") && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
                 throw new SearchCostLimitError();
@@ -418,7 +429,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const spent = accounts.reduce((sum, item) => sum + item.spentUsd, 0), held = accounts.reduce((sum, item) => sum + item.heldUsd, 0);
             const configuredCap = settings?.perSearchCapUsd ?? null;
             const account = searchId ? records.searches[searchId] : undefined;
-            const ceiling = RAW_SEARCH_HARD_CAP_USD;
+            const ceiling = rawCapFor(account);
             const cap = account?.rawSearch ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
             return { configured: Boolean(settings), paused: settings?.paused ?? true, searchId: searchId ?? null, capUsd: cap,
                 committedUsd: money(spent + held), settledUsd: money(spent), heldUsd: money(held),

@@ -13,6 +13,8 @@ export interface ProviderContext {
     listingType?: "auction";
     /** Optional second opinions may not spend the final price-check reserve. */
     rawVerification?: boolean;
+    /** eBay calls this request must leave unspent, to recheck picks the search already has. */
+    heldCalls?: number;
     /** Most PKMNPrices credits this scope may spend (see pricing/research-budget.ts). */
     creditCap?: number;
 }

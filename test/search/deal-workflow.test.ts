@@ -249,7 +249,7 @@ test("an interrupted graded comparison retains the last three checked offers for
     assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 420, 425]);
 });
 
-test("past its time limit the queue reports limited coverage instead of reopening for a stale price", async () => {
+test("a graded search has no time limit: minutes later it still reopens for a price that fell, then finishes", async () => {
     const f = gradedFixture([400, 420, 430, 450]);
     const compare = f.services.compare;
     let count = 0;
@@ -261,11 +261,27 @@ test("past its time limit the queue reports limited coverage instead of reopenin
         return compare(...args);
     };
     const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
-    assert.equal(count, 1);
-    assert.deepEqual(f.quotes, f.ids);
-    assert.equal(result.status, "limited");
-    assert.match(result.note, /time limit/);
-    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [400, 420, 430]);
+    assert.equal(count, 2);
+    assert.deepEqual(f.quotes, [...f.ids, f.ids[3]]);
+    assert.equal(result.status, "complete", result.note);
+    assert.deepEqual(result.evaluation?.recommendations.map(p => p.total), [390, 400, 420]);
+});
+
+test("graded quotes leave an eBay call to recheck each pick in hand", async () => {
+    // Item prices look close, so every copy needs a quote, but delivery puts all except the first far above it.
+    const f = gradedFixture([400, ...Array(14).fill(500)]);
+    const held: number[] = [];
+    f.services.graded = (data, emit, signal) => runGradedSelection(data, f.target, {
+        ...f.services, now: () => f.clock.now, quote: async (row, _criteria, _signal, calls) => {
+            held.push(calls); f.quotes.push(row.id);
+            return f.specs.find(q => q.id === row.id)!;
+        },
+    }, emit, signal);
+    f.data.candidates.forEach((row, i) => { row.price = 400 + i; });
+    const result = await runDealWorkflow(f.data, f.target, f.services, f.events, new AbortController().signal);
+    assert.equal(result.evaluation?.recommendations.length, 3);
+    assert.equal(held[0], 0, "nothing is held back before there is a pick");
+    assert.ok(held.at(-1)! >= 1 && held.every(calls => calls <= 3), held.join());
 });
 
 test("an edited winner receives one fresh review and a second edit cannot loop", async () => {
@@ -915,7 +931,7 @@ test("tied delivered totals leave the same copy assessed at the deadline after a
             return review(...args);
         };
         const result = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal,
-            { workers: 1 });
+            { workers: 1, reviewTimeMs: 75_000 });
         assert.deepEqual(result.evaluation?.evaluatedListingIds, [id]);
     }
 });
@@ -972,21 +988,21 @@ test("a progressing Mint Alakazam search finishes the exact printing even when t
     }
 });
 
-test("stalled photo work in an exact condition search closes admission and keeps the completed checks", async t => {
+test("slow photo checks never end a search early, whatever condition was asked for", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const f = harness([card(), card(), card()]);
-    const review = f.services.review;
-    f.services.review = async (row, criteria, mode, signal) => {
-        t.mock.timers.tick(mode === "deep" ? 76_000 : 30_000);
-        return review(row, criteria, mode, signal);
-    };
-    const result = await runDealWorkflow(f.data, { ...exact(card()), condition: "mint" }, f.services, f.events,
-        new AbortController().signal, { workers: 1 });
-    assert.equal(result.status, "partial");
-    assert.equal(result.evaluation, null);
-    assert.equal(result.reviews[f.rows[0]!.id]?.result?.reviewStage, "condition");
-    assert.equal(f.actualIdentityReadings(), 1);
-    assert.match(result.note, /Finish checking/);
+    for (const condition of ["any", "near-mint"] as const) {
+        const f = harness([card(), card(), card()]);
+        const review = f.services.review;
+        f.services.review = async (row, criteria, mode, signal) => {
+            t.mock.timers.tick(150_000);
+            return review(row, criteria, mode, signal);
+        };
+        const result = await runDealWorkflow(f.data, { ...exact(card()), condition }, f.services, f.events,
+            new AbortController().signal, { workers: 1 });
+        assert.equal(result.status, "complete", condition + ": " + result.note);
+        assert.equal(f.calls.filter(call => call.stage === "deep").length, 3, condition);
+        assert.equal(result.evaluation?.evaluatedListingIds.length, 3, condition);
+    }
 });
 
 test("a progressing exact condition search still stops when its original review budget is spent", async t => {

@@ -271,6 +271,22 @@ test("an older held raw search page can rank candidates, but only a freshly chec
     assert.equal(regrades, 0);
 });
 
+test("a delivery quote recovered early in a long search still competes, and is read again before it becomes a pick", async () => {
+    const row = listing();
+    // A recovered quote is a real listing read, so unlike a search page it carries no summary mark.
+    const recovered = { ...row, retrievedAt: new Date(Date.parse(at) - 12 * 60_000).toISOString() };
+    for (const live of [true, false]) {
+        let checks = 0;
+        const f = fixture([row], [8], { summary: () => recovered,
+            finalist: async () => { checks++; return live ? { ...row, retrievedAt: at } : recovered; },
+            select: async () => ({ picks: [pick(row.id, "only-reviewed-match")] }) });
+        f.reviews.get(row.id)!.refreshedTerms!.checkedAt = recovered.retrievedAt;
+        const result = await f.evaluate(request([row.id]));
+        assert.equal(checks, 1);
+        assert.equal(result.recommendations.length, live ? 1 : 0, "the old quote alone never becomes a pick");
+    }
+});
+
 test("raw finalist clock checks the quote at receipt after a slow request", async () => {
     for (const skew of [0, 30_001]) {
         const row = listing();

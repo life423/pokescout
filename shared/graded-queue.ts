@@ -27,8 +27,6 @@ export type GradedStreamEvent = GradedEvent | { type: "complete"; outcome: Grade
 /** Label reads and delivery quotes share four workers; photo checks use the rest of the eight AI dispatch slots. */
 export const GRADED_WORKERS = 4;
 export const PHOTO_CHECK_WORKERS = 8;
-/** After this long no new work starts; work in flight finishes, which keeps a search near 2.5 minutes. */
-export const GRADED_TIME_BUDGET_MS = 115_000;
 /** While label reads or quotes are running, photo checks stop once this many copies
  * (passed and waiting, or still being checked) are lined up ahead of the reads.
  * Label reads take about 16 seconds and photo checks about 2, so without a limit

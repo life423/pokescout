@@ -1,6 +1,6 @@
 import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";
-import type { PrintingGroup, ReviewEntry, SearchRunEvent, WorkflowOutcome, WorkflowPhase } from "../../shared/search-pipeline.ts";
+import type { PrintingGroup, ReviewEntry, SearchRunEvent, StreamHandover, WorkflowOutcome, WorkflowPhase } from "../../shared/search-pipeline.ts";
 
 // The server runs every search stage. The browser starts or reattaches to a
 // run and draws its events; it never reviews, ranks or prices listings itself.
@@ -33,9 +33,17 @@ export class SearchInterrupted extends Error {
     constructor() { super("Connection lost before the search finished."); }
 }
 
-/** Start ("run") or reattach to ("run/continue") a search and follow it to its outcome. */
+/** Start ("run") or reattach to ("run/continue") a search and follow it to its outcome, over as many connections as it takes. */
 export async function streamSearchRun(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
     onResponse?: () => void): Promise<SearchRunResult> {
+    for (;;) {
+        const result = await followStream(route, body, handlers, signal, onResponse);
+        if (!("type" in result)) return result;
+        route = "run/continue"; body = { searchId: result.searchId, from: result.from }; onResponse = undefined;
+    }
+}
+async function followStream(route: "run" | "run/continue", body: object, handlers: SearchRunHandlers, signal: AbortSignal,
+    onResponse?: () => void): Promise<SearchRunResult | StreamHandover> {
     const response = await fetch(`/api/card-search/${route}`, { method: "POST", headers, body: JSON.stringify(body), signal }).catch(() => {
         signal.throwIfAborted();
         throw new SearchInterrupted();
@@ -63,7 +71,7 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
             buffer = done ? "" : lines.pop()!;
             for (const line of lines) {
                 if (!line.trim()) continue;
-                let event: SearchRunEvent;
+                let event: SearchRunEvent | StreamHandover;
                 try { event = JSON.parse(line); }
                 catch (error) {
                     // A connection lost mid-line is an interruption, not a broken search.
@@ -80,6 +88,7 @@ export async function streamSearchRun(route: "run" | "run/continue", body: objec
                     case "outcome":
                         if (event.outcome.status !== "partial" || event.outcome.canContinue === false) rememberSearch(null);
                         return { kind: "outcome", outcome: event.outcome };
+                    case "reconnect": return event;
                     case "stopped": return { kind: "stopped" };
                     case "error": throw new Error(event.message);
                 }

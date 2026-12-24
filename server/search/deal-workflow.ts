@@ -136,12 +136,9 @@ function prioritizeQuoteGalleries(rows: SearchListing[], eligible: (row: SearchL
 /** Maximum reviews one search can keep in flight. */
 export const SEARCH_REVIEW_WORKERS = 96;
 /** Standard processing took about 32% more total worker time than Fast
- * on the same photo requests. Allow enough overlap for comparable coverage
- * within the review window. The global queue and spending caps still apply. */
+ * on the same photo requests. Allow enough overlap for comparable speed.
+ * The global queue and spending caps still apply. */
 export const RAW_REVIEW_WORKERS = 22;
-/** Raw review admission window. For a specific printing and condition it
- * measures time without a completed photo check. In-flight checks can finish. */
-export const RAW_REVIEW_WINDOW_MS = 75_000;
 export interface WorkflowServices {
     recover?(id: string, fingerprint: string, signal: AbortSignal): Promise<ListingReview["refreshedTerms"] | null>;
     graded?(data: CardSearchResponse, emit: (event: GradedEvent) => void, signal: AbortSignal): Promise<GradedOutcome>;
@@ -163,15 +160,15 @@ export interface WorkflowEvents {
 export async function runDealWorkflow(data: CardSearchResponse, initialCriteria: CardSearchRequest,
     services: WorkflowServices, events: WorkflowEvents, signal: AbortSignal,
     options: { selected?: PrintingGroup; seed?: Record<string, ReviewEntry>; restored?: boolean; incoming?: AsyncIterable<CardSearchResponse>; decideBroadening?: (needed: boolean) => void;
-        workers?: number; reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
+        workers?: number;
+        /** Benchmarks only. A search has no time limit: its AI and eBay caps decide how far it goes. */
+        reviewTimeMs?: number; audit?: (slots: Record<string, number>, skipped: string[], timedOut: boolean, limited: boolean) => void } = {}): Promise<WorkflowOutcome> {
     // The server run passes SEARCH_REVIEW_WORKERS; a caller that names none gets a small pool.
     const workers = Math.max(1, Math.min(options.workers ?? 4,
         !initialCriteria.grader || initialCriteria.grader === "raw" ? RAW_REVIEW_WORKERS : SEARCH_REVIEW_WORKERS));
     let criteria = { ...initialCriteria }, reviews = { ...options.seed }, evaluation: DealEvaluation | null = null;
     let selectedCandidates: Set<string> | undefined;
     const graded = Boolean(criteria.grader && criteria.grader !== "raw");
-    const waitForPhotoProgress = !graded && Boolean(initialCriteria.set && initialCriteria.number && initialCriteria.condition &&
-        initialCriteria.condition !== "any") && options.reviewTimeMs === undefined;
     const unusableAssessments = new Set<string>();
     const failedListings = new Set<string>();
     const metrics = { initial: 0, unpriced: 0, recovered: 0, attempted: 0, missing: 0, changedDestination: 0 };
@@ -180,11 +177,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     let reviewLimited = false, reviewTimedOut = false;
     let wakeForTimeLimit = () => {};
     let timer: NodeJS.Timeout | undefined;
-    function armReviewTimer() {
-        clearTimeout(timer);
-        timer = setTimeout(() => { reviewTimedOut = true; wakeForTimeLimit(); }, options.reviewTimeMs ?? RAW_REVIEW_WINDOW_MS);
-        timer.unref?.();
-    }
     const failed = (listing: SearchListing, error: unknown, completed: number) => {
         signal.throwIfAborted();
         if (error instanceof UnresolvedPhotoCheck) {
@@ -247,7 +239,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             status = "partial";
             note = evaluation?.recommendations.length
                 ? "These picks compare the copies fully assessed within the search time limit."
-                : waitForPhotoProgress ? "Photo checks paused while waiting for the next assessment. Choose Finish checking to resume this search."
                 : "The search reached its time limit without a qualifying deal. Try a narrower search.";
         }
         const unresolved = Object.values(reviews).filter(entry => entry.unresolvedStage).length;
@@ -259,15 +250,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
     };
     let all = [...data.verified, ...data.candidates];
     if (!graded && !all.length && !options.incoming) return outcome("no-listings", "No listings met this search and price range. Try another printing or adjust your filters.");
-    const reviewPhoto = async (listing: SearchListing, mode: ListingReviewMode, receiptOnly = false) => {
-        const report = await services.review(listing, criteria, mode, signal, receiptOnly);
-        // A selective condition may first match late in the finite listing queue.
-        // Only a newly returned assessment extends admission. Replaying saved
-        // entries, failed reads and a response after expiry cannot reopen it.
-        if (waitForPhotoProgress && report.listingId === listing.id && report.analysisOutcome === "assessed" &&
-            !reviewTimedOut && !reviewLimited && !signal.aborted) armReviewTimer();
-        return report;
-    };
+    const reviewPhoto = (listing: SearchListing, mode: ListingReviewMode, receiptOnly = false) =>
+        services.review(listing, criteria, mode, signal, receiptOnly);
     const identify = async (queue: SearchListing[], rescope = false) => {
         await autoReviewListings(queue.filter(listing => !reviews[listing.id]?.unresolvedStage), async listing => {
             const saved = reviews[listing.id]?.result;
@@ -573,7 +557,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         }
         return outcome(final.status, final.note);
     };
-    if (!graded) armReviewTimer();
+    if (!graded && options.reviewTimeMs !== undefined) {
+        timer = setTimeout(() => { reviewTimedOut = true; wakeForTimeLimit(); }, options.reviewTimeMs);
+        timer.unref?.();
+    }
     try {
         signal.throwIfAborted();
         if (graded) return await gradedFlow();
@@ -582,7 +569,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             if (!queue.length && !options.incoming) return outcome("no-eligible", "No listings were ready for photo identification after checking seller feedback, photos and delivered prices.");
             await pipeline();
             // After all ordinary work, give one deferred copy a chance. Use the
-            // same review timer, authorization, spend guard and final price checks.
+            // same authorization, spend guard and final price checks.
             if (criteria.set && criteria.number && !reviewTimedOut && !reviewLimited &&
                 (ceilingSkipped.size || ceilingSkippedFirstLook.size)) {
                 const next = all.filter(row => (ceilingSkipped.has(row.id) || ceilingSkippedFirstLook.has(row.id)) &&
@@ -647,7 +634,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             return outcome("no-eligible", checkedCondition ? noConditionMatch : "No matching listing could advance to condition assessment.");
         }
         await assess(finalists);
-        // The deadline bounds admission only. Slow offer checks and ranking must
+        // A benchmark's deadline bounds admission only. Slow offer checks and ranking must
         // not report lost photo coverage once all reviews have finished.
         if (timer) clearTimeout(timer);
         signal.throwIfAborted();

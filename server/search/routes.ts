@@ -14,17 +14,20 @@ import { askListingQuestion } from "./listing-chat.ts";
 import { withProviderContext } from "../lib/provider-context.ts";
 import { browseSearchAllowance } from "../ebay/search-budget.ts";
 import { createSearchRuns, type SearchRunDependencies } from "./search-run.ts";
-import type { SearchRunEvent } from "../../shared/search-pipeline.ts";
+import type { RunPosition, SearchRunEvent, StreamHandover } from "../../shared/search-pipeline.ts";
 import type { SearchAccess } from "../accounts/search-access.ts";
 import { waitForRoute } from "./wait-for-route.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
 
-export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek,
+/** How long one connection follows a search. Azure ends a request after about four minutes. */
+const FOLLOW_MS = 180_000;
+
+export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
-    shutdownSignal?: AbortSignal; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
+    shutdownSignal?: AbortSignal; followMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
     details?: typeof getSearchListingDetails; peek?: typeof cardPeek; chat?: typeof askListingQuestion;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
     const router = Router();
@@ -158,19 +161,26 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
         }
     }
     /** Send a run's events as NDJSON. Closing the connection stops watching, not the search. */
-    async function streamRun(req: Request, res: Response, searchId: string) {
+    async function streamRun(req: Request, res: Response, searchId: string, from?: RunPosition) {
         if (res.destroyed || res.writableEnded) return;
         res.set({ "Content-Type": "application/x-ndjson", "X-Accel-Buffering": "no" });
         res.flushHeaders();
-        const send = (event: SearchRunEvent) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + "\n"); };
-        const watching = runs.watch(searchId, send);
+        const send = (event: SearchRunEvent | StreamHandover) => { if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + "\n"); };
+        const watching = runs.watch(searchId, send, from);
         if (!watching) { send({ type: "error", message: "This search has expired. Run it again." }); res.end(); return; }
         const closed = new Promise<void>(resolve => { req.once("close", resolve); res.once("close", resolve); });
-        await Promise.race([watching.done, closed]);
+        let timer: NodeJS.Timeout | undefined;
+        const handover = new Promise<"handover">(resolve => { timer = setTimeout(resolve, followMs, "handover"); });
+        const ended = await Promise.race([watching.done, closed, handover]);
+        clearTimeout(timer);
         watching.close();
+        // Nothing can be added between closing the listener and reading the place.
+        const next = ended === "handover" ? runs.position(searchId) : null;
+        if (next) send({ type: "reconnect", searchId, from: next });
         if (!res.destroyed && !res.writableEnded) res.end();
     }
     const validSearchId = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    const validPosition = (value: any): value is RunPosition => typeof value?.run === "string" && Number.isSafeInteger(value.after) && value.after >= 0;
     // Only serialize admission through registration. Waiting for the first
     // stream to finish here would keep the other panes from seeing progress.
     const register = createKeyedLock();
@@ -200,11 +210,13 @@ export function cardSearchRoutes({ shutdownSignal, search = searchCards, prepare
     // Reattach after a refresh, choose a printing, or retry unfinished checks.
     router.post("/run/continue", async (req, res) => {
         res.set("Cache-Control", "no-store");
-        const { searchId, selected } = req.body ?? {};
-        if (!validSearchId(searchId) || selected !== undefined && typeof selected !== "string") { res.status(400).json({ error: "Choose a current search." }); return; }
+        const { searchId, selected, from } = req.body ?? {};
+        if (!validSearchId(searchId) || selected !== undefined && typeof selected !== "string" || from !== undefined && !validPosition(from)) { res.status(400).json({ error: "Choose a current search." }); return; }
         await runs.redactSellers(searchId);
-        if (selected !== undefined || !runs.replayable(searchId)) await runs.start(searchId, { kind: "continue", ...(selected !== undefined && { selected }) });
-        await streamRun(req, res, searchId);
+        // A follower changing connections only reads on. Even a run that ended partial meanwhile must not start again.
+        const following = from !== undefined && runs.holds(searchId, from);
+        if (!following && (selected !== undefined || !runs.replayable(searchId))) await runs.start(searchId, { kind: "continue", ...(selected !== undefined && { selected }) });
+        await streamRun(req, res, searchId, following ? from : undefined);
     });
     router.post("/run/stop", (req, res) => {
         const searchId = req.body?.searchId;
