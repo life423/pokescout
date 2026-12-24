@@ -456,17 +456,19 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (!timedOut && !disconnect) {
             // Opened while the search runs, a listing leaves eBay's calls to the search; the rest of its photos load once it is over.
             await page.evaluate(() => window.reviewFixture());
-            const early = page.getByRole("dialog", { name: "Listing details" });
+            // On a phone it opens over the page; elsewhere on the page, moving to its place in the list once it is a pick.
+            const early = width <= 640 ? page.getByRole("dialog", { name: "Listing details" }) : page.locator("main");
             await page.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }).press("Enter", { timeout: 3000 });
-            await early.getByRole("article").waitFor({ timeout: 3000 });
+            await early.locator('article[data-expanded="true"]').waitFor({ timeout: 3000 });
             await page.waitForTimeout(300);
             assert.deepEqual(galleryRequests, []);
             await page.evaluate(() => window.finishFixture());
-            await early.getByText("Best pick").waitFor({ timeout: 3000 });
+            await early.locator('article[data-expanded="true"]').getByText("Best pick").waitFor({ timeout: 3000 });
+            assert.equal(await page.locator('article[data-expanded="true"]').count(), 1);
             await page.waitForTimeout(300);
             assert.deepEqual(galleryRequests, ["v1|123456789012|0"]);
             await page.keyboard.press("Escape");
-            await early.waitFor({ state: "detached", timeout: 3000 });
+            await page.locator('article[data-expanded="true"]').waitFor({ state: "detached", timeout: 3000 });
         } else await page.evaluate(() => window.finishFixture());
         if (disconnect) {
             const alert = page.getByRole("alert");
@@ -504,14 +506,24 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         const beat = page.getByRole("region", { name: "Cards to beat" });
         await beat.getByText("✓ Best deal").waitFor({ timeout: 3000 });
         await beat.getByText("547 not checked").waitFor({ timeout: 3000 });
-        // The front card opens its own listing over the page: by touch and the app's Back on a phone, by keyboard on larger screens.
-        const front = beat.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }), details = page.getByRole("dialog", { name: "Listing details" });
+        // The front card opens its own listing: over the page on a phone (by touch and the app's Back), in the list on larger screens (by keyboard).
+        const front = beat.getByRole("button", { name: "Open the listing: Moderately played, $19.99" }), small = width <= 640;
+        const details = small ? page.getByRole("dialog", { name: "Listing details" }) : page.locator('main article[data-expanded="true"]');
         await front.scrollIntoViewIfNeeded();
         if (width < 500) await front.tap(); else await front.press("Enter");
-        await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
+        if (small) await details.getByRole("article", { name: /Raichu 14\/102/ }).waitFor({ timeout: 3000 });
+        else assert.equal(await page.getByRole("dialog").count(), 0, "nothing covers the page");
         await details.getByRole("heading", { name: "Seller photos" }).waitFor({ timeout: 3000 });
         assert.deepEqual(await details.evaluate(el => [el.scrollWidth <= el.clientWidth, el.getBoundingClientRect().width <= innerWidth, document.documentElement.scrollWidth <= innerWidth]), [true, true, true], width + ": the listing fits");
-        assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
+        if (small) assert.equal(await details.locator("article").getAttribute("id"), null, "the listing in the results is the only one with its id");
+        else {
+            await page.waitForFunction(() => { const top = document.querySelector('main article[data-expanded="true"]').getBoundingClientRect().top; return top >= 0 && top < innerHeight / 2; }, null, { timeout: 3000 });
+            // The open listing takes the whole width, so the summary beside the results must be out of its way.
+            assert.ok(await page.evaluate(() => {
+                const listing = document.querySelector('main article[data-expanded="true"]').getBoundingClientRect(), summary = document.querySelector('[data-rail] > [role="status"]')?.getBoundingClientRect();
+                return !summary || summary.bottom <= listing.top || summary.top >= listing.bottom || summary.left >= listing.right;
+            }), width + ": the summary covers the open listing");
+        }
         await page.waitForTimeout(300);
         if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: "output/front-card-listing-" + width + ".png" });
         const leave = () => width < 500 ? page.evaluate(() => window.__pokescoutBack()) : page.keyboard.press("Escape");
@@ -521,13 +533,14 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         await leave(); await enlarged.waitFor({ state: "detached", timeout: 3000 });
         assert.equal(await details.count(), 1, "leaving a photo stays on its listing");
         await leave(); await details.waitFor({ state: "detached", timeout: 3000 });
-        assert.ok(await front.evaluate(button => document.activeElement === button), width + ": back on the card that was opened");
+        if (small) assert.ok(await front.evaluate(button => document.activeElement === button), "back on the card that was opened");
+        else assert.ok(await page.evaluate(() => document.activeElement?.closest("main article") !== null), width + ": back on the listing in the list");
         await page.locator("main").getByText(/Seller’s condition is “Heavily played \(Poor\)”/).first().waitFor({ timeout: 3000 });
         if (width === 2560) {
             // The area far to the left of the actual article must stay the same
             // page color as the far right, including once preview popovers can open.
             const pick = page.locator("main article[data-why]").first();
-            await pick.scrollIntoViewIfNeeded({ timeout: 4000 });
+            await pick.evaluate(el => el.scrollIntoView({ block: "end" })); // away from the glow at the top of the page
             const box = await pick.boundingBox();
             assert.ok(box.x > 500);
             const y = Math.round(box.y + box.height / 2);

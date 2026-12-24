@@ -96,12 +96,10 @@ test("every text color reads on every surface (WCAG 2 AA and APCA)", () => {
 });
 
 test("text placed on filled colors reads", () => {
-    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["grade-label-ink", "grade-label"], ["grade-label-muted", "grade-label"], ["on-primary", "primary-hover"], ["on-primary", "foil-lavender"], ["chosen", "chosen-fill"], ["text", "chosen-fill"], ["text-soft", "chosen-fill"], ["text-muted", "chosen-fill"], ["primary", "surface-selected-strong"], ["deal", "deal-fill"], ["text-soft", "deal-fill"]]) {
+    for (const [text, fill] of [["on-deal", "deal"], ["on-primary", "primary"], ["foil-lavender", "grade-label"], ["on-primary", "primary-hover"], ["on-primary", "foil-lavender"], ["chosen", "chosen-fill"], ["text", "chosen-fill"], ["text-soft", "chosen-fill"], ["text-muted", "chosen-fill"], ["primary", "surface-selected-strong"], ["deal", "deal-fill"], ["text-soft", "deal-fill"]]) {
         assert.ok(wcag(text, fill) >= 4.5, `--${text} on --${fill}: WCAG ${wcag(text, fill).toFixed(2)}`);
         assert.ok(apca(text, fill) >= 60, `--${text} on --${fill}: APCA Lc ${apca(text, fill).toFixed(1)}`);
     }
-    // The red label edge is a 3px stripe on white, never text on a dark surface.
-    assert.ok(wcag("grade-label-edge", "grade-label") >= 3, "label edge stands out on the label");
 });
 
 test("control outlines and signal colors reach 3:1 against the surfaces they sit on", () => {

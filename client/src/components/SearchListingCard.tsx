@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { SearchListing } from "../../../shared/card-search.ts";
 import type { DealRecommendation } from "../../../shared/deals.ts";
 import type { IdentityField, IdentityObservation, ListingReview, ListingReviewMode } from "../../../shared/listing-review.ts";
@@ -15,6 +15,8 @@ import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
 import { StatusIcon } from "./StatusIcon";
 import { SlabLabel } from "./SlabLabel";
 import foil from "./Foil.module.css";
+import { arrivalText } from "../leader-facts.ts";
+import { normalizedPhoto } from "../../../shared/listing-evidence.ts";
 import type { PickExplanation } from "../pick-explanation.ts";
 
 /** Until the search is completely done, a copy that passed is only marked as passing: no deal, best or lowest wording. */
@@ -51,6 +53,10 @@ interface Props {
     pickGrade?: number | null;
     /** Set when the card fills a panel of its own: it is always open, and hiding its details closes the panel. */
     onClose?: () => void;
+    /** The panel around it has its own close button. */
+    framed?: boolean;
+    /** Changes each time something elsewhere on the page asks for this copy: it opens where it is and comes into view. */
+    openRequest?: number;
 }
 
 const money = (value: number | null) => value === null ? "Not quoted" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
@@ -178,7 +184,7 @@ function CardQuestions({ onAsk, graded, disabled, disabledReason, resetKey, rend
         } finally { if (current === sequence.current) setPending(false); }
     }
     return <section className={styles.askPanel} aria-labelledby={`${fieldId}-title`}>
-        <div className={styles.askHeading}><h4 id={`${fieldId}-title`}>Ask about this copy</h4><p>Answers come from this listing's own photos.</p></div>
+        <div className={styles.askHeading}><h4 id={`${fieldId}-title`}>Ask about this copy</h4><p className={styles.visuallyHidden}>Answers come from this listing's own photos.</p></div>
         <div className={styles.chatBody}>
             {messages.length > 0 && <div className={styles.conversation} role="log" aria-live="polite" aria-relevant="additions">{messages.map((message, index) => <div key={index} className={message.role === "user" ? styles.userMessage : styles.answerMessage}>
                 <strong>{message.role === "user" ? "You" : "Pokescout"}</strong><p>{message.text}</p>
@@ -203,11 +209,13 @@ function CardQuestions({ onAsk, graded, disabled, disabledReason, resetKey, rend
 /** The card's id in the page, so a compared copy can be brought into view. */
 export const listingDomId = (id: string) => `listing-${id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
+const certificateUrl = (grader: string, number: string) => !/^\d{6,12}$/.test(number) ? null
+    : grader === "PSA" ? `https://www.psacard.com/cert/${number}/psa`
+    : grader === "CGC" ? `https://www.cgccards.com/certlookup/${number}/`
+    : `https://www.beckett.com/grading/card-lookup?flag=1&item_type=BGS&item_id=${number}`;
 function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLabel"]>; cert: NonNullable<ListingReview["certificate"]> }) {
-    if (!/^\d{6,12}$/.test(cert.number)) return null;
-    const url = label.grader === "PSA" ? `https://www.psacard.com/cert/${cert.number}/psa`
-        : label.grader === "CGC" ? `https://www.cgccards.com/certlookup/${cert.number}/`
-        : `https://www.beckett.com/grading/card-lookup?flag=1&item_type=BGS&item_id=${cert.number}`;
+    const url = certificateUrl(label.grader, cert.number);
+    if (!url) return null;
     const status = cert.status === "matched" ? "Record matches card and grade" : cert.status === "conflict" ? "Certificate conflict"
         : cert.status === "inconclusive" ? "Record inconclusive" : "Record not verified";
     return <p className={styles.cert}>
@@ -216,7 +224,7 @@ function Certificate({ label, cert }: { label: NonNullable<ListingReview["slabLa
     </p>;
 }
 
-export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null, onClose }: Props) {
+export function SearchListingCard({ listing, discovery = false, review, recommendation = null, alternative, provisional, reveal = false, whyThisPick, explanation, onAsk, chatDisabled = false, chatDisabledReason, onRefineSearch, compact = false, rank, pickTotal = null, pickGrade = null, onClose, framed = false, openRequest }: Props) {
     const [expanded, setExpanded] = useState(Boolean(onClose));
     const rowToggle = useRef<HTMLButtonElement>(null);
     const restoreFocus = useRef(false);
@@ -225,8 +233,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         restoreFocus.current = false;
     }, [expanded]);
     const [detailsVisited, setDetailsVisited] = useState(Boolean(onClose));
-    // The panel mounts closed, then opens a frame later so its height can ease open.
-    const [shown, setShown] = useState(Boolean(onClose));
+    const cardElement = useRef<HTMLElement>(null);
+    const heightBefore = useRef<number | null>(null);
+    const [arrivals, setArrivals] = useState(0);
+    const handledRequest = useRef<number | undefined>(undefined);
     const thumbButton = useRef<HTMLButtonElement>(null);
     const galleryBox = useRef<HTMLDivElement>(null);
     const flightStart = useRef<DOMRect | null>(null);
@@ -311,7 +321,16 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     }) ?? [];
     const aliases = report?.sourceFingerprint && report.sourceFingerprint === listing.sourceFingerprint ? report.duplicatePhotos ?? [] : [];
     const photoIdentity = (url: string) => sellerPhotoIdentity(url, aliases);
-    const photos = sellerPhotoUrls([...(listing.images ?? []), ...checkedPhotos.filter(photo => report?.sourceFingerprint === listing.sourceFingerprint).map(photo => photo.url), ...(thumbnail ? [thumbnail] : [])], aliases);
+    const gallery = sellerPhotoUrls([...(listing.images ?? []), ...checkedPhotos.filter(photo => report?.sourceFingerprint === listing.sourceFingerprint).map(photo => photo.url), ...(thumbnail ? [thumbnail] : [])], aliases);
+    // The front leads and the back follows, whatever order the seller put them in.
+    const checkedUrl = (index?: number) => checkedPhotos.find(photo => photo.index === index)?.url;
+    const sidePhoto = (area: "front" | "back") => checkedUrl(area === "front" && slab ? slab.photoIndex ?? undefined : assessment?.findings.find(finding => finding.area === area)?.photoIndices[0]);
+    const sides = (["front", "back"] as const).flatMap(area => {
+        const wanted = sidePhoto(area), url = wanted && gallery.find(photo => photoIdentity(photo) === photoIdentity(wanted));
+        return url ? [{ url, caption: area === "front" ? "Front" : "Back" }] : [];
+    }).filter((side, index, all) => all.findIndex(other => other.url === side.url) === index);
+    const photos = [...sides.map(side => side.url), ...gallery.filter(photo => !sides.some(side => side.url === photo))];
+    const captions = sides.length < 2 ? {} : Object.fromEntries(sides.map(side => [normalizedPhoto(side.url), side.caption]));
     const checkedIdentities = new Set(checkedPhotos.map(photo => photoIdentity(photo.url)));
     const inspectedCount = photos.filter(photo => checkedIdentities.has(photoIdentity(photo))).length;
     const openEvidencePhoto = (url: string, view = "all") => { setPhotoView(view); setPhotoRequest(previous => ({ url, requestId: (previous?.requestId ?? 0) + 1 })); };
@@ -341,25 +360,42 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const feedbackNote = sellerFeedbackNote(seller);
     const toggle = () => {
         if (onClose) { onClose(); return; }
-        restoreFocus.current = compact === true;
+        restoreFocus.current = expanded;
+        heightBefore.current = cardElement.current?.offsetHeight ?? null;
         if (!expanded) {
             flightStart.current = thumbButton.current?.getBoundingClientRect() ?? null;
             setDetailsVisited(true);
-            review?.onLoadDetails?.();
         }
         setExpanded(value => !value);
     };
-    useBack(expanded && !onClose, toggle, rowToggle);
-    const canLoad = Boolean(onClose && review?.onLoadDetails);
+    useBack(expanded && !framed, toggle, cardElement);
+    // While a search still needs its eBay calls there is no loader; the rest of the photos come once it is over.
+    const canLoad = Boolean(expanded && review?.onLoadDetails);
     useEffect(() => { if (canLoad) review?.onLoadDetails?.(); }, [canLoad, listing.id]);
-    useEffect(() => {
-        let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setShown(expanded)); });
-        return () => cancelAnimationFrame(frame);
+    // The card eases from the size it had to the size it needs, so what lies below slides rather than jumps.
+    useLayoutEffect(() => {
+        const element = cardElement.current, before = heightBefore.current;
+        heightBefore.current = null;
+        if (!element || before === null || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        element.animate([{ height: `${before}px`, overflow: "clip" }, { height: `${element.offsetHeight}px`, overflow: "clip" }], { duration: 380, easing: "cubic-bezier(.2,.7,.2,1)" });
     }, [expanded]);
+    // Asked for from elsewhere on the page, it opens at its full size at once, so the page can go straight to it.
+    useEffect(() => {
+        if (openRequest === undefined || handledRequest.current === openRequest) return;
+        handledRequest.current = openRequest;
+        if (!expanded) { setDetailsVisited(true); setExpanded(true); }
+        setArrivals(count => count + 1);
+    }, [openRequest]);
+    useEffect(() => {
+        if (!arrivals) return;
+        cardElement.current?.focus({ preventScroll: true });
+        cardElement.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }, [arrivals]);
     // Opening the details flies the listing photo from the card into the gallery.
     useEffect(() => {
         if (!expanded || !thumbnail || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         const from = flightStart.current;
+        flightStart.current = null;
         let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => {
             const stage = galleryBox.current?.querySelector<HTMLElement>("[data-photo-stage]");
             const to = stage?.getBoundingClientRect();
@@ -377,7 +413,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     }, [expanded, thumbnail]);
     const askAboutCopy = () => {
         const focus = () => { questionField.current?.scrollIntoView({ behavior: "smooth", block: "center" }); questionField.current?.focus({ preventScroll: true }); };
-        if (expanded) focus(); else { toggle(); setTimeout(focus, 460); }
+        if (expanded) focus(); else { toggle(); setTimeout(focus, 60); }
     };
     const conditionLabel = assessment?.condition ? assessment.condition.replace(/-/g, " ").replace(/^./, letter => letter.toUpperCase()) : "Assessment unavailable";
     // Mint, the star and "Best deal" wait for the finished comparison; until then copies are only marked as passing.
@@ -402,7 +438,18 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         .filter(option => option.key === "all" || option.urls.length > 0);
     const headlineId = useId();
     const shownBadge = explained ? null : dealBadge;
-    const sellerLine = seller && <p className={explained ? styles.sellerRow : styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · ${seller.feedbackScore.toLocaleString()} feedback` : ""}</p>;
+    const sellerLine = seller && <p className={styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · ${seller.feedbackScore.toLocaleString()} feedback` : ""}</p>;
+    const feedbackUrl = seller?.username ? `https://www.ebay.com/fdbk/feedback_profile/${encodeURIComponent(seller.username)}` : null;
+    const arrives = arrivalText(listing.arrives, new Date()), certificate = slab && report?.certificate, certificateLink = certificate && certificateUrl(slab.grader, certificate.number);
+    const link = (href: string, text: string) => <a href={href} target="_blank" rel="noopener noreferrer">{text} <span aria-hidden="true">↗</span></a>;
+    const facts: [string, ReactNode][] = expanded ? [
+        ...(arrives ? [["Arrives", arrives] as [string, ReactNode]] : []),
+        ...(seller ? [["Seller", <>{feedbackUrl ? link(feedbackUrl, seller.username!) : "eBay seller"}
+            {seller.feedbackPercentage !== null && <small>{seller.feedbackPercentage}% positive{seller.feedbackScore !== null && ` · ${seller.feedbackScore.toLocaleString()} feedback`}</small>}</>] as [string, ReactNode]] : []),
+        ...(listing.returnDays !== undefined ? [["Returns", listing.returnDays ? `${listing.returnDays} days` : "Not accepted"] as [string, ReactNode]] : []),
+        ...(guarantee ? [["Authenticity", "eBay Authenticity Guarantee"] as [string, ReactNode]] : []),
+        ...(slab && certificate && certificateLink ? [[`${slab.grader} certificate`, link(certificateLink, certificate.number)] as [string, ReactNode]] : []),
+    ] : [];
     const sellerWarning = !slab && assessment?.condition && !["damaged", "heavily-played"].includes(assessment.condition)
         ? sellerWarningText(listing.title, listing.condition) : null;
     const grades = hasCompanyEstimates && !slab ? [
@@ -418,33 +465,42 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         const wear = slab || grade === null || pickGrade === null ? null : grade > pickGrade ? "Cleaner than your pick" : grade < pickGrade ? "More wear than your pick" : "Similar condition";
         const gap = listing.total === null || pickTotal === null ? null : Math.round((listing.total - pickTotal) * 100) / 100;
         const price = gap === null ? null : gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
-        return <article id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
+        return <article ref={cardElement} id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
             <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${grades.length ? `, photo estimates ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
                 {rank !== undefined && <span className={styles.rank} aria-hidden="true">{rank}</span>}
                 <span className={styles.rowThumb}><Photo url={thumbnail} alt="" /></span>
-                <span className={styles.rowText}><strong>{condition}</strong>{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(wear || price) && <span>{[wear, price].filter(Boolean).join(" · ")}</span>}</span>
+                <span className={styles.rowText}>{slab ? <span><SlabLabel grader={slab.grader} grade={slab.grade} size="sm" /></span> : <strong>{condition}</strong>}{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(wear || price) && <span>{[wear, price].filter(Boolean).join(" · ")}</span>}</span>
                 <span className={styles.rowPrice}><strong>{listing.total === null ? "—" : money(listing.total)}</strong><span>with shipping</span></span>
                 <svg className={styles.rowChevron} aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
             </button>
         </article>;
     }
-    return <article id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} className={`${styles.card} ${topPick ? styles.best : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
+    const badge = explained ? <p id={headlineId} className={topPick ? styles.bestBadge : styles.kind}>
+        {topPick && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" /></svg>}
+        <span>{topPick ? "Best pick" : headlineCount ? headlineCount[1] : explained.headline}</span>
+    </p> : <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>;
+    return <article ref={cardElement} id={onClose ? undefined : listingDomId(listing.id)} tabIndex={-1} onKeyDown={event => {
+        // An enlarged photo and a panel around the card close themselves.
+        if (event.key !== "Escape" || !expanded || framed || event.defaultPrevented || (event.target as Element).closest("dialog")) return;
+        event.preventDefault(); toggle();
+    }} className={`${styles.card} ${topPick ? styles.best : ""} ${foil.sheen}`} data-reveal={reveal || undefined} data-play={reveal || undefined} data-expanded={expanded} data-why={explained ? true : undefined}
         aria-labelledby={explained ? `${headlineId} ${titleId} ${totalId}` : shownBadge ? `${badgeId} ${titleId} ${totalId}` : titleId}>
         {outcome && !shownBadge && !explained && <div className={`${styles.outcome} ${styles[outcome.tone]}`} role="status" aria-atomic="true">
             {review?.loading ? <span className={styles.spinner} aria-hidden="true" /> : showBest && outcome.tone === "positive" ? <StatusIcon tone="deal" /> : null}
             <span>{outcome.label}</span>
         </div>}
+        <div className={styles.layout}>
+        {expanded && <div className={styles.openHead}>{badge}{!framed && <button type="button" className={styles.closeButton} onClick={toggle}>Close<span className={styles.visuallyHidden}> listing details</span>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20"><path d="m5 12 5-5 5 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg></button>}</div>}
         <div className={styles.body}>
             <button ref={thumbButton} type="button" className={styles.photoButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`View photos and details for ${displayTitle}`}>
                 <Photo url={thumbnail} alt="" />
             </button>
             <div className={styles.info}>
                 {/* The crowned pick carries the screen's one mint accent: its Best pick badge. */}
-                {explained ? <p id={headlineId} className={topPick ? styles.bestBadge : styles.kind}>
-                    {topPick && <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" /></svg>}
-                    <span>{topPick ? "Best pick" : headlineCount ? headlineCount[1] : explained.headline}</span>
-                </p> : <p className={styles.kind}>{discovery ? "CURRENT LISTING" : "BUY IT NOW"}</p>}
-                <h3 id={titleId}>{onClose ? <span className={styles.titleText}>{displayTitle}</span>
+                {!expanded && badge}
+                <h3 id={titleId}>{expanded && slabCard?.every(Boolean) ? <span className={styles.openTitle}>{slabCard[0]} <small>{slabCard[2]} {slabCard[1]}</small></span>
+                    : expanded ? <span className={styles.openTitle}>{displayTitle}</span>
                     : <button ref={rowToggle} type="button" className={styles.titleButton} onClick={toggle} aria-expanded={expanded} aria-controls={panelId}>{displayTitle}</button>}</h3>
                 {explained && assessment?.condition && <><p className={styles.conditionHeadline}>{conditionLabel}</p>{gradeLine}</>}
                 {photographedCard && <p className={styles.identityCorrection}>Photo identification differs from the listing’s {correctionSummary}.</p>}
@@ -470,16 +526,16 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {hasCompanyEstimates && <li aria-label={assessment.cgcGrade == null ? "AI estimated CGC grade: not assessed" : `AI estimated CGC grade ${assessment.cgcGrade} of 10`}>AI est. CGC {assessment.cgcGrade ?? "—"}</li>}
                     <li aria-label={`AI condition: ${conditionLabel}`}>{assessment.condition ? conditionLabel : "Condition not assessed"}</li>
                 </ul>}
-                {assessment && !explained && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
+                {assessment && !explained && !(expanded && assessment.condition) && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"
                     ? `Assessment unavailable — processing failed. ${assessment.summary}`
                     : assessment.condition === null ? `Assessment unavailable. ${assessment.summary}`
                     : assessment.summary?.split(/(?<=[.!?])\s+/)[0]}</p>}
                 {showBest && pickReason && !explained && !expanded && <p className={styles.pickReason}><strong>Why this pick</strong>{pickReason}</p>}
-                {!explained && sellerLine}
+                {!explained && !expanded && sellerLine}
                 {slab && <div className={styles.sellerChecks}>
                     {feedbackNote && <span className={styles.sellerWarning}><StatusIcon tone="warning" size={14} /> {feedbackNote}</span>}
-                    {guarantee !== undefined && <span>{guarantee ? "eBay Authenticity Guarantee" : "No eBay authentication shown"}</span>}
-                    {seller?.username && <a href={`https://www.ebay.com/fdbk/feedback_profile/${encodeURIComponent(seller.username)}`} target="_blank" rel="noopener noreferrer">Seller feedback ↗</a>}
+                    {!expanded && guarantee !== undefined && <span>{guarantee ? "eBay Authenticity Guarantee" : "No eBay authentication shown"}</span>}
+                    {!expanded && feedbackUrl && <a href={feedbackUrl} target="_blank" rel="noopener noreferrer">Seller feedback ↗</a>}
                 </div>}
                 {cautions.length > 0 && <ul className={`${styles.questions} ${conflict ? styles.conflictQuestions : ""}`}>{cautions.map(question => <li key={question}>{question}</li>)}</ul>}
                 {refine && onRefineSearch && <button type="button" className={styles.refineButton} onClick={() => onRefineSearch(refine)}>Choose {refine} <span aria-hidden="true">↑</span></button>}
@@ -509,23 +565,19 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
             <ul className={styles.notes}>{plainNotes.map(note => <li key={note}>{note}</li>)}</ul>
         </section>}
         {!expanded && <div className={styles.actions}>
-            <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>{expanded ? "Hide listing details" : "View listing details"}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button>
+            <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>View listing details<span aria-hidden="true">+</span></button>
             {onAsk && <button type="button" className={styles.askButton} onClick={askAboutCopy}>Ask about this copy</button>}
             {review?.loading && <button type="button" className={styles.textButton} onClick={review.onStop}>Stop search</button>}
         </div>}
-        {(expanded || detailsVisited) && <div className={styles.reveal} data-open={shown && expanded}><div className={styles.revealInner}>
-        <section id={panelId} className={styles.details} inert={!expanded} aria-label={`Listing details for ${displayTitle}`}>
-            <div className={`${styles.detailsGrid} ${!assessment ? styles.compactDetails : ""}`}>
+        {(expanded || detailsVisited) && <section id={panelId} className={styles.details} hidden={!expanded} aria-label={`Listing details for ${displayTitle}`}>
                 <div className={styles.gallery} ref={galleryBox}>
-                    <SellerPhotoGallery images={photos} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} views={photoViews} activeView={photoView} onView={setPhotoView} />
-                    <p className={styles.caption}>{report && `${inspectedCount}${listing.detailStatus === "refreshed" ? ` of ${photos.length}` : ""} seller ${inspectedCount === 1 ? "photo" : "photos"} checked${report.conditionStatus === "not-required" ? " for the card and grading label" : report.reviewStage === "condition" || report.mode === "deep" && !conditionPending ? " for condition" : " to identify the card"}. `}Price as of {time(listing.checkedAt)}.</p>
+                    <SellerPhotoGallery images={photos} captions={captions} title={displayTitle} loading={review?.detailsLoading} error={review?.detailsError} onRetry={review?.onLoadDetails} openPhoto={photoRequest} views={photoViews} activeView={photoView} onView={setPhotoView} />
                     {report && !review?.loading && review?.state?.error && <p className={styles.reviewNotice} role="status"><strong>Latest assessment</strong>{review.state.error}</p>}
                     {report && !review?.loading && review?.state?.stopped && <p className={styles.reviewNotice} role="status">The latest assessment was stopped. Your saved assessment is still shown.</p>}
                 </div>
                 <div className={styles.detailInfo}>
-                    {explained && sellerLine}
+                    {facts.length > 0 && <dl className={styles.facts}>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
                     {showBest && pickReason && !explained && <section className={styles.verdict}><h4>Why this pick</h4><p>{pickReason}</p></section>}
-                    {slab?.text && <section className={styles.verdict}><h4>Label in photo {slab.photoIndex}</h4><p>{slab.text}</p></section>}
                     {assessment && <section className={styles.conditionReport} aria-label="Condition findings">
                         <h4>Condition</h4><p>{assessment.summary.split(/(?<=[.!?])\s+/).filter(sentence => !/glare|reflection/i.test(sentence)).slice(0, 1).join(" ")}</p>
                         {scorecard.length > 0 && <ul className={styles.scorecard}>{scorecard.map((finding, order) => <li key={finding.area} style={{ "--i": order } as CSSProperties}>
@@ -541,11 +593,11 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                     {onAsk && <CardQuestions graded={report?.conditionStatus === "not-required"} onAsk={onAsk} disabled={chatDisabled || review?.loading === true || !report?.sourceFingerprint} disabledReason={review?.loading ? "The card assessment is in progress." : chatDisabledReason}
                         resetKey={`${listing.id}:${listing.sourceFingerprint ?? report?.sourceFingerprint ?? ""}:${report?.checkedAt ?? ""}:${report?.mode ?? ""}`} renderPhotos={evidencePhotos} field={questionField} />}
                 </div>
-            </div>
             <div className={styles.detailFooter}>
                     {(report || listing.reasons.length > 0) && <details className={styles.evidenceDisclosure}>
                         <summary>Card details and sources</summary>
-                        {slab && <p className={styles.evidenceIntro}>Grade on label in photo {slab.photoIndex} · {slab.grader} {slab.grade}</p>}
+                        <p className={styles.evidenceIntro}>{report && `${inspectedCount}${listing.detailStatus === "refreshed" ? ` of ${photos.length}` : ""} seller ${inspectedCount === 1 ? "photo" : "photos"} checked${report.conditionStatus === "not-required" ? " for the card and grading label" : report.reviewStage === "condition" || report.mode === "deep" && !conditionPending ? " for condition" : " to identify the card"}. `}Price as of {time(listing.checkedAt)}.</p>
+                        {slab && <p className={styles.evidenceIntro}>Grade on label in photo {slab.photoIndex} · {slab.grader} {slab.grade}{slab.text && <> · {slab.text}</>}</p>}
                         {slab && report?.certificate && <Certificate label={slab} cert={report.certificate} />}
                         {slab && !photographedCard && displayTitle !== listing.title && <p>Seller listed: {listing.title}</p>}
                         {photographedCard && <p>Identified in photos: {photoIdentification || photographedCard}. Seller listed: {listing.title}.</p>}
@@ -570,8 +622,10 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                             {questions.length > 0 && <div className={styles.originalReasons}><h5>Remaining checks and cautions</h5><ul>{questions.map(question => <li key={question}>{question}</li>)}</ul></div>}
                         </> : <p className={styles.evidenceIntro}>{review?.loading ? "The photo check is in progress." : "The title and photos have not been checked yet."}</p>}
                     </details>}
-                <button type="button" className={styles.detailsButton} aria-expanded={expanded} aria-controls={panelId} onClick={toggle}>Hide listing details<span aria-hidden="true">−</span></button>
+                {/* A long condition report ends far from the button at the top. */}
+                {assessment && <button type="button" className={styles.detailsButton} onClick={toggle}>Hide listing details<span aria-hidden="true">−</span></button>}
             </div>
-        </section></div></div>}
+        </section>}
+        </div>
     </article>;
 }

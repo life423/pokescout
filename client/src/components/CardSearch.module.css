@@ -205,11 +205,20 @@
 .layMain { min-width: 0; }
 .layMain > :first-child { margin-top: var(--space-4); }
 @media (min-width: 73.75rem) {
-    .lay[data-rail] { grid-template-columns: minmax(0, 1fr) 340px; }
+    .lay[data-rail] { --rail: 340px; grid-template-columns: minmax(0, 1fr) var(--rail); }
     .lay[data-rail] > .completionPanel { grid-column: 2; grid-row: 1; position: sticky; top: var(--space-4); }
     .lay[data-rail] > .layMain { grid-column: 1; grid-row: 1; }
 }
-@media (min-width: 118.75rem) { .lay[data-rail] { grid-template-columns: minmax(0, 1fr) 400px; } }
+@media (min-width: 118.75rem) { .lay[data-rail] { --rail: 400px; } }
+/* A listing opened in the list takes the whole width below the summary, so its photos get the room. The summary stops
+   following the page meanwhile. Only below Cards to beat, which is taller than the summary: without it the two would meet. */
+@media (min-width: 73.75rem) {
+    .lay[data-rail]:has(.finishedSpots):has(.otherListings > li > article[data-expanded="true"]) {
+        > .completionPanel { position: static; }
+        .otherListings { width: calc(100% + var(--rail) + var(--space-5)); }
+    }
+}
+.openCopy { margin-bottom: var(--space-5); }
 .completionPanel:not(:empty) { display: flex; flex-direction: column; gap: var(--space-4); margin: var(--space-4) 0; padding: 20px; border-radius: 18px; background: var(--layer-1); box-shadow: var(--elev-1); }
 .completionPanel[data-state="running"] { flex-direction: row; justify-content: space-between; flex-wrap: wrap; }
 .completionPanel[data-state="running"] button { min-height: var(--tap); }
