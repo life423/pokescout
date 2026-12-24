@@ -108,7 +108,10 @@ export function otherPhotos(review: ListingReview, [front, back]: [number, numbe
 /** The same finished check with the strong grade in place of the first one. */
 export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
     const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
-    return normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment, strongGrade: true });
+    const settle = (assessment: ConditionAssessment) => normalizeSavedCondition(criteria, { ...anyCondition(review), conditionAssessment: assessment, strongGrade: true });
+    const settled = settle(conditionAssessment);
+    // A Mint grade is dropped when the notes show any trace of wear. The copy is still a clean one, so it counts as near mint.
+    return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
 }
 
 const live = { images: loadListingImages, grade: gradeListingPhotos, read: readReviewContext, save: saveReviewContext };
