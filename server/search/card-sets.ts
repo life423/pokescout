@@ -1,0 +1,58 @@
+import { randomUUID } from "node:crypto";
+import { plainText } from "../../shared/text.ts";
+import type { CardPrinting } from "../../shared/card-sets.ts";
+import { canonicalCatalogName } from "../identity/catalog-name.ts";
+import { BASE, cardNumber, catalogDefaults, catalogImage, list, page, type CatalogDependencies } from "./catalog.ts";
+import { SearchInputError } from "./card-search.ts";
+import { withProviderContext } from "../lib/provider-context.ts";
+
+const FIRST_YEAR = 1999, SET_HOURS = 24 * 7, CARD_HOURS = 24 * 7, MAX_CARDS = 500;
+interface SetInfo { id: string; name: string; year: number; cardCount?: { official?: number } }
+type Dependencies = Pick<CatalogDependencies, "fetch"> & {
+    read: (key: string, maxAgeHours: number) => Promise<unknown>; write: (key: string, value: unknown) => Promise<void>; now: () => Date };
+
+/** Every English set a named card is in, oldest first, from the free catalog. It never asks a paid one. */
+export function createCardSets({ fetch, read, write, now }: Dependencies = { ...catalogDefaults, write: catalogDefaults.write as Dependencies["write"], now: () => new Date() }) {
+    let loading: Promise<Map<string, SetInfo>> | null = null;
+    /** The catalog's card list names no set or year, so the sets are read once a week: one short list for each year. */
+    async function readSets(signal: AbortSignal) {
+        const last = now().getUTCFullYear(), key = `tcgdex:set-years:v1:${last}`;
+        const saved = await read(key, SET_HOURS) as SetInfo[] | null;
+        if (Array.isArray(saved) && saved.length) return new Map(saved.map(set => [set.id, set]));
+        const pocket = await fetch(`${BASE}series/tcgp`, signal) as { sets?: { id: string }[] };
+        // Cards of the phone game can't be bought.
+        const digital = new Set((pocket.sets ?? []).map(set => set.id));
+        const years = Array.from({ length: last - FIRST_YEAR + 1 }, (_, index) => FIRST_YEAR + index), sets: SetInfo[] = [];
+        for (let at = 0; at < years.length; at += 6) sets.push(...(await Promise.all(years.slice(at, at + 6).map(async year =>
+            list(await fetch(page("sets", { releaseDate: String(year) }, 100), signal)).map(({ id, name, cardCount }) => ({ id, name, year, cardCount: { official: cardCount?.official } }))))).flat());
+        const printed = sets.filter(set => !digital.has(set.id));
+        if (printed.length) await write(key, printed);
+        return new Map(printed.map(set => [set.id, set]));
+    }
+    const setsById = () => loading ??= readSets(AbortSignal.timeout(20_000)).finally(() => { loading = null; });
+
+    return async (input: { name?: unknown }, signal: AbortSignal = AbortSignal.timeout(10_000)): Promise<CardPrinting[]> => {
+        const name = typeof input.name === "string" ? input.name.trim() : "", wanted = canonicalCatalogName(name).split(" ").filter(Boolean);
+        if (name.length > 120) throw new SearchInputError("Check the card's name.");
+        if (plainText(name).length < 3) return [];
+        const key = `tcgdex:name-printings:v1:${wanted.join(" ")}`, saved = await read(key, CARD_HOURS);
+        if (Array.isArray(saved)) return saved;
+        // The longest word finds the cards; the rest of the name is checked here.
+        const token = (name.match(/[\p{L}\p{N}'’]+/gu) ?? [name]).sort((a, b) => b.length - a.length)[0]!;
+        const [sets, briefs] = await withProviderContext({ searchId: randomUUID() }, () => Promise.all([setsById(), fetch(page("cards", { name: token }, MAX_CARDS), signal).then(list)]));
+        const cards = briefs.flatMap((card): CardPrinting[] => {
+            const local = String(card.localId ?? ""), set = card.id.endsWith(`-${local}`) ? sets.get(card.id.slice(0, -local.length - 1)) : undefined;
+            const words = canonicalCatalogName(card.name).split(" ");
+            if (!local || !set || !wanted.every(word => words.includes(word))) return [];
+            const image = catalogImage(card.image, false);
+            return [{ id: card.id, name: card.name, set: set.name, year: set.year, number: cardNumber({ ...card, localId: local }, set), ...(image && { image }), exact: words.join(" ") === wanted.join(" ") }];
+        });
+        const order = [...sets.keys()];
+        const setOf = (card: CardPrinting) => order.findIndex(id => card.id.startsWith(`${id}-`) && sets.get(id)!.name === card.set);
+        cards.sort((a, b) => a.year - b.year || setOf(a) - setOf(b) || a.number.localeCompare(b.number, "en", { numeric: true }));
+        // A half-typed name fits no card, and isn't worth keeping.
+        if (cards.length) await write(key, cards);
+        return cards;
+    };
+}
+export const cardSets = createCardSets();

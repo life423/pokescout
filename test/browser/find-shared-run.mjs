@@ -59,7 +59,7 @@ test("phone, tablet and desktop Find views follow one Mint Base Set Alakazam sea
             createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
         });
         await page.locator("#card-name").fill("Alakazam");
-        await page.getByRole("button", { name: /^Condition/ }).first().click();
+        await page.locator("form button[data-kind=condition]").click();
         await page.getByRole("button", { name: "Mint", exact: true }).click();
         await page.getByRole("button", { name: "Find deals" }).click();
         await page.getByRole("heading", { name: /Which card is yours/ }).waitFor();

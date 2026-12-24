@@ -4,8 +4,10 @@ import { isVerifiedCatalogPhoto, editionsOf, isLibraryImage, isTwoEditionSet, ty
 import type { PhotoGap, PhotoStandIn } from "../../../shared/catalog-photo-gap.ts";
 import { labelGrades, type RawConditionFilter } from "../../../shared/card-search.ts";
 import { conditionNames, editionLabels, finishLabels, type ChoiceKind, type SearchInput } from "../search-fields.ts";
+import type { SetPick } from "../set-picks.ts";
 import { ListingTypeSwitch, type ListingType } from "./auctions/ListingTypeSwitch";
 import { ChoiceCard, type Spot } from "./ChoiceCard";
+import { SetPicks, type ChosenSet } from "./SetPicks.tsx";
 import { StatusIcon } from "./StatusIcon";
 import { reportPhotoGap } from "./StockPhoto.tsx";
 import { WornCard } from "./WornCard";
@@ -46,11 +48,11 @@ const gapFor = (card: CardPeek, edition: PhotoEdition, finish: Finish | undefine
 interface ChoiceProps { shown: SearchInput; card: CardPeek | null; /** The lookup is finished, so a missing picture really is missing. */ settled: boolean; /** `typed` keeps a value being typed in its field; a tapped choice becomes a word in the box. */ choose: (kind: Exclude<ChoiceKind, "type">, changes: Partial<SearchInput>, typed?: boolean) => void }
 
 /** The choices for one word of the search, right under the box. */
-export function SearchChoices({ panelRef, kind, onClose, budgetError, listingType, onListingType, ...choice }: ChoiceProps & {
-    panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError: string; listingType: ListingType; onListingType: (value: ListingType) => void;
+export function SearchChoices({ sets, panelRef, kind, onClose, budgetError, listingType, onListingType, ...choice }: ChoiceProps & {
+    sets: { name: string; picks: SetPick[]; loading: boolean; chosen: string; onPick: (choice: ChosenSet) => void }; panelRef: Ref<HTMLDivElement>; kind: ChoiceKind; onClose: () => void; budgetError: string; listingType: ListingType; onListingType: (value: ListingType) => void;
 }) {
     const { shown, choose } = choice;
-    const titles: Record<ChoiceKind, string> = { printing: "Which card?", condition: "Condition", edition: "Which edition?", finish: "Which finish?", price: "Price with shipping", type: "What to search" };
+    const titles: Record<ChoiceKind, string> = { printing: `${sets.name || "Card"} sets`, condition: "Condition", edition: "Which edition?", finish: "Which finish?", price: "Price with shipping", type: "What to search" };
     const any = kind === "edition" ? { label: "Any edition", on: shown.edition === "any", clear: { edition: "any" } }
         : kind === "finish" ? { label: "Any finish", on: shown.finish === "any", clear: { finish: "any" } }
         : kind === "price" ? { label: "Any price", on: !shown.minPrice && !shown.maxPrice, clear: { minPrice: "", maxPrice: "" } }
@@ -64,10 +66,7 @@ export function SearchChoices({ panelRef, kind, onClose, budgetError, listingTyp
         {kind === "edition" && <EditionChoices {...choice} />}
         {kind === "finish" && <FinishChoices {...choice} />}
         {kind === "price" && <PriceChoices {...choice} error={budgetError} />}
-        {kind === "printing" && <><div className={styles.fields}>
-            <label>Set<input name="card-set" placeholder="e.g. 151" maxLength={80} value={shown.set} onChange={event => choose("printing", { set: event.target.value }, true)} /></label>
-            <label>Card number<input name="card-number" placeholder="e.g. 173/165" maxLength={25} value={shown.number} onChange={event => choose("printing", { number: event.target.value }, true)} /></label>
-        </div><p className={styles.note}>The card number is the surest way to find one printing.</p></>}
+        {kind === "printing" && <SetPicks key={sets.name} picks={sets.picks} loading={sets.loading} chosen={sets.chosen} onPick={sets.onPick} />}
         {kind === "type" && <ListingTypeSwitch value={listingType} onChange={onListingType} />}
     </div>;
 }

@@ -94,7 +94,7 @@ test("the search box keeps an identified card's full title without changing the 
         await shows(title, "a repeated search");
 
         // A filter changes the title's words, not the identity.
-        await page.getByRole("button", { name: /^Edition/ }).click();
+        await page.locator("form button[data-kind=edition]").click();
         await page.locator('[data-option="edition"]').getByRole("button", { name: "1st Edition", exact: true }).click();
         await shows("Charizard Base Set 4/102 1999 1st Edition Holo", "a chosen edition");
         await page.locator('[data-option="edition"]').getByRole("button", { name: "Any edition", exact: true }).click();
@@ -224,7 +224,7 @@ test("auctions belong to the search that found them, and a picked card survives 
     assert.equal(asked.length, 1, "a longer window needs no new reading");
 
     // Changing a filter, the ZIP or the words clears the old auctions but keeps the chosen window.
-    await page.getByRole("button", { name: /^Edition/ }).click();
+    await page.locator("form button[data-kind=edition]").click();
     await page.locator('[data-option="edition"]').getByRole("button", { name: "Unlimited", exact: true }).click();
     assert.equal(await auctions.count(), 0, "a changed edition");
     await run(() => box.press("Enter"));
@@ -251,7 +251,7 @@ test("auctions belong to the search that found them, and a picked card survives 
     // A retry keeps it too. A new name does not.
     await run(() => box.press("Enter"));
     assert.equal(runs.at(-1).catalogId, "pkmnprices-4");
-    await page.getByRole("button", { name: /^Edition/ }).press("Enter");
+    await page.locator("form button[data-kind=edition]").press("Enter");
     await page.locator('[data-option="edition"]').getByRole("button", { name: "Unlimited", exact: true }).click();
     await box.press("Enter");
     await page.getByRole("heading", { name: "Which card is yours?" }).waitFor();

@@ -10,13 +10,18 @@ const gengar = { catalogId: "me3-50", name: "Gengar", set: "Perfect Order", numb
     photos: { unlimited: ["https://assets.tcgdex.net/en/me/me3/50/low.webp"] }, scans: [] };
 const pikachu = { ...raichu, catalogId: "base1-58", name: "Pikachu", number: "58/102", finishes: ["non-holo"] };
 
+const printing = (id, set, year, number, name = "Charizard") => ({ id, name, set, year, number, image: `https://assets.tcgdex.net/en/x/${id.replace("-", "/")}/low.webp`, exact: name === "Charizard" });
+const charizards = [printing("base1-4", "Base Set", 1999, "4/102"), printing("base4-4", "Base Set 2", 2000, "4/130"), printing("base5-4", "Team Rocket", 2000, "4/82", "Dark Charizard"), printing("lc-3", "Legendary Collection", 2002, "3/110"),
+    printing("ex-6", "EX Dragon", 2003, "100/97"), printing("ex6-105", "EX FireRed & LeafGreen", 2004, "105/112", "Charizard ex"), printing("pl4-1", "Arceus", 2009, "1/99"), printing("bw7-20", "Boundaries Crossed", 2012, "20/149"),
+    printing("xy12-11", "Evolutions", 2016, "11/108"), printing("cel25c-4", "Celebrations: Classic Collection", 2021, "4/102"), printing("sv3-125", "Obsidian Flames", 2023, "125/197", "Charizard ex"), printing("sv3pt5-6", "151", 2023, "6/165", "Charizard ex"), printing("me2-12", "Phantasmal Flames", 2025, "12/94", "Charizard ex")];
+
 async function open(t, { width = 390, touch = true, signedOut = false, broken = () => false, plan } = {}) {
     const server = await fixtureServer(t), browser = await chromium.launch({ channel: "chrome" });
     t.after(() => browser.close());
     const origin = new URL(server.resolvedUrls.local[0]).origin;
     const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: touch, reducedMotion: "reduce", serviceWorkers: "block" });
     page.setDefaultTimeout(5000);
-    const peeks = [], gaps = [], asked = [], runs = [], errors = [];
+    const setsAsked = [], peeks = [], gaps = [], asked = [], runs = [], errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => {
         const url = new URL(route.request().url());
@@ -24,6 +29,7 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
         if (url.origin !== origin) return route.abort();
         if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root" style="padding:16px 16px 96px"></main>' });
         if (url.pathname.endsWith("/peek")) { peeks.push(url.search); return route.fulfill({ json: { card: { "14/102": raichu, "50/88": gengar, "58/102": { ...pikachu, photos: url.searchParams.has("full") ? raichu.photos : { "first-edition": [FIRST] } } }[url.searchParams.get("number")] ?? null } }); }
+        if (url.pathname.endsWith("/sets")) { setsAsked.push(url.searchParams.get("name")); return route.fulfill({ json: { cards: url.searchParams.get("name") === "charizard" ? charizards : [] } }); }
         if (url.pathname.endsWith("/photo-gaps")) { gaps.push(...route.request().postDataJSON()); return route.fulfill({ status: 204, body: "" }); }
         if (url.pathname.endsWith("/interpret")) { asked.push(route.request().postDataJSON()); return route.fulfill(plan ? { json: plan } : { status: 503, json: { error: "Offline" } }); }
         if (url.pathname.endsWith("/run")) { runs.push(route.request().postDataJSON()); return route.fulfill({ status: 503, json: { error: "Offline" } }); }
@@ -39,7 +45,7 @@ async function open(t, { width = 390, touch = true, signedOut = false, broken = 
     }, signedOut);
     const box = page.locator("#card-name"), panel = page.locator("#search-option-panel");
     await box.waitFor();
-    return { page, box, panel, peeks, gaps, asked, runs, errors, prompt: name => page.getByRole("button", { name, exact: true }),
+    return { page, box, panel, setsAsked, peeks, gaps, asked, runs, errors, prompt: name => page.getByRole("button", { name, exact: true }),
         lit: () => page.locator('#card-name').evaluate(field => [...field.previousElementSibling.querySelectorAll("[data-kind]")].map(word => word.textContent)),
         pick: name => panel.getByRole("button", { name, exact: true }).click() };
 }
@@ -49,13 +55,13 @@ test("words light up as they are typed, and each choice becomes a word in the bo
     assert.ok((await page.locator("form").boundingBox()).height <= 120, "the empty search takes little room");
     await box.fill("Raichu 14/102 under $90");
     assert.deepEqual(await lit(), ["14/102", "under $90"]);
-    assert.equal(await prompt("Set?").count(), 0, "a card with its number isn't asked for a set");
-    await prompt("Edition?").click();
+    assert.equal(await prompt("any set").count(), 0, "a card with its number isn't asked for a set");
+    await prompt("any edition").click();
     await pick("1st Edition");
     assert.equal(await box.inputValue(), "Raichu 14/102 under $90 1st Edition");
     await pick("Unlimited");
     assert.equal(await box.inputValue(), "Raichu 14/102 under $90 Unlimited", "another choice swaps the word");
-    await prompt("Condition?").click();
+    await prompt("any condition").click();
     await panel.getByRole("button", { name: "PSA", exact: true }).click();
     await pick("8.5");
     await pick("Lower");
@@ -65,10 +71,10 @@ test("words light up as they are typed, and each choice becomes a word in the bo
     assert.equal(await box.inputValue(), "Raichu 14/102 under $90 Unlimited");
     // Deleting the word by hand is the same as clearing the choice.
     await box.fill("Raichu 14/102");
-    await prompt("Price?").waitFor();
-    await prompt("Edition?").waitFor();
+    await prompt("any price").waitFor();
+    await prompt("any edition").waitFor();
     // What was chosen is what is sent, once, as words.
-    await prompt("Price?").click();
+    await prompt("any price").click();
     await pick("Up to $300");
     await box.press("Enter");
     await page.getByRole("alert").waitFor();
@@ -108,11 +114,11 @@ test("a card already picked is searched, never asked for again", async t => {
 test("Any is an answer: it always closes the choices, and each amount says it is the most to pay", async t => {
     const { page, box, panel, prompt, pick } = await open(t);
     await box.fill("Pikachu 58/102");
-    await prompt("Price?").click();
+    await prompt("any price").click();
     assert.match(await panel.getByRole("button", { name: "Up to $300", exact: true }).innerText(), /up to\s*\$300/i);
     await pick("Any price");
-    assert.equal(await prompt("Price?").getAttribute("aria-expanded"), "false");
-    await prompt("Price?").click();
+    assert.equal(await prompt("any price").getAttribute("aria-expanded"), "false");
+    await prompt("any price").click();
     await pick("Up to $300");
     assert.equal(await box.inputValue(), "Pikachu 58/102 under $300");
     await pick("Any price");
@@ -135,15 +141,15 @@ test("values typed in the price fields stay there, even while they are half type
 test("the choices show the real card, only as the edition it is, and record every version without a picture", async t => {
     const { page, box, panel, peeks, gaps, prompt, pick } = await open(t);
     await box.pressSequentially("Raichu 14/102");
-    await prompt("Edition?").waitFor();
+    await prompt("any edition").waitFor();
     assert.ok(peeks.length <= 2, "typing waits for a pause before looking the card up");
     assert.ok(peeks.every(search => !search.includes("full")), "typing never asks for a paid look");
     // A grade before the edition: the card shows the artwork alone, never another edition's stamp.
-    await prompt("Condition?").click();
+    await prompt("any condition").click();
     await panel.getByRole("button", { name: "PSA", exact: true }).click();
     const width = locator => locator.evaluate(img => parseFloat(img.style.width || "100"));
     assert.ok(await width(panel.locator("img").first()) > 200, "a close-up of the artwork");
-    await prompt("Edition?").click();
+    await prompt("any edition").click();
     await panel.getByRole("button", { name: "Shadowless" }).waitFor();
     const tile = name => panel.getByRole("button", { name, exact: true }).locator("img").first();
     assert.equal(await tile("1st Edition").getAttribute("src"), FIRST);
@@ -156,7 +162,7 @@ test("the choices show the real card, only as the edition it is, and record ever
     gaps.length = 0;
     await pick("Unlimited");
     await box.fill("Gengar 50/88");
-    await prompt("Finish?").click();
+    await prompt("any finish").click();
     await panel.getByText("Same photo, with the shine added.").waitFor();
     await page.waitForTimeout(100);
     assert.deepEqual(gaps.map(gap => [gap.reason, gap.shown, gap.printing.finish]), [["no-source", "drawn-shine", "holo"], ["no-source", "drawn-shine", "reverse-holo"], ["no-source", "drawn-shine", "non-holo"]]);
@@ -165,7 +171,7 @@ test("the choices show the real card, only as the edition it is, and record ever
 test("a picture the quick lookup didn't have is never recorded as missing", async t => {
     const { page, box, panel, peeks, gaps, prompt, pick } = await open(t);
     await box.fill("Raichu 14/102");
-    await prompt("Edition?").click();
+    await prompt("any edition").click();
     await pick("Any edition");
     await page.waitForTimeout(100);
     gaps.length = 0;
@@ -174,10 +180,10 @@ test("a picture the quick lookup didn't have is never recorded as missing", asyn
     await page.waitForTimeout(600);
     assert.ok(peeks.at(-1).includes("Pikachu") && !peeks.at(-1).includes("full"));
     assert.deepEqual(gaps, []);
-    await prompt("Condition?").click();
+    await prompt("any condition").click();
     await page.waitForTimeout(100);
     assert.ok(!peeks.at(-1).includes("full"), "wear shows no card, so it looks no further");
-    await prompt("Edition?").click();
+    await prompt("any edition").click();
     await panel.getByRole("button", { name: "Unlimited", exact: true }).locator("img").first().waitFor();
     await page.waitForTimeout(100);
     assert.deepEqual(gaps.map(gap => [gap.printing.name, gap.printing.edition]), [["Pikachu", "shadowless"]]);
@@ -186,7 +192,7 @@ test("a picture the quick lookup didn't have is never recorded as missing", asyn
 test("a picture that won't load leaves an outline of the same size and is recorded apart", async t => {
     const { page, box, panel, gaps, prompt } = await open(t, { broken: url => url === UNLIMITED });
     await box.fill("Raichu 14/102");
-    await prompt("Edition?").click();
+    await prompt("any edition").click();
     const tile = panel.getByRole("button", { name: "Unlimited", exact: true }), before = await tile.boundingBox();
     await page.waitForFunction(() => !document.querySelector('[data-option="edition"] button[aria-label="Unlimited"] img'));
     assert.deepEqual(await tile.boundingBox(), before, "nothing moves");
@@ -197,9 +203,86 @@ test("a picture that won't load leaves an outline of the same size and is record
 test("signed out, the choices work as outlines and nothing is looked up", async t => {
     const { page, box, panel, peeks, prompt } = await open(t, { signedOut: true, width: 1440, touch: false });
     await box.fill("Raichu Base Set");
-    await prompt("Edition?").click();
+    await prompt("any edition").click();
     await panel.getByRole("button", { name: "Shadowless" }).waitFor();
     await page.waitForTimeout(400);
     assert.equal(await panel.locator("img").count(), 0);
     assert.deepEqual(peeks, []);
+});
+
+test("the set is picked by the card's own picture, and any set is already an answer", async t => {
+    const { page, box, panel, setsAsked, prompt, pick, asked, errors } = await open(t);
+    await box.pressSequentially("Charizard under $90", { delay: 20 });
+    await page.locator("form [data-covers] img").nth(2).waitFor({ state: "attached" });
+    assert.ok(setsAsked.length <= 2, "typing waits for a pause before looking the sets up");
+    await prompt("any set").click();
+    const any = panel.getByRole("button", { name: "Any set All 13" });
+    assert.equal(await any.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await panel.getByRole("button", { name: /^(?:19|20)\d\d to/ }).allInnerTexts(), ["1999 to 2003", "2004 to 2012", "2013 to 2019", "2020 to 2023", "2024 to now"]);
+    await pick("1999 to 2003");
+    await pick("Base Set 1999");
+    assert.equal(await box.inputValue(), "Charizard under $90 Base Set");
+    assert.equal(await page.locator('[aria-controls="search-option-panel"][aria-expanded="true"]').count(), 0, "one tap and it is done");
+    assert.equal(await page.locator("form [data-covers] span[aria-hidden] img").count(), 1, "the fan becomes the one card");
+    // The way back is the same kind of tap.
+    await page.locator("form button[data-kind=printing]").press("Enter");
+    await any.click();
+    assert.equal(await box.inputValue(), "Charizard under $90");
+    await prompt("any set").waitFor();
+    // The card in the picture is the card that is searched.
+    await prompt("any set").click();
+    await pick("1999 to 2003");
+    await pick("Team Rocket Dark Charizard 2000");
+    assert.equal(await box.inputValue(), "Dark Charizard under $90 Team Rocket");
+    await box.press("Enter");
+    await page.getByRole("alert").waitFor();
+    assert.equal(asked.at(-1).input, "Dark Charizard under $90 Team Rocket");
+    assert.deepEqual(errors, []);
+});
+
+test("part of a set's name, its code, a misspelling or a number finds the set", async t => {
+    const { page, box, panel, prompt } = await open(t);
+    await box.fill("Charizard");
+    await prompt("any set").click();
+    const field = page.locator("input[name=card-set]"), rows = () => panel.locator("li").allInnerTexts().then(all => all.map(text => text.split("\n")[0]));
+    await panel.locator("[data-any] img").first().waitFor({ state: "attached" });
+    for (const [typed, found] of [["leg", ["Legendary Collection"]], ["OBF", ["Obsidian Flames"]], ["evolutoins", ["Evolutions"]], ["4/130", ["Base Set 2"]], ["151", ["151"]], ["nothing here", ["Use “nothing here”"]]]) {
+        await field.fill(typed);
+        assert.deepEqual(await rows(), found, typed);
+    }
+    await field.fill("4/102");
+    assert.deepEqual(await rows(), ["Base Set", "Celebrations: Classic Collection"]);
+    await field.press("Enter");
+    assert.equal(await box.inputValue(), "Charizard Base Set 4/102", "Enter takes the first match and doesn't search");
+    // A set the box can't read back is kept beside the words, never lost.
+    await page.locator("form button[data-kind=printing]").press("Enter");
+    await field.fill("celeb");
+    await panel.locator("li button").first().click();
+    assert.equal(await box.inputValue(), "Charizard");
+    await prompt("Printing Celebrations: Classic Collection 4/102").waitFor();
+});
+
+test("the set fills itself in when the words fit only one, and Any set opens it again", async t => {
+    const { page, box, panel, prompt, asked } = await open(t);
+    await box.fill("1999 charizard");
+    await prompt("Set Base Set").click();
+    assert.equal(await box.inputValue(), "1999 charizard", "their own words are left alone");
+    assert.equal(await panel.getByRole("button", { name: "Base Set 1999", exact: true }).getAttribute("aria-pressed"), "true");
+    await panel.getByRole("button", { name: /^Any set/ }).click();
+    await prompt("any set").waitFor();
+    await box.fill("2000 charizard");
+    await prompt("any set").waitFor();
+    await box.fill("charizard 4/130");
+    await prompt("Set Base Set 2").waitFor();
+    await box.fill("1999 charizard");
+    // A set from another year replaces the year that would rule it out.
+    await prompt("any set").click();
+    await panel.getByRole("button", { name: "2013 to 2019" }).click();
+    await panel.getByRole("button", { name: "Evolutions 2016", exact: true }).click();
+    assert.equal(await box.inputValue(), "charizard Evolutions");
+    await box.fill("charizard 4/130");
+    await prompt("Set Base Set 2").waitFor();
+    await box.press("Enter");
+    await page.getByRole("alert").waitFor();
+    assert.equal(asked.at(-1).defaults.set, "Base Set 2", "what is shown is what is searched");
 });

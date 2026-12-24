@@ -63,7 +63,7 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     // The details "+ Add" brings in close on Back too, after any choices opened from them.
     await tab("Find").click(); await on("Find");
     await page.getByRole("button", { name: "Add a detail" }).click();
-    const edition = page.getByRole("button", { name: "Edition?", exact: true });
+    const edition = page.getByRole("button", { name: "any edition", exact: true });
     await edition.click();
     assert.equal(await back(), true); await on("Find");
     assert.equal(await edition.getAttribute("aria-expanded"), "false");

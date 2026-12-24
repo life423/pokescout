@@ -44,7 +44,7 @@ test("Find keeps a collector's condition and lands only newly kept photos on the
         const brand = page.getByRole("heading", { name: "Pokescout", exact: true });
         await brand.waitFor();
         assert.equal(await brand.evaluate(el => getComputedStyle(el).animationName), "none");
-        const condition = page.getByRole("button", { name: /^Condition/ }).first();
+        const condition = page.locator("form button[data-kind=condition]");
         await page.getByRole("button", { name: "Add a detail" }).click();
         await condition.click();
         const group = page.locator('[data-option="condition"]');

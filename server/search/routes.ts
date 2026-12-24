@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { EbayError, EbayAuthenticationError, ebayRateLimited, rateLimitMessage } from "../ebay/api.ts";
 import { ebayBudgetFailure } from "../ebay/daily-budget.ts";
 import { StorageUnavailableError } from "../storage/config.ts";
 import { searchCards, SearchInputError, getSearchListingDetails } from "./card-search.ts";
 import { prepareCardSearch } from "./plan.ts";
 import { cardPeek } from "./card-peek.ts";
+import { cardSets } from "./card-sets.ts";
 import { rateLimit } from "../lib/hardening.ts";
 import { SearchInterpretationError } from "./interpret.ts";
 import { aiSpending, aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
@@ -22,13 +23,13 @@ import { createKeyedLock } from "../lib/keyed-lock.ts";
 /** How long one connection follows a search. Azure ends a request after about four minutes. */
 const FOLLOW_MS = 180_000;
 
-export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek,
+export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search = searchCards, prepare = prepareCardSearch, details = getSearchListingDetails, chat = askListingQuestion, peek = cardPeek, sets = cardSets,
     spending = id => aiSpending.summary(id), ebayCalls = id => withProviderContext({ searchId: id }, async () => (await browseSearchAllowance())?.used ?? 0), run, access }: {
     spending?: (searchId: string) => Promise<{ settledUsd: number; heldUsd: number }>;
     /** eBay Browse calls this search has used against the 5,000-a-day limit. */
     ebayCalls?: (searchId: string) => Promise<number>;
     shutdownSignal?: AbortSignal; followMs?: number; search?: typeof searchCards; prepare?: typeof prepareCardSearch;
-    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; chat?: typeof askListingQuestion;
+    details?: typeof getSearchListingDetails; peek?: typeof cardPeek; sets?: typeof cardSets; chat?: typeof askListingQuestion;
     run?: Partial<SearchRunDependencies>; access?: SearchAccess } = {}) {
     const router = Router();
     const runs = createSearchRuns({ search, ...run }, shutdownSignal);
@@ -94,19 +95,22 @@ export function cardSearchRoutes({ shutdownSignal, followMs = FOLLOW_MS, search 
     });
     // The card in the search box, for the pictures in its choices. Those are extras, so a failure is just no card.
     const peeks = rateLimit({ windowMs: 60_000, max: 120 }), fullPeeks = rateLimit({ windowMs: 60_000, max: 20 });
-    router.get("/peek", (req, res, next) => (req.query.full ? fullPeeks : peeks)(req, res, next), async (req, res) => {
+    const extra = (path: string, limit: RequestHandler, wait: (req: Request) => number, answer: (req: Request, signal: AbortSignal) => Promise<object>, none: object) => router.get(path, limit, async (req, res) => {
         res.set("Cache-Control", "no-store");
         const gone = new AbortController();
         const leave = () => { if (!res.writableEnded) gone.abort(); };
         res.once("close", leave);
-        const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(req.query.full ? 15_000 : 6_000), ...(shutdownSignal ? [shutdownSignal] : [])]);
-        try { const card = await waitForRoute(signal, () => peek(req.query, signal)); if (!res.destroyed) res.json({ card }); }
+        const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(wait(req)), ...(shutdownSignal ? [shutdownSignal] : [])]);
+        try { const body = await waitForRoute(signal, () => answer(req, signal)); if (!res.destroyed) res.json(body); }
         catch (error) {
             if (res.destroyed) return;
             if (error instanceof SearchInputError) res.status(400).json({ error: error.message });
-            else res.json({ card: null });
+            else res.json(none);
         } finally { res.off("close", leave); }
     });
+    extra("/peek", (req, res, next) => (req.query.full ? fullPeeks : peeks)(req, res, next), req => req.query.full ? 15_000 : 6_000, async (req, signal) => ({ card: await peek(req.query, signal) }), { card: null });
+    // Every set the named card is in, to choose it by its picture.
+    extra("/sets", rateLimit({ windowMs: 60_000, max: 60 }), () => 10_000, async (req, signal) => ({ cards: await sets(req.query, signal) }), { cards: [] });
     router.post("/interpret", async (req, res) => {
         res.set("Cache-Control", "no-store");
         const cancelled = new AbortController();

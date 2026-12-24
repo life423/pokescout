@@ -8,9 +8,13 @@ import { SHIPPING_DESTINATION_REVISION, SHIPPING_DESTINATION_SAVED } from "./Shi
 import { ZipPrompt } from "./ZipPrompt";
 import { useCardPeek } from "../card-peek.ts";
 import { choiceText, conditionNames, editionLabels, fieldsFromWords, finishLabels, initialSearch as initial, kindFields, type ChoiceKind, type SearchInput } from "../search-fields.ts";
+import { compareCardNumbers } from "../../../shared/card-number.ts";
 import { cardName, readSearchWords, wordFields, wordsFor, withWords } from "../../../shared/search-words.ts";
 import { editionsOf, isTwoEditionSet } from "../../../shared/catalog-photo.ts";
+import { useCardSets } from "../card-sets.ts";
+import { coverImages, onlySet } from "../set-picks.ts";
 import { SearchBox, type SearchPrompt } from "./SearchBox";
+import type { ChosenSet } from "./SetPicks.tsx";
 import { SearchChoices } from "./SearchChoices";
 import { scanSources } from "./ChoiceCard";
 import styles from "./CardSearch.module.css";
@@ -291,7 +295,14 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const written = (kind: ChoiceKind) => words.some(word => word.kind === kind);
     const budgetError = shown.minPrice !== "" && shown.maxPrice !== "" && Number(shown.minPrice) > Number(shown.maxPrice)
         ? "The lower price has to come first." : "";
-    const wantedCard = selectedCard ?? { name: cardName(boxText), set: shown.set, number: shown.number };
+    const searchedName = selectedCard?.name ?? (typing ? cardName(boxText) : form.name);
+    const cardSets = useCardSets(gate?.signedOut || !boxText ? "" : searchedName);
+    // The set fills itself in once the words fit only one. Choosing "Any set" for those words keeps it open.
+    const writtenYear = Number(/\b(?:19|20)\d\d\b/.exec(typing ? withWords(boxText, "printing", "") : "")?.[0]) || undefined;
+    const [keptOpen, setKeptOpen] = useState("");
+    const fillFor = JSON.stringify([searchedName, writtenYear, shown.number]);
+    const filledSet = !selectedCard && !shown.set && keptOpen !== fillFor ? onlySet(cardSets.picks, { year: writtenYear, number: shown.number }) : "";
+    const wantedCard = selectedCard ?? { name: cardName(boxText), set: shown.set || filledSet, number: shown.number };
     // Choices that show the card may look further for its picture. Typing, prices and wear never do.
     const showsCard = openOption === "edition" || openOption === "finish" || openOption === "condition" && shown.grader !== "raw";
     const peek = useCardPeek(gate?.signedOut || !boxText ? null : { name: wantedCard.name, set: wantedCard.set, number: wantedCard.number }, showsCard);
@@ -331,15 +342,38 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     }
     /** A choice made below the box. While the box is the request it becomes a word there, so one line always says it all;
      * once a card is matched, or its set and number are held beside the box, the detail is held beside it too. */
-    function choose(kind: keyof typeof kindFields, changes: Partial<SearchInput>, typed = false) {
-        const next = { ...shown, ...changes }, value = wordsFor(kind, next);
+    function choose(kind: keyof typeof kindFields, changes: Partial<SearchInput>, typed = false, from = boxText) {
+        const next = { ...shown, ...changes };
+        let value = wordsFor(kind, next);
         const beside = [form.set, form.number].some(part => part && !form.name.includes(part)) || kindFields[kind].some(field => form[field] !== initial[field]);
-        const text = withWords(boxText, kind, value);
+        const text = withWords(from, kind, value);
+        if (kind === "printing" && value) {
+            // A set the box can't read back, like one with a number in its name, is held beside it instead.
+            const read = wordFields(readSearchWords(text));
+            if ((read.set ?? "") !== next.set || (read.number ?? "") !== next.number) value = "";
+        }
         if (kind === "condition") picked.current = choiceText(kind, next) || null;
         if (typing && !typed && value && text.length <= 240 && (written(kind) || form.name.trim() && !beside)) { update("name", text); return; }
-        if (typing && written(kind)) update("name", withWords(boxText, kind, ""));
+        if (typing && (written(kind) || from !== boxText)) update("name", withWords(from, kind, ""));
         else if (!typing && boxWords && "text" in boxWords && written(kind) && kind !== "printing") setBoxWords({ ...boxWords, text });
         for (const field of kindFields[kind]) if (field in changes || form[field] !== next[field]) update(field, next[field]);
+    }
+    /** A set picked by its picture. The card in the picture is the one searched, so its name and year come along. */
+    function chooseSet({ set, number, pick }: ChosenSet) {
+        setKeptOpen(set ? "" : fillFor);
+        // A number already given stays when that card is in the set.
+        const kept = number ?? (!pick || pick.cards.some(card => compareCardNumbers(card.number, shown.number) === true) ? shown.number : "");
+        const renamed = pick && !pick.exact ? pick.name : "";
+        let from = boxText;
+        if (pick && typing) {
+            if (writtenYear && writtenYear !== pick.year) from = from.replace(new RegExp(`\\b${writtenYear}\\b\\s*`), "").trim();
+            const at = renamed ? from.toLowerCase().indexOf(searchedName.toLowerCase()) : -1;
+            if (at >= 0) from = from.slice(0, at) + renamed + from.slice(at + searchedName.length);
+        }
+        choose("printing", { set, number: kept }, false, from);
+        // After a search the form already holds every detail, so the next one starts from it and not from the old words.
+        if (pick && !typing) { originalIntent.current = null; if (renamed) setForm(previous => ({ ...previous, name: renamed })); }
+        closeOption();
     }
     function chooseFavorite({ name, number, set, finish }: Favorite) {
         clearReviews();
@@ -405,6 +439,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     if (changedAfterText.current.has(key)) overrides[key] = body[key];
                     else if (manualFields.current.has(key) || key === "grade" || body[key] !== initial[key]) defaults[key] = body[key];
                 }
+                if (filledSet) { defaults.set = filledSet; delete overrides.set; }
                 const understood = await fetch("/api/card-search/interpret", { method: "POST", headers: { "Content-Type": "application/json", "X-Pokemon-Flipper": "1" },
                     body: JSON.stringify({ input: originalIntent.current ? interpretationText(originalIntent.current, body.name) : splitTitle(body.name, titleParts.current).rest, defaults, overrides }), signal: request.signal });
                 const prepared: SearchPlan & { error?: string } = await understood.json();
@@ -728,6 +763,12 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         const value = choiceText(kind, shown) || (["finish", "edition"].includes(kind) && changedAfterText.current.has(kind as "finish") ? `any ${kind}` : "");
         return value || everyPrompt || boxText.trim() && asks[kind] ? [{ kind, label: kind === "printing" && value ? "Printing" : label, value, written: written(kind) }] : [];
     });
+    // A set filled in for them shows as its own chip, even when the number that gave it is a word in the box.
+    const printing = prompts.findIndex(prompt => prompt.kind === "printing");
+    if (filledSet) prompts.splice(Math.max(0, printing), printing < 0 ? 0 : 1, { kind: "printing", label: "Set", value: filledSet, written: false });
+    const coverSet = shown.set || filledSet, anyEdition = shown.edition === "any" || !isTwoEditionSet(coverSet);
+    // A chosen edition shows only a photo known to be that edition.
+    const covers = busy || result ? [] : anyEdition ? coverImages(cardSets.picks, coverSet, shown.number) : (peek.card?.photos[shown.edition as "unlimited"] ?? []).slice(0, 1);
     const showSummary = !busy && Boolean(result && displayedCompletion && freshResults);
     const photoChecked = Object.values(reviewStates).filter(entry => entry.result?.photos.length).length;
     // Once a search starts the heading folds away, so the search box and progress sit at the top at every width.
@@ -774,12 +815,13 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
                     closeOption();
                 }
             }}>
-            <SearchBox boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={prompts} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => update("name", text)}>
+            <SearchBox boxRef={searchBar} fieldRef={searchField} text={boxText} words={words} prompts={prompts} covers={covers} ready={!busy && !result && searchedName.length > 2} open={openOption} onEngage={engage} onOpen={openChoices} onText={text => update("name", text)}>
                 <SearchButton graded={graded} busy={busy} stage={phase} work={{ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount }}
                     partial={completion === "partial" || completion === "limited"} picks={recommendations.length} onStop={cancel} onShowPicks={() => { resultsHeading.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }); resultsHeading.current?.focus({ preventScroll: true }); }} />
             </SearchBox>
             <div className={styles.slide} data-open={openOption ? "true" : undefined}><div className={styles.slideInner} inert={!openOption}>
-                <SearchChoices panelRef={optionPanel} kind={shownOption} onClose={closeOption} shown={shown} card={peek.card} settled={peek.settled} choose={choose} budgetError={budgetError}
+                <SearchChoices sets={{ name: cardSets.picks.find(pick => pick.exact)?.name ?? searchedName.replace(/^./, first => first.toUpperCase()), picks: cardSets.picks, loading: cardSets.loading, chosen: shown.set || filledSet, onPick: chooseSet }}
+                    panelRef={optionPanel} kind={shownOption} onClose={closeOption} shown={shown} card={peek.card} settled={peek.settled} choose={choose} budgetError={budgetError}
                     listingType={listingType} onListingType={chooseListingType} />
             </div></div>
             <div className={styles.terms}>

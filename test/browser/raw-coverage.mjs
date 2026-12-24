@@ -31,7 +31,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
         createRoot(document.getElementById("root")).render(React.createElement(CardSearch, { onShippingSettings() {} }));
     });
     const form = page.locator("form").filter({ has: page.locator("#card-name") });
-    const filter = label => form.getByRole("button", { name: new RegExp("^" + label) }).first();
+    const filter = label => form.getByRole("button", { name: new RegExp("^(?:any )?" + label, "i") }).first();
     const panel = page.locator("#search-option-panel");
     const open = async label => { const button = filter(label); if (await button.getAttribute("data-written")) await button.press("Enter"); else await button.tap(); };
     await form.getByRole("button", { name: /Ships to 12345/ }).waitFor();
@@ -91,8 +91,11 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await page.locator("#card-min-price").fill("");
     assert.equal(await form.locator("#price-range-error").count(), 0);
     await open("Set");
+    await page.locator('input[name="card-set"]').fill("1/102");
+    await panel.getByRole("button", { name: "Use “1/102”" }).tap();
+    await open("Printing");
     await page.locator('input[name="card-set"]').fill("Base Set");
-    await page.locator('input[name="card-number"]').fill("1/102");
+    await page.locator('input[name="card-set"]').press("Enter");
     await open("Printing");
     for (const width of [320, 360, 393, 430, 480, 820, 1440]) await layout(width, "selected");
     await page.setViewportSize({ width: 393, height: 852 });
@@ -100,6 +103,7 @@ test("Find filters fit without sideways scrolling and keep the selections reacha
     await panel.getByRole("button", { name: "Moderately played" }).tap();
     await open("Printing");
     await page.locator('input[name="card-set"]').fill("Scarlet & Violet 151");
+    await page.locator('input[name="card-set"]').press("Enter");
     await open("Printing");
     await layout(360, "long");
     await layout(844, "landscape");
@@ -195,7 +199,7 @@ test("Mint search waits for one photographed printing before reporting a result"
         const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
         await button(/Ships to 12345/).waitFor();
         await page.locator("#card-name").fill("Alakazam");
-        await button(/^Condition/).tap();
+        await page.locator("form button[data-kind=condition]").tap();
         await button("Mint").tap();
         await button("Close options").tap();
         await button("Find deals").tap();
@@ -535,7 +539,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         assert.equal(await page.getByText("Deal comparison complete").count(), 0);
         if (process.env.POKESCOUT_UI_AUDIT === "1")
             await page.locator("main ol").filter({ has: row }).screenshot({ path: "output/raw-rows-" + width + ".png" });
-        const chip = page.getByRole("button", { name: "Condition?" });
+        const chip = page.locator("form button[data-kind=condition]");
         await chip.click({ timeout: 3000 });
         const panel = page.locator("#search-option-panel");
         await panel.getByText(/PSA 9–10/).waitFor({ timeout: 3000 });

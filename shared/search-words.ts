@@ -165,13 +165,14 @@ export function takeSearchWords(text: string): { rest: string; fields: WordField
 
 const price = (value: string | number) => `$${value}`;
 /** The words for a choice, in a form the rules above read back the same way. Empty means no limit. */
-export function wordsFor(kind: WordKind, choice: { edition?: string; finish?: string; grader?: string; grade?: string; condition?: string; minPrice?: string; maxPrice?: string }): string {
+export function wordsFor(kind: WordKind, choice: { set?: string; number?: string; edition?: string; finish?: string; grader?: string; grade?: string; condition?: string; minPrice?: string; maxPrice?: string }): string {
     if (kind === "edition") return { "first-edition": "1st Edition", shadowless: "Shadowless", unlimited: "Unlimited" }[choice.edition!] ?? "";
     if (kind === "finish") return { holo: "Holo", "reverse-holo": "Reverse holo", "non-holo": "Non-holo" }[choice.finish!] ?? "";
     if (kind === "condition") return choice.grader && choice.grader !== "raw" ? `${choice.grader} ${choice.grade}`
         : { mint: "Mint", "near-mint": "Near mint", "mint-or-near-mint": "Mint or near mint", "lightly-played": "Lightly played", "moderately-played": "Moderately played",
             "heavily-played": "Heavily played", damaged: "Damaged", "exclude-damaged": "Not damaged", "lightly-played-or-better": "Lightly played or better",
             "moderately-played-or-better": "Moderately played or better" }[choice.condition!] ?? "";
+    if (kind === "printing") return [choice.set, choice.number].filter(Boolean).join(" ");
     if (kind === "price") return choice.minPrice && choice.maxPrice ? `${price(choice.minPrice)} to ${price(choice.maxPrice)}` : choice.maxPrice ? `under ${price(choice.maxPrice)}` : choice.minPrice ? `over ${price(choice.minPrice)}` : "";
     return "";
 }

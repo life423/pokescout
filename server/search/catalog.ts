@@ -36,7 +36,7 @@ export interface CatalogDependencies {
     preferred?: ((query: CatalogQuery, signal: AbortSignal) => Promise<CatalogResolution | null>) | null;
 }
 
-const BASE = "https://api.tcgdex.net/v2/en/";
+export const BASE = "https://api.tcgdex.net/v2/en/";
 const MAX_CARDS = 8;
 const CARD_PAGE = 81;
 const SET_PAGE = 41;
@@ -47,7 +47,7 @@ const object = (value: unknown): value is RecordValue => value !== null && typeo
 const text = (value: unknown, max = 160): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 const identity = (value: unknown): value is RecordValue => object(value) && text(value.id, 80) && idPattern.test(value.id) && text(value.name);
 
-const defaults: CatalogDependencies = {
+export const catalogDefaults: CatalogDependencies = {
     ready: assertSqlStorageReady,
     read: readCache,
     write: writeCache,
@@ -60,14 +60,14 @@ const defaults: CatalogDependencies = {
     },
 };
 
-function page(path: string, values: Record<string, string>, limit: number): string {
+export function page(path: string, values: Record<string, string>, limit: number): string {
     const url = new URL(path, BASE);
     for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
     url.searchParams.set("pagination:itemsPerPage", String(limit));
     url.searchParams.set("pagination:page", "1");
     return url.href;
 }
-function list(value: unknown): RecordValue[] {
+export function list(value: unknown): RecordValue[] {
     if (!Array.isArray(value) || !value.every(identity)) throw new ProviderError("The card catalog returned invalid card data.");
     return value;
 }
@@ -93,7 +93,7 @@ function exclusiveFinishOf(card: RecordValue, finishes: CatalogCard["finishes"])
         card.variants_detailed.some((variant: unknown) => !object(variant) || variant.type !== type))) return undefined;
     return finishes[0];
 }
-function cardNumber(card: RecordValue, set: RecordValue): string {
+export function cardNumber(card: RecordValue, set: RecordValue): string {
     // official is the printed set size, unlike total (which includes secret rares).
     // Promo and reprint subsets do not reliably print that denominator. Keep their
     // catalog local ID rather than inventing a fraction from the collection size.
@@ -102,7 +102,7 @@ function cardNumber(card: RecordValue, set: RecordValue): string {
     return /^\d+$/.test(card.localId) && !subset && Number.isInteger(official) && official > 0 && official < 1000
         ? `${Number(card.localId)}/${official}` : card.localId;
 }
-function catalogImage(value: unknown, complete: boolean): string | undefined {
+export function catalogImage(value: unknown, complete: boolean): string | undefined {
     if (typeof value !== "string" || value.length > 500) return undefined;
     try {
         const url = new URL(value);
@@ -240,7 +240,7 @@ export const lookupFinishPrinting = createFinishLookup();
 async function resolveCatalogProviders(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal }, scope?: string[]): Promise<CatalogResolution> {
     const preferred = options.preferred === undefined ? process.env.PKMNPRICES_API_KEY?.trim() ? resolvePkmnPricesCatalog : null : options.preferred;
     if (!preferred || !validQuery(query)) return resolveTcgDexCatalog(query, options, scope);
-    const dependencies = { ...defaults, ...options };
+    const dependencies = { ...catalogDefaults, ...options };
     // v5 stores primary artwork first. Reuse previously checked metadata.
     const key = cacheKey(query).replace("tcgdex:search-identity:v1:", "catalog:search-identity:v5:") +
         (scope ? ":sets:" + scope.join(",") : "");
@@ -322,7 +322,7 @@ export async function backupCatalogPhoto(card: CatalogChoice, signal?: AbortSign
  * At most 2 lists + 8 card details + 8 set details, all within one 20s deadline.
  */
 async function resolveTcgDexCatalog(query: CatalogQuery, options: Partial<CatalogDependencies> & { signal?: AbortSignal } = {}, scope?: string[]): Promise<CatalogResolution> {
-    const dependencies = { ...defaults, ...options };
+    const dependencies = { ...catalogDefaults, ...options };
     const empty = (status: CatalogResolution["status"], truncated = false): CatalogResolution => ({ status, candidates: [], truncated });
     // A name alone is looked up once (TCGdex is free). Exactly one printing
     // becomes the selected card; broad names stay unresolved and are settled
