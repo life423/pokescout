@@ -50,6 +50,10 @@
        lighter --error-text, which reads on every surface. */
     --deal: oklch(83% 0.175 168);
     --deal-hover: oklch(78% 0.165 168);
+    /* The best flip's edge, the light around it, and the panel behind what it makes. */
+    --deal-edge: oklch(60% 0.115 168);
+    --deal-glow: oklch(83% 0.175 168 / 0.36);
+    --deal-fill: oklch(29.5% 0.045 172);
     --on-deal: oklch(26% 0.055 168);
     --warning: oklch(80% 0.16 90);
     --error: oklch(66% 0.17 22);
