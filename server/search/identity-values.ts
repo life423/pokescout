@@ -71,12 +71,14 @@ export function conflicts(field: IdentityField, a: string, b: string): boolean {
     if (field === "number") return compareCardNumbers(a, b) === false;
     return !same(field, a, b);
 }
-/** Whether two readings of one listing can't both be right. A card's copyright and release years differ, and eBay's details often say 1999 for
- * a card its seller titles 2000. Only years far apart, such as a 1999 card and its 2021 reprint, disagree. */
+/** Whether two readings of one listing can't both be right. A card's copyright and release years differ, and eBay's details often say 1999 for a
+ * card its seller titles 2000. Years more than four apart disagree, such as a 2016 card and its 2021 reprint. A range such as 1995-2000 is one reading. */
 export function disagree(field: IdentityField, a: string, b: string): boolean {
     if (field !== "year") return conflicts(field, a, b);
-    const years = (value: string) => (value.match(/\b(?:19|20)\d\d\b/g) ?? []).map(Number);
-    const left = years(a), right = years(b);
-    if (!left.length || !right.length) return conflicts(field, a, b);
-    return !left.some(one => right.some(other => Math.abs(one - other) <= 10));
+    const span = (value: string) => {
+        const years = (value.match(/\b(?:19|20)\d\d\b/g) ?? []).map(Number);
+        return years.length ? { from: Math.min(...years), to: Math.max(...years) } : null;
+    };
+    const left = span(a), right = span(b);
+    return left && right ? Math.max(left.from - right.to, right.from - left.to) > 4 : conflicts(field, a, b);
 }

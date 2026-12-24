@@ -421,7 +421,11 @@ function titleReadings(title: string): Reading[] {
     };
     add("edition", /\b(?:(?:1st|first)[ -]+edition|shadowless|unlimited)\b/gi);
     add("finish", TITLE_FINISH);
-    add("year", /\b(?:19|20)\d{2}\b/g);
+    // "1995-2000" is the card's own copyright line, one reading and not two years that disagree.
+    const ranges = [...title.matchAll(/\b((?:19|20)\d{2})\s*[-\u2013\/]\s*((?:19|20)\d{2})\b/g)].filter(([, from, to]) => Number(to) >= Number(from) && Number(to) - Number(from) <= 10);
+    for (const [range] of ranges) observations.push({ field: "year", value: range, source: "title", photoIndex: null, evidence: range });
+    for (const match of title.matchAll(/\b(?:19|20)\d{2}\b/g)) if (!ranges.some(range => match.index >= range.index && match.index < range.index + range[0].length))
+        observations.push({ field: "year", value: match[0], source: "title", photoIndex: null, evidence: match[0] });
     for (const match of title.matchAll(/\b[a-zA-Z-]*\d+[a-zA-Z]*\s*\/\s*[a-zA-Z-]*\d+[a-zA-Z]*\b/g))
         observations.push({ field: "number", value: match[0], source: "title", photoIndex: null, evidence: match[0] });
     return observations;

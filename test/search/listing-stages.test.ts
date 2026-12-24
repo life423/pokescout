@@ -1133,7 +1133,11 @@ test("a PSA label that says Pokemon Rocket is a Team Rocket card", async () => {
     const dated = (titleYear: string, detailYear: string) => review(rocket(["Team Rocket"], "1ST EDITION", "printed"), "first-edition",
         { title: `Dark Raichu Holo #83 1st Edition Team Rocket ${titleYear} PSA 8`, aspects: { Set: "Team Rocket", "Year Manufactured": detailYear } });
     assert.equal((await dated("2000", "1999")).eligibleForComparison, true);
-    assert.equal((await dated("2021", "1999")).verdict, "conflicting-evidence");
+    // A title can quote the whole copyright line, and a year copied from it is not another card.
+    for (const [title, detail] of [["1995-2000", "1999"], ["1999/2000", "2000"], ["1995-2000", "2002"], ["2000", "2004"]] as const)
+        assert.equal((await dated(title, detail)).eligibleForComparison, true, title + " / " + detail);
+    for (const [title, detail] of [["2021", "1999"], ["2016", "2021"], ["2021", "2016"], ["1999-2021", "1999"], ["1995-2000", "2016"]] as const)
+        assert.equal((await dated(title, detail)).verdict, "conflicting-evidence", title + " / " + detail);
     assert.equal((await review(rocket(["2004 Pokemon EX Team Rocket Returns"], "1ST EDITION", "printed"), "first-edition")).eligibleForComparison, false);
 });
 
