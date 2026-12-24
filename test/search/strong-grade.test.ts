@@ -84,11 +84,13 @@ test("the seller's title only says which copies are graded first in a search for
         assert.equal(sellerSaysOutside(title, null, { condition }), outside, `${title} ${condition}`);
 });
 
-test("a 9 with one trace of wear is kept as a near mint 8, not thrown away", () => {
-    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needs spotless corners.
+test("a 9 with one trace of wear stays a 9, and a grade that fails the final check is never replaced with another", () => {
+    // Nidoking 11/102, December 23: the cheapest near mint copy lost its grade, because a Mint copy needed spotless corners.
     const nine = reading("mint", 9); nine.findings = nine.findings.map(item => item.area === "corners" ? { ...item, severity: "trace" as never } : item);
     const kept = withStrongGrade(checked(), criteria("near-mint"), nine, [2, 1]);
-    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [8, 8.5, "near-mint", true]);
+    assert.deepEqual([kept.conditionAssessment!.grade, kept.conditionAssessment!.cgcGrade, kept.conditionAssessment!.condition, kept.eligibleForComparison], [9, 9.5, "mint", true]);
+    const hidden = { ...nine, findings: nine.findings.filter(item => item.area !== "edges") };
+    assert.equal(withStrongGrade(checked(), criteria("near-mint"), hidden, [2, 1]).conditionAssessment!.grade, null, "edges never described");
     assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
 });
 
@@ -178,7 +180,15 @@ test("a copy that looks near mint from its front and back is graded again from a
     // Nothing more to see, or already worn: one paid look.
     assert.equal((await run(checked(), clean)).sent.length, 1);
     assert.equal((await run(many, { status: "graded", assessment: reading("lightly-played", 6, "moderate") })).sent.length, 1);
-    // A second look that fails or gives no grade leaves the first grade.
+    // Better than the first check, which saw wear in a photo the grader wasn't sent: look at that one, or keep the first grade.
+    const worse = reading("moderately-played", 4, "moderate", 2, 1); worse.findings[4]!.photoIndices = [5];
+    const worn = { ...many, conditionAssessment: worse }, six = { status: "graded", assessment: reading("lightly-played", 6, "moderate") };
+    const raised = await run(worn, six, () => six);
+    assert.deepEqual(raised.sent[1], ["front.jpg", "back.jpg", "close-5.jpg", "close-3.jpg", "close-4.jpg"]);
+    assert.equal(raised.result!.conditionAssessment!.grade, 6);
+    assert.equal((await run(worn, six, () => ({ status: "retake", retake: null, assessment: null }))).result, null);
+    assert.equal((await run(worn, { status: "graded", assessment: reading("heavily-played", 3, "moderate") })).sent.length, 1, "a lower grade needs no second look");
+    // A second look that fails or gives no grade leaves the first one, when it had seen the wear.
     for (const second of [() => ({ status: "retake", retake: null, assessment: null }), () => { throw new Error("offline"); }])
         assert.equal((await run(many, clean, second)).result!.conditionAssessment!.grade, 8);
 });

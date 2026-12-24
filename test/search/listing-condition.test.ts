@@ -509,7 +509,11 @@ test("barely visible flaws lower a grade gently and never add up to visible wear
     const finding = (area: string, severity: string, detail = `${area} ${severity}`) => ({ area, severity, detail, photoIndices: [1] }) as ConditionAssessment["findings"][number];
     const all = (severity: string) => ["corners", "edges", "surface", "centering"].map(area => finding(area, severity));
     assert.equal(findingsCeiling([finding("corners", "trace"), finding("edges", "none-visible")]), 9);
-    assert.equal(findingsCeiling([finding("centering", "trace")]), 9);
+    assert.equal(findingsCeiling([finding("centering", "trace")]), 10, "PSA allows a 10 about 55/45");
+    assert.equal(findingsCeiling([finding("corners", "minor", "Slight wear at the top left back corner.")]), 9, "PSA allows a 9 one minor flaw");
+    for (const detail of ["Whitening on two back corners.", "Light wear at the front and back tips."])
+        assert.equal(findingsCeiling([finding("corners", "minor", detail)]), 8, detail);
+    assert.equal(findingsCeiling([finding("corners", "minor", "Slight wear at the top left back corner."), finding("surface", "trace")]), 8, "a second flaw rules out the 9");
     assert.equal(findingsCeiling(all("trace")), 8, "tiny flaws everywhere can still be an 8");
     assert.equal(findingsCeiling(all("minor")), 5, "visible wear everywhere keeps its limit");
     assert.equal(findingsCeiling([finding("corners", "minor"), finding("edges", "trace"), finding("surface", "trace")]), 8, "one visible flaw keeps the same limit beside tiny ones");

@@ -224,6 +224,12 @@ function distributedWear(findings: ConditionAssessment["findings"]) {
 /** Conservative product ceiling from the assessment's own area findings.
  * Multiple independently cited worn areas reduce confidence in a high grade;
  * this is an app safeguard, not an official grading-company formula. */
+/** The only wear reported is one light flaw in one place. PSA allows a 9 that much. */
+function oneSmallFlaw(findings: ConditionAssessment["findings"]): boolean {
+    const worn = findings.filter(f => ["corners", "edges", "surface"].includes(f.area) && !["none-visible", "unassessable"].includes(f.severity));
+    return worn.length === 1 && worn[0]!.area !== "edges" && worn[0]!.photoIndices.length > 0 &&
+        !/\b(?:corners|edges|scratches|marks|spots|lines|nicks|chips|several|multiple|many|both|all|two|three|four|and|along|across)\b/i.test(worn[0]!.detail);
+}
 export function findingsCeiling(findings: ConditionAssessment["findings"]): number {
     const worst = (area: string) => Math.max(-1, ...findings.filter(item => item.area === area && item.severity !== "unassessable")
         .map(item => ({ "none-visible": 0, trace: 0.5, minor: 1, moderate: 2, major: 3 } as Record<string, number>)[item.severity]!));
@@ -232,9 +238,10 @@ export function findingsCeiling(findings: ConditionAssessment["findings"]): numb
     // Barely visible flaws rule out a perfect card, and several rule out a 9, but they never add up to visible
     // wear: PSA allows a 9 one minor flaw and an 8 the slightest fraying at a corner or two.
     const traces = [...wear, ...sides].filter(level => level === 0.5).length;
-    if (traces || centering === 0.5) ceiling = 9;
+    // Slightly off-center printing (about 55/45) is still within a 10, so on its own it lowers nothing.
+    if (traces) ceiling = 9;
     if (wear.filter(level => level === 0.5).length >= 2) ceiling = 8;
-    if (wear.some(level => level === 1)) ceiling = 8;
+    if (wear.some(level => level === 1)) ceiling = oneSmallFlaw(findings) ? 9 : 8;
     if (wear.filter(level => level >= 1).length >= 2) ceiling = 7;
     if (wear.every(level => level >= 1)) ceiling = 6;
     if (wear.some(level => level === 2)) ceiling = 6;
@@ -286,7 +293,7 @@ function withinFindings(reading: ConditionAssessment, usage: "grade" | "search")
         else if (condition === "near-mint" || condition === "mint") condition = "lightly-played";
     }
     if (condition === "mint" && (!reading.coverage.front || !reading.coverage.back || !reading.coverage.surface ||
-        !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity === "none-visible")) ||
+        !["corners", "edges"].every(area => reading.findings.some(item => item.area === area && item.severity !== "unassessable")) ||
         reading.findings.some(item => ["front", "back"].includes(item.area) && ["minor", "moderate", "major"].includes(item.severity)))) {
         return { ...reading, condition: null, grade: null, confidence: "low",
             ...(Object.hasOwn(reading, "cgcGrade") && { cgcGrade: null }) };
