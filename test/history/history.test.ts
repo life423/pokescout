@@ -20,6 +20,7 @@ import { createFlipSearches } from "../../server/flips/saved.ts";
 import { findRecord, flipRecord, flipSettings, valueRecord, type SavedSearch } from "../../server/history/record.ts";
 import { historyRoutes } from "../../server/history/routes.ts";
 import { PAGE, pastSearches, remember } from "../../server/history/store.ts";
+import { searchPicture } from "../../server/search/past-picture.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const key = (name: string) => sellerKey({ username: name })!;
@@ -280,4 +281,32 @@ test("the condition someone asked for is on the search's line", () => {
     const detail = (criteria: object) => findRecord(uuid(3), data, { status: "complete", note: "", reviews: {}, evaluation: null, groups: [], criteria: { name: "Haunter", set: "Fossil", number: "6/62", ...criteria } } as unknown as WorkflowOutcome, new Date())!.entry.detail;
     assert.equal(detail({ grader: "raw", condition: "near-mint" }), "Fossil · 6/62 · Near mint");
     assert.equal(detail({ grader: "raw", condition: "any" }), "Fossil · 6/62");
+});
+
+test("a Find search that named its card up front still gets its picture, by the edition asked for", async () => {
+    const store = pastSearches(await temp(), undefined, undefined, soon);
+    const data = { searchId: uuid(3), searched: 40, verified: [], candidates: [], shippingDestination: "60601" } as unknown as CardSearchResponse;
+    // The search never sorts listings into printings when the set and number are known, so there are no groups.
+    const save = (n: number, criteria: object) => store.save("me", findRecord(uuid(n), data, { status: "complete", note: "", reviews: {}, evaluation: null, groups: [], criteria: { grader: "raw", ...criteria } } as unknown as WorkflowOutcome, new Date("2026-12-23T18:00:00Z"))!);
+    await save(1, { name: "Growlithe", set: "Base Set", number: "28/102", edition: "unlimited", finish: "non-holo" });
+    await save(2, { name: "Growlithe", set: "Base Set", number: "28/102", edition: "first-edition", finish: "non-holo" });
+    await save(3, { name: "Growlithe" });
+    const peek = async ({ number, full }: { number?: unknown; full?: unknown }) => { assert.equal(full, undefined, "a full look may pay for an AI reading"); return number ? { catalogId: "base1-28", name: "Growlithe", set: "Base Set", number: "28/102", year: 1999, finishes: ["non-holo" as const],
+        art: { url: "https://assets.tcgdex.net/any.webp" }, photos: { unlimited: ["https://images.scrydex.com/u"] }, scans: [] } : null; };
+    const app = express();
+    app.use((req, res, next) => { res.locals.account = { id: String(req.headers["x-me"] ?? "me") }; next(); });
+    app.use("/api/history", historyRoutes({ searches: store, grades: { list: async () => [] }, picture: (criteria, signal) => searchPicture(criteria, signal, peek) }));
+    const listener = app.listen(0, "127.0.0.1");
+    await once(listener, "listening");
+    try {
+        const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+        const get = async (path: string, me = "me") => { const answer = await fetch(base + path, { redirect: "manual", headers: { "x-me": me } }); return [answer.status, answer.headers.get("location")]; };
+        const { entries } = await (await fetch(`${base}/api/history`)).json() as { entries: { id: string; imageUrl: string }[] };
+        const path = (n: number) => entries.find(entry => entry.id === uuid(n))!.imageUrl;
+        assert.deepEqual(await get(path(1)), [302, "https://images.scrydex.com/u"]);
+        assert.deepEqual(await get(path(2)), [404, null], "another edition's picture is never shown for the one asked for");
+        assert.deepEqual(await get(path(3)), [404, null]);
+        assert.deepEqual(await get(path(1), "someone-else"), [404, null]);
+        assert.equal(await searchPicture({ name: "Growlithe", set: "Base Set", number: "28/102" } as Parameters<typeof searchPicture>[0], undefined, peek), "https://images.scrydex.com/u");
+    } finally { listener.close(); }
 });
