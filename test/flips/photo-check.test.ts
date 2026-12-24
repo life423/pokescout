@@ -68,10 +68,10 @@ test("the second look sees only the photo and its lower corners, and nothing of 
     assert.deepEqual([await look("22/82"), await look(null), await look("can't tell"), await look(5)], ["22/82", null, null, null]);
 });
 
-test("a crease only the stronger look finds makes the copy Damaged, and a copy it can't grade isn't shown", async () => {
+test("a crease only the stronger look finds makes the copy Damaged, and a copy it can't grade counts as one condition worse", async () => {
     // As with a Blastoise 2/102: the first look took the crease at its top left corner for glare, three times.
     for (const searchShipping of [4, null]) assert.deepEqual(await passes("holo", { strong: "creased", searchShipping }), ["DMG", 2500, 400], String(searchShipping));
-    assert.equal(await passes("holo", { strong: "ungraded" }), null);
+    assert.deepEqual(await passes("holo", { strong: "ungraded" }), ["MP", 2500, 400]);
 });
 
 test("the stronger look is paid for only when a copy passed everything else and could still turn out worse", async () => {
