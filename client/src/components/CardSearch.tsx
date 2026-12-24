@@ -41,7 +41,7 @@ import { explainPicks, type PickExplanation } from "../pick-explanation.ts";
 import { listingChatReady, selectedReference, interpretationText, photoCheckNote, cardTitle, splitTitle } from "../search-workflow";
 import { applyListingSnapshot, excludedReview, rankOffers, type PrintingGroup, type ReviewEntry, type WorkflowStatus } from "../../../shared/search-pipeline.ts";
 import { usesGradedQueue } from "../../../shared/graded-queue.ts";
-import { pendingSearch, rememberSearch, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
+import { pendingSearch, rememberSearch, resumeLabel, SearchInterrupted, stopSearchRun, streamSearchRun, type SearchRunHandlers } from "../search-run.ts";
 import { type CardSearchRequest, type CardSearchResponse, type SearchListing } from "../../../shared/card-search.ts";
 import type { SearchPlan, CatalogChoice } from "../../../shared/search-plan.ts";
 import { validShippingZip } from "../../../shared/shipping-zip.ts";
@@ -896,7 +896,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
             </button>)}</div>}
         </section>}
         {!busy && !error && !result && resumeId && !gate?.signedOut && knownZip.current !== undefined &&
-            <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>Resume search</button>}
+            <button type="button" className={`${styles.textButton} ${styles.nextStep}`} onClick={() => void resumeSearch()}>{resumeLabel()}</button>}
         {/* Finished searches get a summary rail: beside the results from 1180 px, after them on narrower screens. */}
         {listingType === "auction" && auctions.state.status !== "idle" && auctions.state.request ? <AuctionResults state={auctions.state}
             cardLabel={[resultCriteria?.name ?? form.name, resultCriteria?.number ?? form.number].filter(Boolean).join(" ") + (resultCriteria && resultCriteria.grader !== "raw" ? `, ${resultCriteria.grader} ${resultCriteria.grade}` : `, ${conditionLabel.toLowerCase()}`)}
@@ -922,7 +922,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
         {limitNote && <p className={styles.limitNote} role="status">{limitNote}</p>}
         {error && <div className={styles.error} role="alert"><strong><StatusIcon tone="error" />Search update</strong><p>{error}</p>
             {!busy && <button type="button" className={`${styles.textButton} ${styles.nextStep}`}
-                onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? "Resume search" : "Try search again"}</button>}
+                onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? resumeLabel() : "Try search again"}</button>}
         </div>}
         {result && !choosingPrinting && !(error && !completion && !recommendations.length) && <section className={styles.results} aria-label="Search results">
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>

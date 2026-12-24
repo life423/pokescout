@@ -230,7 +230,7 @@ test("Mint search waits for one photographed printing before reporting a result"
             await page.keyboard.press("Enter");
         } else await option.tap();
         if (width === 448) {
-            await button("Resume search").tap();
+            await page.getByRole("button", { name: /^Resume .*search$/ }).tap();
             await checkPicker();
             assert.equal(await page.getByRole("region", { name: "Search results" }).count(), 0);
             await option.tap();
@@ -475,7 +475,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
             assert.match(await alert.innerText(), /Connection lost/);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             assert.equal(await page.getByText(/No matching listing|No matching offers passed|Try search again/).count(), 0);
-            const resume = alert.getByRole("button", { name: "Resume search" });
+            const resume = alert.getByRole("button", { name: /^Resume .*search$/ });
             if (width < 500) await resume.tap({ timeout: 3000 });
             else await resume.press("Enter", { timeout: 3000 });
             await page.getByText(/0 of 549 listings checked/).first().waitFor({ timeout: 3000 });

@@ -63,10 +63,10 @@ test("a search cut off mid-reply resumes the same search and never offers to rep
         await box.press("Enter");
         await page.getByRole("alert").filter({ hasText: "Connection lost" }).waitFor();
         if (refresh) await mount();
-        await page.getByRole("button", { name: "Resume search", exact: true }).click();
+        await page.getByRole("button", { name: `Resume ${criteria.name} search`, exact: true }).click();
         await page.getByText("The completed photo checks yielded no qualifying deal.").waitFor();
         assert.equal(await page.getByRole("button", { name: "Finish checking" }).count(), 0, "nothing is left to check safely");
-        assert.equal(await page.getByRole("button", { name: "Resume search" }).count(), 0);
+        assert.equal(await page.getByRole("button", { name: /^Resume / }).count(), 0);
         assert.equal(await page.getByText(/search a shorter card name/).count(), 0, "an interrupted search isn't blamed on the card's name");
         assert.equal(await page.getByText(/unresolved|couldn.t verify/i).count(), 0, "unanswered checks stay internal");
         assert.deepEqual(calls, ["new", searchId]);

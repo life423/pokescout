@@ -5,16 +5,22 @@ import type { PrintingGroup, ReviewEntry, SearchRunEvent, StreamHandover, Workfl
 // The server runs every search stage. The browser starts or reattaches to a
 // run and draws its events; it never reviews, ranks or prices listings itself.
 
-const key = "pokescout.pendingSearch";
+const key = "pokescout.pendingSearch", cardKey = "pokescout.pendingSearchCard";
 /** The search to reattach to after a refresh, until it finishes. */
-export function rememberSearch(id: string | null) {
+export function rememberSearch(id: string | null, card = "") {
     try {
-        if (id) sessionStorage.setItem(key, id);
-        else sessionStorage.removeItem(key);
+        if (id) { sessionStorage.setItem(key, id); sessionStorage.setItem(cardKey, card); }
+        else { sessionStorage.removeItem(key); sessionStorage.removeItem(cardKey); }
     } catch { /* Searches still run with browser storage disabled. */ }
 }
 export function pendingSearch() {
     try { return sessionStorage.getItem(key); } catch { return null; }
+}
+/** The button that reattaches to it. After a refresh nothing else on the page says which card it was for. */
+export function resumeLabel(): string {
+    let card: string | null = null;
+    try { card = sessionStorage.getItem(cardKey); } catch { /* the button still works without a name */ }
+    return card ? `Resume ${card} search` : "Resume search";
 }
 
 export interface SearchRunHandlers {
@@ -79,7 +85,7 @@ async function followStream(route: "run" | "run/continue", body: object, handler
                     throw error;
                 }
                 switch (event.type) {
-                    case "batch": rememberSearch(event.data.searchId); handlers.batch(event.data, event.criteria); break;
+                    case "batch": rememberSearch(event.data.searchId, event.criteria.name); handlers.batch(event.data, event.criteria); break;
                     case "phase": handlers.phase(event.phase, event.total); break;
                     case "started": handlers.started(event.listingId); break;
                     case "reviewed": handlers.reviewed(event.listingId, event.entry, event.completed); break;
