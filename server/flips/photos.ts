@@ -95,8 +95,10 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
     if (seen && seen !== "DMG" && said !== "DMG") {
         const { assessment: graded, photos, status } = await strong(known, searchId, signal ?? new AbortController().signal);
         const settled = graded && withStrongGrade(known, criteria, graded, photos).conditionAssessment;
-        shows = settled?.grade ? conditionCode(settled.condition) : null;
-        if (!shows) return no("the stronger check couldn't grade it", { status });
+        // It already tried the listing's other photos. A copy it still can't grade counts as one condition worse than the first check
+        // saw: that check often misses wear, and the copy is then shown only if it would make money even so.
+        shows = settled?.grade ? conditionCode(settled.condition) : WORST_FIRST[WORST_FIRST.indexOf(seen) - 1]!;
+        if (!settled?.grade) logStage(searchId, "photos", { itemId: listingId, strong: status, first: seen, countedAs: shows });
     }
     const condition = shows && WORST_FIRST.find(code => code === shows || code === said)!;
     const found = { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
