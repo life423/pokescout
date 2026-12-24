@@ -380,6 +380,14 @@ export function numberSpellings(number: string): string[] {
     return [...new Set([plain, number])].filter(Boolean);
 }
 
+/** Card Number aspects sellers actually type, including the short collector number. */
+export function cardNumberAspectFilter(number: string): string {
+    const short = number.match(/(?:^|[^\d])0*(\d+[a-z]?)\s*\//i)?.[1] ?? number.match(/^#?0*(\d+[a-z]?)$/i)?.[1];
+    const values = [...new Set([...numberSpellings(number), short, number].filter((value): value is string => Boolean(value)))]
+        .map(value => value.replace(/\|/g, "\\|"));
+    return `categoryId:183454,Card Number:{${values.join("|")}}`;
+}
+
 export async function runCardSearch(request: Required<CardSearchRequest>, dependencies: SearchDependencies, signal?: AbortSignal, onBatch?: (batch: CardSearchResponse) => Promise<void>, byCardNumber = false): Promise<CardSearchResponse> {
     const started = performance.now();
     signal?.throwIfAborted();
@@ -544,6 +552,30 @@ export async function runCardSearch(request: Required<CardSearchRequest>, depend
             // edition. The workflow may stop here only after checking the photos or a limit.
             if (dependencies.shouldBroaden && !await dependencies.shouldBroaden()) break;
         } else if (items.length < SEARCH_PAGE_SIZE || response.total && (broadPage + 1) * SEARCH_PAGE_SIZE >= response.total) break;
+    }
+    // Keyword pages miss US titles that put the collector number only in item specifics.
+    // Spend a leftover Browse call on the Card Number aspect when the keyword pages finished early.
+    if (!byCardNumber && mixedRaw && !firstEdition && request.number && !partial && pages < SEARCH_QUERY_LIMIT) {
+        signal?.throwIfAborted();
+        const pageParameters = new URLSearchParams(parameters);
+        pageParameters.set("q", request.name);
+        pageParameters.set("aspect_filter", cardNumberAspectFilter(request.number));
+        pageParameters.set("offset", "0");
+        attempts++;
+        try {
+            const response = await dependencies.search(pageParameters, signal);
+            signal?.throwIfAborted();
+            pages++;
+            const items = (response.itemSummaries ?? []).slice(0, SEARCH_PAGE_SIZE);
+            for (const item of items) if (!unique.has(item.itemId)) unique.set(item.itemId, item);
+            if (Number.isSafeInteger(response.total) && response.total! >= 0) totalFound = Math.max(totalFound, response.total!);
+            if (onBatch) await onBatch(snapshot());
+        } catch (error) {
+            signal?.throwIfAborted();
+            if (!pages) throw error;
+            partial = true;
+            partialReason = error instanceof StorageUnavailableError ? "storage" : ebayRateLimited(error) ? "ebay-rate-limited" : ebayBudgetFailure(error) ? "ebay-budget" : "ebay-page-failed";
+        }
     }
     return snapshot();
 }

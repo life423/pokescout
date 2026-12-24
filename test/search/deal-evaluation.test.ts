@@ -306,7 +306,7 @@ test("one-sided galleries and repeated front shots cannot support a purchase rec
     }
 });
 
-test("the fresh seller label reaches the buyer without changing the photo grade", async () => {
+test("the fresh seller label reaches the buyer and a Heavily Played declaration caps the Find grade", async () => {
     const copy = listing(1, 34.10);
     const f = fixture([copy], [5], { finalist: async () => ({ ...copy, cardCondition: "Heavily played (Poor)" }) });
     const result = await f.evaluate(request([id(1)]));
@@ -1744,29 +1744,50 @@ function labelledPicks(labels: string[], order: number[], deterministic = false)
     return { ...f, checked, run: () => f.evaluate(request(order.map(id))) };
 }
 
-test("the seller's condition words never change the order of the picks", async () => {
-    const hp = "Heavily played (Poor)", lp = "Lightly played (Excellent)";
-    const run = async (labels: string[], prices: number[], deterministic: boolean, title = "") => {
+test("Near Mint and Lightly Played seller claims never raise a grade or change pick order", async () => {
+    const lp = "Lightly played (Excellent)", nm = "Near mint or better";
+    const run = async (labels: string[], prices: number[], deterministic: boolean) => {
         const f = labelledPicks(labels, labels.map((_, i) => i + 1), deterministic);
         for (const [i, row] of f.rows.entries()) {
             row.price = prices[i]!;
-            if (!i) row.title += title;
+            row.cardCondition = labels[i]!;
             const saved = f.reviews.get(row.id)!;
             saved.refreshedTerms!.price = saved.refreshedTerms!.total = row.price;
             saved.sourceFingerprint = listingSourceFingerprint(row);
         }
         return (await f.run()).recommendations;
     };
-    // An exact tie, and a cheaper copy its seller marks down, with the app grading every copy the same.
     for (const prices of [[1.49, 1.49, 1.49], [1.49, 2.49, 3.49]]) for (const deterministic of [false, true]) {
         const plain = (await run([lp, lp, lp], prices, deterministic)).map(p => p.listingId);
         assert.equal(plain.length, 3);
-        for (const labels of [[hp, lp, lp], [lp, hp, lp], [hp, hp, lp]]) {
+        for (const labels of [[nm, lp, lp], [lp, nm, lp], [nm, nm, lp]]) {
             const picks = await run(labels, prices, deterministic);
             assert.deepEqual(picks.map(p => p.listingId), plain);
-            // The label itself still reaches the page, for reference.
             for (const pick of picks) assert.equal(pick.sellerCondition, labels[[1, 2, 3].findIndex(n => id(n) === pick.listingId)]);
         }
-        assert.deepEqual((await run([lp, lp, lp], prices, deterministic, " HP")).map(p => p.listingId), plain);
     }
+});
+
+test("Pichu: a seller-declared Heavily Played UK copy cannot outrank sharper US LP or MP deals", async () => {
+    const uk = { ...listing(1, 63.97), shipping: 16.39, cardCondition: "Heavily played (Poor)",
+        seller: { username: "uk-hp", feedbackPercentage: 100, feedbackScore: 403 } };
+    const usLp = { ...listing(2, 79.99), shipping: 5.77, cardCondition: "Lightly played (Excellent)",
+        seller: { username: "us-lp", feedbackPercentage: 99.9, feedbackScore: 800 } };
+    const usMp = { ...listing(3, 57.50), shipping: 5.83, cardCondition: "Moderately played (Very good)",
+        seller: { username: "us-mp", feedbackPercentage: 99.8, feedbackScore: 500 } };
+    const rows = [uk, usLp, usMp];
+    const f = fixture(rows, [6, 6, 5], { rawBands: [],
+        select: async () => ({ picks: [pick(uk.id), pick(usLp.id, "quality-for-price", uk.id), pick(usMp.id, "quality-for-price", uk.id)] }) });
+    for (const [i, row] of rows.entries()) {
+        const saved = f.reviews.get(row.id)!;
+        saved.refreshedTerms = { price: row.price, shipping: row.shipping, total: Math.round((row.price! + row.shipping!) * 100) / 100,
+            shippingDestination: "76133", checkedAt: at, availability: "ACTIVE" };
+        saved.conditionAssessment!.condition = i === 2 ? "moderately-played" : "lightly-played";
+        saved.conditionAssessment!.cgcGrade = i === 2 ? 5 : 6.5;
+        saved.sourceFingerprint = listingSourceFingerprint(row);
+    }
+    const result = await f.evaluate(request(rows.map(row => row.id)));
+    assert.notEqual(result.recommendations[0]?.listingId, uk.id);
+    assert.ok(result.recommendations.some(pick => pick.listingId === usLp.id || pick.listingId === usMp.id));
+    assert.equal(result.recommendations.find(pick => pick.listingId === uk.id)?.sellerCondition ?? uk.cardCondition, "Heavily played (Poor)");
 });

@@ -70,3 +70,36 @@ export function sellerConditionClass(label: string | null | undefined): Conditio
     if (/\bdamaged\b/.test(value)) return "damaged";
     return null;
 }
+
+const CONDITION_RANK: ConditionClass[] = ["mint", "near-mint", "lightly-played", "moderately-played", "heavily-played", "damaged"];
+/** Photo estimates cannot sit above a seller's own Heavily Played or Damaged declaration. */
+const SELLER_CEILING_GRADES = { "heavily-played": { psa: 4, cgc: 4.5 }, damaged: { psa: 3, cgc: 3 } } as const;
+
+export type SellerWearCeiling = keyof typeof SELLER_CEILING_GRADES;
+
+/** A seller's Heavily Played / Damaged declaration is a ceiling, never a grade.
+ * Near Mint and Lightly Played claims cannot raise a photo reading. */
+export function sellerDeclaredCeiling(title: string, condition?: string | null): SellerWearCeiling | null {
+    if (listedAsDamaged(title, condition) || sellerConditionClass(condition) === "damaged") return "damaged";
+    if (sellerConditionClass(condition) === "heavily-played") return "heavily-played";
+    return sellerDamageWarning(title, condition) ? "heavily-played" : null;
+}
+
+type CeilingAssessment = {
+    condition: ConditionClass | null;
+    grade: number | null;
+    cgcGrade?: number | null;
+};
+
+/** Cap a Find photo grade so it cannot be shown or ranked above the seller's HP/Damaged declaration. */
+export function applySellerConditionCeiling<T extends CeilingAssessment>(assessment: T, title: string, condition?: string | null): T {
+    if (!assessment.condition || assessment.grade == null) return assessment;
+    const ceiling = sellerDeclaredCeiling(title, condition);
+    if (!ceiling) return assessment;
+    const nextCondition = CONDITION_RANK.indexOf(assessment.condition) < CONDITION_RANK.indexOf(ceiling) ? ceiling : assessment.condition;
+    const limits = SELLER_CEILING_GRADES[ceiling];
+    const nextGrade = Math.min(assessment.grade, limits.psa);
+    const nextCgc = typeof assessment.cgcGrade === "number" ? Math.min(assessment.cgcGrade, limits.cgc) : assessment.cgcGrade;
+    if (nextCondition === assessment.condition && nextGrade === assessment.grade && nextCgc === assessment.cgcGrade) return assessment;
+    return { ...assessment, condition: nextCondition, grade: nextGrade, ...(assessment.cgcGrade !== undefined && { cgcGrade: nextCgc }) };
+}

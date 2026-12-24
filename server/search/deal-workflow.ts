@@ -9,7 +9,7 @@ import { usesGradedQueue, type GradedEvent, type GradedOutcome } from "../../sha
 import { replaySavedAiOnly } from "../lib/dev-replay.ts";
 import { plainText } from "../../shared/text.ts";
 import { claimsFirstEdition, foreignLanguageTitle, numberInTitle, titleNumberConflict } from "./listing-title.ts";
-import { titleNamesOtherCard } from "./title-screen.ts";
+import { titleHintsForeignLanguage, titleNamesOtherCard } from "./title-screen.ts";
 import { DELIVERY_LOOKUP_CAP } from "../ebay/search-budget.ts";
 
 /** A ceiling needs five cheaper, genuinely near-mint assessed copies. */
@@ -70,7 +70,9 @@ export function prioritizeRawListings(rows: SearchListing[], criteria: CardSearc
     const early = [...within, ...unknown.filter(row => row.price == null || Math.round(row.price * 100) <= upper)]
         .filter(row => namesEarlyPrint(row, criteria)).sort(byLowestCost);
     const first = new Set([...early.filter(row => numberInTitle(row.title).length), ...early]);
-    return [...first, ...[within, unknown, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
+    const ordered = [...first, ...[within, unknown, outside].flatMap(group => orderByPrinting(group.filter(row => !first.has(row)), criteria))];
+    // Japanese copies whose titles also say English still get a photo check, after English-looking titles.
+    return [...ordered.filter(row => !titleHintsForeignLanguage(row.title)), ...ordered.filter(row => titleHintsForeignLanguage(row.title))];
 }
 
 const namesCard = (row: SearchListing, criteria: CardSearchRequest) => row.title.toLowerCase().includes(criteria.name.trim().toLowerCase());

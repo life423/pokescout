@@ -13,6 +13,12 @@ const LANGUAGES = /\b(japanese|japenese|japan|jpn|jap|jp|sv2a|korean|kor|kr|chin
 const ENGLISH = /\b(?:english|eng|inglese)\b/;
 const FOREIGN_SCRIPT = /[\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]/;
 
+/** Scheduling only: a foreign-language hint, including titles that also say English. Photos still decide. */
+export function titleHintsForeignLanguage(title: string): boolean {
+    const text = plainText(title);
+    return Boolean(LANGUAGES.exec(text) || FOREIGN_SCRIPT.test(title));
+}
+
 /** One digit changed, added or left out, as in 11/111 or 124/102 for 10/111 and 24/102. */
 function oneDigitOff(a: string, b: string): boolean {
     const [short, long] = a.length <= b.length ? [a, b] : [b, a];

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerConditionClass, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { applySellerConditionCeiling, sellerConditionClass, sellerDeclaredCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -20,4 +20,21 @@ test("seller labels map to display classes only", () => {
     assert.equal(sellerConditionClass("Lightly played (Excellent)"), "lightly-played");
     assert.equal(sellerConditionClass("Heavily played (Poor)"), "heavily-played");
     assert.equal(sellerConditionClass(null), null);
+});
+
+test("seller HP and Damaged declarations cap a Find grade and never raise one", () => {
+    const lp = { condition: "lightly-played" as const, grade: 6, cgcGrade: 6.5 };
+    const hp = { condition: "heavily-played" as const, grade: 3, cgcGrade: 3.5 };
+    const mp = { condition: "moderately-played" as const, grade: 5, cgcGrade: 5 };
+    assert.equal(sellerDeclaredCeiling("Pichu 12/111 Neo Genesis Holo", "Heavily played (Poor)"), "heavily-played");
+    assert.equal(sellerDeclaredCeiling("Pichu 12/111 Damaged", "Ungraded"), "damaged");
+    assert.equal(sellerDeclaredCeiling("Pichu 30 HP", "Lightly played (Excellent)"), null);
+    assert.deepEqual(applySellerConditionCeiling(lp, "Pichu 12/111", "Heavily played (Poor)"),
+        { condition: "heavily-played", grade: 4, cgcGrade: 4.5 });
+    assert.deepEqual(applySellerConditionCeiling(lp, "Pichu 12/111", "Damaged"),
+        { condition: "damaged", grade: 3, cgcGrade: 3 });
+    assert.deepEqual(applySellerConditionCeiling(hp, "Pichu 12/111", "Heavily played (Poor)"), hp);
+    assert.deepEqual(applySellerConditionCeiling(mp, "Pichu 12/111", "Near mint or better"), mp);
+    assert.deepEqual(applySellerConditionCeiling(mp, "Pichu 12/111", "Lightly played (Excellent)"), mp);
+    assert.deepEqual(applySellerConditionCeiling(lp, "Pichu 12/111", "Near mint or better"), lp);
 });

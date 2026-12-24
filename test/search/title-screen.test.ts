@@ -35,6 +35,7 @@ test("a title that is unclear, mistyped or only mentions another card still gets
         "Dark Raichu 83/82 Gym Challenge 2002", "Dark Raichu [ENG] Ships from JP", "Dark Raichu 1 EDIZIONE - INGLESE", "Dark Raichu 83/82 Ships from DE",
         "Dark Raichu No.083 Team Rocket", "Dark Raichu 83/82 No.026", "carta pokemon Dark Raichu 83/82");
     stay(want("Pichu", "12/111", "Neo Genesis"), "Pichu 39/108 Neo Genesis");
+    stay(want("Pichu", "12/111", "Neo Genesis"), "Pichu 12/111 Neo Genesis Japanese Eng Holo", "Pichu 12/111 Neo Genesis English Japanese");
     stay(want("Umbreon", "80/149", "Sun & Moon"), "Umbreon GX 80/149 Sun & Moon Base Set");
     stay(want("Dark Raichu", "83/82", "Team Rocket", { edition: "first-edition" }), "Dark Raichu 1st Edition 83/82", "Dark Raichu 83/82 Unlimited");
     stay(want("Dark Raichu", "83/82", "Team Rocket", { edition: "any" }), "Dark Raichu 1st Edition 83/82");

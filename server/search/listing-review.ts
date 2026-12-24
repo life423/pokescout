@@ -27,7 +27,7 @@ import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
 import { loadListingImages, safeListingImageUrl, sizedListingImageUrl, FULL_LISTING_PHOTO_LIMIT, REVIEW_PHOTO_RENDITION, TRIAGE_PHOTO_RENDITION, type ListingImage } from "./listing-images.ts";
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
-import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
+import { applySellerConditionCeiling, withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
 import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
 import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
@@ -1089,12 +1089,14 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 // A second look by the same model keeps the stricter of its two grades; a stronger model's grade replaces it.
                 const before = graded.conditionAssessment!;
                 if (!STRONGER_VERIFY && !(fresh.grade < before.grade! || fresh.grade === before.grade && typeof before.cgcGrade === "number" && fresh.cgcGrade < before.cgcGrade)) return graded;
-                if (JSON.stringify(fresh) === JSON.stringify(graded.conditionAssessment)) return graded;
+                const capped = applySellerConditionCeiling(fresh, details.title, details.cardCondition);
+                if (JSON.stringify(capped) === JSON.stringify(graded.conditionAssessment)) return graded;
                 // The re-grade reads full-size renditions of the same photos; the saved evidence keeps the first check's copies.
-                return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: fresh }, savedContext?.photoEvidence ?? photoEvidence);
+                return dependencies.save(searchId, criteria, { ...graded, conditionAssessment: capped }, savedContext?.photoEvidence ?? photoEvidence);
             };
             const finish = async (result: ListingReview, assessment = unknownCondition("Condition has not been reviewed yet."),
                 analysisOutcome: NonNullable<ListingReview["analysisOutcome"]> = "assessed", reviewStage: NonNullable<ListingReview["reviewStage"]> = "identity"): Promise<ListingReview> => {
+                if (!graded) assessment = applySellerConditionCeiling(assessment, details.title, details.cardCondition);
                 const qualitySupported = graded ? Boolean(result.slabLabel) : assessment.condition !== null && Number.isInteger(assessment.grade) &&
                     assessment.grade! >= 1 && assessment.grade! <= 10 && typeof assessment.cgcGrade === "number" && assessment.cgcGrade >= 1 && assessment.cgcGrade <= 10 && Number.isInteger(assessment.cgcGrade * 2) && assessment.findings.some(finding => finding.severity !== "unassessable");
                 const reviewedPhotoCount = result.photos.length;
@@ -1196,6 +1198,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence))
                 return { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms };
             // Condition comes only from the photos: no seller condition wording reaches the AI.
+            // After the photo grade, a seller Heavily Played or Damaged declaration can only cap it.
             const aspects = Object.fromEntries(Object.entries(withoutConditionSpecifics(details.aspects))
                 .filter(([key]) => !graded || !/^(?:cert|certification|certificate)(?: number| no)?$/.test(norm(key)))
                 .slice(0, 60).map(([key, value]) => [key.slice(0, 100), value.slice(0, 300)]));

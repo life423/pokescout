@@ -72,7 +72,7 @@ export function sellerDisclosesSevereDamage(notes: readonly string[]): boolean {
 export function unresolvedEdgeMark(review: ListingReview, title: string, label?: string | null): boolean {
     const assessment = review.conditionAssessment;
     if (!assessment || assessment.confidence === "high" || !sellerDamageWarning(title, label) ||
-        !["lightly-played", "near-mint", "mint"].includes(assessment.condition ?? "")) return false;
+        !["lightly-played", "near-mint", "mint", "heavily-played"].includes(assessment.condition ?? "")) return false;
     return assessment.findings.some(f => f.photoIndices.length > 0 && ["front", "back", "edges", "corners"].includes(f.area) &&
         f.severity !== "none-visible" && f.detail.split(/[.!?;]/).some(part =>
             /\b(?:mark|line)s?\b/i.test(part) && /\b(?:edge|border|corner)s?\b/i.test(part) &&

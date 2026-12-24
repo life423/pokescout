@@ -1538,9 +1538,10 @@ test("raw edition hints ignore contradictory claims, never override price bounds
         const exact = row(10, cue);
         const unknown = { ...row(7, cue), shipping: null, total: null };
         const input = [...ambiguous, unknown, exact];
-        assert.deepEqual(prioritizeRawListings(input, criteria), [unknown, exact, ...ambiguous]);
-        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [unknown, ...ambiguous, exact]);
-        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...ambiguous, unknown, exact], "over the maximum before delivery");
+        const english = ambiguous.filter(row => !/japanese/i.test(row.title)), foreign = ambiguous.filter(row => /japanese/i.test(row.title));
+        assert.deepEqual(prioritizeRawListings(input, criteria), [unknown, exact, ...english, ...foreign]);
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 108 }), [unknown, ...english, exact, ...foreign]);
+        assert.deepEqual(prioritizeRawListings(input, { ...criteria, maxPrice: 105 }), [...english, unknown, exact, ...foreign], "over the maximum before delivery");
     }
 });
 
@@ -1554,6 +1555,13 @@ test("a 1st Edition title without a number goes after the numbered ones and befo
     const scheduled = prioritizeRawListings([silent, questioned, otherCard, otherName, reprint, bare, partial, exactly], target);
     assert.deepEqual(scheduled.slice(0, 3), [partial, exactly, bare]);
     assert.equal(scheduled.length, 8, "nothing is removed");
+});
+
+test("English-looking Pichu titles are checked before Japanese titles that also say English", () => {
+    const criteria = parseCardSearch({ name: "Pichu", number: "12/111", set: "Neo Genesis", edition: "unlimited", grader: "raw" });
+    const us = { ...listing(1), title: "Pichu 12/111 Neo Genesis Holo LP", total: 85.76 };
+    const jp = { ...listing(2), title: "Pichu 12/111 Neo Genesis Japanese Eng Holo", total: 69.03 };
+    assert.deepEqual(prioritizeRawListings([jp, us], criteria).map(row => row.id), [us.id, jp.id]);
 });
 
 test("an incorrect title alone cannot prevent a photographed Pichu from recovering shipping", async () => {

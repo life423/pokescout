@@ -1,6 +1,6 @@
 import { rankRaw, type RawOffer, type SaleBand } from "./raw-rank.ts";
 import { trackMarket } from "../value/market-calibration.ts";
-import { sellerDamageWarning } from "../../shared/condition-wording.ts";
+import { applySellerConditionCeiling, sellerDamageWarning } from "../../shared/condition-wording.ts";
 import { observe, type Observation } from "../db/observations.ts";
 import { finalistForecast, rememberPaidPage, type VerifiedPeer } from "../value/market-evidence.ts";
 import { droppedFinalists } from "../db/search-audit.ts";
@@ -134,9 +134,10 @@ export function passesPhotoChecks(details: ListingDetails, review: ListingReview
     if (criteria.grader === "raw") {
         if (!recommendable(review) || unresolvedEdgeMark(review, details.title, details.cardCondition)) return false;
         // Check the held title before choosing, and repeat on the fresh
-        // finalist details. Seller wording never becomes a photo grade.
+        // finalist details. Seller HP/Damaged words can cap a grade; they never raise one.
+        // Photographed damage is a crease. A seller Damaged label still cannot pass on an optimistic photo reading.
         if ((listedAsDamaged(details.title, details.cardCondition) || sellerDisclosesDamagedCondition(details.conditionNotes))
-            && review.conditionAssessment?.condition !== "damaged") return false;
+            && !review.conditionAssessment?.findings.some(observedCrease)) return false;
         const notes = [details.title, ...details.conditionNotes];
         // Check both the held title and the full seller disclosure on refresh.
         // A seller statement can veto an optimistic reading, never set a grade.
@@ -235,6 +236,13 @@ function visibleWear(row: Pick<Candidate, "review">, area: string) {
     if (area === "surface" && !a.coverage.surface) return Infinity;
     const cited = a.findings.filter(f => f.area === area && f.photoIndices.some(i => row.review.photos.some(p => p.index === i)));
     return cited.length ? Math.max(...cited.map(f => wear[f.severity])) : Infinity;
+}
+
+/** Find ranking and display use the photo grade after the seller HP/Damaged ceiling. */
+export function cappedFindReview(review: ListingReview, details: Pick<ListingDetails, "title" | "cardCondition">): ListingReview {
+    if (!review.conditionAssessment) return review;
+    const conditionAssessment = applySellerConditionCeiling(review.conditionAssessment, details.title, details.cardCondition);
+    return conditionAssessment === review.conditionAssessment ? review : { ...review, conditionAssessment };
 }
 
 /** Called only on the same pool that passed the regular eligibility checks. */
@@ -489,7 +497,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                             continue;
                         }
                         signal?.throwIfAborted();
-                        const candidate: Candidate = { details, review: saved.review, held };
+                        const candidate: Candidate = { details, review: cappedFindReview(saved.review, details), held };
                         if (criteria.grader !== "raw") {
                             const prior = saved.review.refreshedTerms;
                             if (!prior || prior.shippingDestination !== destination || details.id !== id || saved.review.listingId !== id) continue;
@@ -677,7 +685,7 @@ export function createDealEvaluator(overrides: Partial<Dependencies> = {}) {
                     // A price change needs a new comparison, not an old reason
                     // attached to new terms. Changed photos also need review.
                     if (terms.price !== prior.review.refreshedTerms?.price || terms.shipping !== prior.review.refreshedTerms?.shipping) return null;
-                    const candidate = { details, review: { ...prior.review, refreshedTerms: terms } };
+                    const candidate = { details, review: cappedFindReview({ ...prior.review, refreshedTerms: terms }, details) };
                     if (!current(candidate, criteria, destination, receivedAt.getTime())) return null;
                     checkedOffers.set(pick.listingId, candidate);
                     if (details.cardCondition) pick.sellerCondition = details.cardCondition;

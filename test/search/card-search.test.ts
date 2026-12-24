@@ -95,9 +95,9 @@ test("pagination deduplicates across pages, stops at the final page and honors c
             ? Array.from({ length: 200 }, (_, n) => summary(n)) : [summary(199), summary(200), summary(201)] };
     } });
     const result = await runCardSearch(request, f.dependencies);
-    assert.deepEqual(offsets, ["0", "200"]);
+    assert.deepEqual(offsets, ["0", "200", "0"]);
     assert.equal(result.searched, 202);
-    assert.equal(result.searchesCompleted, 2);
+    assert.equal(result.searchesCompleted, 3);
     const controller = new AbortController(); let calls = 0;
     const cancelled = deps([], { search: async () => { calls++; controller.abort(); return { itemSummaries: Array.from({ length: 200 }, (_, n) => summary(n)) }; } });
     await assert.rejects(runCardSearch(request, cancelled.dependencies, controller.signal), { name: "AbortError" });
@@ -217,7 +217,7 @@ test("ungraded searches ask eBay for a collector number as printed and as the ca
         const target = parseCardSearch({ name, set, number, grader: "raw", finish: "any" });
         const queries: string[] = [];
         await runCardSearch(target, deps([], { search: async params => { queries.push(params.get("q")!); return { itemSummaries: [] }; } }).dependencies);
-        assert.deepEqual(queries, [expected], "both spellings share one request");
+        assert.deepEqual(queries, [expected, name], "both spellings share one request, then a leftover Card Number aspect page");
         assert.equal(target.number, number, "photo checks keep the catalog number");
     }
 });
@@ -321,13 +321,18 @@ test("one relevance query preserves explicit keywords without pretending languag
         assert.equal(parameters.get("limit"), "200");
         assert.equal(parameters.get("category_ids"), "183454");
         assert.equal(parameters.get("sort"), null);
-        assert.equal(parameters.get("aspect_filter"), null);
         assert.equal(parameters.get("filter"), "buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{4000}", "raw searches ask eBay for Ungraded listings only");
-        // Every word is required, so the title needs the name and either the number or the set.
-        assert.equal(parameters.get("q"), "Eevee (51/64,Jungle)", "finish, year and edition are verified from photos, not required in titles");
+        if (calls === 1) {
+            assert.equal(parameters.get("aspect_filter"), null);
+            // Every word is required, so the title needs the name and either the number or the set.
+            assert.equal(parameters.get("q"), "Eevee (51/64,Jungle)", "finish, year and edition are verified from photos, not required in titles");
+        } else {
+            assert.equal(parameters.get("q"), "Eevee");
+            assert.equal(parameters.get("aspect_filter"), "categoryId:183454,Card Number:{51/64|51}");
+        }
         return { itemSummaries: [] };
     } }).dependencies);
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
 });
 
 test("only the explicit maximum item price reaches Browse; total minimum is reserved for fresh quotes", async () => {
@@ -628,6 +633,17 @@ test("a graded search without the set and card number is refused before eBay is 
     let asked = 0;
     await assert.rejects(runCardSearch(parseCardSearch({ ...input, set: "", grader: "PSA", grade: "9" }), deps([], { search: async () => { asked++; return { itemSummaries: [] }; } }).dependencies), /exact printing/);
     assert.equal(asked, 0);
+});
+
+test("a leftover Browse call finds a US title that omitted the collector number and set", async () => {
+    const short = { ...summary(9, 79.99, 5.77), title: "Pichu Holo Unlimited Edition LP" };
+    const f = deps([], { search: async params => {
+        if (params.get("aspect_filter")) return { total: 1, itemSummaries: [short] };
+        return { total: 1, itemSummaries: [{ ...summary(1, 63.97, 16.39), title: "Pichu 12/111 Neo Genesis Holo Rare Holo Unlimited English" }] };
+    } });
+    const result = await runCardSearch(parseCardSearch({ name: "Pichu", number: "12/111", set: "Neo Genesis", finish: "holo", edition: "unlimited", grader: "raw" }), f.dependencies);
+    assert.ok(result.candidates.some(row => row.id === short.itemId && row.title === short.title));
+    assert.equal(result.searchesCompleted, 2);
 });
 
 test("Flareon: keep broad seller wording and reach a $40 holo outside the broad price page", async () => {

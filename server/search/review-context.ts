@@ -11,6 +11,7 @@ import { sameCatalogName } from "../identity/catalog-name.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { identityEvidenceStrength } from "./identity-receipt.ts";
 import { validateConditionAssessment } from "./listing-condition.ts";
+import { applySellerConditionCeiling } from "../../shared/condition-wording.ts";
 
 /** Private proof of downloaded bytes, separate from the AI's inspected sample. */
 export interface ReviewPhotoEvidence { version: 1; photos: { url: string; hash: string }[] }
@@ -155,7 +156,9 @@ export async function readReviewContext(searchId: string, listingId: string): Pr
 export function normalizeSavedCondition(criteria: CardSearchRequest, review: ListingReview): ListingReview {
     const parsed = parseCardSearch(criteria);
     if (parsed.grader !== "raw" || !review.conditionAssessment) return review;
-    const conditionAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search");
+    const photoAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search");
+    const snapshot = review.listingSnapshot;
+    const conditionAssessment = applySellerConditionCeiling(photoAssessment, snapshot?.title ?? "", snapshot?.condition);
     const condition = conditionAssessment.condition;
     const matches = matchesRawCondition(parsed.condition, conditionAssessment);
     return { ...review, conditionAssessment, eligibleForComparison: review.eligibleForComparison && Boolean(condition) && matches };
