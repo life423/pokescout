@@ -27,7 +27,7 @@ import { orbitHandlers, useSearchOrbit } from "./orbit.ts";
 import { foilTilt } from "../../foil.ts";
 import { SearchProgress } from "./SearchProgress";
 import { startCheck, type CheckedPhoto, type PricedListing } from "./search-progress-view";
-import { leftToCheck, searchSpots } from "./cards-to-beat";
+import { keptCopies, leftToCheck, searchSpots } from "./cards-to-beat";
 import { CardsToBeat } from "./CardsToBeat";
 import { copyTerms } from "./leader-facts";
 import { SearchButton } from "./SearchButton";
@@ -765,6 +765,8 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
         return row && copyTerms(row);
     } };
     const incompleteRaw = !graded && (completion === "partial" || completion === "limited" || searchStopped || Boolean(error));
+    const showingStoppedSpots = !busy && freshResults && !displayedCompletion && (canReattach || searchStopped) && checkedPhotos.length > 0 && pricedListings.length > 1;
+    const keptBeforeStop = showingStoppedSpots && keptCopies(checkedPhotos, pricedListings, spots).length > 0;
     const comparedForDisplay = ranked?.compared ?? [];
     const explanations = !pickProvisional && recommendations.length ? explainPicks(recommendations, comparedForDisplay, reviewStates, dealEvaluation?.evaluatedListingIds.length ?? matchedCount) : new Map<string, PickExplanation>();
     // Keep graded alternatives in delivered-price order after label and quote checks.
@@ -974,7 +976,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
                 onClick={() => void (canReattach ? continueWorkflow() : resumeId && !result ? resumeSearch() : search())}>{canReattach || resumeId && !result ? resumeLabel() : "Try search again"}</button>}
         </div>}
         {/* A search that was cut off or stopped keeps what it had, without calling a deal. */}
-        {!busy && freshResults && !displayedCompletion && (canReattach || searchStopped) && checkedPhotos.length > 0 && pricedListings.length > 1 &&
+        {showingStoppedSpots &&
             <div className={styles.finishedSpots}><CardsToBeat spots={spots} listings={pricedListings} photos={checkedPhotos} onOpen={openCopy}
                 left={leftToCheck({ planned: plannedChecks, identified: identifiedCount, matched: matchedCount, assessed: assessedCount, graded, choosing: true })} /></div>}
         {/* A copy that isn't in the list below opens here, right under the cards it was picked from. */}
@@ -984,7 +986,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
             <div className={styles.resultsHeader}><div><h2 ref={resultsHeading} tabIndex={-1}>{busy ? recommendations.length ? graded ? "Verified copies so far" : "Copies that passed so far" : "Comparing current listings" : !freshResults ? "Previous search results" : ranked?.recommendations.length ? completion === "complete" ? "Your best deals" : graded ? "Verified copies" : "Copies that passed" : remaining.length ? "Listings found" : graded ? "No verified match" : incompleteRaw ? "Search incomplete" : form.condition === "mint" ? "No Mint copy passed the checks" : "No matching listing in this search"}</h2><p>{result.query}</p></div><p className={styles.timestamp}>Checked {time(result.checkedAt)}<br />{result.searched} listings scanned · {result.detailChecks} detail checks</p></div>
             {(changed || destinationChanged || !resultCriteria) && <p className={styles.notice} role="status">{destinationChanged ? "Shipping destination changed." : "Your search details have changed."} Search again for updated results.</p>}
             {result.priceRange && <p className={styles.appliedBudget}>Price range: {priceRangeLabel(result.priceRange)} total · before tax</p>}
-            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
+            <p className={styles.resultNotice}>{!freshResults ? "These results belong to the previous search. Search again to compare your updated selection." : ranked?.recommendations.length ? graded ? busy ? "These copies passed the label and shipping checks. Prices may change as we check more offers." : "Matching copies are ranked by price with shipping, before tax." : "Compare the total price and photo-assessed condition. Recommended listings have a current price check." : busy ? "Your best deals appear here once the matching copies are checked." : remaining.length ? "Open a listing to see its seller photos and completed analysis." : graded ? (setAside.length ? "Review the listings set aside below to see why they didn’t qualify." : "No copy of this printing and grade passed every check.") : incompleteRaw ? keptBeforeStop ? "Checking stopped before the best deals were picked. The copies checked so far are above." : "No offer was verified before checking stopped." : result.priceRange ? "No listing matched this card and price range." : "No matching offers passed the photo and price checks."}</p>
             {autoReviewNote && <p className={styles.autoReviewNote}>{autoReviewNote}</p>}
             {/* Keep partial coverage visible even when the completed checks produced picks. */}
             <details className={styles.searchCoverage}><summary>What was checked</summary>

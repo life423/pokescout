@@ -87,6 +87,20 @@ test("Large screens show every page in the bar with no menu; smaller ones keep t
         }
     }
 
+    // Resizing from phone width back across breakpoints keeps the active pill centered on its tab.
+    await page.setViewportSize({ width: 390, height: 900 });
+    await pages.getByRole("button", { name: "Value" }).click();
+    for (const width of [820, 1280, 1440, 900, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForFunction(() => {
+            const nav = document.querySelector('nav[aria-label="Workspace"]');
+            const pill = nav?.firstElementChild, active = nav?.querySelector('[aria-current="page"]');
+            if (!pill || !active) return false;
+            const a = pill.getBoundingClientRect(), b = active.getBoundingClientRect();
+            return Math.abs(a.left - b.left) <= 1.5 && Math.abs(a.width - b.width) <= 1.5;
+        });
+    }
+
     // Laptops: hovering or tabbing to an icon shows its name.
     await page.setViewportSize({ width: 1440, height: 900 });
     const admin = tools.getByRole("button", { name: "Admin", exact: true }), name = admin.locator("span");

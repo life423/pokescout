@@ -77,7 +77,7 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
         for (const name of ["view", "q", "card"]) url.searchParams.delete(name);
         if (flip) { url.searchParams.set("view", "flip"); url.searchParams.set("q", flip); }
         // A card opened from Check value's own start screen is a step too, so Back returns to that screen.
-        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined });
+        if (next !== view || leavesFlip || value && value !== valueSearch.value) pushEntry(url, { view: next, value, card, printing, target, movers: undefined, past: undefined, gradeView: undefined });
         else if (value !== valueSearch.value) window.history.replaceState({ ...entryState(), value, card, printing, target }, "", url);
         if (next === "value" && next === view && !value) setValueStart(count => count + 1);
         if (leavesFlip) setFlipStart(count => count + 1);
