@@ -144,6 +144,20 @@ test("Back closes what's open, then goes back a page, and photos taken for a gra
     await page.waitForFunction(() => !history.state.gradeView);
     await page.goBack(); await on("Value");
 
+    // Leaving My grades for another page and tapping Grade again starts at the photos, so starting over never leaves Grade.
+    await tab("Grade").click(); await on("Grade");
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().waitFor();
+    await tab("Value").click(); await on("Value");
+    await tab("Grade").click(); await on("Grade");
+    await page.getByRole("button", { name: "My grades" }).click();
+    await page.getByRole("button", { name: /Poliwag/ }).first().click();
+    await page.getByRole("button", { name: "Grade another card" }).click();
+    await page.getByRole("button", { name: "My grades" }).waitFor();
+    await page.waitForFunction(() => !history.state.gradeView);
+    await on("Grade");
+    await page.goBack(); await on("Value");
+
     // A refresh stays on the page, with the same way back.
     await start(); await on("Value");
     assert.equal(await back(), true);

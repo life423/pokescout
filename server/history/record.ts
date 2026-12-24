@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { assertCosts, assertTargets } from "../../shared/calculators/costs.ts";
 import { bestCards, cardFlips, FLIP_DEFAULTS, type FlipListing, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
 import type { AuctionEvent, AuctionRequest } from "../../shared/auctions/types.ts";
-import type { CardSearchRequest, CardSearchResponse } from "../../shared/card-search.ts";
+import { conditionNames, type CardSearchRequest, type CardSearchResponse } from "../../shared/card-search.ts";
 import type { HistoryEntry, PastCopy, PastSearch } from "../../shared/history.ts";
 import { mixedPrice, targetLabel, type CardValue } from "../../shared/market-value.ts";
 import { rankOffers, type WorkflowOutcome } from "../../shared/search-pipeline.ts";
@@ -27,8 +27,8 @@ const EDITIONS: Record<string, string> = { "first-edition": "1st Edition", shado
 const FINISHES: Record<string, string> = { "reverse-holo": "Reverse holo", "non-holo": "Non-holo" };
 
 /** What was asked for, in the list's words. */
-const asked = ({ set, number, edition, finish, grader, grade }: CardSearchRequest, card?: { set?: string; number?: string }) =>
-    line(set || card?.set, number || card?.number, EDITIONS[edition ?? ""], FINISHES[finish ?? ""], grader && grader !== "raw" && `${grader} ${grade ?? ""}`.trim());
+const asked = ({ set, number, edition, finish, condition, grader, grade }: CardSearchRequest, card?: { set?: string; number?: string }) =>
+    line(set || card?.set, number || card?.number, EDITIONS[edition ?? ""], FINISHES[finish ?? ""], grader && grader !== "raw" ? `${grader} ${grade ?? ""}`.trim() : condition && condition !== "any" && conditionNames[condition]);
 
 const SETTLED = new Set(["complete", "partial", "limited", "no-eligible", "no-listings"]);
 /** Null while the search still waits for the person to choose a printing. */

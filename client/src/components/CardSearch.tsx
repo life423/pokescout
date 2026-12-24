@@ -119,7 +119,10 @@ export interface SearchGate {
     hint: string | null;
 }
 
-export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find a copy to buy"): filled in and run once. */ startQuery?: string }) {
+/** A past search to run again: every detail as it was asked, and the auction window when it was for auctions. */
+export interface SearchStart { criteria: CardSearchRequest; auctionHours?: number }
+
+export function CardSearch({ onShippingSettings, gate, startQuery, start }: { start?: SearchStart; onShippingSettings: () => void; gate?: SearchGate; /** A search another page asked for (Movers' "Find a copy to buy"): filled in and run once. */ startQuery?: string }) {
     const [form, setForm] = useState(initial);
     const [openOption, setOpenOption] = useState<ChoiceKind | null>(null);
     const lastOption = useRef<ChoiceKind>("condition");
@@ -252,12 +255,19 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     // Coming back from sign-in: fill in the search the visitor typed and run it once.
     const resumed = useRef(false);
     useEffect(() => {
-        const query = startQuery || gate?.resumeQuery;
+        const query = start?.criteria.name || startQuery || gate?.resumeQuery;
         if (!query || gate?.signedOut || resumed.current) return;
         resumed.current = true;
-        setForm(previous => ({ ...previous, name: query }));
+        if (start) {
+            const { criteria, auctionHours } = start, { year, ...details } = criteria, fields = fieldsFor(details);
+            // Without a set or number, the year is what tells one printing from another.
+            setForm({ ...fields, name: year && !fields.set && !fields.number ? `${year} ${query}` : query });
+            // Asked for last time, so nothing read from the name may change them.
+            for (const key of Object.keys(initial) as (keyof SearchInput)[]) if (key !== "name" && fields[key] !== initial[key]) changedAfterText.current.add(key);
+            if (auctionHours) { chooseListingType("auction"); auctionWindow.current = auctionHours; }
+        } else setForm(previous => ({ ...previous, name: query }));
         requestAnimationFrame(() => searchForm.current?.requestSubmit());
-    }, [startQuery, gate?.resumeQuery, gate?.signedOut]);
+    }, [start, startQuery, gate?.resumeQuery, gate?.signedOut]);
     useEffect(() => {
         let active = true;
         let shippingSequence = 0;

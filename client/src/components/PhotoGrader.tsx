@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { entryState, pushEntry } from "../back.ts";
 import { fetchPhotoGradeAllowance, gradeCardPhotos, savePhotoGradeCorrection, type PhotoGradeAllowance, type PhotoGradeResult } from "../api";
 import { canScanCards, imageFiles } from "../photo-capture.ts";
@@ -48,14 +48,16 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
     const [rejected, setRejected] = useState<CapturedShot>();
     const [unresolved, setUnresolved] = useState<GradeReview["unresolved"]>();
     const [notes, setNotes] = useState("");
-    const [phase, setPhase] = useState<"setup" | "grading" | "history" | "result">(() => entryState().gradeView ? "history" : "setup");
+    const [phase, setPhase] = useState<"setup" | "grading" | "history" | "result">("setup");
     const [result, setResult] = useState<PhotoGradeResult | null>(null);
     /** The result on screen was opened from My grades, so Back returns there. */
     const [saved, setSaved] = useState(false);
     const phaseRef = useRef(phase), resultRef = useRef(result), savedRef = useRef(saved);
     phaseRef.current = phase; resultRef.current = result; savedRef.current = saved;
     // My grades and a saved grade are browser history steps too, so Back works in browsers as well as Android.
-    useEffect(() => {
+    // Coming back to this page shows the step its entry names, so the screen and the way back always agree.
+    useLayoutEffect(() => {
+        if (!active) return;
         const back = () => {
             const state = entryState();
             if (state.view && state.view !== "grade") return;
@@ -66,9 +68,9 @@ export function PhotoGrader({ active = true }: { active?: boolean }) {
                 setPhase(resultRef.current && !savedRef.current ? "result" : "setup");
         };
         window.addEventListener("popstate", back);
-        if (entryState().gradeView === "saved") window.history.back();
+        back();
         return () => window.removeEventListener("popstate", back);
-    }, []);
+    }, [active]);
     const [preview, setPreview] = useState<string | null>(null);
     const [camera, setCamera] = useState<ShotKind | null>(null);
     // A new object each time, so repeating the same message brings it back into view.
@@ -266,7 +268,6 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
             <button type="button" className={styles.quiet} onClick={onAgain}>Start over</button>
         </div>
     </div>;
-    const limiting = limitingArea(result.areas);
     return <div className={styles.result}>
         <div className={styles.hero}>
             {front && <GradePhoto className={styles.heroPhoto} src={front} alt="Your card" />}
@@ -282,27 +283,33 @@ function Result({ result, front, retakeName, onRetake, onAgain, onMyGrades }: {
         </div>
         <NotesAnswered answers={result.noteAnswers ?? []} />
         {result.card?.name && <ScanValue result={result} />}
-        <section className={styles.why} aria-labelledby="why-this-grade">
-            <h3 className={styles.whyTitle} id="why-this-grade">Why this grade</h3>
-            <p className={styles.summary}>{result.summary}</p>
-            <ul className={styles.areas}>
-                {result.areas.map(area => {
-                    const severity = area.severity ? SEVERITY[area.severity] : null;
-                    return <li key={area.area} className={styles.area} data-limiting={area.area === limiting || undefined}>
-                        <div className={styles.areaHead}><h4>{AREA_NAMES[area.area]}</h4>
-                            <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
-                        {area.area === limiting && <p className={styles.limiting}>Holding it back</p>}
-                        {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
-                    </li>;
-                })}
-            </ul>
-        </section>
+        <GradeReasons result={result} />
         <p className={styles.fine}>Not an official PSA or CGC grade.{result.reused ? " These photos were graded before, so this one was free." : ""}
             {result.costUsd !== null && ` AI cost ${result.costUsd < 0.01 ? `${(result.costUsd * 100).toFixed(2)}¢` : `$${result.costUsd.toFixed(3)}`}.`}</p>
         {result.savedForTraining && <Training id={result.id} />}
         {result.savedToGrades === false && <p role="alert">Your grade is ready, but it couldn't be saved to My grades.</p>}
         <GradeResultActions onAgain={onAgain} onMyGrades={onMyGrades} saved={result.savedToGrades === true} />
     </div>;
+}
+
+/** Why it got this grade: the grader's summary, then each area of the card. */
+export function GradeReasons({ result }: { result: Pick<PhotoGradeResult, "summary" | "areas"> }) {
+    const limiting = limitingArea(result.areas);
+    return <section className={styles.why} aria-labelledby="why-this-grade">
+        <h3 className={styles.whyTitle} id="why-this-grade">Why this grade</h3>
+        <p className={styles.summary}>{result.summary}</p>
+        <ul className={styles.areas}>
+            {result.areas.map(area => {
+                const severity = area.severity ? SEVERITY[area.severity] : null;
+                return <li key={area.area} className={styles.area} data-limiting={area.area === limiting || undefined}>
+                    <div className={styles.areaHead}><h4>{AREA_NAMES[area.area]}</h4>
+                        <span className={styles.severity} data-tone={severity?.tone ?? "unknown"}>{severity?.label ?? "No notes"}</span></div>
+                    {area.area === limiting && <p className={styles.limiting}>Holding it back</p>}
+                    {area.notes.length > 0 && <ul className={styles.notes}>{area.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+                </li>;
+            })}
+        </ul>
+    </section>;
 }
 
 function Grade({ company, value, main }: { company: string; value: string; main?: boolean }) {
