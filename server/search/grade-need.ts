@@ -75,7 +75,9 @@ export function expected(copy: Prospect, weight: number): Rival {
 /** No grade this copy could get would change the picks, going by the copies graded so far.
  * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
 export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill = true): boolean {
-    let shown = 0, sound = 0, better = 0;
+    let shown = 0, sound = 0, better = 0, usual = 0, cheaper = 0;
+    /** The least a miss usually comes to: a copy that might have been clean often turns out played, not only lightly played. */
+    const miss = Math.min(copy.best - 1, 1);
     for (const other of rivals) {
         if (other.level === null) continue;
         shown += other.weight;
@@ -83,8 +85,11 @@ export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill =
         // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
         const premium = other.level >= copy.best ? 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
         if (other.cents * premium <= copy.cents) better += other.weight;
+        if (other.level >= miss && other.level < copy.best) usual += other.weight;
+        if (other.level >= miss && other.cents <= copy.cents) cheaper += other.weight;
     }
-    if (!copy.claimed && dry >= (copy.longShot || sound >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK)) return true;
+    // A long run of misses says this copy probably misses too. Where such misses can still be picks, it matters if it costs less than those found.
+    if (!copy.claimed && dry >= (copy.longShot || sound >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK) && (copy.longShot || !usual || cheaper >= 1)) return true;
     if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
     return (!fill || sound >= PICKS_WANTED) && better >= copy.rivals;
 }

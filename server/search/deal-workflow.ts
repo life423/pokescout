@@ -384,6 +384,8 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const identities: SearchListing[] = [], conditions: SearchListing[] = [], seen = new Set<string>();
         let producerDone = !options.incoming, active = 0, assessing = 0, completed = 0, nextCondition = false, fatal: unknown, assessmentStarted = false;
         const checking = new Set<SearchListing>();
+        // Copies eBay gave no delivery cost can't be graded or settle another copy until a lookup, so their full checks come last.
+        const unquoted: SearchListing[] = [];
         /** Early grades need the exact card. Otherwise they wait until its printing is settled. */
         const exactCard = () => Boolean(criteria.set && criteria.number);
         let decideBroadening = options.decideBroadening;
@@ -465,6 +467,9 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                 const nextLook = () => take(identities, [...conditions, ...checking]);
                 let listing = nextCondition ? nextCheck() : nextLook(), condition = nextCondition && !!listing;
                 if (!listing) { listing = nextCondition ? nextLook() : nextCheck(); condition = !nextCondition && !!listing; }
+                if (!listing && unquoted.length && producerDone && (!active || active === grading.size && !identities.length && !conditions.length)) {
+                    conditions.push(...unquoted.splice(0)); conditions.sort(byPromise); wake(); continue;
+                }
                 if (!listing) {
                     nothingToStart = true;
                     if (!active) considerBroadPage();
@@ -504,7 +509,10 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
                         if (report.listingSnapshot) { data = applyListingSnapshot(data, report.listingSnapshot); all = [...data.verified, ...data.candidates]; }
                         events.reviewed(listing.id, reviews[listing.id]!, ++completed);
                         if ((criteria.set && criteria.number || groupIdentifiedPrintings(reviews, criteria).length <= 1))
-                        { conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional, ...awaitingDelivery([listing])); conditions.sort(byPromise); }
+                        {
+                            (gradesCopies() && exactCard() ? unquoted : conditions).push(...awaitingDelivery([listing]));
+                            conditions.push(...rankOffers({ ...data, verified: [], candidates: [listing] }, reviews, criteria, false).provisional); conditions.sort(byPromise);
+                        }
                     }
                 } catch (error) { try { failed(listing, error, completed); } catch (error) { fatal = error; } }
                 finally {
