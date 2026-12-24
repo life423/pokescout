@@ -1,7 +1,7 @@
 import { auctionStop } from "../auctions/stops.ts";
 import { sellerKey } from "../db/observations.ts";
 import { cardFlips, FLIP_DEFAULTS, isFlip, PRICED_CARDS, type FlipCard, type FlipMarket, type FlipSettings } from "../../shared/calculators/market.ts";
-import { FLIP_COSTS, RESALE_ROOM } from "../../shared/calculators/costs.ts";
+import { AUCTION_TARGETS, FLIP_COSTS, RESALE_ROOM } from "../../shared/calculators/costs.ts";
 import { MAX_OFFER_DISCOUNT, meetsTargets, mostToPay, saleProceeds } from "../../shared/calculators/flip.ts";
 import { FLIP_CONDITIONS, type FlipCondition } from "../../shared/flips.ts";
 import { isTwoEditionSet } from "../../shared/catalog-photo.ts";
@@ -91,7 +91,7 @@ const endOf = ({ listing }: MatchedListing) => Date.parse(listing.auction?.endsA
 function toPriceAuctions(groups: readonly Group[], wanted: readonly FlipCondition[] = []): { order: Group[]; first: number } {
     const rows = groups.flatMap(group => {
         const copies = new Map([...group.copies].map(([key, matches]) => [key, matches.filter(({ listing }) => listing.auction)]));
-        const near = [true, false].some(stated => (reach({ ...group, copies }, stated, wanted) ?? Infinity) <= 1);
+        const near = [true, false].some(stated => (reach({ ...group, copies }, stated, wanted, AUCTION_TARGETS) ?? Infinity) <= 1);
         return near ? [{ group, ends: Math.min(...[...copies.values()].flat().map(endOf)) }] : [];
     }).sort((a, b) => a.ends - b.ends);
     return { order: rows.map(({ group }) => group), first: Math.min(rows.length, PRICED_CARDS) };
@@ -103,7 +103,7 @@ export function mostAtGuide(guide: number, targets = FLIP_DEFAULTS.targets): num
 const isWanted = (key: ResaleKey, wanted: readonly FlipCondition[]) => !wanted.length || key === "slab" || (wanted as readonly ResaleKey[]).includes(key);
 /** The cheapest copy's delivered price against the most worth paying if the card resold at the catalog's price: under 1 is
  * likely a flip. Null when no copy could be one. The catalog has no slab prices, so slabs rank by the card's own worth. */
-function reach({ entry, copies }: Group, stated: boolean, wanted: readonly FlipCondition[]): number | null {
+function reach({ entry, copies }: Group, stated: boolean, wanted: readonly FlipCondition[], targets = FLIP_DEFAULTS.targets): number | null {
     const ratios = [...copies].flatMap(([key, all]) => {
         const matches = all.filter(match => match.stated === stated);
         if (!matches.length) return [];
@@ -112,7 +112,7 @@ function reach({ entry, copies }: Group, stated: boolean, wanted: readonly FlipC
         // A copy with no stated condition is held as Near Mint; at best it's in the best condition asked for.
         const guide = entry.guide[stated ? key : wanted[0] ?? key];
         if (!guide) return [];
-        const limit = mostAtGuide(guide);
+        const limit = mostAtGuide(guide, targets);
         return limit === null ? [] : [Math.min(...matches.map(({ listing }) => listing.itemCents + (listing.shippingCents ?? 0))) / limit];
     });
     return ratios.length ? Math.min(...ratios) : null;

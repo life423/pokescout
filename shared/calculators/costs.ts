@@ -59,6 +59,9 @@ export const FLIP_COSTS: FlipCosts = {
 
 export const FLIP_TARGETS: FlipTargets = { minProfitCents: 2_000, minReturn: 0.2, sellWithinDays: 90 };
 
+/** Auctions start from lower goals. In saved past sales these let through five where the usual ones let through two, and all five made money. */
+export const AUCTION_TARGETS: FlipTargets = { minProfitCents: 1_000, minReturn: 0.15, sellWithinDays: 90 };
+
 export function assertCents(name: string, value: unknown): asserts value is Cents {
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
         throw new RangeError(`${name} must be a non-negative whole number of cents, got ${String(value)}`);

@@ -116,3 +116,12 @@ test("a batch with nothing to bid on leads to the next one, while its calls fit"
     assert.ok(batches.length > 1);
     assert.equal(none.market.next, `Auctions ending soon ${batches.length + 1}`);
 });
+
+test("an auction that meets the auction goals but not the usual ones is still priced and photo-checked", async () => {
+    // At $200 the usual goals stop at $111.25 delivered and the auction goals at $116.08.
+    const { mostAtGuide } = await import("../../server/flips/run.ts"), { AUCTION_TARGETS } = await import("../../shared/calculators/costs.ts");
+    const usual = mostAtGuide(200)!, looser = mostAtGuide(200, AUCTION_TARGETS)!;
+    assert.ok(looser > usual + 100);
+    const between = auction(1, (looser - 500) / 100, 2), above = auction(2, (looser - 499) / 100, 2);
+    assert.deepEqual((await run([between, above])).checked, [between.itemId]);
+});

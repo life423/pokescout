@@ -1,5 +1,5 @@
 import { auctionBatch, auctionQuery, AUCTION_HOURS } from "../../shared/flips.ts";
-import { FLIP_TARGETS } from "../../shared/calculators/costs.ts";
+import { AUCTION_TARGETS, FLIP_TARGETS } from "../../shared/calculators/costs.ts";
 import { PRICED_CARDS, type FlipMarket } from "../../shared/calculators/market.ts";
 import { EBAY_SEARCH_CALL_CAP } from "../ebay/search-budget.ts";
 import { withShippingDestination } from "../ebay/shipping-destination.ts";
@@ -34,9 +34,9 @@ function auctionsOf(card: FlipCandidate, items: readonly FlipItem[], now: Date, 
         return wanted && listing.auction && guide ? [{ guide, costCents: listing.itemCents + (listing.shippingCents ?? 0), ends: Date.parse(listing.auction.endsAt) }] : [];
     });
 }
-/** The goals each search's log compares, so real auctions show what a looser one would let through. Only the first decides anything. */
-const COMPARED = { goals: FLIP_TARGETS, percent15: { ...FLIP_TARGETS, minProfitCents: 0, minReturn: .15 }, breakEven: { ...FLIP_TARGETS, minProfitCents: 0, minReturn: 0 } };
-const isUnder = ({ guide, costCents }: { guide: number; costCents: number }, targets = FLIP_TARGETS) => costCents <= (mostAtGuide(guide, targets) ?? -1);
+/** The goals each search's log compares, so real auctions show what others would let through. Only the first decides anything. */
+const COMPARED = { goals: AUCTION_TARGETS, usual: FLIP_TARGETS, breakEven: { ...FLIP_TARGETS, minProfitCents: 0, minReturn: 0 } };
+const isUnder = ({ guide, costCents }: { guide: number; costCents: number }, targets = AUCTION_TARGETS) => costCents <= (mostAtGuide(guide, targets) ?? -1);
 
 export async function startEndingAuctions(query: string, searchId: string, signal?: AbortSignal, dependencies: Partial<EndingDependencies> = {}): Promise<FlipSearch> {
     const { popular = popularCards, candidates = popularCandidates, ...given } = dependencies;
