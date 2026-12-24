@@ -26,5 +26,10 @@
 @container place (max-width: 39.99rem) { .price { padding-top: 16px; border-top: 1px solid var(--border-soft); } }
 @container place (min-width: 40rem) { .price { padding-left: 24px; border-left: 1px solid var(--border-soft); } }
 @container place (min-width: 58rem) { .terms { align-self: center; padding-left: 28px; border-left: 1px solid var(--border-soft); } }
-/* With no sales to show, the terms take their place beside the leader. */
-@container place (min-width: 40rem) { .terms[data-alone] { grid-area: sales; display: flex; align-items: center; gap: 24px 40px; padding: 0 0 0 24px; border-top: 0; border-left: 1px solid var(--border-soft); } .terms[data-alone] a { margin: 0; } }
+/* With no sales to show, the terms spread over the whole room beside the leader. */
+@container place (min-width: 40rem) {
+    .terms[data-alone] { grid-area: sales; align-self: stretch; display: flex; align-items: center; gap: 24px 32px; padding: 0 0 0 28px; border-top: 0; border-left: 1px solid var(--border-soft); }
+    .terms[data-alone] dl { flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 16px; } .terms[data-alone] dl > div { display: block; }
+    .terms[data-alone] dd { margin-top: 4px; font-size: var(--text-md); font-weight: 650; } .terms[data-alone] a { flex: none; margin: 0; }
+}
+@container place (min-width: 58rem) { .terms[data-alone] { grid-column: sales-start / terms-end; } }
