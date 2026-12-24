@@ -147,3 +147,14 @@ test("an inspected Shadowless scan shows for Shadowless only, and the page accep
     assert.deepEqual(catalogPhotosForEdition({ ...pikachu, edition: undefined }, "shadowless"), [shown[0]]);
     assert.equal(printingPhoto({ name: "Machop", number: "52/102", set: "Base Set" }, "unlimited"), null, "a card with only a Shadowless scan has no Unlimited one");
 });
+
+test("a card its catalog has no photo of asks the other one, only when it was printed in one edition", async () => {
+    const asked: string[] = [], other = "https://assets.tcgdex.net/en/me/30th/007/high.webp";
+    const backup = async (card: { name: string }) => { asked.push(card.name); return other; };
+    const cherrim = { name: "Cherrim", number: "007/128", set: "ME: 30th Celebration", image: null };
+    assert.equal(await photoForPrinting(cherrim, null, { backup }), other);
+    assert.equal(await photoForPrinting({ ...cherrim, image: stock }, null, { backup }), stock);
+    assert.equal(await photoForPrinting(cherrim, null, { backup: async () => { throw new Error("down"); } }), null);
+    assert.equal(await photoForPrinting({ name: "Parasect", number: "41/64", set: "Jungle", image: null }, "unlimited", { backup }), null, "its edition would be a guess");
+    assert.deepEqual(asked, ["Cherrim"]);
+});

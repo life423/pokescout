@@ -12,6 +12,7 @@ import { getAiUsageContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runVisualStructured } from "../ai/text.ts";
 import { backupCatalogPhoto } from "./catalog.ts";
 import { reprintScan } from "./backup-scans.ts";
+import type { BackupLookup } from "../movers/tcgdex-images.ts";
 import { stampMatch } from "./edition-stamp.ts";
 import { readCache, writeCache } from "../lib/cache.ts";
 import { logWrongEdition, type LogWrongEdition, type WrongEdition } from "./wrong-edition-log.ts";
@@ -137,14 +138,14 @@ export const savedPhotoEdition: PhotoLabel = async (url, set) => photoEdition(aw
  * A set printed once needs no check; on a two-edition set the photo is checked once (saved forever),
  * and each time it shows another edition (or can't be read) that is logged for our own photo table. */
 export async function photoForPrinting(card: { name: string; number: string; set: string; image?: string | null; catalogId?: string; finish?: string },
-    edition: Edition | null | undefined, options: { signal?: AbortSignal; label?: PhotoLabel; log?: LogWrongEdition; where?: WrongEdition["where"]; library?: typeof catalogLibrary } = {}): Promise<string | null> {
+    edition: Edition | null | undefined, options: { signal?: AbortSignal; label?: PhotoLabel; log?: LogWrongEdition; where?: WrongEdition["where"]; library?: typeof catalogLibrary; /** Another catalog to ask when this one has no photo of a card printed in one edition. */ backup?: BackupLookup } = {}): Promise<string | null> {
     const { signal, label = labelCatalogPhoto, log = logWrongEdition, where = "check-value" } = options;
     const reference = (options.library ?? catalogLibrary).lookup(card, referenceEdition(card.set, edition) ?? printingEdition(card.set, edition), card.finish);
     if (reference) return reference.url;
     const known = printingPhoto(card, edition);
     const wanted = printingEdition(card.set, edition);
     if (known) return known;
-    if (!wanted) return reprintScan(card)?.large ?? null;
+    if (!wanted) return reprintScan(card)?.large ?? await options.backup?.({ ...card, tcgplayerId: "" }).catch(() => null) ?? null;
     if (!card.image) return null;
     let shows: Edition | null;
     try { shows = await label(card.image, card.set, signal); }

@@ -12,6 +12,7 @@ import { getProviderContext, withProviderContext } from "../lib/provider-context
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { catalogEdition, pkmnCatalogImage, printedCatalogName, resolvePkmnPricesCatalog } from "../search/pkmnprices-catalog.ts";
 import { labelCatalogPhoto, photoForPrinting, type PhotoLabel } from "../search/catalog-photo-edition.ts";
+import { tcgdexImageLookup, type BackupLookup } from "../movers/tcgdex-images.ts";
 import { logWrongEdition, type LogWrongEdition } from "../search/wrong-edition-log.ts";
 import { resolveCatalog, type CatalogResolution } from "../search/catalog.ts";
 import { createSearchPlanner } from "../search/plan.ts";
@@ -101,7 +102,7 @@ export async function valueCard(request: ValueRequest, signal?: AbortSignal, dep
         const history = band && !request.today && !Object.keys(deps).length && replayMode() === "off"
             ? daySeries(printing, band, graphDay, null, readDays) : undefined;
         // A first look at the catalog photo takes seconds; the sales don't wait for it.
-        const photo = photoForPrinting(printing, printing.edition, { signal, label, log });
+        const photo = photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
         photo.catch(() => {});
         const tcgplayer = parseConditionPrices(detail, printing.variant);
         let opinion = null;
@@ -201,7 +202,7 @@ export async function cardPrices(request: Omit<ValueRequest, "target">, signal?:
         const finish = request.finish ?? (finishes.length === 1 ? finishes[0] : undefined);
         if (!finish) throw new ValueInputError("Choose the card's finish: holo, reverse holo or non-holo.");
         const printing = printingFrom(detail, finish, request.firstEdition);
-        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log });
+        printing.image = await photoForPrinting(printing, printing.edition, { signal, label, log, backup: backupFor(get) });
         return { printing, tcgplayer: parseConditionPrices(detail, printing.variant) };
     });
 }
@@ -263,6 +264,16 @@ export function catalogQueries(card: CardQuery): CardQuery[] {
     return tries.filter(query => { const key = JSON.stringify([query.name.toLowerCase(), query.number, query.set?.toLowerCase() ?? null]); if (seen.has(key)) return false; seen.add(key); return true; }).slice(0, 4);
 }
 
+const tcgdexPhoto = tcgdexImageLookup(), foundPhotos = new Map<string, string>();
+/** TCGdex's free photo of a card the price catalog has none of. The value never waits long for it, and stubbed lookups never ask. */
+const backupFor = (get: typeof pkmnPricesGet): BackupLookup | undefined => get !== pkmnPricesGet || replayMode() !== "off" ? undefined : async card => {
+    const key = JSON.stringify([card.name, card.set, card.number]), found = foundPhotos.get(key);
+    if (found) return found;
+    const asked = tcgdexPhoto(card).then(url => { if (url) foundPhotos.set(key, url); return url; }).catch(() => null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([asked, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 2_000); })]).finally(() => clearTimeout(timer));
+};
+
 /** One choice per catalog record and finish, and a 1st Edition one where the record prices it separately.
  * Each choice shows the record's stock photo only when the photo shows that choice's edition. */
 export async function printingsFromChoices(choices: readonly CatalogChoice[], get = pkmnPricesGet, label: PhotoLabel = labelCatalogPhoto, logWrong: LogWrongEdition = logWrongEdition): Promise<PrintingOption[]> {
@@ -285,7 +296,7 @@ export async function printingsFromChoices(choices: readonly CatalogChoice[], ge
                 ? [standard, { ...base, finish, firstEdition: true, edition: "first-edition" as const }] : [standard];
         });
         return Promise.all(printings.map(async option => ({ ...option,
-            image: await photoForPrinting({ ...base, finish: option.finish, image: choice.image ?? null }, option.edition, { label: once, log }) })));
+            image: await photoForPrinting({ ...base, finish: option.finish, image: choice.image ?? null }, option.edition, { label: once, log, backup: backupFor(get) }) })));
     }));
     return lists.flat();
 }
