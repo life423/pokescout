@@ -2,6 +2,7 @@ import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-s
 import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import { MAX_CLOSE_UPS } from "../../shared/photo-grade.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
@@ -101,6 +102,9 @@ export function otherPhotos(review: ListingReview, [front, back]: [number, numbe
     return rest.length ? [front, back, ...rest.slice(0, EXTRA_PHOTOS)] : null;
 }
 
+/** A copy graded this high is near mint, so all its photos are looked at before it is called one. */
+const NEAR_MINT_GRADE = 7;
+
 /** The same finished check with the strong grade in place of the first one. */
 export function withStrongGrade(review: ListingReview, criteria: CardSearchRequest, graded: ConditionAssessment, photos: readonly number[]): ListingReview {
     const conditionAssessment = { ...graded, findings: graded.findings.map(item => ({ ...item, photoIndices: item.photoIndices.map(index => photos[index - 1]!) })) };
@@ -110,9 +114,11 @@ export function withStrongGrade(review: ListingReview, criteria: CardSearchReque
     return !settled.conditionAssessment?.grade && (graded.grade ?? 0) >= 9 ? settle({ ...conditionAssessment, condition: "near-mint", grade: 8, cgcGrade: 8.5 }) : settled;
 }
 
+const usable = (result: Awaited<ReturnType<typeof gradeListingPhotos>> | null) => result?.status === "graded" && result.assessment ? result.assessment : null;
 const look = { images: loadListingImages, grade: gradeListingPhotos };
 /** What the strong grader makes of a checked copy's full-size front and back, and the photos it was sent. When those can't be
- * graded, the copy's other photos get one try. `assessment` is missing when no grade came back. */
+ * graded, the copy's other photos get one try. When they look near mint, the grade comes from all the photos: a crease or a
+ * scratch often shows only in a close-up, and a mark seen in a single photo passes for a reflection. `assessment` is missing when no grade came back. */
 export async function strongLook(review: ListingReview, searchId: string, signal: AbortSignal, deps: typeof look = look): Promise<{ assessment?: ConditionAssessment; photos: readonly number[]; status: string; problems?: string[] }> {
     const { listingId } = review;
     const load = async (photos: readonly number[]) => {
@@ -127,6 +133,18 @@ export async function strongLook(review: ListingReview, searchId: string, signal
     const wider = images && await cornersHidden(images) ? otherPhotos(review, pair, null) : null;
     if (wider) { photos = wider; images = await load(photos); }
     let result = await ask(images);
+    const first = usable(result), closeUps = review.photos.map(photo => photo.index).filter(index => !photos.includes(index)).slice(0, MAX_CLOSE_UPS);
+    if (!wider && first && (first.grade ?? 0) >= NEAR_MINT_GRADE && closeUps.length) {
+        try {
+            const all = [...photos, ...closeUps], views = await load(all), second = await ask(views);
+            if (usable(second)) { photos = all; images = views; result = second; }
+        } catch (error) {
+            // The first grade is paid for and still stands. Only broken accounting stops the work; a cost limit stops the next copy.
+            signal.throwIfAborted();
+            if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+            console.warn("strong-grade-close-ups-failed", { searchId, listingId, error: error instanceof Error ? error.name : "unknown" });
+        }
+    }
     if (!wider && (result?.status === "retake" || result?.status === "ungradable")) {
         const more = otherPhotos(review, pair, result.retake);
         if (more) { photos = more; images = await load(photos); result = await ask(images); }

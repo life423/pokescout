@@ -149,3 +149,29 @@ test("a front and back cut inside the card's border can't earn near mint, unless
     const more = { ...checked(), photos: [...checked().photos, { index: 3, url: "whole.jpg" }], reviewedPhotoCount: 3 };
     assert.deepEqual(await grade(more), [[3], "mint", 9, true], "one paid grade, with the photo that shows the corners");
 });
+
+test("a copy that looks near mint from its front and back is graded again from all its photos", async () => {
+    // Blaine's Arcanine 1/132, December 24: a line across the back border was called "visible from one angle only", because the
+    // grader never saw the close-ups that show it too. The copy became the best pick as a PSA 8.
+    const many = { ...checked(), photos: [...checked().photos, ...[3, 4, 5].map(index => ({ index, url: `close-${index}.jpg` }))], reviewedPhotoCount: 5 };
+    const creased = reading("damaged", 3);
+    creased.findings[1] = { area: "back", detail: "A crease crosses the bottom border in both views.", severity: "major", photoIndices: [2, 4] };
+    const run = async (review: ListingReview, first: unknown, second: () => unknown = assert.fail) => {
+        const sent: string[][] = [];
+        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: url }))) as never,
+            grade: (async (images: string[]) => { sent.push(images); return sent.length === 1 ? first : second(); }) as never })(searchId, review.listingId, signal);
+        return { sent, result };
+    };
+    const clean = { status: "graded", assessment: reading("near-mint", 8, "minor") };
+    const { sent, result } = await run(many, clean, () => ({ status: "graded", assessment: creased }));
+    assert.deepEqual(sent, [["front.jpg", "back.jpg"], ["front.jpg", "back.jpg", "close-3.jpg", "close-4.jpg", "close-5.jpg"]]);
+    assert.deepEqual([result!.conditionAssessment!.condition, result!.conditionAssessment!.grade], ["damaged", 3]);
+    assert.deepEqual(result!.conditionAssessment!.findings[1]!.photoIndices, [1, 4], "findings cite the listing's own photos");
+    // Nothing more to see, or already worn: one paid look.
+    assert.equal((await run(checked(), clean)).sent.length, 1);
+    assert.equal((await run(many, { status: "graded", assessment: reading("lightly-played", 6, "moderate") })).sent.length, 1);
+    // A second look that fails or gives no grade leaves the first grade.
+    for (const second of [() => ({ status: "retake", retake: null, assessment: null }), () => { throw new Error("offline"); }])
+        assert.equal((await run(many, clean, second)).result!.conditionAssessment!.grade, 8);
+});
