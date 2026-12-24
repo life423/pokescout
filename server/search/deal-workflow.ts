@@ -552,7 +552,6 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
             }
             signal.throwIfAborted();
             if (failure) throw failure;
-            console.info("strong-grades", { graded: rivals.size, noGrade: gradeTried.size - [...gradeTried].filter(id => rivals.has(id)).length, notNeeded: ungraded.size, dry, limited: gradesLimited });
         }
         return all.filter(row => rivals.has(row.id)).sort(byLowestCost);
     };
@@ -692,6 +691,7 @@ export async function runDealWorkflow(data: CardSearchResponse, initialCriteria:
         const noConditionMatch = "The reviewed listings did not meet your condition and photo-evidence requirements.";
         await assessAndGrade(finalists);
         const regraded = await finishGrades();
+        if (gradesCopies()) console.info("strong-grades", { graded: rivals.size, noGrade: gradeTried.size - [...gradeTried].filter(id => rivals.has(id)).length, notNeeded: ungraded.size, dry, limited: gradesLimited });
         if (!finalists.length && !regraded.length) {
             const checkedCondition = Object.values(reviews).some(entry => entry.result?.reviewStage === "condition");
             return outcome("no-eligible", checkedCondition ? noConditionMatch : "No matching listing could advance to condition assessment.");

@@ -92,6 +92,14 @@ test("a 9 with one trace of wear is kept as a near mint 8, not thrown away", () 
     assert.equal(withStrongGrade(checked(), criteria("near-mint"), reading("mint", 9), [2, 1]).conditionAssessment!.grade, 9);
 });
 
+test("the reason behind a near mint grade never calls the card lightly played", () => {
+    // Gengar 5/62, December 24: a PSA 8 pick labeled Near mint gave this as its reason.
+    const eight = reading("lightly-played", 8, "minor"), seen = "Light whitening along the front bottom edge and a small touch of wear at one back corner support ";
+    eight.summary = seen + "Lightly Played."; eight.findings[4]!.detail = eight.summary;
+    const { condition, grade, summary, findings } = withStrongGrade(checked(), criteria(), eight, [2, 1]).conditionAssessment!;
+    assert.deepEqual([condition, grade, summary, findings[4]!.detail], ["near-mint", 8, seen + "Near Mint.", seen + "Near Mint."]);
+});
+
 test("photos the strong grader can't use are replaced by the listing's others once", async () => {
     const two = checked(), photos = [...two.photos, { index: 3, url: "back-2.jpg" }, { index: 4, url: "corner.jpg" }], more = { ...two, photos, reviewedPhotoCount: 4,
         conditionAssessment: { ...two.conditionAssessment!, findings: [...two.conditionAssessment!.findings, { area: "back" as const, detail: "Second view", severity: "none-visible" as const, photoIndices: [3] }] } };

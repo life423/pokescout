@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sellerCeiling, sellerConditionClass, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
+import { agreeingNotes, sellerCeiling, sellerCondition, withinSellerCeiling, withoutConditionSpecifics, withoutConditionWording } from "../shared/condition-wording.ts";
 
 test("condition words leave the title, card identity stays", () => {
     assert.equal(withoutConditionWording("Charizard ex 199/165 151 NM/M Pack Fresh"), "Charizard ex 199/165 151");
@@ -15,11 +15,11 @@ test("condition item specifics are dropped, others stay", () => {
 });
 
 test("seller labels map to display classes only", () => {
-    assert.equal(sellerConditionClass("Near mint or better"), "near-mint");
-    assert.equal(sellerConditionClass("Mint"), "mint");
-    assert.equal(sellerConditionClass("Lightly played (Excellent)"), "lightly-played");
-    assert.equal(sellerConditionClass("Heavily played (Poor)"), "heavily-played");
-    assert.equal(sellerConditionClass(null), null);
+    assert.equal(sellerCondition("Near mint or better"), "near-mint");
+    assert.equal(sellerCondition("Mint"), "mint");
+    assert.equal(sellerCondition("Lightly played (Excellent)"), "lightly-played");
+    assert.equal(sellerCondition("Heavily played (Poor)"), "heavily-played");
+    assert.equal(sellerCondition(null), null);
 });
 
 test("only a plain Heavily played or Damaged sets a ceiling", () => {
@@ -38,4 +38,30 @@ test("the seller's ceiling lowers a grade, never raises one, and applies once", 
     assert.deepEqual([withinSellerCeiling(grade("near-mint", 7), "Pichu Damaged")].map(row => [row.condition, row.grade, row.cgcGrade]), [["damaged", 3, 3]]);
     for (const [assessment, title] of [[grade("damaged", 2), "Pichu HP"], [grade("heavily-played", 3), "Pichu NM"], [grade("near-mint", 7), "Pichu LP"], [grade(null, null), "Pichu HP"]] as const)
         assert.equal(withinSellerCeiling(assessment, title), assessment, title);
+});
+
+type Condition = Parameters<typeof agreeingNotes>[0]["condition"];
+test("the notes behind a grade never sum the card up as another condition", () => {
+    const cases: [Condition, string, string][] = [
+        ["near-mint", "Light edge wear supports “Lightly Played”.", "Light edge wear supports “Near Mint”."],
+        ["near-mint", "Overall lightly played.", "Overall near mint."],
+        ["near-mint", "The wear supports a Lightly Played grade; no crease is visible.", "The wear supports a Near Mint grade; no crease is visible."],
+        ["heavily-played", "Overall condition is moderately played; edges are whitened.", "Overall condition is heavily played; edges are whitened."],
+        ["mint", "The photos support a near-mint card.", "The photos support a mint card."],
+    ];
+    for (const [condition, said, shown] of cases) {
+        const agreed = agreeingNotes({ condition, grade: 5, summary: said, findings: [{ detail: said }] });
+        assert.equal(agreed.summary, shown);
+        assert.equal(agreed.findings[0]!.detail, shown);
+        assert.equal(agreeingNotes(agreed), agreed, "a second pass changes nothing");
+    }
+    const kept: [Condition, string][] = [
+        ["near-mint", "A nick near the damaged corner is visible."],
+        ["near-mint", "Text reads 80 HP. No damaged areas are visible."],
+        ["near-mint", "Wear is consistent with lightly played to near mint."],
+        ["lightly-played", "Corner whitening keeps this copy below near mint."],
+        ["lightly-played", "Slight wear is not moderately played."],
+        ["damaged", "The seller calls it heavily played, so it isn’t shown as better than that."],
+    ];
+    for (const [condition, summary] of kept) assert.equal(agreeingNotes({ condition, grade: 5, summary, findings: [] }).summary, summary);
 });
