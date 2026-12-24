@@ -8,16 +8,27 @@ import { valueCard, ValueInputError } from "../value/service.ts";
 import type { FlipKind } from "./match.ts";
 
 // What a card resells for: the app's own value, one estimate per condition (or the slab's).
-// The number of sales is only those in that same condition, because it sets how fast a copy sells, over the
-// days they really cover: a busy card's saved sales are its newest 120, which can be a few weeks rather than 180 days.
+// How fast it sells comes from the sales in that same condition, plus a share of those whose titles give none, over
+// the days they really cover: a busy card's saved sales are its newest 120, which can be a few weeks rather than 180 days.
 
 /** Fewer sales than this say too little about what a card resells for. */
 export const MIN_SALES = 3;
+/** With fewer sales in a stated condition than this, their mix says too little about the sales that state none. */
+export const MIX_ENOUGH = 10;
+/** A sale further under a condition's price than this was probably in worse shape. */
+const LIKELY_FROM = 0.75;
 
 export type ResaleKey = ConditionCode | "slab";
 export type ResalePrices = Partial<Record<ResaleKey, ResaleEstimate>>;
 /** The prices, and the card's photo once it's known to show this edition. */
 export interface ResaleResult { prices: ResalePrices; image: string | null }
+
+/** How many of the sales that give no condition were probably in this one. They're split the way the card's stated sales are,
+ * leaving out those too cheap to be in this condition, and rounded down: a wait that's too short makes a bad flip look good. */
+function likelySales(sales: CardValue["sales"], condition: ConditionCode, price: number): number {
+    const silent = sales.filter(sale => sale.condition === "unknown" && sale.price >= price * LIKELY_FROM).length, stated = sales.filter(sale => sale.condition !== "unknown");
+    return stated.length < MIX_ENOUGH ? 0 : Math.floor(silent * stated.filter(sale => sale.condition === condition).length / stated.length);
+}
 
 export function resalePrices(value: CardValue, today: string): ResalePrices {
     const estimate = (price: number, windowDays: number, sales: number): ResaleEstimate => ({ cents: Math.round(price * 100), source: "pokescout", sales, windowDays });
@@ -30,9 +41,9 @@ export function resalePrices(value: CardValue, today: string): ResalePrices {
     const prices: ResalePrices = {};
     for (const { condition, price, windowDays } of value.conditions) {
         if (condition === "any" || price === null) continue;
-        const days = windowDays ?? 180;
-        const sales = value.sales.filter(sale => sale.graph && sale.condition === condition && daysBetween(sale.soldOn, today) <= days).length;
-        if (sales >= MIN_SALES) prices[condition] = estimate(price, pace(windowDays), sales);
+        const recent = value.sales.filter(sale => sale.graph && daysBetween(sale.soldOn, today) <= (windowDays ?? 180));
+        const sales = recent.filter(sale => sale.condition === condition).length, likely = likelySales(recent, condition, price);
+        if (sales >= MIN_SALES) prices[condition] = { ...estimate(price, pace(windowDays), sales), ...(likely > 0 && { likelySales: likely }) };
     }
     return prices;
 }

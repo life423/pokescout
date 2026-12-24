@@ -69,6 +69,8 @@ export interface ResaleEstimate {
     /** Matching eBay sales seen in the window: same printing and same condition or grade. */
     sales: number;
     windowDays: number;
+    /** Sales in the same window whose titles give no condition but that were probably in this one. They set how fast a copy sells, never its price. */
+    likelySales?: number;
 }
 
 export interface FlipCopy {
@@ -114,9 +116,9 @@ export function offerPlan(askingCents: Cents, limitCents: Cents | null): OfferPl
  * Days until a copy sells at the going pace, when `ahead` cheaper copies sell
  * before it. Null without a recorded sale, because there is no pace to use.
  */
-export function daysToSell(resale: Pick<ResaleEstimate, "sales" | "windowDays">, ahead: number): number | null {
+export function daysToSell(resale: Pick<ResaleEstimate, "sales" | "windowDays" | "likelySales">, ahead: number): number | null {
     if (resale.sales <= 0 || resale.windowDays <= 0) return null;
-    return Math.ceil((ahead + 1) * resale.windowDays / resale.sales);
+    return Math.ceil((ahead + 1) * resale.windowDays / (resale.sales + (resale.likelySales ?? 0)));
 }
 
 export type FlipVerdict = "buy" | "offer" | "price-too-high" | "too-slow";

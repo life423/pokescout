@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import express from "express";
 import { bestCards, cardFlips, FLIP_DEFAULTS } from "../../shared/calculators/market.ts";
+import { roomFor } from "../../shared/calculators/costs.ts";
+import { daysToSell } from "../../shared/calculators/flip.ts";
 import type { CardPrinting, CardValue } from "../../shared/market-value.ts";
 import { EbaySearchCapError } from "../../server/ebay/search-budget.ts";
 import { PriceResearchBudgetError } from "../../server/pricing/research-budget.ts";
@@ -250,6 +252,17 @@ test("a condition's sales pace counts only its own recent sales", () => {
     const prices = resalePrices({ target: { kind: "raw", condition: "NM" }, conditions: [{ condition: "any", price: 90, windowDays: 30 }, { condition: "NM", price: 100.5, windowDays: 30 }, { condition: "LP", price: null, windowDays: null }],
         sales: [sale("NM", "2026-12-20"), sale("NM", "2026-12-19"), sale("NM", "2026-12-18"), sale("NM", "2026-10-01"), sale("LP", "2026-12-20"), sale("NM", "2026-12-20", false)] } as unknown as CardValue, "2026-12-22");
     assert.deepEqual(prices, { NM: { cents: 10050, source: "pokescout", sales: 3, windowDays: 30 } });
+});
+
+test("sales that give no condition speed up the wait by the card's own mix, and never move its price", () => {
+    const sales = (condition: string, count: number, price: number) => Array.from({ length: count }, () => ({ condition, price, soldOn: "2026-12-20", graph: true }));
+    const priced = (...all: object[][]) => resalePrices({ target: { kind: "raw", condition: "NM" }, conditions: [{ condition: "LP", price: 100, windowDays: 30 }], sales: all.flat() } as unknown as CardValue, "2026-12-22").LP!;
+    const stated = [sales("LP", 6, 100), sales("MP", 6, 70)], lp = priced(...stated, sales("unknown", 21, 90), sales("unknown", 30, 60));
+    // Half the stated sales are LP, so half of the 21 near LP's price are; the 30 far under it aren't.
+    assert.deepEqual(lp, { cents: 10000, source: "pokescout", sales: 6, windowDays: 30, likelySales: 10 });
+    assert.deepEqual([daysToSell(lp, 0), daysToSell(priced(...stated), 0)], [2, 5]);
+    assert.equal(roomFor("raw", lp.sales), roomFor("raw", 6), "a guess doesn't firm up the price");
+    assert.equal(priced(sales("LP", 5, 100), sales("unknown", 40, 100)).likelySales, undefined, "too few stated sales to know the mix");
 });
 
 test("a busy card's pace covers only the days its saved sales reach back", () => {

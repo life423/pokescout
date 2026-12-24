@@ -160,6 +160,11 @@ test("Flip a card searches, opens cards, tries prices, keeps goals and fits ever
     }
     assert.deepEqual(errors, []);
 
+    // A guess at the sales that state no condition is said out loud, and leaves the counted sales alone.
+    await open("?view=flip&q=Delta+Reign&card=me6-141");
+    await page.getByText("The wait also counts about 12 more sales with no condition in the title.").waitFor();
+    await page.getByText("9 eBay sales in 30 days").waitFor();
+
     // The page's own loader: real answers carry no sample label, and samples show only while the server has searches off.
     let answer = { status: 200, json: { label: "Test Set", partial: true, cards: [] } };
     await page.route("**/api/flips/search", route => route.fulfill(answer));

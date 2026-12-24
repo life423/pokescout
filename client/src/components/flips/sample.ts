@@ -7,13 +7,13 @@ import popular from "../../popular-cards.json" with { type: "json" };
 // Pokescout price feed them. The page labels them, and production never loads this.
 
 type Ask = [itemCents: number, shippingCents: number | null, acceptsOffers?: boolean];
-const card = (id: string, condition: string, resaleCents: number, sales: number, asks: Ask[]): FlipCard => {
+const card = (id: string, condition: string, resaleCents: number, sales: number, asks: Ask[], likelySales?: number): FlipCard => {
     const { name, set, number } = popular.cards.find(entry => entry.id === id)!;
     const slab = /^(PSA|CGC) (.+)$/.exec(condition);
     return {
         id, name, set, number, imageUrl: `/favorites/${id}.png`,
         condition: slab ? { kind: "graded", grader: slab[1], grade: slab[2] } : { kind: "raw", label: condition },
-        resale: { cents: resaleCents, source: "sample", sales, windowDays: 30 },
+        resale: { cents: resaleCents, source: "sample", sales, windowDays: 30, ...(likelySales && { likelySales }) },
         listings: asks.map(([itemCents, shippingCents, acceptsOffers = false], index) => ({
             itemId: `${id}-${index}`, itemCents, shippingCents, acceptsOffers,
             url: "https://www.ebay.com/sch/i.html?_nkw=" + encodeURIComponent(`${name} ${set} ${number} ${condition}`),
@@ -27,7 +27,7 @@ const CARDS: FlipCard[] = [
     card("me6-117", "Near Mint", 11400, 58, [[4700, 450], [5400, 0], [6200, 0, true], [11800, 0]]),
     card("me6-111", "Near Mint", 9900, 36, [[3700, 425], [9200, 0], [9400, 0], [9900, 0]]),
     card("me6-114", "Near Mint", 12900, 49, [[6200, 0], [11900, 0], [12500, 0], [13500, 0]]),
-    card("me6-141", "Lightly Played", 44500, 9, [[26900, 0, true], [45900, 0]]),
+    card("me6-141", "Lightly Played", 44500, 9, [[26900, 0, true], [45900, 0]], 12),
     card("me6-106", "Near Mint", 7900, 28, [[3000, 399, true], [8100, 0]]),
     card("me6-137", "Near Mint", 5200, 22, [[4300, 0], [4650, 0]]),
     card("me55-154", "Near Mint", 23200, 30, [[15900, 0], [22500, 0]]),

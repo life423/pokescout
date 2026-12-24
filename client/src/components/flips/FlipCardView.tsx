@@ -54,6 +54,7 @@ function Calculator({ entry, settings, onGoals }: { entry: CardFlips; settings: 
                 <div><dt>Sells in</dt><dd><b>{entry.daysToSell === null ? "Unknown" : days(entry.daysToSell)}</b><span>{cheaper ? `after ${cheaper} cheaper ${cheaper === 1 ? "copy" : "copies"}` : "at today's pace"}</span></dd></div>
             </dl>
             {limitCents !== null && <p className={styles.note}>At {dollars(limitCents)} you still meet your goals if it resells for {wholePercent(room)} less.</p>}
+            {(resale.likelySales ?? 0) > 0 && <p className={styles.note}>The wait also counts about {resale.likelySales} more {resale.likelySales === 1 ? "sale" : "sales"} with no condition in the title.</p>}
             {silent > 0 && <p className={styles.note}>The wait doesn't count {silent} more {silent === 1 ? "copy" : "copies"} under {dollars(resale.cents)} with no condition in the title.</p>}
             <h3>Try a price</h3>
             <div className={styles.try}>
