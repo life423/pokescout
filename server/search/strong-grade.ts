@@ -2,7 +2,7 @@ import { type CardSearchRequest, matchesRawCondition } from "../../shared/card-s
 import { heavyPlayWord, listedAsDamaged, sellerConditionClass } from "../../shared/condition-wording.ts";
 import { anyCondition, supportedReview } from "../../shared/deals.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
-import { aiSpendingFailure } from "../ai/spending.ts";
+import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { sellerDisclosesCardCrease, sellerDisclosesCardInk, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesDamagedCondition,
     sellerDisclosesMintConflict, sellerDisclosesSevereDamage, unresolvedEdgeMark } from "../ebay/card-damage.ts";
@@ -13,14 +13,9 @@ import { observedCrease } from "./listing-condition.ts";
 import { loadListingImages } from "./listing-images.ts";
 import { normalizeSavedCondition, readReviewContext, saveReviewContext } from "./review-context.ts";
 
-// The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The
-// Grade page's stronger AI then grades the cheapest copies confirmed as the right card, and its grade decides.
+// The cheap full check settles which card a copy is, but its grade hardly tells a clean copy from a worn one. The Grade
+// page's stronger AI then grades the copies that could still change the picks (grade-need.ts), and its grade decides.
 
-/** At about 1.2 cents each, the strong grades of one search cost up to 24 cents (a December 23 decision). */
-export const STRONG_GRADE_COPIES = 20;
-/** In a search for one condition, copies whose title says they have it may take this many of those grades. The rest stay
- * with the cheapest other copies: otherwise twenty cheap worn copies would use every grade, or a clean unlabelled one get none. */
-export const LIKELY_GRADE_COPIES = 15;
 /** A grade sets aside several times its cost while it runs, so only a few overlap. */
 export const STRONG_GRADE_WORKERS = 10;
 
@@ -147,8 +142,9 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
             return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {
             signal.throwIfAborted();
-            // Without a strong grade the search still has its first ones. Broken accounting stops it.
-            if (aiSpendingFailure(error)?.code === "AI_ACCOUNTING") throw error;
+            // Without a strong grade the search still has its first ones. Broken accounting stops it, and at its cost limit no more are asked for.
+            const guard = aiSpendingFailure(error);
+            if (guard?.code === "AI_ACCOUNTING" || guard instanceof SearchCostLimitError) throw error;
             console.warn("strong-grade-failed", { searchId, error: error instanceof Error ? error.name : "unknown" });
             return null;
         }
