@@ -91,7 +91,10 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
     const history = { async load() { return kept; }, async save(value: PriceHistory) { kept = value; } };
     let busiest: readonly PopularCard[] = [];
     const popular = { async load() { return []; }, async save(cards: readonly PopularCard[]) { busiest = cards; } };
-    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular });
+    const archived: string[] = [];
+    const archive = { async load() { return null; }, async save(day: string) { archived.push(day); } };
+    const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular, archive });
+    assert.deepEqual(archived, ["2026-12-20"], "the whole scan is kept, under its Central-time day");
     assert.equal(done.saved, true);
     // Flip searches start from the busiest cards of the same scan.
     assert.ok(busiest.length > 0);
@@ -110,7 +113,8 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
 
     const good = store.value;
     const limited = (async () => new Response("{}", { status: 429 })) as typeof fetch;
-    const failed = await runMoversScan({ store, key: "test-key", fetch: limited, sleep: async () => {} });
+    const failed = await runMoversScan({ store, key: "test-key", fetch: limited, sleep: async () => {}, archive });
+    assert.equal(archived.length, 1, "an unfinished scan isn't kept");
     assert.equal(failed.saved, false);
     assert.equal(failed.stop, "rate-limit");
     assert.equal(store.saves, 1);

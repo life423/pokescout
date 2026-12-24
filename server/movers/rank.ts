@@ -18,7 +18,7 @@ export const KEEP_PER_LIST = 300;
 const num = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
 const norm = (value: unknown) => String(value ?? "").trim().toLowerCase();
 
-function isRawEnglish(variant: JustTcgVariant): boolean {
+export function isRawEnglish(variant: JustTcgVariant): boolean {
     return (variant.grading === null || variant.grading === undefined)
         && (variant.type === undefined || variant.type === null || norm(variant.type) === "raw")
         && norm(variant.language) === "english";

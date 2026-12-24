@@ -17,18 +17,20 @@ export async function replaceAtomic(temporary: string, file: string): Promise<vo
 
 // Readers see the previous complete document or the replacement, never a
 // truncated write. A failed replacement leaves the previous document intact.
-export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
-    const serialized = JSON.stringify(value);
-    if (sqlDocument(file)) return writeDocument(file, Buffer.from(serialized));
+export async function writeJsonAtomic(file: string, value: unknown): Promise<void> { await writeFileAtomic(file, JSON.stringify(value)); }
+
+/** The same, for a body that isn't JSON text. */
+export async function writeFileAtomic(file: string, body: string | Buffer): Promise<void> {
+    if (sqlDocument(file)) return writeDocument(file, Buffer.from(body));
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
         // The data directory normally exists. Avoid a directory probe on
         // every shared-volume commit, without caching its existence.
-        try { await fs.writeFile(temporary, serialized, "utf8"); }
+        try { await fs.writeFile(temporary, body); }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
             await fs.mkdir(path.dirname(file), { recursive: true });
-            await fs.writeFile(temporary, serialized, "utf8");
+            await fs.writeFile(temporary, body);
         }
         await replaceAtomic(temporary, file);
     } catch (error) {

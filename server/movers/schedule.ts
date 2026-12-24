@@ -1,4 +1,5 @@
 import type { MoversSnapshot } from "../../shared/movers/types.ts";
+import { createMarketArchive, type MarketArchive } from "./archive.ts";
 import { candidates, rankMovers } from "./rank.ts";
 import { createHistoryStore, marketDay, recordDay, withHistory, type HistoryStore } from "./history.ts";
 import { maxRequestsFromEnv, scanJustTcg, type ScanOptions, type ScanStop } from "./scan.ts";
@@ -34,12 +35,14 @@ async function withImages(snapshot: MoversSnapshot, images: ImageOptions | undef
 }
 
 /** One scan: rank and save only when the cursor reached the end. */
-export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions; history?: HistoryStore; popular?: PopularStore }): Promise<RunResult> {
-    const { store, now = () => new Date(), images, history: historyStore = createHistoryStore(), popular = createPopularStore(), ...scan } = options;
+export async function runMoversScan(options: Omit<ScanOptions, "key"> & { key?: string; store: MoversStore; now?: () => Date; images?: ImageOptions; history?: HistoryStore; popular?: PopularStore; archive?: MarketArchive }): Promise<RunResult> {
+    const { store, now = () => new Date(), images, history: historyStore = createHistoryStore(), popular = createPopularStore(), archive = createMarketArchive(), ...scan } = options;
     const result = await scanJustTcg({ ...scan, key: options.key ?? moversKey() });
     if (!result.complete) return { saved: false, stop: result.stop, requestsUsed: result.requestsUsed, cards: result.cards.length };
     const pool = candidates(result.cards);
     const time = now();
+    // The whole scan, before the lists and the 31-day price line drop most of it.
+    await archive.save(centralDay(time), result.cards).catch(() => {});
     let ranked: MoversSnapshot = { version: 1, generatedAt: time.toISOString(), source: "justtcg", lists: rankMovers(result.cards, undefined, pool), requestsUsed: result.requestsUsed };
     // The price line for card details; a history failure still saves the lists.
     try {
