@@ -110,6 +110,7 @@ test("raw selection uses the standard rate for the same comparison, without chan
     assert.equal(requestTier(context(), "compare"), "standard");
     assert.equal(requestTier({ ...context(), learning: true }, "compare"), "standard");
     assert.equal(requestTier({}, "compare"), "fast");
+    assert.equal(requestTier({}, "grade"), "standard");
     process.env.POKESCOUT_AI_TIER = "flex";
     assert.equal(requestTier(context(), "compare"), "flex");
 });

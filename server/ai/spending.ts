@@ -45,8 +45,8 @@ export const STAGE_CEILINGS = {
     verify: 0.23,
     compare: 0.25,
     chat: 0.25,
-    // One in-person photo grade (its own ledger entry): a few tenths of a cent in practice.
-    grade: 0.05,
+    // One in-person photo grade (its own ledger entry): 2 to 3 cents in practice, but up to about 15 is set aside first.
+    grade: 0.20,
     // Check value's one photo read of a card: a few hundredths of a cent in practice.
     value: 0.02,
     // Check value's reads of sold-listing titles a lookup: about two thousandths of a cent a title, each read once ever.
@@ -116,11 +116,12 @@ export function aiTier(): AiTier {
     return tier === "standard" || tier === "flex" ? tier : "fast";
 }
 /** Keep the model and evidence but skip the Fast premium for raw photo
- * checks and the final comparison, which can have a large input.
+ * checks and the final comparison, which can have a large input, and for an
+ * in-person grade, which took about 8 seconds on either tier.
  * An explicitly configured Flex run keeps its usual fallback behavior. */
 export function requestTier(context: AiUsageContext, stage?: SearchSpendStage): AiTier {
     const tier = aiTier();
-    return tier === "fast" && context.rawSearch && (stage === "review" || stage === "verify" || stage === "compare") ? "standard" : tier;
+    return tier === "fast" && (stage === "grade" || context.rawSearch && (stage === "review" || stage === "verify" || stage === "compare")) ? "standard" : tier;
 }
 // "batch" is OpenAI's Batch API (overnight pre-grading): half the standard price.
 const TIER_PRICE: Record<string, number> = { flex: 0.5, batch: 0.5, priority: 2, fast: 2 };
@@ -448,7 +449,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
         },
         async reserve(body: unknown, context: AiUsageContext, stage?: SearchSpendStage, signal?: AbortSignal, countedInputTokens?: number | null, waitForHolds = true): Promise<AiReservation> {
             signal?.throwIfAborted();
-            const estimate = estimateRequestUsd(body);
+            const estimate = estimateRequestUsd(body, stage === "grade" ? requestTier(context, stage) : aiTier());
             const deadline = Date.now() + (waitForHolds ? holdWaitMs : 0);
             let checkedDay: string | undefined;
             for (;;) {

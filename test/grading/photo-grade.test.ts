@@ -9,14 +9,15 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
 import { createBalanceStore, NoSearchesLeftError } from "../../server/accounts/balance.ts";
-import { AiSpendingError } from "../../server/ai/spending.ts";
+import { AiSpendingError, estimateRequestUsd, requestTier, STAGE_CEILINGS } from "../../server/ai/spending.ts";
 import { createGradeStore, rubricFor, sha256 } from "../../server/ai/grade-store.ts";
-import { createPhotoGrader, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
+import { createPhotoGrader, MAX_PHOTOS, tidyPhotoGradeOutput, PHOTO_GRADE_SCHEMA, parsePhotos, photoGradeResult, photoPrompt, PHOTO_GRADE_INSTRUCTIONS, PHOTO_GRADE_SCHEMA_NAME, PhotoGradeInputError } from "../../server/grading/photo-grade.ts";
 import { createTrainingData } from "../../server/grading/training-data.ts";
 import { photoGradeRoutes } from "../../server/grading/routes.ts";
 import { userPhotoGradeBody, runUserPhotoGrade } from "../../server/ai/text.ts";
 import { readCache, writeCache } from "../../server/lib/cache.ts";
 import { CONDITION_LIMITS, DUAL_GRADE_CONDITION_INSTRUCTIONS } from "../../server/search/listing-condition.ts";
+import { MAX_NOTES_LENGTH } from "../../shared/scanner/grade-notes.ts";
 import { areaNotes, conditionCode, parseCorrection } from "../../shared/photo-grade.ts";
 
 const jpeg = (seed: string) => `data:image/jpeg;base64,${Buffer.from(`photo-${seed}`.padEnd(30, "."), "utf8").toString("base64")}`;
@@ -504,4 +505,13 @@ test("the two-face gate runs before spending, and saved answers, photos, names a
         assert.equal((await fetch(url + "/" + id)).status, 404);
         assert.deepEqual(await list(), []);
     } finally { app.close(); }
+});
+
+test("one grade fits its own limit even with the most photos and a full note", () => {
+    const roles = ["front", "back", ...Array(MAX_PHOTOS - 2).fill("close-up")] as ("front" | "back" | "close-up")[];
+    const capture = roles.map(() => ({ kind: "corner-bottom-right" as const, warnings: [] }));
+    const body = userPhotoGradeBody({ images: roles.map((_, index) => jpeg(String(index))), prompt: photoPrompt(roles, "x".repeat(MAX_NOTES_LENGTH), capture),
+        instructions: PHOTO_GRADE_INSTRUCTIONS, schema: PHOTO_GRADE_SCHEMA, schemaName: PHOTO_GRADE_SCHEMA_NAME });
+    const held = estimateRequestUsd(body, requestTier({}, "grade"));
+    assert.ok(held <= STAGE_CEILINGS.grade, `${held} is over ${STAGE_CEILINGS.grade}`);
 });

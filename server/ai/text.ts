@@ -20,8 +20,10 @@ export const TEXT_MODEL = process.env.OPENAI_TEXT_MODEL ?? process.env.OPENAI_MO
  * (for example gpt-6.1-terra). The user went back to the cheaper model on December 18: a terra
  * re-grade of the leading copies cost about $1.30 a search against the 25-cent goal. */
 export const VERIFY_MODEL = process.env.POKESCOUT_VERIFY_MODEL || TEXT_MODEL;
-/** The Grade page's own model and thinking level. Searches never use them. */
-export const GRADE_MODEL = process.env.POKESCOUT_GRADE_MODEL || TEXT_MODEL;
+/** The Grade page's own model and thinking level. Searches never use them. The user chose the stronger model on
+ * December 23: it put 33 of 55 new slabs within one grade of the label, against 23 before.
+ * POKESCOUT_GRADE_MODEL=gpt-6-luna goes back to the cheaper one. */
+export const GRADE_MODEL = process.env.POKESCOUT_GRADE_MODEL || "gpt-6.2-sol";
 export const GRADE_EFFORT = process.env.POKESCOUT_GRADE_EFFORT || "low";
 export const STRONGER_VERIFY = VERIFY_MODEL !== TEXT_MODEL;
 const creditGate = createAiCreditGate();
@@ -240,7 +242,7 @@ export function userPhotoGradeBody(request: VisualRequest): Record<string, unkno
         const match = typeof image === "string" && /^data:image\/(jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(image);
         return !match || match[2].length % 4 !== 0 || Buffer.byteLength(match[2], "base64") > 4 * 1024 * 1024;
     })) throw new Error("A photo grade needs two to twelve bounded inline photos.");
-    return { model: GRADE_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 9000,
+    return { model: GRADE_MODEL, service_tier: "default", ...promptCache("Grade card photo"), store: false, max_output_tokens: 6500,
         // Like the listing condition check, it thinks before answering so its grades follow its findings.
         reasoning: { effort: GRADE_EFFORT }, metadata: { app_step: "Grade card photo" }, instructions: request.instructions,
         input: [{ role: "user", content: [{ type: "input_text", text: request.prompt },

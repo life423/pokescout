@@ -168,6 +168,23 @@ test("a bulk view in slot seven keeps the entire visible frame and an unknown ta
     assert.deepEqual(errors, []);
 });
 
+test("a tiny flaw has its own name and fits every screen", async t => {
+    const result = { ...graded, psa: 9, cgc: 9, areas: areaNotes([
+        { area: "corners", severity: "trace", detail: "One pinpoint of white at the back top left corner.", photoIndices: [2] },
+        { area: "edges", severity: "minor", detail: "Light whitening along the bottom edge of the back.", photoIndices: [2] },
+        { area: "surface", severity: "none-visible", detail: "The holo is clean at both angles.", photoIndices: [1] },
+        { area: "centering", severity: "trace", detail: "About 57/43 left to right.", photoIndices: [1] },
+    ]) };
+    const { page, errors } = await openGrade(t, true, [result]);
+    const [front, , back] = await prints(page);
+    await page.locator("input[type=file]").setInputFiles([front, back]);
+    await button(page, "Grade my card").tap();
+    await page.getByText("Tiny flaw", { exact: true }).first().waitFor();
+    assert.equal(await page.getByText("Tiny flaw", { exact: true }).count(), 2);
+    await checkLayout(page, "grade-tiny-flaw", [[360,740],[820,1180],[1440,900],[2560,1100],[390,844]]);
+    assert.deepEqual(errors, []);
+});
+
 test("unreadable answer allows unchanged retry and partly unseen edges cannot show Clean", async t => {
     const result = { ...graded, areas: areaNotes([
         { area: "edges", severity: "none-visible", detail: "Front edges clear.", photoIndices: [1] },
