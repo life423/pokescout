@@ -9,7 +9,8 @@
 .table { display: flex; gap: 14px; min-width: 0; }
 .spots { flex: 1; display: grid; grid-template-columns: repeat(var(--spots), minmax(0, 1fr)); gap: 14px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 
-.spots[data-count="1"] { grid-template-columns: minmax(0, 32rem); }
+/* One spot stops at a comfortable width, unless its column is already narrow enough to fill. */
+.spots[data-count="1"] { grid-template-columns: minmax(0, var(--one-spot, 32rem)); }
 
 .deck { flex: none; display: grid; justify-items: center; align-content: center; width: 116px; color: var(--quiet-action); font-size: var(--text-sm); text-align: center; transition: opacity 400ms; }
 .deck[data-empty] { opacity: .35; }

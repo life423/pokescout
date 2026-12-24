@@ -34,7 +34,6 @@ function checkedCount(stage: SearchStage, planned: number, identified: number, m
     return `${count(identified, total)} ${noun} checked`;
 }
 
-/** How long a ruled-out photo plays its exit before it settles into the tray. */
 /** A ruled-out copy stays long enough to read its reason. One whose check gave no answer just fades out. The stylesheet's leaving animations take as long. */
 const LEAVE_MS = 2600, QUIET_LEAVE_MS = 500, SHEET_SIZE = 14;
 /** Whole dollars from $1,000 up, so a $15,000 copy fits under its thumbnail. */
@@ -96,7 +95,9 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
     const ruledOutCount = photos.filter(ruledOut).length;
     const reviewing = photos.filter(photo => photo.verdict === "busy").length;
     // The lens follows the newest card under review; between reviews it holds the last verdict.
-    const lensPhoto = useLensPhoto(hasPicks ? [] : photos.filter(photo => photo.verdict !== "left"));
+    // With nothing else to show it keeps the first card, so the layout around it never moves.
+    const lensPhoto = useLensPhoto(hasPicks ? [] : photos.filter(photo => photo.verdict !== "left")) ?? (hasPicks ? undefined : photos[0]);
+    const toBeat = !hasPicks && listings.length > 1;
     const prices = new Map(listings.map(listing => [listing.id, listing]));
     const taskLabel = (photo: CheckedPhoto) => photo.look === "identity" ? "Identify" : photo.look === "label" ? "Label" : "Condition";
     const priceLabel = (photo: CheckedPhoto) => {
@@ -132,19 +133,17 @@ export function SearchProgress({ graded, stage, found, planned, identified, matc
             {assessed > 0 && <><span className={styles.arrow} aria-hidden="true" /><Count color="var(--verified)" value={assessed} label={graded ? assessed === 1 ? "label checked" : "labels checked" : "condition checked"} /></>}
             {ruledOutCount > 0 && <span className={styles.ruledOut}><span className={styles.arrow} aria-hidden="true" /><Count color="var(--text-muted)" value={ruledOutCount} label="ruled out" /></span>}
         </div>}
-        {photos.length > 0 && <div className={styles.inspection}>
-            <div className={styles.listings}>
-                <ul data-inspection-row className={styles.sheet} aria-label="Seller photos being checked">
-                    {sheet.map(photo => <li key={photo.id} data-photo-id={photo.id} {...photo.verdict !== "left" && hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
-                        <span className={styles.thumb}>{thumbnail(photo)}</span>
-                        {photo.verdict !== "left" && <span className={styles.label}>{priceLabel(photo)}</span>}
-                    </li>)}
-                </ul>
-            </div>
+        {photos.length > 0 && <div className={styles.inspection} data-spots={toBeat ? spots.length : undefined}>
+            <ul data-inspection-row className={styles.sheet} aria-label="Seller photos being checked">
+                {sheet.map(photo => <li key={photo.id} data-photo-id={photo.id} {...photo.verdict !== "left" && hover(photo)} data-verdict={photo.verdict} data-look={photo.look} data-unquoted={prices.get(photo.id)?.delivered === false || undefined} data-lensed={photo === lensPhoto && photo.verdict === "busy" || undefined}>
+                    <span className={styles.thumb}>{thumbnail(photo)}</span>
+                    {photo.verdict !== "left" && <span className={styles.label}>{priceLabel(photo)}</span>}
+                </li>)}
+            </ul>
             {lensPhoto && <InspectionLens photo={lensPhoto} reviewing={reviewing} src={largerPhoto(lensPhoto.image)} onError={image => fallBack(image, lensPhoto.image)} />}
+            {toBeat && <CardsToBeat spots={spots} listings={listings} photos={photos} onOpen={onOpen}
+                left={leftToCheck({ planned, identified, matched, assessed, graded, choosing: stage === "refreshing" || stage === "comparing" })} />}
         </div>}
-        {!hasPicks && listings.length > 1 && photos.length > 0 && <CardsToBeat spots={spots} listings={listings} photos={photos} onOpen={onOpen}
-            left={leftToCheck({ planned, identified, matched, assessed, graded, choosing: stage === "refreshing" || stage === "comparing" })} />}
         {preview && <span className={styles.preview} data-below={hasPicks || undefined} style={{ left: preview.left, top: preview.top }} aria-hidden="true">
             <img src={preview.image} alt="" referrerPolicy="no-referrer" decoding="async" onError={event => fallBack(event.currentTarget, preview.original)} />
             {preview.note && <span className={styles.previewNote}>{preview.note}</span>}

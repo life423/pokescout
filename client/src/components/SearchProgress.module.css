@@ -29,8 +29,8 @@
 /* The inspection row: the listings (newest first, always in full colour) beside the lens.
    A card under review wears a pulsing stage ring, and the one in the lens lifts out of the row.
    Keepers get a green check; ruled-out cards grey, show their reason, then leave the row. */
-.inspection { display: flex; gap: 24px; align-items: stretch; min-width: 0; }
-.listings { flex: 1; display: grid; align-content: space-between; gap: 12px; min-width: 0; }
+.inspection { display: grid; grid-template: "row" auto "lens" auto "beat" auto / minmax(0, 1fr); gap: 14px 24px; min-width: 0; }
+.sheet { grid-area: row; } .inspection > section { grid-area: beat; } .inspection > aside { grid-area: lens; }
 .sheet { display: flex; align-items: flex-end; gap: 10px; min-width: 0; margin: 0; padding: 18px 4px 4px; min-height: 121px; list-style: none; overflow: hidden; mask-image: linear-gradient(90deg, #000 80%, transparent); }
 .sheet li { --stage: var(--stage-confirm); flex: none; display: grid; justify-items: center; gap: 8px; width: 60px; animation: arrive 480ms var(--ease-out) both; transition: width 300ms ease 600ms, margin 300ms ease 600ms; }
 .sheet li[data-look="condition"] { --stage: var(--stage-condition); }
@@ -114,5 +114,23 @@
 @media (max-width: 40rem) { .panel[data-has-picks] .arrow { display: none; } }
 .panel[data-has-picks] .preview { translate: none; transform-origin: top center; }
 
-@media (max-width: 52rem) { .inspection { flex-direction: column-reverse; gap: 16px; } }
+/* Phones and tablets read top down: the lens, its row, then cards to beat. */
+@media (max-width: 52rem) { .inspection { grid-template: "lens" auto "row" auto "beat" auto / minmax(0, 1fr); } }
+/* Wider, the row and the lens share a line. The lens stays about as short as the row, so neither leaves a gap over cards to beat. */
+@media (min-width: 52.01rem) {
+    .panel { container: search / inline-size; }
+    .inspection { grid-template: "row lens" auto "beat beat" auto / minmax(0, 1fr) auto; align-items: center;
+        --lens-width: 360px; --lens-card: 74px; --lens-body: 101px; --lens-areas: 1fr 1fr; --lens-caption: none; }
+    .panel[data-has-picks] .inspection { grid-template: "row" auto / minmax(0, 1fr); }
+    .inspection[data-spots="1"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+        --one-spot: 1fr;
+        --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; }
+}
+/* With room for every spot at full size beside it, cards to beat moves up under the row and the lens runs the height of both. */
+@container search (min-width: 58rem) { .inspection[data-spots="2"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+    --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; } }
+@container search (min-width: 75rem) { .inspection[data-spots="3"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+    --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; } }
+@container search (min-width: 102rem) { .inspection[data-spots="4"] { grid-template: "row lens" auto "beat lens" 1fr / minmax(0, 1fr) auto; align-items: stretch;
+    --lens-width: 340px; --lens-card: 170px; --lens-body: 232px; --lens-areas: auto; --lens-caption: -webkit-box; } }
 @media (prefers-reduced-motion: reduce) { .sheet li, .thumb { transition: none; } .sheet li[data-verdict="busy"] .thumb, .sheet li[data-verdict="busy"] .thumb::after, .sheet li[data-verdict="fail"] { animation: none; } }
