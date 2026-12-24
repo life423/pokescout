@@ -1,30 +1,20 @@
 import { createHash } from "node:crypto";
-import { DefaultAzureCredential } from "@azure/identity";
 import sql from "mssql";
+import { privateFiles } from "../server/storage/private-files.ts";
 
 // Private card photos in Azure file storage. Operator scripts only: the web app never reads them.
-// Sign-in is the operator's own `az login`; the storage account allows no public or shared-key access.
 export const isHash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 export const isPhotoPath = (value: unknown, hash: string) =>
     typeof value === "string" && new RegExp(`^(?:media|training)/${hash}\\.[a-z0-9]{2,5}$`).test(value);
 
-export type FetchPhoto = (path: string) => Promise<Buffer>;
-let credential: DefaultAzureCredential | undefined;
-export const fetchPhoto: FetchPhoto = async path => {
-    const account = process.env.POKESCOUT_PHOTO_ACCOUNT?.trim() ?? "";
-    if (!/^[a-z0-9]{3,24}$/.test(account)) throw Error("Set POKESCOUT_PHOTO_ACCOUNT to the photo storage account.");
-    credential ??= new DefaultAzureCredential();
-    const token = await credential.getToken("https://storage.azure.com/.default");
-    const response = await fetch(`https://${account}.blob.core.windows.net/photos/${path}`, {
-        headers: { Authorization: `Bearer ${token.token}`, "x-ms-version": "2023-11-03" }, signal: AbortSignal.timeout(60_000), redirect: "error" });
-    if (!response.ok) throw Error(`Photo storage answered ${response.status}.`);
-    return Buffer.from(await response.arrayBuffer());
-};
+export type FetchPhoto = (path: string) => Promise<Buffer | null>;
+export const fetchPhoto: FetchPhoto = path => privateFiles("photos").get(path);
 
 /** The original bytes of one stored photo, checked against its hash. */
 export async function openPhoto(path: string | null | undefined, hash: string, load: FetchPhoto = fetchPhoto) {
     if (!isHash(hash) || !isPhotoPath(path, hash)) throw Error("Photo has no stored file.");
     const bytes = await load(path!);
+    if (!bytes) throw Error("The stored photo file is missing.");
     if (createHash("sha256").update(bytes).digest("hex") !== hash) throw Error("Photo hash mismatch.");
     return bytes;
 }

@@ -15,6 +15,7 @@ import { listenHost, localHostOnly, publicOrigin, rateLimit, securityHeaders } f
 import { ownerWarnings } from "./accounts/owner.ts";
 import { drainSharedWork, trackSharedWork } from "./lib/shared-work.ts";
 import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
+import { startHistoryArchive } from "./db/history.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
 import { reportPhotoGap } from "./search/catalog-photo-gap.ts";
@@ -304,7 +305,7 @@ server.listen(PORT, LISTEN_HOST, () => {
     void trackSharedWork(auctionSniper.start()).catch(() => console.error("Auction sniper could not start. Inspect its saved queue."));
     // Pokescout's own database (new data only) connects in the background; unset, nothing changes.
     void startDatabase(shutdown.signal).then(ready => {
-        if (ready && !replaying && !shutdown.signal.aborted) wakeCostWorker();
+        if (ready && !replaying && !shutdown.signal.aborted) { wakeCostWorker(); startHistoryArchive(shutdown.signal); }
         return ready && catalogLibrary.refresh();
     });
     snipes.start();

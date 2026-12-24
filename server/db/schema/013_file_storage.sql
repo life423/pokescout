@@ -19,3 +19,21 @@ ALTER TABLE training.card_photos ADD blob_path varchar(90) NULL;
 GO
 ALTER TABLE training.card_photos WITH NOCHECK ADD CONSTRAINT ck_training_photo_size CHECK (jpeg IS NULL OR DATALENGTH(jpeg) > 0);
 ALTER TABLE training.card_photos ADD CONSTRAINT ck_training_photo_kept CHECK (jpeg IS NOT NULL OR blob_path IS NOT NULL);
+GO
+-- Older search history moves into checked, compressed files. A row leaves its table only
+-- after its file has been read back. Sellers are listed so a deletion request reaches the files.
+CREATE TABLE dbo.history_files (
+    path varchar(120) NOT NULL PRIMARY KEY,
+    table_name varchar(40) NOT NULL,
+    day date NOT NULL,
+    rows_count int NOT NULL,
+    sha char(64) NOT NULL,
+    ready bit NOT NULL DEFAULT 0,
+    saved_at datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME()
+);
+CREATE INDEX ix_history_files_day ON dbo.history_files(table_name, day);
+CREATE TABLE dbo.history_sellers (
+    seller_key char(64) NOT NULL,
+    path varchar(120) NOT NULL,
+    PRIMARY KEY (seller_key, path)
+);

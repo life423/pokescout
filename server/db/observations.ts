@@ -7,6 +7,7 @@ import { identifiers } from "../ebay/deletion-notice.ts";
 import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
 import type { PhotoGradeResult } from "../../shared/photo-grade.ts";
 import { dbSettings } from "./config.ts";
+import { purgeHistory } from "./history.ts";
 import { startDatabase } from "./index.ts";
 import { getPool } from "./pool.ts";
 
@@ -207,4 +208,5 @@ export async function purgeObservations(keys: string[]) {
       WHERE NOT EXISTS(SELECT 1 FROM dbo.seller_erasure WHERE fingerprint=value);
     ${tables.map(t => "DELETE FROM dbo." + t + " WHERE seller_key IN (SELECT value FROM OPENJSON(@keys));").join("\n")}
     COMMIT;`);
+    await purgeHistory(pool, keys);
 }
