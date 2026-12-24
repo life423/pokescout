@@ -78,7 +78,11 @@ export async function checkPhotos(printing: FoilPrinting, target: FlipKind, list
     // Last, because it costs a photo read: the same card under another number can be worth far less.
     const front = result.observations?.find(({ field, source, photoIndex }) => field === "number" && source === "photo" && photoIndex)?.photoIndex;
     const photo = result.photos?.find(({ index }) => index === front)?.url;
-    if (target.kind === "raw" && (!photo || compareCardNumbers(await number(photo, signal), printing.number) !== true)) return null;
+    if (target.kind === "raw") {
+        const printed = photo ? await number(photo, signal) : null;
+        // The whole number has to be read: a "5" alone could be half of a guess.
+        if (!printed || printing.number.includes("/") && !printed.includes("/") || compareCardNumbers(printed, printing.number) !== true) return null;
+    }
     const condition = seen && WORST_FIRST.find(code => code === seen || code === said)!;
     return { condition, itemCents: Math.round(listing.price * 100), shippingCents: listing.shipping === null ? null : Math.round(listing.shipping * 100) };
 }

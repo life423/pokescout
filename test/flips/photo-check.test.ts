@@ -50,7 +50,7 @@ test("a copy without foil, of another foil the card comes in, or with another nu
 
 test("a copy whose number reads differently without the seller's title, or can't be read, doesn't pass", async () => {
     // As with a non-holo 22/82 sold as the holo 5/82: the first look repeated the title's number.
-    for (const printed of ["RC22/RC25", null]) assert.equal(await passes("holo", { printed }), null, String(printed));
+    for (const printed of ["RC22/RC25", "RC7/149", "RC7", null]) assert.equal(await passes("holo", { printed }), null, String(printed));
 });
 
 test("the second look sees only the photo and its lower corners, and nothing of what the seller or the search says", async () => {
