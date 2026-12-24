@@ -82,15 +82,19 @@ export function createStrongGrader(overrides: Partial<typeof live> = {}) {
         if (saved.review.strongGrade) return saved.review;
         const photos = sides(saved.review), urls = photos.map(index => saved.review.photos.find(photo => photo.index === index)?.url);
         if (!urls[0] || !urls[1]) return null;
+        const ungraded = (status: string, problems: string[] = []) => {
+            console.warn("strong-grade-missing", { searchId, listingId, status, problems });
+            return null;
+        };
         try {
-            const { status, assessment } = await withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
+            const { status, assessment, retake } = await withProviderContext({ searchId, listingId }, () => withAiUsageContext({ searchId, listingId, rawSearch: true }, async () => {
                 const images = await deps.images([urls[0]!, urls[1]!], signal, { maxImages: 2 });
                 return deps.grade(images.map(image => image.dataUrl), { signal });
             }));
-            if (status !== "graded" || !assessment) return null;
+            if (status !== "graded" || !assessment) return ungraded(status, retake?.problems);
             const review = withStrongGrade(saved.review, saved.criteria, assessment, photos);
             // A grade and condition that contradict each other are no grade.
-            return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : null;
+            return review.conditionAssessment?.grade ? await deps.save(searchId, saved.criteria, review) : ungraded("contradictory");
         } catch (error) {
             signal.throwIfAborted();
             // Without a strong grade the search still has its first ones. Broken accounting stops it.
