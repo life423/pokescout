@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { matchesRawCondition, type CardSearchRequest } from "../../shared/card-search.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
+import { CONDITION_OUTSIDE_SEARCH, type ListingReview } from "../../shared/listing-review.ts";
 import { readRecentCache, writeRecentCache } from "../lib/cache.ts";
 import { StorageUnavailableError } from "../storage/index.ts";
 import { createKeyedLock } from "../lib/keyed-lock.ts";
@@ -158,5 +158,8 @@ export function normalizeSavedCondition(criteria: CardSearchRequest, review: Lis
     const conditionAssessment = validateConditionAssessment(review.conditionAssessment, review.photos.length, [], "search");
     const condition = conditionAssessment.condition;
     const matches = matchesRawCondition(parsed.condition, conditionAssessment);
-    return { ...review, conditionAssessment, eligibleForComparison: review.eligibleForComparison && Boolean(condition) && matches };
+    const eligibleForComparison = review.eligibleForComparison && Boolean(condition) && matches;
+    const outside = review.eligibleForComparison && Boolean(condition) && !matches;
+    return { ...review, conditionAssessment, eligibleForComparison, ...(outside && { warnings: [...review.warnings ?? [], CONDITION_OUTSIDE_SEARCH],
+        remainingQuestions: [...review.remainingQuestions ?? [], CONDITION_OUTSIDE_SEARCH] }) };
 }

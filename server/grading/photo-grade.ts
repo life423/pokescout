@@ -300,5 +300,9 @@ export async function gradeListingPhotos(images: string[], { front = 1, back = 2
     const ordered = [images[front - 1]!, images[back - 1]!, ...images.filter((_, index) => index !== front - 1 && index !== back - 1)].slice(0, MAX_PHOTOS);
     const roles = ordered.map((_, index): PhotoRole => index === 0 ? "front" : index === 1 ? "back" : "close-up");
     const run = await grade({ images: ordered, roles, notes: null }, signal);
-    return { ...photoGradeResult("listing", run.output, roles), reused: run.reused };
+    const result = photoGradeResult("listing", run.output, roles);
+    // The same limited reading the result was built from, for callers that keep findings by photo.
+    const assessment = result.status !== "graded" ? null
+        : withWearLimits(validateConditionAssessment((run.output as { conditionAssessment: unknown }).conditionAssessment, ordered.length));
+    return { ...result, assessment, reused: run.reused };
 }

@@ -17,7 +17,7 @@ import { runDealSelectionStructured, STRONGER_VERIFY } from "../ai/text.ts";
 import { aiSpendingFailure, SearchCostLimitError } from "../ai/spending.ts";
 import { withAiUsageContext } from "../ai/usage-context.ts";
 import { ambiguousGalleryIds, getCurrentOfferDetails, getFinalistDetails, OFFER_QUOTE_MAX_AGE_MS, SUMMARY_MAX_AGE_MS, searchSummaryDetails, type ListingDetails } from "../ebay/listings.ts";
-import { unresolvedEdgeMark, sellerDisclosesSevereDamage, listedAsDamaged, sellerDisclosesDamagedCondition, sellerDisclosesCardCrease, sellerDisclosesCardPeel, sellerDisclosesCardTape, sellerDisclosesCardInk, sellerDisclosesMintConflict } from "../ebay/card-damage.ts";
+import { sellerWordsAllow } from "./strong-grade.ts";
 import { observedCrease, unresolvedPhotoFold } from "./listing-condition.ts";
 import { pickWording } from "./pick-wording.ts";
 import { replayIgnoresCacheAge, replaySavedAiOnly } from "../lib/dev-replay.ts";
@@ -132,26 +132,10 @@ export function recommendable(review: ListingReview): boolean {
  * The auctions search (server/auctions) shows an auction only when it passes these too. */
 export function passesPhotoChecks(details: ListingDetails, review: ListingReview, criteria: Required<CardSearchRequest>, now: number): boolean {
     if (criteria.grader === "raw") {
-        if (!recommendable(review) || unresolvedEdgeMark(review, details.title, details.cardCondition)) return false;
-        // Check the held title before choosing, and repeat on the fresh
-        // finalist details. Seller wording never becomes a photo grade.
-        if ((listedAsDamaged(details.title, details.cardCondition) || sellerDisclosesDamagedCondition(details.conditionNotes))
-            && review.conditionAssessment?.condition !== "damaged") return false;
-        const notes = [details.title, ...details.conditionNotes];
-        // Check both the held title and the full seller disclosure on refresh.
-        // A seller statement can veto an optimistic reading, never set a grade.
         const assessment = review.conditionAssessment;
-        if (assessment?.condition === "near-mint" || assessment?.condition === "mint") {
-            if (sellerDisclosesMintConflict(notes)) return false;
-            // Two flat views cannot resolve a large discrepancy with a
-            // specific seller disclosure. Withhold the claim, never regrade.
-            if (review.photos.length <= 2 && /\b(?:MP|HP|(?:moderately|heavily)[ -]played)\s*$/i.test(details.title) &&
-                !/\b(?:no|not|or|to|NM|LP|lightly played)\b|\d\s*HP\s*$|\//i.test(details.title.replace(/\d+\s*\/\s*\d+/g, ""))) return false;
-        }
-        const crease = assessment?.findings.some(observedCrease);
-        if ((crease || sellerDisclosesCardCrease(notes)) &&
-            (!crease || (assessment?.grade ?? 10) > 3 || (assessment?.cgcGrade ?? 10) > 3)) return false;
-        if (sellerDisclosesSevereDamage(notes) || sellerDisclosesCardTape(notes) || sellerDisclosesCardPeel(notes) || sellerDisclosesCardInk(notes)) return false;
+        if (!recommendable(review) || assessment?.findings.some(observedCrease) && ((assessment.grade ?? 10) > 3 || (assessment.cgcGrade ?? 10) > 3)) return false;
+        // Check the held title before choosing, and the full seller disclosure on the fresh finalist details.
+        if (!sellerWordsAllow(details, review)) return false;
     }
     if (!supportedReview(review, criteria, true) || details.id !== review.listingId) return false;
     const checked = inspectDetailsForReview(details, criteria, now, review.resolvedIdentity, photosShowNoStamp(review.printingAssessment, review.photos));

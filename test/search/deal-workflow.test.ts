@@ -2,7 +2,7 @@ import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import { SearchRequestFailure } from "../../shared/search-failure.ts";
 import test from "node:test";
-import { runDealWorkflow, priceCeilingLikely, rawPriceCeilingReached, prioritizeRawListings, RAW_FIRST_LOOK_WORKERS, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
+import { runDealWorkflow, confirmedCheaper, enoughCopiesLikely, prioritizeRawListings, RAW_FIRST_LOOK_WORKERS, RAW_REVIEW_WORKERS, type WorkflowEvents, type WorkflowServices } from "../../server/search/deal-workflow.ts";
 import { applyListingSnapshot, groupIdentifiedPrintings } from "../../shared/search-pipeline.ts";
 import { rankOffers, type ReviewEntry } from "../../shared/search-pipeline.ts";
 import { createSearchPlanner } from "../../server/search/plan.ts";
@@ -13,7 +13,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import type { CardSearchRequest, CardSearchResponse, SearchListing } from "../../shared/card-search.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import type { ListingReview } from "../../shared/listing-review.ts";
+import type { ConditionAssessment, ListingReview } from "../../shared/listing-review.ts";
+import { withStrongGrade } from "../../server/search/strong-grade.ts";
+import { normalizeSavedCondition } from "../../server/search/review-context.ts";
 import { dealCriteriaKey, dealEvidenceKey, type DealEvaluation } from "../../shared/deals.ts";
 import { rankSlabs } from "../../server/search/graded/rank.ts";
 import { parseCardSearch, runCardSearch, searchByCardNumber, type SearchItem } from "../../server/search/card-search.ts";
@@ -603,51 +605,66 @@ test("copies whose finish is open join each finish-specific group of the same pr
         [[card().number, "non-holo", 3], [card().number, "reverse-holo", 3], ["H01/H32", "any", 1]]);
 });
 
-/** Grades below the price ceiling's grade, so every copy still needs its full check. */
-function belowCeiling(f: ReturnType<typeof harness>) {
-    const original = f.services.review;
-    f.services.review = async (...args) => {
-        const value = await original(...args);
-        return value.conditionAssessment ? { ...value, conditionAssessment: { ...value.conditionAssessment, grade: 6, cgcGrade: 6.5 } } : value;
-    };
-}
-
-test("raw price ceiling keeps the 20% band and requires five cheaper supported copies", () => {
-    const f = harness(Array.from({ length: 6 }, () => card())), criteria = exact(card());
-    const rows = f.rows.map((row, index) => ({ ...row, price: 100 + index, total: 100 + index }));
-    const reviews = Object.fromEntries(rows.slice(0, 5).map(row => [row.id, { result: identity(row, card(), criteria, true) }]));
-    const candidate = { ...rows[5]!, price: 120, total: 120 };
-    assert.equal(rawPriceCeilingReached(candidate, rows, reviews, criteria), false, "the 20% boundary is included");
-    assert.equal(rawPriceCeilingReached({ ...candidate, price: 120.01, total: 120.01 }, rows, reviews, criteria), true);
-    assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, { ...criteria, condition: "mint" }), false,
-        "five near-mint copies cannot hide an unreviewed Mint candidate");
-    const firstReview = reviews[rows[0]!.id]!.result!;
-    firstReview.backBorderRisk = "interrupted";
-    assert.equal(rawPriceCeilingReached({ ...candidate, total: 130 }, rows, reviews, criteria), false,
-        "a blue border obscured against white cannot hide a better copy");
-    delete firstReview.backBorderRisk;
-    const first = firstReview.conditionAssessment!;
-    first.confidence = "low";
-    assert.equal(rawPriceCeilingReached({ ...candidate, total: 130 }, rows, reviews, criteria), false, "uncertain grades cannot hide a better copy");
-    first.confidence = "high";
-    first.condition = "lightly-played";
-    assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, criteria), false, "a generous grade on a played copy cannot establish the ceiling");
-    reviews[rows[0]!.id]!.result!.conditionAssessment!.condition = "near-mint";
-    delete reviews[rows[4]!.id];
-    assert.equal(rawPriceCeilingReached({ ...candidate, price: 130, total: 130 }, rows, reviews, criteria), false, "four supported copies cannot form a ceiling");
+test("a copy is skipped only once twenty confirmed copies are cheaper", () => {
+    const confirmed = Array.from({ length: 20 }, (_, i) => 10_000 + i);
+    assert.equal(confirmedCheaper(confirmed, 100.19), 19, "an equal price is not cheaper");
+    assert.equal(confirmedCheaper(confirmed, 100.20), 20);
+    assert.equal(confirmedCheaper(confirmed, null), 0);
 });
 
-test("after the 20% band, one nearest deferred copy can challenge the five cheaper copies", async () => {
-    const f = harness(Array.from({ length: 8 }, () => card()));
-    f.rows[5]!.price = f.rows[5]!.total = 120;
-    f.rows[6]!.price = f.rows[6]!.total = 150;
-    f.rows[7]!.price = f.rows[7]!.total = 125;
-    await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal, { workers: 1 });
-    const reads = f.calls.filter(call => call.stage === "deep").map(call => call.id);
-    assert.ok(reads.includes(f.rows[5]!.id), "a near-priced copy receives the full check");
-    assert.equal(reads.at(-1), f.rows[7]!.id, "a slightly pricier copy gets the extra check after regular candidates");
-    assert.equal(reads.filter(id => id === f.rows[7]!.id).length, 1);
-    assert.ok(!reads.includes(f.rows[6]!.id), "only one deferred offer can use the extra check");
+/** Services with a strong grader that gives each copy the condition and grade listed for it. */
+function regraded(f: ReturnType<typeof harness>, grades: (readonly [ConditionAssessment["condition"], number] | null)[], criteria: CardSearchRequest) {
+    const asked: string[] = [];
+    f.services.regrade = async row => {
+        asked.push(row.id);
+        const answer = grades[f.rows.findIndex(item => item.id === row.id)], review = f.completed[row.id]!.result!;
+        return answer ? withStrongGrade(review, criteria, { ...review.conditionAssessment!, condition: answer[0], grade: answer[1], cgcGrade: answer[1] + 0.5, findings:
+            (["front", "back", "corners", "edges", "surface"] as const).map(area => ({ area, severity: area === "corners" && answer[1] < 7 ? "moderate" as const : "none-visible" as const, detail: "Seen", photoIndices: [area === "back" ? 2 : 1] })) }, [1, 2]) : null;
+    };
+    return asked;
+}
+
+test("the stronger AI grades the twenty cheapest confirmed copies, and only those are compared", async () => {
+    const f = harness(Array.from({ length: 60 }, () => card())), criteria = exact(card());
+    f.rows.forEach((row, i) => { row.price = row.total = 160 - i; });
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 7]), criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal, { workers: 1 });
+    const cheapest = f.rows.slice(40).map(row => row.id).sort();
+    assert.equal(outcome.status, "complete");
+    assert.deepEqual([...asked].sort(), cheapest);
+    assert.deepEqual([...outcome.evaluation!.evaluatedListingIds].sort(), cheapest);
+    assert.ok(cheapest.every(id => outcome.reviews[id]!.result!.strongGrade && outcome.reviews[id]!.result!.conditionAssessment!.grade === 7));
+    assert.equal(f.calls.filter(call => call.stage === "deep").length, 20, "dearer copies get no full check");
+    assert.equal(f.calls.filter(call => call.stage === "initial").length, 20, "nor a first look");
+});
+
+test("a first grade outside the searched condition can't hide a clean copy, and the strong grade decides", async () => {
+    const f = harness([card(), card(), card()]), criteria = { ...exact(card()), condition: "near-mint" as const }, review = f.services.review;
+    f.services.review = async (...args) => {
+        const value = await review(...args);
+        return args[2] === "deep" && args[0].id === f.rows[0]!.id ? normalizeSavedCondition(criteria, { ...value, conditionAssessment: { ...value.conditionAssessment!, condition: "lightly-played", grade: 6, cgcGrade: 6.5 } }) : value;
+    };
+    regraded(f, [["near-mint", 8], ["lightly-played", 5], null], criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual(outcome.evaluation!.evaluatedListingIds, [f.rows[0]!.id]);
+    assert.equal(outcome.reviews[f.rows[0]!.id]!.result!.eligibleForComparison, true);
+    assert.equal(outcome.reviews[f.rows[1]!.id]!.result!.eligibleForComparison, false);
+});
+
+test("the first grades stand in only when no strong grade comes back", async () => {
+    const f = harness([card(), card()]), criteria = exact(card());
+    regraded(f, [null, null], criteria);
+    const outcome = await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.equal(outcome.evaluation!.evaluatedListingIds.length, 2);
+});
+
+test("a Near Mint search grades copies sold as worn last, and never one with named damage", async () => {
+    const f = harness(Array.from({ length: 25 }, () => card())), criteria = { ...exact(card()), condition: "near-mint" as const };
+    f.rows.forEach((row, i) => { row.price = row.total = 100 + i; if (i < 6) row.title += i ? " MP" : " torn corner on the back"; });
+    f.rows[0]!.title = "Card with tape on back";
+    const asked = regraded(f, f.rows.map(() => ["near-mint", 8]), criteria);
+    await runDealWorkflow(f.data, criteria, f.services, f.events, new AbortController().signal);
+    assert.deepEqual([...asked].sort(), [...f.rows.slice(6), f.rows[1]!].map(row => row.id).sort());
 });
 
 test("a raw review budget stop finishes with the copies already checked", async () => {
@@ -699,7 +716,7 @@ test("a search reaching its real raw budget still compares completed copies", as
 
 test("all 200 eligible identities reach condition and comparison without stage quotas", async () => {
     const f = harness(Array.from({ length: 200 }, () => card()));
-    belowCeiling(f);
+    f.rows.forEach(row => { row.price = row.total = 100; });
     const outcome = await runDealWorkflow(f.data, exact(card()), f.services, f.events, new AbortController().signal);
     assert.equal(outcome.status, "complete");
     assert.equal(f.calls.filter(call => call.stage === "initial").length, 200);
@@ -871,39 +888,19 @@ test("one failed listing does not prevent other completed copies reaching compar
     }
 });
 
-test("first looks spread wide only while the price ceiling is not in sight", () => {
-    assert.equal(priceCeilingLikely(0, 0, 0), false, "the opening looks go out together");
-    assert.equal(priceCeilingLikely(0, 0, 4), false);
-    assert.equal(priceCeilingLikely(0, 0, 22), true, "enough full checks are underway to settle it");
-    assert.equal(priceCeilingLikely(0, 15, 22), false, "worn copies so far");
-    assert.equal(priceCeilingLikely(3, 10, 12), true);
-    assert.equal(priceCeilingLikely(5, 20, 0), true);
-});
-
-test("a search near its price ceiling keeps to the smaller pool", async () => {
-    const f = harness(Array.from({ length: 120 }, () => card()));
-    const original = f.services.review;
-    const settle = Promise.withResolvers<void>();
-    let active = 0, crowded = 0, deep = 0;
-    f.services.review = async (...args) => {
-        const full = args[2] === "deep";
-        if (full) deep++;
-        // Once a pool of full checks is waiting on answers, no more first looks should start beyond it.
-        if (!full && deep >= RAW_REVIEW_WORKERS && active >= RAW_REVIEW_WORKERS) crowded++;
-        active++;
-        try {
-            if (full) { if (deep === RAW_REVIEW_WORKERS) setTimeout(settle.resolve, 30); await settle.promise; }
-            return await original(...args);
-        } finally { active--; }
-    };
-    await runDealWorkflow(f.data, exact(card()), f.services, f.events, AbortSignal.timeout(5000), { workers: 96 });
-    assert.equal(crowded, 0);
+test("first looks spread wide only while twenty confirmed copies are not in sight", () => {
+    assert.equal(enoughCopiesLikely(0, 0, 0), false, "the opening looks go out together");
+    assert.equal(enoughCopiesLikely(0, 0, 22), false);
+    assert.equal(enoughCopiesLikely(0, 0, 40), true, "enough full checks are underway to settle it");
+    assert.equal(enoughCopiesLikely(2, 20, 22), false, "mostly other cards so far");
+    assert.equal(enoughCopiesLikely(14, 18, 10), true);
+    assert.equal(enoughCopiesLikely(20, 20, 0), true);
 });
 
 test("condition assessment overlaps identification while raw workers remain bounded", async () => {
     const count = RAW_FIRST_LOOK_WORKERS * 2;
     const f = harness(Array.from({ length: count }, () => card()));
-    belowCeiling(f);
+    f.rows.forEach(row => { row.price = row.total = 100; });
     const firstPage = f.rows.slice(0, RAW_FIRST_LOOK_WORKERS + 4);
     const first = { ...f.data, candidates: firstPage, identityCandidateIds: firstPage.map(r => r.id) };
     const original = f.services.review;
@@ -1058,7 +1055,6 @@ test("a progressing exact condition search still stops when its original review 
 test("a raw review deadline compares completed assessments and starts no new reviews", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const f = harness(Array.from({ length: 8 }, () => card()));
-    belowCeiling(f);
     const original = f.services.review;
     let calls = 0;
     f.services.review = async (...args) => {
@@ -1472,14 +1468,6 @@ test("choosing a printing keeps its copies that have no delivery cost", async ()
     assert.deepEqual(lookups, [f.rows[2]!.id]);
 });
 
-test("one cheap outlier cannot suppress a $24.50 floor or its $25.75 delivered offer", () => {
-    const target = exact(card());
-    const rows = [20,26,27,28,29].map((total,i) => ({ ...listing(i+1), price: total, total }));
-    const reviews = Object.fromEntries(rows.map(row => [row.id, { result: identity(row, card(), target, true) }]));
-    for (const total of [24.50,25.75]) assert.equal(rawPriceCeilingReached({ ...listing(6), total }, rows, reviews, target), false);
-    assert.equal(rawPriceCeilingReached({ ...listing(6), total: 31 }, rows, reviews, target), true);
-});
-
 test("copies of the wrong printing are looked at once and never spend a delivery lookup", async () => {
     const f = harness(Array.from({ length: 30 }, () => card())), lookups = undelivered(f);
     const read = f.services.review;
@@ -1490,25 +1478,6 @@ test("copies of the wrong printing are looked at once and never spend a delivery
     assert.equal(new Set(looks).size, 30);
     assert.deepEqual(lookups, []);
 });
-
-for (const issue of ["surface hidden by holder", "offer sold", "price increased"] as const)
-    test("a cheap assessment cannot suppress a challenger when " + issue, () => {
-        const criteria = exact(card());
-        const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1));
-        const reviews = Object.fromEntries(rows.map(row => [row.id, { result: identity(row, card(), criteria, true) }]));
-        const challenger = { ...listing(6), price: 130, total: 130 };
-        assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), true);
-        const fifth = reviews[rows[4]!.id]!.result;
-        if (issue === "surface hidden by holder") {
-            fifth.conditionAssessment!.coverage.surface = false;
-            fifth.conditionAssessment!.findings = [
-                { area: "surface", severity: "unassessable", detail: "Holder reflections obscure the foil.", photoIndices: [1] },
-                { area: "edges", severity: "minor", detail: "A small edge nick", photoIndices: [2] },
-            ];
-        } else if (issue === "offer sold") fifth.refreshedTerms!.availability = "UNAVAILABLE";
-        else fifth.refreshedTerms!.price = fifth.refreshedTerms!.total = 155;
-        assert.equal(rawPriceCeilingReached(challenger, rows, reviews, criteria), false);
-    });
 
 test("a raw 1st Edition search checks every title that says so first, then keeps exploratory slots", () => {
     const target = { ...broad, name: "Eevee", number: "051/64", set: "Jungle", edition: "first-edition" as const };
@@ -1567,20 +1536,6 @@ test("an incorrect title alone cannot prevent a photographed Pichu from recoveri
     f.services.recover = async () => ({ price: row.price, shipping: 3, total: row.price! + 3, availability: "ACTIVE", shippingDestination: zip, checkedAt: at });
     await runDealWorkflow(f.data, exact(pichu), f.services, f.events, new AbortController().signal);
     assert.ok(f.calls.some(call => call.stage === "deep" && call.id === row.id));
-});
-
-test("an unresolved Dark Arbok edge mark cannot defer another copy", () => {
-    const criteria = exact(card());
-    const rows = Array.from({ length: 5 }, (_, i) => listing(i + 1));
-    const reviews = Object.fromEntries(rows.map(row => [row.id, { result: identity(row, card(), criteria, true) }]));
-    const last = rows[4]!;
-    const reading = reviews[last.id]!.result.conditionAssessment!;
-    reading.confidence = "medium";
-    reading.findings.push({ area: "back", detail: "A light mark is visible near the lower-left edge.", severity: "minor", photoIndices: [2] });
-    const next = { ...listing(6), price: 130, total: 130 };
-    assert.equal(rawPriceCeilingReached(next, rows, reviews, criteria), true);
-    last.condition = "Heavily played (Poor)";
-    assert.equal(rawPriceCeilingReached(next, rows, reviews, criteria), false);
 });
 
 test("edition-first discovery pays for broader coverage only when the opening photo sample needs it", { timeout: 15000 }, async t => {
