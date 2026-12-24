@@ -558,6 +558,33 @@ test("POKESCOUT_AI_LIMITS=off lifts stage ceilings and the per-search cap but ke
     }
 });
 
+test("a graded Find search stops at 25 cents with the stage ceilings on or off, later chat included", async () => {
+    const saved = { limits: process.env.POKESCOUT_AI_LIMITS, daily: process.env.POKESCOUT_DAILY_AI_USD };
+    process.env.POKESCOUT_DAILY_AI_USD = "100";
+    try {
+        for (const limits of ["off", "on"]) {
+            process.env.POKESCOUT_AI_LIMITS = limits;
+            const directory = await fs.mkdtemp(path.join(os.tmpdir(), "graded-cost-"));
+            try {
+                const guard = createAiSpendingGuard({ directory, holdWaitMs: 0 });
+                await guard.configure({ paused: false, perSearchCapUsd: null });
+                const search = { searchId: "4c7b1a90-2e5d-4f6a-8b3c-9d0e1f2a3b4c", buyNow: true };
+                const read = () => guard.reserve({ model: "gpt-6-luna", service_tier: "default", max_output_tokens: 80_000 }, search, "review");
+                await assert.rejects(async () => { for (let i = 0; i < 60; i++) await read(); }, SearchCostLimitError);
+                const { committedUsd } = await guard.summary(search.searchId);
+                assert.ok(committedUsd > 0.15 && committedUsd <= 0.2, `${limits}: ${committedUsd} leaves room for the comparison`);
+                await assert.rejects(async () => { for (let i = 0; i < 60; i++) await guard.reserve({ model: "gpt-6-luna", max_output_tokens: 20_000 }, { searchId: search.searchId }, "chat"); }, SearchCostLimitError);
+                const total = await guard.summary(search.searchId);
+                assert.ok(total.committedUsd > 0.2 && total.committedUsd <= 0.25, `${limits}: ${total.committedUsd}`);
+                assert.equal(total.capUsd, 0.25);
+            } finally { await fs.rm(directory, { recursive: true, force: true }); }
+        }
+    } finally {
+        for (const [key, value] of [["POKESCOUT_AI_LIMITS", saved.limits], ["POKESCOUT_DAILY_AI_USD", saved.daily]] as const)
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+});
+
 test("a configured cap can tighten the hard ungraded search budget", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "search-cost-"));
     try {

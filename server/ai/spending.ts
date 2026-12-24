@@ -68,7 +68,7 @@ export function aiSpendingFailure(error: unknown): AiSpendingError | null {
 
 /** A configured limit can further restrict the built-in search allowances. */
 export const AI_SEARCH_HARD_CAP_USD = 5;
-/** Raw work, including administrators', stops at this amount unless it is a Find search. */
+/** Raw work and graded Find searches, including administrators', stop at this amount. Only an ungraded Find search may go further. */
 export const RAW_SEARCH_HARD_CAP_USD = STAGE_CEILINGS.compare;
 /** Leave room for the final comparison after photo reviews stop. */
 export const RAW_REVIEW_CAP_USD = STAGE_CEILINGS.review;
@@ -77,7 +77,7 @@ export const RAW_REVIEW_CAP_USD = STAGE_CEILINGS.review;
 export const FIND_SEARCH_CAP_USD = 1;
 export const FIND_REVIEW_CAP_USD = FIND_SEARCH_CAP_USD - (RAW_SEARCH_HARD_CAP_USD - RAW_REVIEW_CAP_USD);
 /** The saved scope decides, so later chat and other processes keep the search's own limit. */
-const rawCapFor = (account: Account | undefined, photo = false) => account?.buyNow && !account.learning
+const rawCapFor = (account: Account | undefined, photo = false) => account?.buyNow && account.rawSearch && !account.learning
     ? photo ? FIND_REVIEW_CAP_USD : FIND_SEARCH_CAP_USD : photo ? RAW_REVIEW_CAP_USD : RAW_SEARCH_HARD_CAP_USD;
 // USD per million tokens for the models this app calls.
 const RATES: Record<string, { input: number; cached: number; write: number; output: number }> = {
@@ -341,7 +341,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             if (current.rawSearch !== undefined && typeof current.rawSearch !== "boolean") return accounting("The search's AI spending scope is invalid.");
             if (current.learning !== undefined && typeof current.learning !== "boolean") return accounting("Invalid learning scope.");
             if (current.buyNow !== undefined && typeof current.buyNow !== "boolean") return accounting("Invalid search scope.");
-            if (context.buyNow && context.rawSearch && !current.buyNow) {
+            if (context.buyNow && !current.buyNow) {
                 current.buyNow = true;
                 edit.dirty = true;
             }
@@ -367,7 +367,8 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const projected = money(current.spentUsd + current.heldUsd + estimate);
             const photo = stage === "review" || stage === "verify";
             const rawCap = rawCapFor(current, photo);
-            if ((raw || stage === "prepare") && projected > rawCap) {
+            // A graded Find search keeps its 25 cent limit when the stage ceilings below are off.
+            if ((raw || stage === "prepare" || current.buyNow) && projected > rawCap) {
                 if (wait && current.heldUsd > 0 && money(current.spentUsd + estimate) <= rawCap) throw new WaitForHolds();
                 throw new SearchCostLimitError();
             }
@@ -431,7 +432,7 @@ export function createAiSpendingGuard({ directory = DATA_DIR, now = Date.now,
             const configuredCap = settings?.perSearchCapUsd ?? null;
             const account = searchId ? records.searches[searchId] : undefined;
             const ceiling = rawCapFor(account);
-            const cap = account?.rawSearch ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
+            const cap = account?.rawSearch || account?.buyNow ? Math.min(configuredCap ?? ceiling, ceiling) : configuredCap;
             return { configured: Boolean(settings), paused: settings?.paused ?? true, searchId: searchId ?? null, capUsd: cap,
                 committedUsd: money(spent + held), settledUsd: money(spent), heldUsd: money(held),
                 remainingUsd: searchId && cap !== null ? money(Math.max(0, cap - spent - held)) : null,
