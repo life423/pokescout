@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { MoverRow, MoverWindow } from "../../../../shared/movers/types.ts";
+import { centralDay } from "../../central-day.ts";
 import { cardName, dollars, money, percent, WINDOW_LABELS } from "./format.ts";
 import { Thumb } from "./Thumb.tsx";
 import styles from "./CardDetails.module.css";
@@ -13,9 +14,6 @@ function addDays(day: string, count: number): string {
     date.setUTCDate(date.getUTCDate() + count);
     return date.toISOString().slice(0, 10);
 }
-/** The snapshot's own day, in Chicago time like the daily scan. */
-const CENTRAL_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" });
-
 /** The card's change over one window: the saved per-window moves, else the list's own figure. */
 export function moveFor(row: MoverRow, window: MoverWindow, listWindow: MoverWindow): number | undefined {
     return row.moves?.[window] ?? (window === listWindow ? row.changePct : undefined);
@@ -93,7 +91,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
     const pct = moveFor(row, window, listWindow) ?? row.changePct;
     const up = pct >= 0;
     const previous = Math.round(row.price / (1 + pct / 100) * 100) / 100;
-    const day = generatedAt ? CENTRAL_DAY.format(new Date(generatedAt)) : null;
+    const day = generatedAt ? centralDay(generatedAt) : null;
     const history = row.history && day && row.history.prices.filter(p => p !== null).length >= 2 ? row.history : undefined;
     const stats = [
         row.range30 && { label: "30-day low", value: money(row.range30.low) },

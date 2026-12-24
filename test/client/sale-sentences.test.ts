@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { paceSentence, saleSample, typeSentence } from "../../client/src/components/sale-sentences.ts";
+import { centralDay } from "../../client/src/central-day.ts";
 import type { CheckedSale, SaleType } from "../../shared/market-value.ts";
 
 const TODAY = "2026-12-23";
@@ -34,4 +35,12 @@ test("an eBay price whose newest sale is over a month old gives that sale's date
     assert.equal(sample(true, "2026-11-22", "2026-08-01"), "2 sales · newest Nov 22");
     assert.equal(sample(true, "2026-11-23", "2026-08-01"), "2 sales · last 180 days", "a month old still counts as recent");
     assert.match(sample(false, "2026-09-04", "2026-08-01"), /^2 sales · Aug 1\s*–\s*Sep 4 · limited sample$/);
+});
+
+test("the day is Chicago's, so an evening lookup doesn't call yesterday's sale two days old", () => {
+    assert.equal(centralDay("2026-12-24T00:03:00Z"), "2026-12-23");
+    assert.equal(centralDay("2026-12-24T05:59:59Z"), "2026-12-23");
+    assert.equal(centralDay("2026-12-24T06:00:00Z"), "2026-12-24");
+    // In summer Chicago is five hours behind.
+    assert.equal(centralDay("2026-07-02T04:59:59Z"), "2026-07-01");
 });

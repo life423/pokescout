@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetchCardPrices, fetchCardValue, fetchConditionHistory, fetchSaleVolume, type CardPrices, type CardValue, type DailyPrice, type DailyVolume, type ValueTarget } from "../api";
 import { mixedPrice, targetLabel, type CheckedSale, type ConditionSales, type SalesWindow } from "../../../shared/market-value.ts";
+import { centralDay } from "../central-day.ts";
 import { priceOn } from "../../../shared/sale-price.ts";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade.ts";
 import { estimateLine, evidenceText, spreadLabels, type EstimateDay } from "./pokescout-estimate.ts";
@@ -296,7 +297,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
         return () => controller.abort();
     }, [value.printing.catalogId, value.printing.finish, firstEdition, specific, range]);
 
-    const today = value.checkedAt.slice(0, 10);
+    const today = centralDay(value.checkedAt);
     const rangeStart = isoDay(Date.parse(today) - range * DAY_MS);
     const counted = useMemo(() => value.sales.filter(sale => sale.counted), [value]);
     // Every day with sales, before the range too (for the median window).
@@ -349,6 +350,14 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
     const prices = series.flatMap(item => item.line.map(point => point.price));
     const [graphRef, width] = useWidth();
     const [selectedDay, setHover] = useState<string | null>(null);
+    // A finger leaves the reading up so it can be read. On a phone it lies over what's below the chart, so scrolling on puts it away.
+    const [touched, setTouched] = useState(false);
+    useEffect(() => {
+        if (!touched || !selectedDay) return;
+        const away = () => setHover(null);
+        window.addEventListener("scroll", away, { passive: true, once: true });
+        return () => window.removeEventListener("scroll", away);
+    }, [touched, selectedDay]);
     const hover = selectedDay && selectedDay >= start && selectedDay <= today ? selectedDay : null;
     const what = targetLabel(value.target);
     const tcgName = condition === "any" ? `TCGplayer, ${Object.keys(shares).join(" + ") || "condition"} mix` : `TCGplayer ${what}`;
@@ -393,7 +402,7 @@ function TrendGraph({ value, view, onView, mix, firstEdition, estimates }: { val
         const offset = Math.round(((clientX - box.left) / box.width * W - pad.left) / plotW * spanDays);
         return isoDay(Date.parse(start) + Math.min(spanDays, Math.max(0, offset)) * DAY_MS);
     };
-    const follow = (event: React.PointerEvent<SVGSVGElement>) => setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect()));
+    const follow = (event: React.PointerEvent<SVGSVGElement>) => { setTouched(event.pointerType === "touch"); setHover(dayAt(event.clientX, event.currentTarget.getBoundingClientRect())); };
     const step = (event: React.KeyboardEvent<SVGSVGElement>) => {
         const move = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, Home: -spanDays, End: spanDays }[event.key];
         if (event.key === "Escape") { setHover(null); return; }
@@ -486,7 +495,7 @@ function useWidth(): [(element: HTMLDivElement | null) => void, number] {
 function fittingRange(value: CardValue): typeof RANGES[number] {
     // Raw cards always have the whole raw market to draw: 90 days. A slab opens on the range that holds most of its sales.
     if (value.target.kind === "raw") return 90;
-    const ages = value.sales.filter(sale => sale.counted).map(sale => (Date.parse(value.checkedAt.slice(0, 10)) - Date.parse(sale.soldOn)) / DAY_MS).sort((a, b) => a - b);
+    const ages = value.sales.filter(sale => sale.counted).map(sale => (Date.parse(centralDay(value.checkedAt)) - Date.parse(sale.soldOn)) / DAY_MS).sort((a, b) => a - b);
     const need = ages.length >= 3 ? ages[Math.floor(ages.length * 0.8)]! : ages.at(-1) ?? 0;
     return RANGES.find(days => days >= need) ?? 365;
 }

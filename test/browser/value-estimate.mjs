@@ -114,6 +114,12 @@ test("the Value graph draws Pokescout's estimate as one unbroken line and reads 
         assert.ok(tipBox.y >= box.y + box.height, "the tooltip sits below the chart, clear of the finger");
         assert.ok(tipBox.x >= 0 && tipBox.x + tipBox.width <= 390, "the tooltip stays on the screen");
         assert.equal(await place(), before, "a reading moves nothing below the chart");
+        // The reading lies over what is below the chart on a phone, so scrolling on puts it away.
+        await tip.waitFor();
+        await page.evaluate(() => window.scrollBy(0, 60));
+        await tip.waitFor({ state: "detached" });
+        await chart.tap({ position: { x: 200, y: 80 } });
+        await tip.waitFor();
         await page.locator("figcaption").tap();
         assert.equal(await tip.count(), 0, "a tap anywhere else puts the reading away");
         await hint.waitFor({ state: "visible" });

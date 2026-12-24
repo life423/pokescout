@@ -142,7 +142,7 @@ function CardSearchField({ value, onChange, onSearch, busy, placeholder }: { val
         else if (event.key === "Escape" && shown) { event.preventDefault(); setOpen(false); setActive(-1); }
     }
     return <form className={styles.form} onSubmit={submit} role="search">
-        <div className={styles.field}>
+        <div className={styles.field} data-keyboard-top>
             <label htmlFor={`${id}-input`} className={styles.srOnly}>Card</label>
             <svg className={styles.searchIcon} viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
             <input id={`${id}-input`} type="search" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false} enterKeyHint="search"

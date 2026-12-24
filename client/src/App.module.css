@@ -41,6 +41,8 @@
     /* Phones: an app-style tab bar at the bottom, in thumb reach, clear of the home indicator. */
     .nav { position: fixed; inset: auto 0 0 0; z-index: 30; margin: 0; gap: 0; justify-content: space-around; padding: 6px var(--space-2) calc(6px + env(safe-area-inset-bottom)); border-radius: 0;
         box-shadow: 0 -1px 0 var(--border-soft), var(--lift-up); background: color-mix(in oklab, var(--bg) 92%, transparent); backdrop-filter: blur(12px); }
+    /* While typing, the tabs would sit on top of the keyboard and cover what the box suggests. */
+    :global(:root[data-keyboard]) .nav { display: none; }
     .navIndicator { display: none; }
     .navButton { flex: 1; flex-direction: column; gap: 4px; min-height: 56px; padding: 4px; border-radius: 10px; font-size: var(--text-xs); }
     .navPill { width: 64px; height: 32px; border-radius: var(--radius-pill); transition: background-color 260ms var(--ease-out); }

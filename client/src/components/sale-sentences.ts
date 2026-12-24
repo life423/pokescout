@@ -1,4 +1,5 @@
 import type { CardValue, CheckedSale } from "../../../shared/market-value.ts";
+import { centralDay } from "../central-day.ts";
 import { daysBetween, priceOn } from "../../../shared/sale-price.ts";
 
 // The one-line readings on the Value page: what the eBay price rests on, how auctions compare with Buy It Now, and how often the card sells.
@@ -36,7 +37,7 @@ export function saleSample(value: Pick<CardValue, "estimate" | "salesCoverage" |
     const { salesUsed, windowDays } = value.estimate;
     const count = salesUsed.toLocaleString("en-US") + (salesUsed === 1 ? " sale" : " sales");
     const dates = value.sales.filter(sale => sale.counted).map(sale => sale.soldOn).sort();
-    const first = dates[0], last = dates.at(-1), today = value.checkedAt.slice(0, 10);
+    const first = dates[0], last = dates.at(-1), today = centralDay(value.checkedAt);
     if (value.salesCoverage?.complete !== false) {
         if (last && daysBetween(last, today) > OLD_AFTER_DAYS) return count + " · newest " + new Intl.DateTimeFormat("en-US", {
             month: "short", day: "numeric", year: last.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
@@ -45,7 +46,7 @@ export function saleSample(value: Pick<CardValue, "estimate" | "salesCoverage" |
     }
     if (!first || !last) return count + " · limited sample";
     const period = new Intl.DateTimeFormat("en-US", {
-        month: "short", day: "numeric", year: first.slice(0, 4) === value.checkedAt.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
+        month: "short", day: "numeric", year: first.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric", timeZone: "UTC",
     }).formatRange(new Date(first), new Date(last));
     return count + " · " + period + " · limited sample";
 }

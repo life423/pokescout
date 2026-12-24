@@ -13,6 +13,7 @@ import { MoversPage } from "./components/movers/MoversPage.tsx";
 import { valueQuery } from "./components/movers/format.ts";
 import { TrainingReview } from "./components/TrainingReview";
 import { entryState, pushEntry, type EntryState } from "./back.ts";
+import { watchKeyboard } from "./keyboard.ts";
 import { fetchAccount, signOut, type AccountState } from "./api";
 import styles from "./App.module.css";
 
@@ -94,6 +95,8 @@ export function App({ ebayReturnNotice, signInNotice }: { ebayReturnNotice?: str
     // Once opened, the grader stays, so switching pages never loses the photos taken for a grade.
     const [graderOpened, setGraderOpened] = useState(false);
     useEffect(() => { if (signedOut) setGraderOpened(false); else if (page === "grade") setGraderOpened(true); }, [page, signedOut]);
+    // A phone's tabs step aside while its keyboard is up (App.module.css).
+    useEffect(watchKeyboard, []);
     // The active nav item's pill slides to it and takes its section's color (App.module.css).
     const navRef = useRef<HTMLElement>(null);
     useLayoutEffect(() => {

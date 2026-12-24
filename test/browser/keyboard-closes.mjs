@@ -44,3 +44,45 @@ test("the search key puts a phone's keyboard away, and a mouse user keeps the bo
         await page.close();
     }
 });
+
+// Android shrinks the page when its keyboard opens. A shorter window stands in for that here.
+test("while a phone's keyboard is up the tabs step aside and Check value's suggestions get the room", async t => {
+    const server = await fixtureServer(t);
+    const browser = await chromium.launch({ channel: "chrome" });
+    t.after(() => browser.close());
+    const origin = server.resolvedUrls.local[0];
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(origin).origin) return route.abort();
+        if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width,initial-scale=1"><main id="root"></main>' });
+        if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { mode: "off", zip: "12345", signInRequired: true, searches: null, available: true, costUsd: 0,
+            account: { email: "tester@example.com", name: "Tester", picture: null } } });
+        return route.continue();
+    });
+    await page.goto(origin + "?view=value");
+    await page.evaluate(async () => {
+        const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
+        const { App } = await import("/client/src/App.tsx");
+        createRoot(document.getElementById("root")).render(React.createElement(App));
+    });
+    const tabs = page.getByRole("navigation", { name: "Workspace" });
+    await tabs.getByRole("button", { name: "Value" }).click();
+    const box = page.locator("input[type=search]");
+    await box.tap();
+    await page.setViewportSize({ width: 390, height: 440 });
+    await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
+    assert.equal(await tabs.isVisible(), false);
+    await box.pressSequentially("pikachu");
+    const list = page.getByRole("listbox", { name: "Suggestions" });
+    await list.waitFor();
+    const [field, room, height] = [await box.boundingBox(), await list.boundingBox(), 440];
+    assert.ok(field.y >= 0 && field.y < 40, `the box is at the top (${field.y})`);
+    assert.ok(room.y + room.height <= height, "the whole list is on the screen");
+    assert.ok(room.height > 250, `most of the space is suggestions (${room.height})`);
+    // The keyboard can be put away with the box still in use, as Android's Back does.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => !document.documentElement.hasAttribute("data-keyboard"));
+    assert.equal(await tabs.isVisible(), true);
+});

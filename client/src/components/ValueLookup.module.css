@@ -30,6 +30,11 @@
 .suggestions span { font-weight: 650; }
 .suggestions small { color: var(--text-muted); font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* With a phone's keyboard up, the box moves to the top and its suggestions get all the room that's left. */
+.field[data-keyboard-top] { scroll-margin-top: calc(var(--space-2) + env(safe-area-inset-top)); }
+:global(:root[data-keyboard]) .lookup { padding-bottom: 60vh; }
+:global(:root[data-keyboard]) .suggestions { max-height: min(24rem, calc(100dvh - 5.5rem - env(safe-area-inset-top))); }
+
 .status { display: flex; align-items: center; gap: var(--space-3); color: var(--text-soft); font-size: var(--text-md); }
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--foil-cyan); animation: spin .8s linear infinite; }
 @keyframes spin { to { rotate: 1turn; } }
