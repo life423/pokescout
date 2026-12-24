@@ -150,6 +150,7 @@
 .button:disabled, .primary:disabled, .ghost:disabled { opacity: .55; cursor: default; }
 .segment { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border-control); margin-left: auto; }
 .segment button {
+    min-height: var(--tap);
     padding: var(--space-1) var(--space-3);
     border: 0;
     border-radius: var(--radius-pill);

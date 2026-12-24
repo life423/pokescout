@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../api";
+import { usePhone } from "../phone";
 import { CONDITION_CODES, CONDITION_NAMES, type ConditionCode } from "../../../shared/photo-grade";
 import { effectiveLabel, SLAB_GRADERS, validGrade, type RejectReason, type TrainingCrop, type TrainingLabel, type TrainingSummary } from "../../../shared/training";
 import styles from "./TrainingReview.module.css";
@@ -25,6 +26,7 @@ const hintText = (crop: TrainingCrop) => [crop.hints.grader && crop.hints.grade 
     crop.hints.holder, crop.hints.card].filter(Boolean).join(" · ");
 
 export function TrainingReview() {
+    const phone = usePhone();
     const [crops, setCrops] = useState<TrainingCrop[] | null>(null);
     const [summary, setSummary] = useState<TrainingSummary | null>(null);
     const [error, setError] = useState("");
@@ -134,7 +136,8 @@ export function TrainingReview() {
     if (!current || !draft) return <section className={styles.page}>{header}
         <div className={styles.empty}>
             <h3>{filter === "review" && summary.crops ? "Every crop is reviewed" : "Nothing here yet"}</h3>
-            <p className={styles.muted}>Drop photos into <code>{summary.folder ? `${summary.folder}\\inbox` : "the training folder's inbox"}</code>, optionally in a folder named for what you know (<code>psa-9</code>, <code>nm</code>, <code>base-set-charizard</code>), then run <code>npm run cards:intake</code>.</p>
+            {phone ? <p className={styles.muted}>Photos are added on your computer. Open this page there to see how.</p>
+                : <p className={styles.muted}>Drop photos into <code>{summary.folder ? `${summary.folder}\\inbox` : "the training folder's inbox"}</code>, optionally in a folder named for what you know (<code>psa-9</code>, <code>nm</code>, <code>base-set-charizard</code>), then run <code>npm run cards:intake</code>.</p>}
             {summary.inbox > 0 && <p><strong>{summary.inbox} photos are waiting in the inbox.</strong></p>}
         </div>
     </section>;
