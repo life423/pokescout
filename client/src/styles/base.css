@@ -66,6 +66,7 @@ body {
 }
 body:has(nav[data-section="value"]) { --bg-ambient: var(--bg-ambient-value); }
 body:has(nav[data-section="flip"]) { --bg-ambient: var(--bg-ambient-flip); }
+body:has(nav[data-section="grade"]) { --bg-ambient: var(--bg-ambient-grade); }
 
 button,
 input,

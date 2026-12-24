@@ -4,6 +4,7 @@
 .layout { display: grid; gap: var(--space-4); }
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .title { margin: 0; font-size: var(--text-xl); line-height: 1.1; font-weight: 800; letter-spacing: -.01em; }
+.title span { color: var(--section-grade); }
 .lead { margin: var(--space-2) 0 0; max-width: 60ch; color: var(--text-soft); font-size: var(--text-sm); }
 .side { display: grid; gap: var(--space-4); align-content: start; }
 @container (min-width: 960px) {
@@ -20,13 +21,13 @@
 .cardHead h2, .answers h2 { margin: 0; font-size: var(--text-lg); font-weight: 800; }
 .count { color: var(--text-soft); font-size: var(--text-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
 .sub { margin: var(--space-1) 0 var(--space-3); color: var(--text-muted); font-size: var(--text-sm); }
-.minimum { margin: var(--space-2) 0 var(--space-3); padding: var(--space-2) var(--space-3); border-left: 3px solid var(--foil-cyan); border-radius: 6px; background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-sm); }
+.minimum { margin: var(--space-2) 0 var(--space-3); padding: var(--space-2) var(--space-3); border-left: 3px solid var(--section-grade); border-radius: 6px; background: var(--surface-panel); color: var(--text-soft); font-size: var(--text-sm); }
 .minimum strong { color: var(--text); }
 .progress { display: flex; gap: 4px; margin-bottom: var(--space-3); }
 .cardHead + .progress { margin-top: var(--space-3); }
 .gradeNote { margin: var(--space-2) 0 var(--space-4); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
-.progress i { flex: 1; height: 4px; border-radius: var(--radius-pill); background: var(--surface-raised); }
-.progress i[data-done] { background: var(--foil-cyan); }
+.progress i { flex: 1; height: 4px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--border-control) 55%, var(--surface)); }
+.progress i[data-done] { background: var(--chosen); }
 
 .steps { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 @container (min-width: 560px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -34,12 +35,12 @@
 .step { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); width: 100%; min-height: 72px;
     padding: var(--space-2) var(--space-3); border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-panel); color: inherit; text-align: left; cursor: pointer; }
 .step:hover { background: var(--surface-hover); }
-.step[data-done] { border-color: color-mix(in oklch, var(--foil-mint) 40%, var(--border-soft)); }
+.step[data-done] { border-color: var(--chosen); }
 .stepName { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: 700; }
 .stepHow { display: block; margin-top: 2px; color: var(--text-muted); font-size: var(--text-xs); line-height: 1.35; }
-.need { padding: 0 7px; border: 1px solid color-mix(in oklch, var(--foil-cyan) 50%, transparent); border-radius: var(--radius-pill); color: var(--foil-cyan); font-size: 11px; font-weight: 700; }
+.need { padding: 1px 8px; border-radius: var(--radius-pill); background: var(--section-grade); color: var(--on-primary); font-size: 11px; font-weight: 700; }
 .stepAction { display: inline-flex; align-items: center; gap: 6px; color: var(--text-soft); font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
-.stepAction[data-ok] { color: var(--foil-mint); }
+.stepAction[data-ok] { color: var(--chosen); }
 .stepAction svg { stroke: currentColor; stroke-width: 2.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .thumb { justify-self: center; width: 40px; height: 56px; border-radius: 5px; object-fit: cover; border: 1px solid var(--border); }
 
@@ -48,14 +49,14 @@
 .groupTitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--space-2); margin: 0 0 var(--space-2); color: var(--text-soft); font-size: var(--text-xs); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .groupTitle span { color: var(--text-muted); font-weight: 600; letter-spacing: 0; text-transform: none; }
 
-/* A small card drawing; the cyan mark shows the part to photograph. Front-side drawings carry the
+/* A small card drawing; the lavender mark shows the part to photograph. Front-side drawings carry the
    card's art window, the back a plain oval, so a corner reads as the front's corner. */
 .diagram { position: relative; justify-self: center; width: 40px; height: 56px; overflow: hidden; border: 2px solid var(--border-control); border-radius: 5px; background: var(--surface); }
-.diagram::after { content: ""; position: absolute; background: var(--foil-cyan); }
+.diagram::after { content: ""; position: absolute; background: var(--section-grade); }
 .diagram:is([data-part="front"], [data-part^="t"], [data-part^="b"]):not([data-part="back"])::before { content: ""; position: absolute; left: 5px; right: 5px; top: 6px; height: 20px; border-radius: 2px; background: var(--border); }
-.diagram[data-part="front"]::before { background: color-mix(in oklch, var(--foil-cyan) 45%, var(--surface)); }
-.diagram[data-part="front"]::after { left: 5px; right: 5px; top: 31px; height: 3px; border-radius: 2px; opacity: .5; box-shadow: 0 6px 0 var(--foil-cyan); }
-.diagram[data-part="back"]::after { left: 11px; right: 11px; top: 17px; bottom: 17px; border-radius: 50%; opacity: .55; }
+.diagram[data-part="front"]::before { background: color-mix(in oklab, var(--section-grade) 45%, var(--surface)); }
+.diagram[data-part="front"]::after { left: 5px; right: 5px; top: 31px; height: 3px; border-radius: 2px; box-shadow: 0 6px 0 var(--section-grade); }
+.diagram[data-part="back"]::after { left: 11px; right: 11px; top: 17px; bottom: 17px; border-radius: 50%; }
 .diagram[data-part="tl"]::after { left: -2px; top: -2px; width: 16px; height: 16px; border-bottom-right-radius: 8px; }
 .diagram[data-part="tr"]::after { right: -2px; top: -2px; width: 16px; height: 16px; border-bottom-left-radius: 8px; }
 .diagram[data-part="bl"]::after { left: -2px; bottom: -2px; width: 16px; height: 16px; border-top-right-radius: 8px; }
@@ -99,8 +100,8 @@
 
 :where(.setup, .answers, .resultActions) :is(button, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (forced-colors: active) { .diagram::after, .progress i[data-done] { background: Highlight; } }
-.remove { color: var(--text-soft); min-height: 44px; padding-inline: var(--space-3); background: transparent; border: none; cursor: pointer; text-decoration: underline; }
-.remove:hover { color: var(--text); }
+.photoAction { color: var(--text-soft); min-height: 44px; padding-inline: var(--space-3); background: transparent; border: none; cursor: pointer; text-decoration: underline; }
+.photoAction:hover { color: var(--text); }
 .head .secondary { white-space: nowrap; padding-inline: var(--space-3); }
 .chip { min-height: 44px; }
 .answers li { overflow-wrap: anywhere; }
