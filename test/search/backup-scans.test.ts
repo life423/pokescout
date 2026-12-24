@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backupScanUrls, inspectedScans, isBackupScan, largeBackupScan } from "../../shared/backup-scan.ts";
+import { backupScanUrls, isBackupScan, largeBackupScan } from "../../shared/backup-scan.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { backupScan, reprintScan, withBackupScan } from "../../server/search/backup-scans.ts";
 import saved from "../../server/search/backup-scans.json" with { type: "json" };
@@ -10,7 +10,7 @@ const card = (over: Partial<CatalogChoice>): CatalogChoice => ({ catalogId: "sm3
 
 test("every saved scan makes addresses the page accepts, and none is for a set printed in two editions", () => {
     const entries = Object.entries({ ...saved.cards, ...saved.reprints });
-    assert.ok(entries.length > 850);
+    assert.ok(entries.length > 1600);
     for (const [id, scan] of entries) {
         const { small, large } = backupScanUrls(scan);
         assert.ok(isBackupScan(small) && isBackupScan(large), id);
@@ -30,7 +30,7 @@ test("a catalog card without a picture gets its scan, and one with a picture kee
     assert.equal(withBackupScan(card({})).image, "https://images.pokemontcg.io/sm35/1.png");
     const own = card({ image: "https://assets.tcgdex.net/en/sm/sm3.5/1/low.webp" });
     assert.equal(withBackupScan(own), own);
-    const unknown = card({ catalogId: "tk-hs-r-1" });
+    const unknown = card({ catalogId: "mfb-1" });
     assert.equal(withBackupScan(unknown), unknown);
 });
 
@@ -52,14 +52,9 @@ test("reprints are matched to the reprint's own scan, not the first printing's",
     for (const other of [shown("Base Set", "Charizard", "4/102"), shown("ME: 30th Celebration", "Charizard", "4/102"), shown("30th Classic Collection", "Charizard", "5/102"), shown("30th Classic Collection", "Charizard", null)]) assert.equal(other, undefined);
 });
 
-test("a card the list has no picture of gets its inspected scan, and no other PriceCharting address counts", () => {
-    for (const id of Object.keys(inspectedScans)) {
-        const { small, large } = backupScan(id)!;
-        assert.equal(id in saved.cards, false, id);
-        assert.ok(isBackupScan(small) && isBackupScan(large), id);
-        assert.equal(largeBackupScan(small), large);
-        assert.equal(largeBackupScan(large), large);
-    }
-    assert.match(withBackupScan(card({ catalogId: "mep-023", name: "Mega Charizard X ex", number: "023", set: "MEP Black Star Promos" })).image!, /\/240\.jpg$/);
-    assert.equal(isBackupScan("https://storage.googleapis.com/images.pricecharting.com/unseen/240.jpg"), false);
+test("promos, McDonald's sets and trainer kits get their own card's scan", () => {
+    for (const [id, scan] of [["mep-023", "mep-23"], ["mep-Museum", "mep-121"], ["svp-176", "svp-176"], ["swshp-SWSH301", "swshp-SWSH301"], ["2024sv-1", "mcd24-1"], ["xya-24a", "xy4-24a"],
+        ["tk-xy-w-14", "tk7a-14"], ["tk-xy-b-14", "tk7b-14"], ["30th-c-022", "me55c-106p"]] as const) assert.equal(backupScan(id)?.large, `https://images.scrydex.com/pokemon/${scan}/large`, id);
+    // Scrydex's scan of this one is the German card.
+    assert.equal(backupScan("smp-SM231"), undefined);
 });

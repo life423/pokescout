@@ -37,7 +37,7 @@ test("a stalled stock-photo check cannot time out a resolved Find printing", asy
 
 test("a late catalog match keeps a verified scan and never starts another photo read", async () => {
     const prepare = createSearchPlanner({ interpret: async () => interpreted,
-        catalog: async () => ({ status: "matched", candidates: [{ ...card, name: "Ivysaur", number: "30/102", imageEdition: "unlimited" }], truncated: false }),
+        catalog: async () => ({ status: "matched", candidates: [{ ...card, name: "Machamp", number: "8/102", imageEdition: "unlimited" }], truncated: false }),
         photoEditions: async () => assert.fail("optional photo budget already expired") });
     const plan = await prepare({ input: interpreted.input, overrides: { edition: "unlimited" } }, undefined, AbortSignal.abort());
     assert.equal(plan.choices[0]?.image, card.image);
