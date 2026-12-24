@@ -27,7 +27,9 @@ test("each day is its own file: a rerun replaces it, and other days stay", async
     const directory = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "movers-days-")), "days");
     const archive = createMarketArchive(directory);
     assert.equal(await archive.load("2026-12-23"), null);
-    await archive.save("2026-12-23", [card]);
+    const saved = await archive.save("2026-12-23", [card]);
+    assert.equal(saved.rows, 3);
+    assert.ok(saved.bytes > 0);
     await archive.save("2026-12-24", []);
     await archive.save("2026-12-24", [card]);
     assert.deepEqual((await fs.readdir(directory)).sort(), ["2026-12-23.json.gz", "2026-12-24.json.gz"]);

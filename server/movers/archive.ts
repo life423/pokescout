@@ -15,7 +15,7 @@ import type { JustTcgCard, JustTcgPeriod } from "./scan.ts";
 export const ARCHIVE_COLUMNS = ["tcgplayerId", "printing", "condition", "price", "sales7d", "average7d", "sales30d", "average30d", "low30d", "high30d"] as const;
 export type ArchiveRow = [string, string, string, number | null, number | null, number | null, number | null, number | null, number | null, number | null];
 export interface ArchiveDay { version: 1; day: string; columns: typeof ARCHIVE_COLUMNS; rows: ArchiveRow[] }
-export interface MarketArchive { save(day: string, cards: JustTcgCard[]): Promise<void>; load(day: string): Promise<ArchiveDay | null> }
+export interface MarketArchive { save(day: string, cards: JustTcgCard[]): Promise<{ rows: number; bytes: number }>; load(day: string): Promise<ArchiveDay | null> }
 
 const pack = promisify(gzip), unpack = promisify(gunzip);
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -44,7 +44,9 @@ export function createMarketArchive(directory = path.join(DATA_DIR, "movers", "d
     return {
         async save(day, cards) {
             const body: ArchiveDay = { version: 1, day, columns: ARCHIVE_COLUMNS, rows: archiveRows(cards) };
-            await writeFileAtomic(fileOf(day), await pack(JSON.stringify(body)));
+            const packed = await pack(JSON.stringify(body));
+            await writeFileAtomic(fileOf(day), packed);
+            return { rows: body.rows.length, bytes: packed.length };
         },
         async load(day) {
             try { return JSON.parse((await unpack(await readDataFile(fileOf(day)))).toString("utf8")) as ArchiveDay; }

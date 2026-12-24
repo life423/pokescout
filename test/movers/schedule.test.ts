@@ -80,7 +80,7 @@ test("skips when today's snapshot already exists", async () => {
     assert.equal(runs, 1);
 });
 
-test("a run saves only a complete scan and keeps the last good snapshot otherwise", async () => {
+test("a run saves only a complete scan and keeps the last good snapshot otherwise", async t => {
     const pages = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures/justtcg-pages.json"), "utf8")) as unknown[];
     const pageFetch = (async (input: string | URL | Request) => {
         const cursor = new URL(String(input)).searchParams.get("cursor");
@@ -92,9 +92,13 @@ test("a run saves only a complete scan and keeps the last good snapshot otherwis
     let busiest: readonly PopularCard[] = [];
     const popular = { async load() { return []; }, async save(cards: readonly PopularCard[]) { busiest = cards; } };
     const archived: string[] = [];
-    const archive = { async load() { return null; }, async save(day: string) { archived.push(day); } };
+    const archive = { async load() { return null; }, async save(day: string) { archived.push(day); return { rows: 0, bytes: 0 }; } };
     const done = await runMoversScan({ store, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular, archive });
     assert.deepEqual(archived, ["2026-12-20"], "the whole scan is kept, under its Central-time day");
+    const errors = t.mock.method(console, "error", () => {}), full = memoryStore();
+    const unkept = await runMoversScan({ store: full, key: "test-key", fetch: pageFetch, sleep: async () => {}, now: at("2026-12-20T13:04:00Z"), history, popular, archive: { ...archive, async save() { throw new Error("disk full"); } } });
+    assert.ok(unkept.saved && full.saves > 0, "the lists are saved without the archive");
+    assert.deepEqual(errors.mock.calls.map(call => call.arguments), [["movers-archive failed", { day: "2026-12-20", error: "disk full" }]], "and the log says so");
     assert.equal(done.saved, true);
     // Flip searches start from the busiest cards of the same scan.
     assert.ok(busiest.length > 0);
