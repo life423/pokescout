@@ -73,7 +73,7 @@ async function readCards<T>(items: readonly T[], read: (item: T) => Promise<Flip
     return { cards, missed };
 }
 /** The English sets from 1999 to 2003, whose cards the fast-selling list mostly leaves out: each sells less often, but its auctions get fewer bidders. */
-const VINTAGE_SETS = ["Base Set", "Jungle", "Fossil", "Base Set 2", "Team Rocket", "Gym Heroes", "Gym Challenge", "Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny", "Legendary Collection", "Expedition", "Aquapolis", "Skyridge", "WoTC Promo"];
+const VINTAGE_SETS = ["Base Set", "Base Set (Shadowless)", "Jungle", "Fossil", "Base Set 2", "Team Rocket", "Gym Heroes", "Gym Challenge", "Neo Genesis", "Neo Discovery", "Neo Revelation", "Neo Destiny", "Legendary Collection", "Expedition", "Aquapolis", "Skyridge", "WoTC Promo"];
 /** Each set's priciest cards. A set costs a credit for each, once a day. */
 const VINTAGE_PER_SET = 30, MIN_VINTAGE_PRICE = 75;
 /** A card already known by its catalog id. */
