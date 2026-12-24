@@ -52,9 +52,10 @@ export function StoreOffer({ target, pokescout, settling, onPick, onClose, check
     const running = useRef<AbortController | null>(null);
     useBack(true, onClose);
     useEffect(() => {
-        const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-        document.addEventListener("keydown", key);
-        return () => document.removeEventListener("keydown", key);
+        // Heard first, and kept: one press closes the offer, not the price lookup around it as well.
+        const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } };
+        document.addEventListener("keydown", key, true);
+        return () => document.removeEventListener("keydown", key, true);
     }, [onClose]);
     useEffect(() => { input.current?.focus({ preventScroll: !phone }); }, [phone]);
     useEffect(() => () => running.current?.abort(), []);
