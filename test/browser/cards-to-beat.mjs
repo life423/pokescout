@@ -78,6 +78,9 @@ test("cards to beat fits every screen, never moves while the search runs and cro
             }
             window.finishSearch = async () => {
                 stage = "comparing"; await draw("choosing", 1500);
+                // A search that ran out of time says how many listings it never reached.
+                identified -= 3; await draw("out of time");
+                if (!/3\s*not checked/.test(document.querySelector('[aria-label="Cards to beat"] p').innerText)) clipped.push("the unchecked count is missing");
                 root.render(React.createElement(CardsToBeat, { spots, listings, photos, bestId: "v12" }));
                 await wait(1300); inspect("finished"); return clipped;
             };

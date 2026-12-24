@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { isBeaten, keptCopies, stackCopies, type Copy, type Spot } from "../cards-to-beat.ts";
+import { isBeaten, keptCopies, stackCopies, type Copy, type Left, type Spot } from "../cards-to-beat.ts";
 import type { CheckedPhoto, PricedListing } from "../search-progress-view.ts";
 import { fallBack, largerPhoto } from "../listing-photo.ts";
 import { reducedMotion, useRolling } from "../motion.ts";
@@ -80,7 +80,7 @@ function fly(section: HTMLElement | null, key: string) {
 
 /** left: what is still unchecked while the search runs; leave it out once the search is complete and bestId names its winner. */
 export function CardsToBeat({ spots, listings, photos, left, bestId }: {
-    spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: { count: number; label: string }; bestId?: string | null;
+    spots: Spot[]; listings: PricedListing[]; photos: CheckedPhoto[]; left?: Left; bestId?: string | null;
 }) {
     const section = useRef<HTMLElement>(null);
     const copies = useMemo(() => keptCopies(photos, listings, spots), [photos, listings, spots]);

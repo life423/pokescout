@@ -39,18 +39,22 @@ export const stackCopies = (copies: Copy[], spots: number, winner?: string | nul
     copies.filter(copy => copy.spot === spot).sort((a, b) => Number(b.id === winner) - Number(a.id === winner)
         || Number(b.delivered) - Number(a.delivered) || a.price - b.price));
 
+export interface Left { count: number; label: string }
+
 /** True when a copy in a better condition costs less than this spot's leader, with both delivered prices known. */
 export function isBeaten(stacks: Copy[][], spot: number): boolean {
     const leader = stacks[spot]?.[0];
     return Boolean(leader?.delivered) && stacks.slice(0, spot).some(([rival]) => rival?.delivered && rival.price < leader!.price);
 }
 
-/** What the search still has to look at: first looks at every listing, then condition checks of the copies that match. */
+/** What the search still has to look at: first looks at every listing, then condition checks of the copies that match.
+ * Once it is choosing, nothing more gets checked, so listings it never reached are called what they are. */
 export function leftToCheck({ planned, identified, matched, assessed, graded, choosing }: {
     planned: number; identified: number; matched: number; assessed: number; graded: boolean; choosing: boolean;
-}): { count: number; label: string } {
-    const looks = choosing ? 0 : Math.max(0, planned - identified);
-    if (looks || graded || choosing) return { count: looks, label: "still to check" };
+}): Left {
+    const looks = Math.max(0, planned - identified);
+    if (choosing) return { count: looks, label: looks ? "not checked" : "left to check" };
+    if (looks || graded) return { count: looks, label: "still to check" };
     const count = Math.max(0, matched - assessed);
     return { count, label: count === 1 ? "condition check left" : "condition checks left" };
 }

@@ -54,5 +54,6 @@ test("the count moves from first looks to condition checks and ends when the sea
     assert.deepEqual(leftToCheck(at), { count: 28, label: "still to check" });
     assert.deepEqual(leftToCheck({ ...at, identified: 40 }), { count: 1, label: "condition check left" });
     assert.equal(leftToCheck({ ...at, identified: 40, graded: true }).count, 0);
-    assert.equal(leftToCheck({ ...at, choosing: true }).count, 0);
+    assert.deepEqual(leftToCheck({ ...at, choosing: true }), { count: 28, label: "not checked" }, "a search that ran out of time never says 0 left");
+    assert.equal(leftToCheck({ ...at, identified: 40, choosing: true }).count, 0);
 });
