@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { backupScanUrls, isBackupScan, largeBackupScan } from "../../shared/backup-scan.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import { backupScan, reprintScan, withBackupScan } from "../../server/search/backup-scans.ts";
-import saved from "../../server/search/backup-scans.json" with { type: "json" };
+import { backupScan, reprintScan, withBackupScan } from "../../server/search/catalog/backup-scans.ts";
+import saved from "../../server/search/catalog/backup-scans.json" with { type: "json" };
 
 const TCGDEX = "https://api.tcgdex.net/v2/en/cards/";
 const card = (over: Partial<CatalogChoice>): CatalogChoice => ({ catalogId: "sm3.5-1", name: "Bulbasaur", number: "1/73", set: "Shining Legends", year: 2017, finishes: ["non-holo"], sourceUrl: `${TCGDEX}sm3.5-1`, ...over });

@@ -1,7 +1,7 @@
 import { clearStampArea } from "./printing-fixture.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, splitTitle } from "../../client/src/search-workflow.ts";
+import { listingChatReady, sellerFeedbackNote, selectedReference, interpretationText, cardTitle, splitTitle } from "../../client/src/components/find/search-workflow.ts";
 import { createSearchInterpreter } from "../../server/search/interpret.ts";
 import { applyOfferRefresh, autoReviewListings, mergeListingSnapshot, rankOffers, reviewCandidates } from "../../shared/search-pipeline.ts";
 import type { CardSearchResponse, SearchListing } from "../../shared/card-search.ts";

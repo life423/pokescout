@@ -105,7 +105,7 @@ const page = await openPage(false);
 
 const steps = (process.env.UI_STEPS ?? "home,scan,value-search,conditions,graded,thin,error,printing,ranges,sources,menu,signedout").split(",");
 
-// Andrew's rules for Check value, checked on the page as it is (see client/src/components/CardValue.tsx).
+// Andrew's rules for Check value, checked on the page as it is (see client/src/components/value/CardValue.tsx).
 // Every state (each raw condition, Any, each grader at several grades) at every width, with UI_STEPS=value-search,rules.
 async function checkRules(page: Page, state: string) {
     await page.waitForFunction(() => !document.body.innerText.includes("Loading the price history"), undefined, { timeout: 60_000 }).catch(() => {});

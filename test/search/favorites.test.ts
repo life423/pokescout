@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import catalog from "../../client/src/popular-cards.json" with { type: "json" };
-import { drawFavorites } from "../../client/src/favorites.ts";
+import { drawFavorites } from "../../client/src/components/find/favorites.ts";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 
 test("every favorite has a distinct local scan and a searchable printing", async () => {

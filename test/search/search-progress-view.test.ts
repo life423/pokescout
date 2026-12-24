@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isKept, startCheck, type CheckedPhoto } from "../../client/src/search-progress-view.ts";
+import { isKept, startCheck, type CheckedPhoto } from "../../client/src/components/find/search-progress-view.ts";
 
 const photo = (id: string, verdict: CheckedPhoto["verdict"], note?: string): CheckedPhoto => ({ id, image: "", verdict, look: "identity", note });
 

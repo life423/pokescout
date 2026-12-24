@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CheckedSale } from "../../shared/market-value.ts";
 import { pokescoutPrice } from "../../shared/pokescout-price.ts";
-import { basisText, pokescoutLine, spreadLabels } from "../../client/src/components/pokescout-estimate.ts";
+import { basisText, pokescoutLine, spreadLabels } from "../../client/src/components/value/pokescout-estimate.ts";
 
 const date = (day: number) => `2026-12-${String(day).padStart(2, "0")}`;
 const days = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => date(from + index));

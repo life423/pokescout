@@ -108,7 +108,7 @@ test("the results list moves only when places change, not when a listing in it o
         : new URL(route.request().url()).pathname === "/" ? route.fulfill({ contentType: "text/html", body: '<main id="root"></main>' }) : route.continue());
     await page.goto(origin);
     const moving = await page.evaluate(async () => {
-        const { React, createRoot, flushSync } = await import("/test/browser/raw-fixture.jsx"), { LiveRanking } = await import("/client/src/components/LiveRanking.tsx");
+        const { React, createRoot, flushSync } = await import("/test/browser/raw-fixture.jsx"), { LiveRanking } = await import("/client/src/components/find/LiveRanking.tsx");
         const root = createRoot(document.getElementById("root")), frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
         const show = keys => flushSync(() => root.render(React.createElement(LiveRanking, { live: false }, keys.map(key => React.createElement("div", { key, id: key, style: { minHeight: 80 } }, key)))));
         const count = () => [...document.querySelectorAll("li")].filter(item => item.getAnimations().length).length, seen = [];

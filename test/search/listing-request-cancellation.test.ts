@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { stopPendingListingRequests, type GalleryLoadStates } from "../../client/src/listing-request-cancellation.ts";
+import { stopPendingListingRequests, type GalleryLoadStates } from "../../client/src/components/find/listing-request-cancellation.ts";
 
 test("stopping a search aborts pending galleries and exposes retry without changing completed gallery state", () => {
     const first = new AbortController(), second = new AbortController();

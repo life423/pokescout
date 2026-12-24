@@ -1,7 +1,7 @@
 import type { MoverRow } from "../../../../shared/movers/types.ts";
 import { isLibraryImage } from "../../../../shared/catalog-photo.ts";
 import { moverPhotoPrinting } from "../../../../shared/movers/photo.ts";
-import { useStockPhoto } from "../StockPhoto.tsx";
+import { useStockPhoto } from "../common/StockPhoto.tsx";
 
 /** The card's picture when the snapshot has one, else a plain card-shaped placeholder. */
 export function Thumb({ className, row, src: image = row?.imageUrl }: { className: string; row?: MoverRow; src?: string }) {

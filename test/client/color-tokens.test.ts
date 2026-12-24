@@ -114,7 +114,7 @@ test("text placed on filled colors reads", () => {
 });
 
 test("the grade result reads on its lavender panels, and the amber area on its tile and pill", () => {
-    const css = fs.readFileSync(path.join(root, "client/src/components/PhotoGrader.module.css"), "utf8");
+    const css = fs.readFileSync(path.join(root, "client/src/components/grade/PhotoGrader.module.css"), "utf8");
     const tint = (selector: string) => {
         const rule = css.slice(css.indexOf(`\n${selector} {`)).match(/background: color-mix\(in oklab, var\(--section-grade\) (\d+)%, var\(--surface\)\)/);
         assert.ok(rule, `${selector} is tinted with the Grade color`);

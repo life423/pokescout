@@ -6,7 +6,7 @@ import { parseCardSearch } from "../../server/search/card-search.ts";
 import { finalOffers } from "../../server/search/deal-evaluation.ts";
 import { listingSourceFingerprint } from "../../server/search/listing-source.ts";
 import { askDayObservation, type AskSummary } from "../../server/value/ask-day.ts";
-import { resolvePkmnPricesCatalog } from "../../server/search/pkmnprices-catalog.ts";
+import { resolvePkmnPricesCatalog } from "../../server/search/catalog/pkmnprices-catalog.ts";
 import type { ListingDetails } from "../../server/ebay/listings.ts";
 import { CONDITION_OUTSIDE_SEARCH, PRICE_OUTSIDE_SEARCH, type ListingReview } from "../../shared/listing-review.ts";
 import type { DealEvaluation } from "../../shared/deals.ts";

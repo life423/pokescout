@@ -43,7 +43,7 @@ test("Value scan shows no condition and lets the edition be switched", async t =
     await page.goto(origin);
     await page.evaluate(async () => {
         const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-        const { ValueLookup } = await import("/client/src/components/ValueLookup.tsx");
+        const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
         createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
     });
     await page.locator('input[type="file"]').first().setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: card() });
@@ -119,7 +119,7 @@ test("Check value shows printing choices first and fills in their pictures witho
                 window.line = value => value ? controller.enqueue(new TextEncoder().encode(JSON.stringify(value) + "\n")) : controller.close();
             } }), { headers: { "Content-Type": "application/x-ndjson" } })) : real(input, init);
             const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-            const { ValueLookup } = await import("/client/src/components/ValueLookup.tsx");
+            const { ValueLookup } = await import("/client/src/components/value/ValueLookup.tsx");
             createRoot(document.querySelector("main")).render(React.createElement(ValueLookup));
         });
         const shot = async name => { if (process.env.POKESCOUT_UI_AUDIT === "1") await page.screenshot({ path: `output/late-photos-${name}-${width}.png` }); };

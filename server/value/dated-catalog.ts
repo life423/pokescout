@@ -2,7 +2,7 @@ import { compareCardNumbers, normalizeCardNumber } from "../../shared/card-numbe
 import type { CatalogChoice } from "../../shared/search-plan.ts";
 import { catalogSetName, setKey } from "../../shared/sets.ts";
 import { sameCatalogName } from "../identity/catalog-name.ts";
-import { resolveCatalog, type CatalogQuery } from "../search/catalog.ts";
+import { resolveCatalog, type CatalogQuery } from "../search/catalog/catalog.ts";
 
 type Identity = Pick<CatalogChoice, "name" | "set" | "number">;
 type Request = { name: string; set?: string | null; number?: string | null };

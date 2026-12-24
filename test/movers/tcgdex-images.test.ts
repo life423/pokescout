@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { resolveMoverImages, type ImageCache, type ImageCacheDocument } from "../../server/movers/images.ts";
 import { localIds, nameWords, setCandidates, tcgdexImageLookup } from "../../server/movers/tcgdex-images.ts";
 import { fossilLaprasUnlimitedPhoto, printingPhoto } from "../../shared/catalog-photo.ts";
-import { PHOTO_CHECK } from "../../server/search/catalog-photo-edition.ts";
+import { PHOTO_CHECK } from "../../server/search/catalog/catalog-photo-edition.ts";
 import { emptyLists, type MoverRow, type MoversSnapshot } from "../../shared/movers/types.ts";
 
 // No provider calls: TCGdex, PKMNPrices and the edition check are stubs.

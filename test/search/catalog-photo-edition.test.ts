@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import { backupCatalogPhoto } from "../../server/search/catalog.ts";
+import { backupCatalogPhoto } from "../../server/search/catalog/catalog.ts";
 import { writeCache } from "../../server/lib/cache.ts";
-import { imageKind, photoEdition, savedReading, stampCloseUps, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog-photo-edition.ts";
+import { imageKind, photoEdition, savedReading, stampCloseUps, withCatalogPhotoEditions, type PhotoReading } from "../../server/search/catalog/catalog-photo-edition.ts";
 import { catalogPhotosForEdition, darkBlastoiseUnlimitedPhoto, fossilLaprasUnlimitedPhoto } from "../../shared/catalog-photo.ts";
 import type { CatalogChoice } from "../../shared/search-plan.ts";
-import type { WrongEdition } from "../../server/search/wrong-edition-log.ts";
+import type { WrongEdition } from "../../server/search/catalog/wrong-edition-log.ts";
 
 // The one Base Set card without an inspected Unlimited scan.
 const machamp: CatalogChoice = { catalogId: "pkmnprices-2", name: "Machamp", number: "8/102", set: "Base Set", year: 1999, finishes: ["holo"],

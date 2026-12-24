@@ -299,7 +299,7 @@ test("responsive raw results show seller risk, readable shipping prices, safe st
         if (width === 390 || width === 1440) {
             await page.evaluate(async () => {
                 const { React, createRoot } = await import("/test/browser/raw-fixture.jsx");
-                const { SearchProgress } = await import("/client/src/components/SearchProgress.tsx");
+                const { SearchProgress } = await import("/client/src/components/find/SearchProgress.tsx");
                 const photos = ["busy", "busy", "pass", "unchecked", "fail"].map((verdict, i) => ({
                     id: String(i), image: "/client/public/favorites/base1-4.png", verdict, look: i ? "condition" : "identity",
                 }));

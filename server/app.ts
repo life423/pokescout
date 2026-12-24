@@ -18,7 +18,7 @@ import { assertSqlStorageReady, closeDatabase } from "./storage/index.ts";
 import { startHistoryArchive } from "./db/history.ts";
 import { startDatabase, stopDatabase } from "./db/index.ts";
 import { catalogLibrary } from "./db/catalog-images.ts";
-import { reportPhotoGap } from "./search/catalog-photo-gap.ts";
+import { reportPhotoGap } from "./search/catalog/catalog-photo-gap.ts";
 import { requestDestination, shippingDestinationRoutes, withShippingDestination } from "./ebay/shipping-destination.ts";
 import { zipPlaceRoutes } from "./ebay/zip-places.ts";
 import { readSandboxBidding, readSniperQuote, sandboxBuyerId, sniperCapabilities, submitSandboxBid } from "./ebay/sniper.ts";

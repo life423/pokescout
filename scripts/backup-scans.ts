@@ -2,9 +2,9 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isTwoEditionSet } from "../shared/catalog-photo.ts";
 import { backupScanUrls } from "../shared/backup-scan.ts";
-import { reprintKey } from "../server/search/backup-scans.ts";
+import { reprintKey } from "../server/search/catalog/backup-scans.ts";
 
-// Rebuilds server/search/backup-scans.json: a picture for each English card TCGdex lists without one.
+// Rebuilds server/search/catalog/backup-scans.json: a picture for each English card TCGdex lists without one.
 //   git clone --depth 1 https://github.com/PokemonTCG/pokemon-tcg-data <folder>
 //   node --import tsx scripts/backup-scans.ts <folder>
 // A card is matched by its set (below), its number and its name, and its picture must load; anything else is left without a picture.
@@ -74,7 +74,7 @@ const each = async <T>(items: T[], check: (item: T) => Promise<void>) => { for (
 for (const part of [scans, reprints]) await each(Object.entries(part), async ([id, scan]) => {
     if (!await loads(scan)) { delete part[id]; left.push(details.get(id) ?? { id, label: id }); }
 });
-const saved = new URL("../server/search/backup-scans.json", import.meta.url);
+const saved = new URL("../server/search/catalog/backup-scans.json", import.meta.url);
 const before = (JSON.parse(readFileSync(saved, "utf8")) as { cards: Record<string, string> }).cards, none: string[] = [], fresh: string[] = [];
 await each(left, async ({ id, label, guess }) => {
     if (!guess || !/^[a-z0-9]+-[A-Za-z0-9]+$/.test(guess) || !await loads(guess)) { none.push(label); return; }
