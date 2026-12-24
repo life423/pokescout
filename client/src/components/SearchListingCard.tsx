@@ -241,7 +241,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const processingFailed = report?.analysisOutcome === "invalid-response" || report?.analysisOutcome === "no-usable-photos";
     const conditionPending = !processingFailed && (report?.reviewStage === "identity" || report?.conditionStatus === "not-reviewed");
     const assessment = excluded || conditionPending || report?.conditionStatus === "not-required" ? undefined : report?.conditionAssessment;
-    const hasCompanyEstimates = Boolean(assessment && Object.hasOwn(assessment, "cgcGrade"));
+    const hasCompanyGrades = Boolean(assessment && Object.hasOwn(assessment, "cgcGrade"));
     const conflict = report?.verdict === "conflicting-evidence";
     const identityConfirmed = report?.identityStatus === "confirmed" && !conflict &&
         (!listing.sourceFingerprint || report.sourceFingerprint === listing.sourceFingerprint);
@@ -405,12 +405,12 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
     const sellerLine = seller && <p className={explained ? styles.sellerRow : styles.seller}>{seller.username || "eBay seller"}{seller.feedbackPercentage !== null ? ` · ${seller.feedbackPercentage}% positive` : ""}{seller.feedbackScore !== null ? ` · ${seller.feedbackScore.toLocaleString()} feedback` : ""}</p>;
     const sellerWarning = !slab && assessment?.condition && !["damaged", "heavily-played"].includes(assessment.condition)
         ? sellerWarningText(listing.title, listing.condition) : null;
-    const grades = hasCompanyEstimates && !slab ? [
+    const grades = hasCompanyGrades && !slab ? [
         assessment?.grade != null && `PSA ${assessment.grade}`,
         assessment?.cgcGrade != null && `CGC ${assessment.cgcGrade}`,
     ].filter((grade): grade is string => typeof grade === "string") : [];
     const gradeLine = grades.length > 0 && <span className={styles.gradeLine}>
-        <span>Photo estimates</span><span className={styles.gradePair}>{grades.map(text => <strong key={text}>{text}</strong>)}</span>
+        <span>Our photo grade</span><span className={styles.gradePair}>{grades.map(text => <strong key={text}>{text}</strong>)}</span>
     </span>;
     if (compact && !expanded) {
         const grade = assessment?.grade ?? null;
@@ -419,7 +419,7 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
         const gap = listing.total === null || pickTotal === null ? null : Math.round((listing.total - pickTotal) * 100) / 100;
         const price = gap === null ? null : gap === 0 ? "Same price" : `${money(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
         return <article id={listingDomId(listing.id)} tabIndex={-1} className={styles.row}>
-            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${grades.length ? `, photo estimates ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
+            <button type="button" ref={rowToggle} className={styles.rowButton} aria-expanded={false} onClick={toggle} aria-label={`Copy ${rank ?? ""}: ${condition}${grades.length ? `, our photo grade ${grades.join(", ")}` : ""}${sellerWarning ? `, ${sellerWarning}` : ""}, ${listing.total === null ? "total unknown" : money(listing.total)}. Show details`}>
                 {rank !== undefined && <span className={styles.rank} aria-hidden="true">{rank}</span>}
                 <span className={styles.rowThumb}><Photo url={thumbnail} alt="" /></span>
                 <span className={styles.rowText}><strong>{condition}</strong>{gradeLine}{sellerWarning && <span className={styles.rowWarning}>{sellerWarning}</span>}{(wear || price) && <span>{[wear, price].filter(Boolean).join(" · ")}</span>}</span>
@@ -465,9 +465,8 @@ export function SearchListingCard({ listing, discovery = false, review, recommen
                 </p>}
                 {conditionPending && !excluded && <p className={review?.queued || review?.loading ? styles.conditionPending : styles.caption}>{review?.state?.error ? "Condition review could not finish. Saved evidence is retained." : review?.loading && review.loadingMode !== "initial" ? "Assessing condition…" : review?.queued ? "Condition analysis is pending." : "Condition has not been assessed yet."}</p>}
                 {assessment && !explained && <ul className={styles.gradeChips} aria-label="AI assessment from seller photos">
-                    <li aria-label={assessment.grade === null ? `${hasCompanyEstimates ? "AI estimated PSA grade" : "AI estimated grade"}: not assessed` : `${hasCompanyEstimates ? "AI estimated PSA grade" : "AI estimated grade"} ${assessment.grade} of 10`}>
-                        {hasCompanyEstimates ? "AI est. PSA" : "AI est. grade"} {assessment.grade ?? "—"}</li>
-                    {hasCompanyEstimates && <li aria-label={assessment.cgcGrade == null ? "AI estimated CGC grade: not assessed" : `AI estimated CGC grade ${assessment.cgcGrade} of 10`}>AI est. CGC {assessment.cgcGrade ?? "—"}</li>}
+                    <li>Our photo grade{hasCompanyGrades && " PSA"} {assessment.grade ?? "—"}</li>
+                    {hasCompanyGrades && <li>CGC {assessment.cgcGrade ?? "—"}</li>}
                     <li aria-label={`AI condition: ${conditionLabel}`}>{assessment.condition ? conditionLabel : "Condition not assessed"}</li>
                 </ul>}
                 {assessment && !explained && <p className={styles.caption}>{processingFailed || report?.conditionStatus === "failed"

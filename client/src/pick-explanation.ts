@@ -30,7 +30,7 @@ function verdictGrade(review: ListingReview | undefined): string | null {
     if (review.slabLabel) return `${review.slabLabel.grader} ${review.slabLabel.grade} label`;
     const grade = review.conditionAssessment?.grade;
     if (typeof grade !== "number") return null;
-    const label = Object.hasOwn(review.conditionAssessment ?? {}, "cgcGrade") ? `AI estimated PSA ${grade}` : `AI estimated grade ${grade}`;
+    const label = Object.hasOwn(review.conditionAssessment ?? {}, "cgcGrade") ? `our photo grade PSA ${grade}` : `our photo grade ${grade}/10`;
     const condition = conditionName(review.conditionAssessment?.condition)?.toLowerCase();
     return condition ? `${label}, ${condition}` : label;
 }

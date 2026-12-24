@@ -14,7 +14,7 @@ test("the best pick counts the whole search and explains only itself, without he
     const result = explainPicks([{ listing: pick }, { listing: next }], [pick, next, cheap], reviews, 412);
     const best = result.get("a")!;
     assert.equal(best.headline, "Best value of 412 copies checked");
-    assert.equal(best.verdict, "Best value of 412 copies checked: AI estimated PSA 7, near mint for $80.00 delivered");
+    assert.equal(best.verdict, "Best value of 412 copies checked: our photo grade PSA 7, near mint for $80.00 delivered");
     assert.equal("copies" in best, false);
     assert.deepEqual(best.notes, ["No clear scratches or dents on the front"]);
     assert.equal(best.compared, 3);
