@@ -1085,7 +1085,15 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 let finishCard: CatalogChoice | null | undefined = fullCorrectedFinish ? null : identifiedCard;
                 if (!fullCorrectedFinish && !finishCard?.exclusiveFinish && resolvedCriteria.set && resolvedCriteria.number)
                     finishCard = await finishPrintingFor(reading, resolvedCriteria);
-                return reconcileListingReading(reading, seller, resolvedCriteria, photos, at, destination, identifiedCard, views, finishCard);
+                const result = reconcileListingReading(reading, seller, resolvedCriteria, photos, at, destination, identifiedCard, views, finishCard);
+                // A seller who leaves out the set leaves only that open. The photographed name and full number settle it when
+                // the catalog has one such card. A reprint keeps its original number, so its mark and symbol must be ruled out.
+                const marks = reading.printingAssessment, set = resolvedCriteria.set;
+                if (graded || identifiedCard || !set || !name || !number || !normalizeCardNumber(number)?.total || result.unresolvedFields?.join() !== "set" ||
+                    result.verdict === "conflicting-evidence" || independentValue(reading, "language")?.toLowerCase() !== "english" || !marks || anniversaryMarkState(marks) !== "absent" ||
+                    marks.observations.some(item => item.feature === "expansion-symbol" && item.value === "present" && namesAnotherExpansion(item.evidence, set))) return result;
+                const card = await completePrinting(name, number);
+                return card && same("set", card.set, set) ? reconcileListingReading(reading, seller, resolvedCriteria, photos, at, destination, card, views, finishCard) : result;
             };
             const sourceUrls = details.images.filter(url => safeListingImageUrl(url));
             const sourcePhotoCount = new Set(sourceUrls.map(normalizedPhoto)).size;
@@ -1280,7 +1288,7 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             }
             photoEvidence = { version: 1, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })) };
             if (!graded && savedContext && repeatsWithheldReview(savedContext, criteria, sourceFingerprint, photoEvidence))
-                return { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms };
+                return normalizeSavedCondition(criteria, { ...savedContext.review, listingSnapshot, refreshedTerms: freshTerms });
             // Condition comes only from the photos: no seller condition wording reaches the AI.
             const publicAspects = (details: ListingDetails) => Object.fromEntries(Object.entries(withoutConditionSpecifics(details.aspects))
                 .filter(([key]) => !graded || !/^(?:cert|certification|certificate)(?: number| no)?$/.test(norm(key)))
@@ -1455,7 +1463,9 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     variantStampState(prior.printingAssessment, prior.photos) === "absent") {
                     // A delivery cost found since the check makes the same finished reading comparable.
                     const settled = withDelivery(prior, freshTerms);
-                    return settled === prior ? prior : dependencies.save(searchId, criteria, { ...settled, checkedAt: at, listingSnapshot }, photoEvidence);
+                    // So does the seller's condition, which eBay leaves out of search results: it may lower the grade.
+                    const capped = normalizeSavedCondition(criteria, { ...settled, checkedAt: at, listingSnapshot });
+                    return settled === prior && capped.photoAssessment === prior.photoAssessment ? prior : dependencies.save(searchId, criteria, capped, photoEvidence);
                 }
                 // One photo cannot show both sides of the card. A copy whose back is
                 // not shown is never recommended, so the paid condition check is skipped.

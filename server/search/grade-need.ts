@@ -1,0 +1,97 @@
+import { type CardSearchRequest, type SearchListing, matchesRawCondition } from "../../shared/card-search.ts";
+import { sellerCeiling } from "../../shared/condition-wording.ts";
+import type { ListingReview } from "../../shared/listing-review.ts";
+import { sellerSaysOutside, sellerSaysWithin } from "./strong-grade.ts";
+
+// Which copies need the stronger AI's grade. There is no fixed number: a copy is graded while its grade could still change
+// what the buyer is shown, and left alone once cheaper graded copies already match the best it could turn out to be.
+
+/** Clean copies that settle a dearer one sold as clean. Two, because a strong grade can be wrong or its offer gone.
+ * One settles any other copy: a second bought more grades in saved searches but no better picks. */
+export const CLEAN_COPIES_NEEDED = 2;
+/** The picks shown. Until this many graded copies can be shown, any copy that could be one of them matters. */
+export const PICKS_WANTED = 5;
+/** The most one step of condition is worth in the final ranking (raw-rank.ts), so a dearer copy that only might be cleaner stops mattering there. */
+export const STEP_PREMIUM = 1.6;
+/** After this many copies in a row that only might have been better and weren't, the search stops looking for one among the rest. */
+export const DRY_STREAK = 12;
+
+/** 3 near mint or better, 2 lightly played, 1 played, 0 heavily worn or damaged. */
+export type Level = 0 | 1 | 2 | 3;
+export const gradeLevel = (grade: number): Level => grade >= 7 ? 3 : grade >= 6 ? 2 : grade >= 4 ? 1 : 0;
+
+export interface Prospect {
+    cents: number;
+    /** The best condition the copy could plausibly turn out to have. */
+    best: Level;
+    /** The seller's title says so. In 69 copies graded both ways, titles foretold the strong grade far better than the first grade did. */
+    claimed: boolean;
+    /** The seller says it is worse than the search asks for, so it is graded only when little else is left. */
+    lastResort: boolean;
+    /** Nothing but its photos could make it fit a search for one condition. */
+    longShot: boolean;
+    /** How many graded copies at least as good, for no more money, settle this one. */
+    rivals: number;
+}
+/** `level` is null for a copy that can't be shown in this search. A weight under 1 is a copy whose grade isn't in yet. */
+export interface Rival { cents: number; level: Level | null; weight: number }
+
+/** Searches for one condition only. In the others a cleaner copy is worth more, so the levels count. */
+export const onlyOneCondition = (criteria: Pick<CardSearchRequest, "condition">) =>
+    !["any", "exclude-damaged", "lightly-played-or-better", "moderately-played-or-better"].includes(criteria.condition ?? "any");
+
+/** What a copy could turn out to be, from its title and, once there is one, its full check. The first grade only ever adds hope. */
+export function prospect(listing: Pick<SearchListing, "title" | "condition">, cents: number, criteria: Pick<CardSearchRequest, "condition">, review?: ListingReview): Prospect {
+    const { title, condition } = listing, lastResort = sellerSaysOutside(title, condition, criteria);
+    if (onlyOneCondition(criteria)) {
+        // Every copy that fits a search for one condition is as good as the next. The others may still fit, whatever their titles say.
+        const claimed = sellerSaysWithin(title, condition, criteria);
+        return { cents, best: 3, claimed, lastResort, longShot: !claimed, rivals: PICKS_WANTED };
+    }
+    const ceiling = sellerCeiling(title, condition);
+    if (ceiling) return { cents, best: ceiling === "damaged" ? 0 : 1, claimed: false, lastResort: lastResort || ceiling === "damaged", longShot: false, rivals: 1 };
+    const claimed = sellerSaysWithin(title, condition, { condition: "near-mint" });
+    const first = review?.conditionAssessment?.grade ?? 0;
+    return { cents, best: claimed || first >= 7 ? 3 : 2, claimed, lastResort, longShot: false, rivals: claimed ? CLEAN_COPIES_NEEDED : 1 };
+}
+
+/** Whether a graded copy counts toward the dry streak: true for a miss, false for a find, null when its title already said what to expect. */
+export function missed(copy: Prospect, graded: Rival): boolean | null {
+    return copy.claimed || copy.lastResort || copy.best < 2 ? null : (graded.level ?? -1) < copy.best;
+}
+
+/** A strongly graded copy as the others have to beat it. */
+export function rival(review: ListingReview, cents: number, criteria: Pick<CardSearchRequest, "condition">): Rival {
+    const assessment = review.conditionAssessment, fits = Boolean(assessment?.grade) && matchesRawCondition(criteria.condition, assessment);
+    const level = !fits ? null : onlyOneCondition(criteria) ? 3 : gradeLevel(assessment!.grade!);
+    return { cents, level, weight: 1 };
+}
+
+/** What a copy whose grade isn't in yet will probably come to. */
+export function expected(copy: Prospect, weight: number): Rival {
+    return { cents: copy.cents, level: copy.claimed ? copy.best : copy.best === 3 ? null : Math.max(0, copy.best - 1) as Level, weight };
+}
+
+/** No grade this copy could get would change the picks, going by the copies graded so far.
+ * Without `fill`, a copy that could only make up the number of picks counts as settled too. */
+export function settled(copy: Prospect, rivals: Iterable<Rival>, dry = 0, fill = true): boolean {
+    let shown = 0, sound = 0, better = 0;
+    for (const other of rivals) {
+        if (other.level === null) continue;
+        shown += other.weight;
+        if (other.level > 0) sound += other.weight;
+        // A copy sold as clean is worth finding at any price until clean ones that cost less are known.
+        const premium = other.level >= copy.best ? 1 : copy.claimed ? Infinity : STEP_PREMIUM ** (copy.best - other.level);
+        if (other.cents * premium <= copy.cents) better += other.weight;
+    }
+    if (!copy.claimed && dry >= (copy.longShot || sound >= PICKS_WANTED ? DRY_STREAK : 2 * DRY_STREAK)) return true;
+    if (copy.lastResort) return !fill || shown >= PICKS_WANTED;
+    return (!fill || sound >= PICKS_WANTED) && better >= copy.rivals;
+}
+
+/** The copies most likely to matter come first: a fair price for the condition they probably have. */
+export function byProspect(a: Prospect, b: Prospect, criteria: Pick<CardSearchRequest, "condition">): number {
+    const broad = !onlyOneCondition(criteria);
+    const worth = (copy: Prospect) => copy.cents / STEP_PREMIUM ** (broad ? copy.claimed ? copy.best : copy.best - 1 : 0);
+    return Number(a.lastResort) - Number(b.lastResort) || (broad ? 0 : Number(b.claimed) - Number(a.claimed)) || worth(a) - worth(b) || a.cents - b.cents;
+}
