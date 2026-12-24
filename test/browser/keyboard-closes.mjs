@@ -76,6 +76,9 @@ test("while a phone's keyboard is up the tabs step aside and Check value's sugge
     await page.setViewportSize({ width: 390, height: 440 });
     await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
     assert.equal(await tabs.isVisible(), false);
+    // The first scroll does nothing on Android while the keyboard is still arriving, so a later one has to do it.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => document.querySelector("input[type=search]").getBoundingClientRect().top < 40);
     await box.pressSequentially("pikachu");
     const list = page.getByRole("listbox", { name: "Suggestions" });
     await list.waitFor();

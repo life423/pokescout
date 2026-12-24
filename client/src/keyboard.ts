@@ -11,7 +11,13 @@ const TYPED = 'textarea, input:not([type=checkbox], [type=radio], [type=range], 
 export function watchKeyboard() {
     if (!window.matchMedia("(pointer: coarse)").matches) return () => {};
     const root = document.documentElement, view = window.visualViewport;
-    let width = 0, tallest = 0;
+    let width = 0, tallest = 0, settling = 0;
+    // While Android's keyboard slides in, the screen's height is briefly wrong and a scroll does nothing, so this asks again until it settles.
+    const toTop = (field: Element | null, tries: number) => {
+        if (field !== document.activeElement) return;
+        field?.closest("[data-keyboard-top]")?.scrollIntoView({ block: "start", behavior: "instant" });
+        if (tries) settling = window.setTimeout(toTop, 150, field, tries - 1);
+    };
     const check = () => {
         if (view && view.scale > 1.05) return;
         const height = view?.height ?? window.innerHeight;
@@ -20,7 +26,8 @@ export function watchKeyboard() {
         const field = document.activeElement, up = !!field?.matches(TYPED) && height < tallest * .75;
         if (up === root.hasAttribute("data-keyboard")) return;
         root.toggleAttribute("data-keyboard", up);
-        if (up) field?.closest("[data-keyboard-top]")?.scrollIntoView({ block: "start" });
+        clearTimeout(settling);
+        if (up) toTop(field, 3);
     };
     check();
     const target = view ?? window;
@@ -28,6 +35,7 @@ export function watchKeyboard() {
     document.addEventListener("focusin", check);
     document.addEventListener("focusout", check);
     return () => {
+        clearTimeout(settling);
         target.removeEventListener("resize", check);
         document.removeEventListener("focusin", check);
         document.removeEventListener("focusout", check);
