@@ -29,7 +29,7 @@ test("two independent ledgers race for one last global hold, with no restart or 
     const winner = results.findIndex(r => r.status === "fulfilled");
     assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
     assert.equal(results.filter(r => r.status === "rejected" && r.reason.code === "AI_BUDGET").length, 1);
-    assert.equal((await open(winner).sharedDailyBudget()).committedUsd, 30);
+    assert.equal((await open(winner).sharedDailyBudget()).committedUsd, limit / 1e9);
     await assert.rejects(request(open(winner)), { code: "AI_BUDGET" });
     const receipt = results[winner]!;
     assert.ok(receipt.status === "fulfilled");

@@ -1,8 +1,8 @@
 import type { Allocate, Release } from "../db/ai-budget.ts";
-import { dailyAiLimit } from "../accounts/provider-budget.ts";
+import { dailyAiLimit, MOST_DAILY_USD } from "../accounts/provider-budget.ts";
 
 const units = 1e9;
-const ceiling = 30 * units;
+const ceiling = MOST_DAILY_USD * units;
 // This is only a connection hint, never a cached allowance. The pool can
 // close an idle connection at 60 seconds. A grant remains authoritative.
 const warmMs = 45_000;
@@ -22,7 +22,7 @@ export function dailyPool(allocate: Allocate, now = Date.now, release?: Release,
     let idle: ReturnType<typeof setTimeout> | undefined;
     const holds = new WeakMap<object, { day: string; amount: number }>();
     async function allocation(day: string, need: number) {
-        const limit = Math.floor(dailyAiLimit() * units);
+        const limit = Math.floor(dailyAiLimit(process.env, now()) * units);
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
             if (need > 0 && granting) throw Error("Previous daily allocation still pending");

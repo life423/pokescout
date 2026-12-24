@@ -116,8 +116,11 @@ test("separate listing facts, estimates and missing evidence across screen sizes
     await visible("24 more auctions end in the next 10 hours");
     for (const width of [360, 390, 820, 2560]) {
         await page.setViewportSize({width, height:844});
-        const [button, lastCard] = [await more.boundingBox(), await second.boundingBox()];
-        assert.ok(button.height >= 44 && button.y > lastCard.y + lastCard.height, String(width));
+        // The cards settle a moment after the width changes, so measure once they have.
+        await page.waitForFunction(([button, card]) => {
+            const { top, height } = button.getBoundingClientRect();
+            return height >= 44 && top > card.getBoundingClientRect().bottom;
+        }, [await more.elementHandle(), await second.elementHandle()], { timeout: 3000 }).catch(() => assert.fail(String(width)));
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), String(width));
     }
     await page.setViewportSize({width:390, height:844});
