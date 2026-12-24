@@ -37,6 +37,7 @@ import { resolveObservedIdentity, normalizeObservedEdition } from "./observed-ca
 import { labelEdition, psaBaseSetLabel, SLAB_LABEL_INSTRUCTIONS, SLAB_STATUSES, type SlabStatus } from "./graded/label-read.ts";
 import { plainText as norm } from "../../shared/text.ts";
 import { namesAnotherExpansion } from "../../shared/sets.ts";
+import { claimsFirstEdition } from "./listing-title.ts";
 import { conflicts, disagree, explicitBaseSetEdition, normalizedValue, normalizeObservedFinish, same, TITLE_FINISH } from "./identity-values.ts";
 import { baseSlabEvidence, prepareSlabReading, twoPrintings } from "./graded/slab-evidence.ts";
 import { checkSlab } from "./graded/eligibility.ts";
@@ -415,7 +416,7 @@ function titleReadings(title: string): Reading[] {
     const add = (field: IdentityField, pattern: RegExp) => {
         for (const match of title.matchAll(pattern)) {
             // A negated or questioned printing is not a positive seller claim.
-            if (/\b(?:not|non|no|without)\s*$/i.test(title.slice(Math.max(0, match.index! - 24), match.index)) || /^\s*\?/.test(title.slice(match.index! + match[0].length))) continue;
+            if (/\b(?:not|non|no|without)[\s-]*$/i.test(title.slice(Math.max(0, match.index! - 24), match.index)) || /^\s*\?/.test(title.slice(match.index! + match[0].length))) continue;
             observations.push({ field, value: normalizedValue(field, match[0]), source: "title", photoIndex: null, evidence: match[0] });
         }
     };
@@ -430,10 +431,6 @@ function titleReadings(title: string): Reading[] {
         observations.push({ field: "number", value: match[0], source: "title", photoIndex: null, evidence: match[0] });
     return observations;
 }
-
-/** Whether the title says 1st Edition, in words or as "1st Ed", without denying or questioning it. */
-const claimsFirstEdition = (title: string) => [...title.matchAll(/\b(?:1st|first)[ -]*ed(?:ition)?\b/gi)].some(match =>
-    !/\b(?:not|non|no|without)(?: an?)?\s*$/i.test(title.slice(0, match.index)) && !/^\.?\s*\?/.test(title.slice(match.index + match[0].length)));
 
 /** The first look sees one small photo, where the 1st Edition stamp can be too small to read. When the title says 1st Edition, a
  * missing stamp there is unsettled, and the full check decides from every photo at full size. All other readings stand. */
