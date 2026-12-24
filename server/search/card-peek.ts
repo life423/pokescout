@@ -26,7 +26,7 @@ export function createCardPeek({ catalog = resolveCatalog, backup = backupCatalo
             const records = async (free: boolean) => {
                 const found = await catalog({ name, set, number }, { signal, ...(free && { preferred: null }) });
                 // Two cards that fit are the picker's question. A picture here would be a guess.
-                return !found.truncated && ["matched", "ambiguous"].includes(found.status) && oneCard(found.candidates) ? found.candidates : null;
+                return (!found.truncated || set && number) && ["matched", "ambiguous"].includes(found.status) && oneCard(found.candidates) ? found.candidates : null;
             };
             const cards = full && await records(false) || await records(true);
             if (!cards) return null;

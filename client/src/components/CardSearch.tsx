@@ -758,7 +758,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery }: { onShippin
     const conditionLabel = !slab ? conditionNames[shown.condition as RawConditionFilter] : `${slab.grader} ${slab.grade}`;
     const editionLabel = editionLabels[form.edition] ?? form.edition;
     const selectedArt = selectedCard && catalogArtwork(selectedCard, form.edition, form.finish);
-    const known = peek.card ?? selectedCard, knownSet = known?.set || shown.set, finishes = known?.finishes ?? [];
+    const known = peek.card ?? selectedCard, knownSet = known?.set || shown.set || filledSet, finishes = known?.finishes ?? [];
     // What is still open and could matter for this card. A detail already chosen always shows.
     const asks = { printing: !shown.set && !shown.number, condition: true, price: true, finish: finishes.length > 1,
         edition: knownSet ? isTwoEditionSet(knownSet) && editionsOf(knownSet).length > 1 : /\b(?:1999|2000|2001|2002|wotc|vintage)\b/i.test(boxText) };
