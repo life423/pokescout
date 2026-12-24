@@ -69,7 +69,7 @@ export async function publishFront(pool:sql.ConnectionPool, review:Review, origi
     return save(pool, photo, bytes, review);
 }
 
-async function save(pool:sql.ConnectionPool, photo:CatalogFront, bytes:Buffer, review:Pick<Review, "sourceHash" | "permission">) {
+export async function save(pool:sql.ConnectionPool, photo:CatalogFront, bytes:Buffer, review:Pick<Review, "sourceHash" | "permission">) {
     const result = await pool.request().input("hash",sql.Char(64),photo.digest)
         .input("catalog",sql.VarChar(40),photo.catalogId).input("name",sql.NVarChar(120),photo.name)
         .input("set",sql.NVarChar(120),photo.set).input("number",sql.VarChar(24),photo.number)
