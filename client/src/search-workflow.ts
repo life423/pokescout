@@ -96,7 +96,9 @@ function photoGap(review: ListingReview): string {
     const open = review.unresolvedFields ?? [];
     if (review.identityStatus === "unresolved" || open.length) return open.includes("number") || open.includes("name") ? "Card front hidden"
         : open.includes("finish") ? "Finish hidden" : "Printing marks hidden";
-    return review.conditionStatus === "complete" ? "Needs more photos" : "Wear hidden in photos";
+    if (review.conditionStatus === "complete") return "Needs more photos";
+    const hidden = (area: string) => review.conditionAssessment?.findings?.some(item => item.area === area && item.severity === "unassessable");
+    return hidden("corners") && hidden("edges") ? "Edges hidden" : "Wear hidden in photos";
 }
 /** Display only: the progress strip's state and its calm one-line reason for one checked listing. */
 export function photoCheckNote(entry: ReviewEntry): { verdict: "pass" | "fail" | "unchecked"; note: string; condition?: string; findings?: Partial<Record<InspectedArea, string>> } {

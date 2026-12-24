@@ -20,7 +20,7 @@ import { timeStep } from "../lib/search-timing.ts";
 import { benchmarkEvidence } from "./benchmark-evidence.ts";
 import { getBudgetContext, withAiUsageContext } from "../ai/usage-context.ts";
 import { runPublicListingAnalysis, StructuredAiResponseError, TEXT_MODEL, PREVIOUS_MODEL, STRONGER_VERIFY } from "../ai/text.ts";
-import { aiSpending, AiSpendingError } from "../ai/spending.ts";
+import { aiSpending, aiSpendingFailure, AiSpendingError, SearchCostLimitError } from "../ai/spending.ts";
 import { assertSqlStorageReady, StorageUnavailableError } from "../storage/index.ts";
 import { ebayReuseHours, inspectDetailsForReview, inspectListingPreflight, parseCardSearch, searchListingFromDetails, limitSearchDetails, SearchInputError } from "./card-search.ts";
 import { meetsSellerFeedbackFloor } from "../../shared/search-candidates.ts";
@@ -28,7 +28,7 @@ import { loadListingImages, safeListingImageUrl, sizedListingImageUrl, FULL_LIST
 import { listingSourceFingerprint } from "./listing-source.ts";
 import { CONDITION_SCHEMA, DUAL_GRADE_CONDITION_SCHEMA, DUAL_GRADE_CONDITION_INSTRUCTIONS, validateConditionAssessment, unknownCondition, validConditionShape, validDualGradeConditionShape } from "./listing-condition.ts";
 import { withoutConditionSpecifics, withoutConditionWording } from "../../shared/condition-wording.ts";
-import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
+import { FULL_PRINTING_SCHEMA, PRINTING_SCHEMA, validatePrintingAssessment, printingGateForSet, namedOriginal, unknownPrinting, observedBaseSetEdition, rawBaseSetEdition, copyrightPrint, anniversaryMarkState, editionStamps } from "./listing-printing.ts";
 import { readReviewContext, repeatsWithheldReview, saveReviewContext, withheldFullReview, type ReviewPhotoEvidence } from "./review-context.ts";
 import { normalizedPhoto } from "../../shared/listing-evidence.ts";
 import { DELIVERY_UNKNOWN, withDelivery } from "../../shared/deals.ts";
@@ -102,6 +102,12 @@ const SECOND_LOOK = {
     label: "SECOND LOOK: an earlier reading could not read the grading company and numeric grade together on one label. Examine every photo that shows the holder, at full size, and transcribe the clearest front label line by line before anything else. Use unreadable only if no photo shows it.",
     printing: "SECOND LOOK: an earlier reading could not settle the printing. Read the label's year, set and edition lines word for word, then inspect the card front: the copyright line (quote the Nintendo years), the expansion symbol area right of the art, the edition-stamp area and the artwork shadow. Mark a feature unreadable only if no photo shows it.",
     photos: "SECOND LOOK: an earlier reading recorded different values for the same field in different photos. Decide from the sharpest, most complete view of the label and card front. Report a conflict only if two clear views truly show different text or a different card.",
+} as const;
+/** One more reading of an ungraded copy's photos, aimed at what its full check left open. */
+const CLOSER_LOOK = {
+    answer: "",
+    printing: "CLOSER LOOK: an earlier reading left this card's printing open. Before anything else, go through every photo that shows the card front and settle each printing feature from its sharpest view: quote the whole copyright strip as printed, including every year and the company names you can read; then the 1 / EDITION stamp area left of the text box; the shadow at the right and lower edges of the artwork frame; the expansion-symbol area right of the artwork; and the area for an added stamp. Two photos that each show part of a line may be read together. Mark a feature unreadable only when no photo shows it.",
+    wear: "CLOSER LOOK: an earlier reading left this card without a grade. Settle each open mark by comparing it across every photo that shows it. A crease breaks the surface or the printing and stays in the same place on the card from view to view; a reflection, sleeve edge or scratch in the holder moves or stops at the card's border; a print line is straight and leaves the surface flat. State what each mark is. If no photo can tell a crease from a harmless line, record it as a crease and grade the card with it. When a holder or the framing hides an area, mark only that area unassessable and grade the card from the front, back, corners and edges that do show. Return null grades only if the card's front or back is not shown at all.",
 } as const;
 const BASE_SET_VISUAL_GUIDE = `For an English original Base Set Pokemon card, inspect the PRINTED drop shadow immediately outside the right and lower edges of the rectangular illustration frame. Distinguish this fixed artwork-frame design from lighting shadows cast by the card, sleeve, holder, raised border or the pictured Pokemon. Check another supplied angle/close-up if glare hides the frame. No first-edition stamp is not sufficient to choose Unlimited: the stamp region AND printed-frame shadow must both be visible. Stamp absent plus printed shadow present means Unlimited; both clearly absent means Shadowless. Do not use card color, lighting, apparent brightness, HP font weight or seller wording as decisive proof. A 1999-2000 Wizards copyright line belongs to a later Unlimited printing, not Shadowless; quote it when readable. The Nintendo years in the copyright line are a second tell: "1995, 96, 98, 99 Nintendo" appears on 1st Edition and Shadowless prints, while Unlimited reads "1995, 96, 98 Nintendo" without the 99; quote the line when readable and treat it as supporting the shadow reading, and as the main tell on Trainer and Energy cards. Keep the Machamp exception: a visible first-edition stamp does not by itself prove a shadowless frame. These artwork-frame rules apply to Pokemon cards, not Trainer/Energy layouts; do not infer Shadowless from those layouts' lack of a comparable shadow. Do not apply the English Base Set rule to unrelated sets or other languages.`;
 export const RAW_TRIAGE_INSTRUCTIONS = [IDENTITY_INSTRUCTIONS, PHOTO_IDENTITY_INSTRUCTIONS, BASE_SET_VISUAL_GUIDE, PHASE1_BREVITY].join("\n");
@@ -493,6 +499,12 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     const requiresBaseSet = normalizedValue("set", criteria.set) === "base set";
     const frontViews = criteria.grader === "raw" ? catalogFrontViews(reading, photos, finishCard ?? undefined) : [];
     const catalogBaseFront = requiresBaseSet && frontViews.length > 0 && same("set", finishCard!.set, "Base Set");
+    // The photographed name and full x/102 number, with no photo disagreeing.
+    const numberedFront = requiresBaseSet && criteria.grader === "raw" && normalizeCardNumber(criteria.number)?.total === 102 && (["name", "number"] as const).every(field => {
+        const seen = reading.observations.filter(item => item.field === field && item.source === "photo");
+        return seen.some(item => same(field, item.value, criteria[field])) && !seen.some(item => conflicts(field, item.value, criteria[field]));
+    });
+    if (numberedFront && reading.printingAssessment) reading = { ...reading, printingAssessment: namedOriginal(reading.printingAssessment) };
     if (requiresBaseSet && criteria.grader === "raw" && reading.printingAssessment?.release === "original-base-set") {
         const assessment = rawBaseSetEdition(reading.printingAssessment);
         // Let the printing gate weigh the actual frame, copyright and stamp.
@@ -508,7 +520,7 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
     let printing = stamp !== "absent" ? { supported: false, conflict: stamp === "present", reasons: [stamp === "present"
         ? "The seller photos show a special printing stamp." : "The photos do not clearly show the special stamp area."] }
         : printingGateForSet(reading.printingAssessment, normalizedValue("set", criteria.set), criteria.edition,
-        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront);
+        slab ? slab.gameLabel || slab.baseLabel ? "label" : "front" : false, catalogBaseFront, numberedFront);
     const requested: Partial<Record<IdentityField, string>> = { name: criteria.name, language: "English", ...(criteria.number && { number: criteria.number }),
         // A set and collector number fix the release, so the year is only a requirement without them.
         ...(criteria.set && { set: criteria.set }), ...(criteria.year && !(criteria.set && criteria.number) && { year: String(criteria.year) }),
@@ -530,6 +542,16 @@ export function reconcileListingReading(reading: Extraction, details: ListingDet
         if (promo && copyright) stated.push({ field: "set", value: "Wizards Black Star Promos", source: "photo",
             photoIndex: promo.photoIndices.find(index => copyright.photoIndices.includes(index) && photos.some(photo => photo.index === index))!,
             evidence: [promo.evidence, copyright.evidence].join(" · ") });
+    }
+    if (requiresBaseSet && criteria.grader === "raw" && printing?.supported && normalizeCardNumber(criteria.number)?.total === 102) {
+        // A holder can hide the "/102". The proven original release prints each Pokémon once, so its photographed name and the
+        // digits that do show settle the number, as long as the seller states the same one and no photo disagrees.
+        const wanted = String(normalizeCardNumber(criteria.number)!.number), numbers = stated.filter(item => item.field === "number");
+        const partial = numbers.find(item => item.source === "photo" && /^0*(\d{1,3})(?=\s*(?:$|\())/.exec(item.value.trim())?.[1] === wanted);
+        const named = stated.some(item => item.field === "name" && item.source === "photo" && same("name", item.value, criteria.name));
+        if (partial && named && numbers.some(item => item.source !== "photo" && same("number", item.value, criteria.number)) &&
+            !numbers.some(item => item !== partial && conflicts("number", item.value, criteria.number)))
+            stated.splice(stated.indexOf(partial), 1, { ...partial, value: criteria.number });
     }
     if (requiresBaseSet && printing?.supported && reading.printingAssessment) {
         // The copyright line, or else the holder's label when that alone established the release.
@@ -1316,6 +1338,20 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 return finish(result, undefined, "assessed", "condition");
             }
 
+            /** One more answer about the same photos, or null when it is unusable too or the search's budget is spent: the first answer then stands. */
+            const askAgain = async <T>(request: Pick<Parameters<Dependencies["read"]>[0], "instructions" | "schemaName" | "schema">, evidence: object, parse: (output: unknown) => T, closerLook = "answer"): Promise<T | null> => {
+                if (receiptOnly) return null;
+                try {
+                    const output = await readAccepted({ ...request, prompt: JSON.stringify({ ...evidence, closerLook }), images: images.map(image => image.dataUrl) }, signal);
+                    signal?.throwIfAborted();
+                    return parse(output);
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    if (error instanceof ListingReviewError || aiSpendingFailure(error) instanceof SearchCostLimitError ||
+                        replaySavedAiOnly() && error instanceof Error && /Saved evidence is missing for OPENAI/.test(error.message)) return null;
+                    throw error;
+                }
+            };
             // Stage 2 is one independent full-gallery identity and condition request.
             if (mode === "verify") return verifyGrade();
             if (mode !== "initial") {
@@ -1356,20 +1392,37 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                     eligibleForComparison: false }, unknownCondition("Only one seller photo is available; the back of the card is not shown."), "no-usable-photos", "condition");
                 // Prior guesses are not part of the public body. Changing the
                 // user's target or accepting this response cannot change its key.
-                const request = { prompt: JSON.stringify({ ...publicEvidence, analysisStage: "condition", analysisMode: "deep",
-                    identityEvidence: { name: null, number: null, set: null, release: null, edition: null } }),
+                const evidence = { ...publicEvidence, analysisStage: "condition", analysisMode: "deep",
+                    identityEvidence: { name: null, number: null, set: null, release: null, edition: null } };
+                const request = { prompt: JSON.stringify(evidence),
                     instructions: FULL_ASSESSMENT_INSTRUCTIONS, schemaName: "listing_full_assessment_v2", schema: LISTING_FULL_ASSESSMENT_SCHEMA,
                     images: images.map(image => image.dataUrl) };
                 const key = dependencies.read === runPublicListingAnalysis && !replaySavedAiOnly() && process.env.POKESCOUT_AI_FRESH !== "1"
                     ? assessmentKey(request, photoEvidence.photos.map(photo => photo.hash), TEXT_MODEL) : undefined;
                 const shared = key ? await sharedAssessment(key, details) : undefined;
                 signal?.throwIfAborted();
-                const output = shared ?? await readAccepted(request, signal); signal?.throwIfAborted();
-                let reading: Extraction;
-                try {
+                const readIdentity = (output: unknown): Extraction => {
                     if (!object(output) || Object.keys(output).length !== 3 || !Object.hasOwn(output, "conditionAssessment") || !Object.hasOwn(output, "identityConcerns")) throw new ListingReviewError("The full identity response is invalid.");
-                    reading = { ...validateListingReading(output.identityReading, details, images.length, true), conditionAssessment: undefined };
-                } catch (error) {
+                    return { ...validateListingReading(output.identityReading, details, images.length, true), conditionAssessment: undefined };
+                };
+                const readCondition = (output: unknown, reading: Extraction) => {
+                    if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) throw new ListingReviewError("The full condition response is invalid.");
+                    const condition = validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns }, images.length);
+                    return { ...condition, assessment: validateConditionAssessment(condition.assessment, images.length, reading.issues, "search") };
+                };
+                // At most one closer look per full check. It must pass every rule the first reading had to, and when
+                // it is unusable or the search's budget is spent, the first reading stands.
+                let looked = false;
+                const lookCloser = async (aim: keyof typeof CLOSER_LOOK) => {
+                    if (looked) return null;
+                    looked = true;
+                    return askAgain({ instructions: [FULL_ASSESSMENT_INSTRUCTIONS, CLOSER_LOOK[aim]].filter(Boolean).join("\n"), schemaName: request.schemaName, schema: request.schema },
+                        evidence, output => { const reading = readIdentity(output); return { output, reading, condition: readCondition(output, reading) }; }, aim);
+                };
+                let output = shared ?? await readAccepted(request, signal); signal?.throwIfAborted();
+                let reading: Extraction;
+                try { reading = readIdentity(output); }
+                catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
                     // An invalid optional citation must not hide independently
                     // validated proof of a wrong photographed card. Recovery is
@@ -1383,12 +1436,16 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                         return finish({ ...rejected, summary: "The seller photos show a card outside your search criteria.", eligibleForComparison: false },
                             unknownCondition("Condition was not accepted because the photographed card does not meet the search criteria."), "assessed", "condition");
                     }
-                    return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
+                    const again = await lookCloser("answer");
+                    if (!again) return finish({ ...priorIdentity, summary: "The full photo assessment could not be validated. Earlier usable evidence was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
+                    ({ output, reading } = again);
                 }
                 const firstFinish = receipt && independentValue(receipt.extraction, "finish"), fullFinish = independentValue(reading, "finish");
                 fullCorrectedFinish = Boolean(firstFinish && fullFinish && conflicts("finish", firstFinish, fullFinish));
-                reading = await retainPhotographedFinish(reading, receipt, photoEvidence, details, url =>
+                const gallery = photoEvidence;
+                const keepFinish = (reading: Extraction) => retainPhotographedFinish(reading, receipt, gallery, details, url =>
                     dependencies.images([url], signal, { maxImages: 1, tolerateFailures: true, evidenceVersion: sourceFingerprint, rendition: TRIAGE_PHOTO_RENDITION }));
+                reading = await keepFinish(reading);
                 signal?.throwIfAborted();
                 identifiedCard = undefined; resolvedCriteria = criteria;
                 identityAnalysis = "full-photo-assessment";
@@ -1396,26 +1453,55 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
                 identityTriage = photographicConflict(identity, reading) ? "rejected" : "plausible";
                 if (identityTriage === "rejected") return finish({ ...identity, eligibleForComparison: false },
                     unknownCondition("The photographed card does not meet the selected printing."), "assessed", "condition");
-                const fullCatalogCard = identifiedCard as CatalogChoice | undefined;
-                await dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
-                    extraction: reading, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })), identityAnalysis,
-                    ...(fullCatalogCard && { identifiedCard: fullCatalogCard }) });
+                const saveReading = (extraction: Extraction, card: CatalogChoice | undefined) => dependencies.saveReceipt({ version: 1, sourceFingerprint, analysisVersion,
+                    extraction, photos: images.map(image => ({ url: image.url, hash: identityPhotoHash(image) })), identityAnalysis,
+                    ...(card && { identifiedCard: card }) });
+                await saveReading(reading, identifiedCard as CatalogChoice | undefined);
                 // Publish a successful full reading once, with its grade. The
                 // pre-dispatch invalidation and public identity receipt remain durable.
                 let condition: ReturnType<typeof validateConditionReading>;
-                try {
-                    if (!object(output) || !validDualGradeConditionShape(output.conditionAssessment, images.length)) throw new ListingReviewError("The full condition response is invalid.");
-                    condition = validateConditionReading({ conditionAssessment: output.conditionAssessment, identityConcerns: output.identityConcerns }, images.length);
-                } catch (error) {
+                try { condition = readCondition(output, reading); }
+                catch (error) {
                     if (!(error instanceof ListingReviewError)) throw error;
+                    const again = await lookCloser("answer");
+                    if (!again) {
                     await finish(identity);
                     return finish({ ...identity, summary: "The condition assessment could not be validated. The full-photo identity was retained.", eligibleForComparison: false }, unknownCondition("Assessment unavailable: the response could not be validated. This is a processing failure, not a condition finding."), "invalid-response", "condition");
+                    }
+                    // The first reading's card stands. Only its missing condition comes from the second answer.
+                    condition = again.condition;
+                    if (!condition.concerns.length) looked = true;
                 }
-                condition.assessment = validateConditionAssessment(condition.assessment, images.length, reading.issues, "search");
                 // Share model evidence only. Each search still reconciles the printing, enforces
                 // damage limits and verifies current seller terms independently.
                 if (key && !shared) observe(() => assessmentRow(key, details, output) ?? []);
-                const result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
+                let result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
+                // The card or its grade is still open. Uncertainty never rules a copy out, so look again at just that.
+                const aim = condition.concerns.length || result.verdict === "conflicting-evidence" ? null
+                    : result.verdict === "unclear" ? "printing" : condition.assessment.condition === null ? "wear" : null;
+                const closer = aim && await lookCloser(aim);
+                if (closer) {
+                    const card = identifiedCard, copy = identifiedCopy, resolved = resolvedCriteria;
+                    identifiedCard = undefined; resolvedCriteria = criteria;
+                    const seen = await keepFinish(closer.reading);
+                    // A grade that was already settled stays; the closer look was not aimed at it.
+                    const settled = closer.condition.concerns.length || condition.assessment.condition === null ? closer.condition : condition;
+                    const second = await reconcile({ ...seen, conditionAssessment: settled.assessment }, photos);
+                    if (photographicConflict(second, seen)) {
+                        identityTriage = "rejected";
+                        await saveReading(seen, identifiedCard as CatalogChoice | undefined);
+                        return finish({ ...second, eligibleForComparison: false },
+                            unknownCondition("The photographed card does not meet the selected printing."), "assessed", "condition");
+                    }
+                    condition = settled;
+                    if (second.verdict === "likely-match" || second.verdict === result.verdict) {
+                        reading = seen; result = second;
+                        await saveReading(reading, identifiedCard as CatalogChoice | undefined);
+                    } else {
+                        identifiedCard = card; identifiedCopy = copy; resolvedCriteria = resolved;
+                        result = await reconcile({ ...reading, conditionAssessment: condition.assessment }, photos);
+                    }
+                }
                 // Inspect only a sole cited back when relying on an LP or
                 // better reading. A second angle needs separate adjudication.
                 const back = new Set(condition.assessment.findings.filter(f => f.area === "back")
@@ -1447,16 +1533,18 @@ export function createListingReviewer(overrides: Partial<Dependencies> = {}) {
             }
             photoCoverage = { ...photoCoverage, attempted: photoCoverage.failed + images.length,
                 omitted: Math.max(0, availablePhotoCount - photoCoverage.failed - images.length) };
-            const output = reusedReading ?? await readAccepted({ ...identityRequest,
-                prompt: JSON.stringify({ ...publicEvidence, analysisStage: "identity", analysisMode: images.length <= 6 ? "initial" : "deep" }),
-                images: images.map(image => image.dataUrl) }, signal);
+            const identityPhotoInput = { ...publicEvidence, analysisStage: "identity", analysisMode: images.length <= 6 ? "initial" : "deep" };
+            const output = reusedReading ?? await readAccepted({ ...identityRequest, prompt: JSON.stringify(identityPhotoInput), images: images.map(image => image.dataUrl) }, signal);
             signal?.throwIfAborted();
             const identityPhotos = images.map((image, index) => ({ index: index + 1, url: image.url }));
+            const readFirstLook = (output: unknown): Extraction => ({ ...validateListingReading(output, details, images.length, true), conditionAssessment: undefined });
             let reading: Extraction, valid = true;
-            try { reading = reusedReading ?? { ...validateListingReading(output, details, images.length, true), conditionAssessment: undefined }; }
+            try { reading = reusedReading ?? readFirstLook(output); }
             catch (error) {
                 if (!(error instanceof ListingReviewError)) throw error;
-                reading = recoverIdentityEvidence(output, details, images.length); valid = false;
+                // A saved unusable answer comes back every time the same question is asked, so ask once more in new words.
+                const again = await askAgain(identityRequest, identityPhotoInput, readFirstLook);
+                reading = again ?? recoverIdentityEvidence(output, details, images.length); valid = Boolean(again);
             }
             const firstLook = identityAnalysis === "full-photo-assessment" ? reading : withStampUnsettled(reading, criteria, details.title);
             const identity = await reconcile(firstLook, identityPhotos);

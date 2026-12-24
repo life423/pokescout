@@ -603,7 +603,7 @@ test("a failed assessment after all photos load does not report a seller photo d
     assert.doesNotMatch(saved!.review.warnings.join(" "), /could not be loaded/i);
 });
 
-test("a failed combined response preserves accepted triage and never dispatches an AI repair", async () => {
+test("a failed combined response preserves accepted triage and is asked again at most once", async () => {
     for (const failure of ["transport", "invalid", "cancel"]) {
         const local = { ...input, searchId: failure === "transport" ? "a13e726a-0323-442a-bd36-e57d5bed6015" : failure === "invalid" ? "a23e726a-0323-442a-bd36-e57d5bed6015" : "a33e726a-0323-442a-bd36-e57d5bed6015" };
         let calls = 0;
@@ -651,7 +651,7 @@ test("full identity survives invalid condition output without inventing a second
     const failed = await reviewer({ ...local, mode: "deep" });
     assert.equal(failed.analysisOutcome, "invalid-response"); assert.equal(failed.eligibleForComparison, false);
     assert.equal((await readReviewContext(local.searchId, details.id))?.review.identityAnalysis, "full-photo-assessment");
-    assert.equal(failed.conditionAssessment?.cgcGrade ?? null, null); assert.equal(cache.calls.length, 2);
+    assert.equal(failed.conditionAssessment?.cgcGrade ?? null, null); assert.equal(cache.calls.length, 3);
 });
 
 test("concrete full-photo concerns invalidate triage and cannot be erased by another unchanged pass", async () => {
