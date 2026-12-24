@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import sharp from "sharp";
 import { parseCardSearch } from "../../server/search/card-search.ts";
 import { confirmedCard, createStrongGrader, otherPhotos, sellerSaysOutside, sellerSaysWithin, sellerWordsAllow, withStrongGrade } from "../../server/search/strong-grade.ts";
 import { normalizeSavedCondition } from "../../server/search/review-context.ts";
@@ -124,4 +125,19 @@ test("a seller's Heavily played lowers the first and the strong grade, and the a
     const nearMint = normalizeSavedCondition(criteria("near-mint"), listed);
     assert.equal(nearMint.eligibleForComparison, false);
     assert.ok(confirmedCard(nearMint, criteria("near-mint")), "still the right card");
+});
+
+test("a front and back cut inside the card's border can't earn near mint, unless another photo shows the corners", async () => {
+    const photo = async (color: string, size = 1) => "data:image/png;base64," + (await sharp({ create: { width: 315 * size, height: 440, channels: 3, background: color } }).png().toBuffer()).toString("base64");
+    const pixels: Record<string, string> = { "front.jpg": await photo("#f2cf3a"), "back.jpg": await photo("#2b3a86"), "whole.jpg": await photo("#5b4632", 2) };
+    const grade = async (review: ListingReview) => {
+        const sent: number[] = [];
+        const result = await createStrongGrader({ read: async () => ({ criteria: criteria(), review }), save: async (_id, _criteria, value) => value,
+            images: (async (urls: string[]) => urls.map(url => ({ url, dataUrl: pixels[url]! }))) as never,
+            grade: (async (images: string[]) => { sent.push(images.length); return { status: "graded", assessment: reading("mint", 9) }; }) as never })(searchId, review.listingId, signal);
+        return [sent, result!.conditionAssessment!.condition, result!.conditionAssessment!.grade, result!.eligibleForComparison];
+    };
+    assert.deepEqual(await grade(checked()), [[2], "lightly-played", 6, true], "the copy stays, with a lower grade");
+    const more = { ...checked(), photos: [...checked().photos, { index: 3, url: "whole.jpg" }], reviewedPhotoCount: 3 };
+    assert.deepEqual(await grade(more), [[3], "mint", 9, true], "one paid grade, with the photo that shows the corners");
 });
