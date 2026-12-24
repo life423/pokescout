@@ -1724,3 +1724,57 @@ test("an Unlimited Base Set card misread as an early print in the small first ph
     assert.equal(shadowless.deep.eligibleForComparison, false);
     assert.equal((await look("Hitmonchan 7/102 Shadowless Holo", early)).initial.identityTriage, "rejected", "the title agrees with the reading");
 });
+
+// Pichu 12/111 Neo Genesis, December 23: eight English holos were removed by these readings.
+const pichu = parseCardSearch({ name: "Pichu", number: "12/111", set: "Neo Genesis", finish: "holo", edition: "any", condition: "any" });
+type Mark = [value: string, evidence: string];
+function pichuReading({ finish = "holo", foil = "Foil visible in illustration", set = "Neo Genesis", issues = [] as string[], confidence = "high",
+    logo = ["absent", "No Pikachu anniversary logo"] as Mark, symbol = ["present", "Neo Genesis symbol beside collector number"] as Mark,
+    edition = ["absent", "No 1 / EDITION stamp"] as Mark, stamp = ["absent", "No added event or promotional stamp"] as Mark | null } = {}) {
+    const photo = (field: string, value: string, evidence = "Photo shows " + value) => ({ field, value, source: "photo", photoIndex: 1, evidence });
+    const mark = (feature: string, [value, evidence]: Mark) => ({ feature, value, photoIndices: [1], evidence });
+    return { observations: [photo("name", "Pichu"), photo("number", "12/111"), photo("language", "English"), photo("finish", finish, foil),
+        { field: "set", value: set, source: "title", photoIndex: null, evidence: set }], issues, unreadableFields: ["year", "grader", "grade"],
+    printingAssessment: { release: logo[0] === "present" ? "celebrations" : "other", edition: null, confidence, observations: [mark("anniversary-mark", logo), mark("expansion-symbol", symbol),
+        mark("copyright-line", ["present", "1995-2000 Nintendo, Creatures, GAMEFREAK"]), mark("edition-stamp", edition), mark("front-layout", ["present", "Complete card front"]), ...(stamp ? [mark("variant-stamp", stamp)] : [])] } };
+}
+async function readPichu(first: ReturnType<typeof pichuReading>, full: ReturnType<typeof pichuReading>, title = "Pichu 12/111 Neo Genesis Holo Rare", images?: string[]) {
+    const reviewer = createListingReviewer({ ...base, ...receiptStore(), details: async () => ({ ...details, title, aspects: {}, ...(images && { images }) }),
+        read: async (request: any) => request.schemaName === "listing_full_assessment_v2" ? fullOutput(full as any) : first });
+    return { initial: await reviewer({ ...input, criteria: pichu }), deep: await reviewer({ ...input, criteria: pichu, mode: "deep" }) };
+}
+
+test("a mistaken flag, logo, stamp, foil or series note doesn't remove the right card", async () => {
+    const plain = pichuReading({ stamp: null });
+    for (const [name, first, full, title] of [
+        ["ordinary", plain, pichuReading()],
+        ["a logo beside the set's own symbol", pichuReading({ stamp: null, issues: ["special-printing"], logo: ["present", "Yellow Pikachu logo with red 30 on cheek"] }), pichuReading()],
+        ["a special printing flag with nothing seen", pichuReading({ stamp: null, issues: ["special-printing"] }), pichuReading()],
+        ["the 1st Edition stamp flagged as special", plain, pichuReading({ issues: ["special-printing"], edition: ["present", "Black 1 EDITION stamp below the artwork"], symbol: ["absent", "Rarity star only"] })],
+        ["creases noted as a stamp", plain, pichuReading({ issues: ["special-printing"], stamp: ["present", "Numerous deep fold creases and crumpling visibly cross the card front."] })],
+        ["foil only in the illustration", plain, pichuReading({ finish: "non-holo", foil: "Foil is visible within the illustration; surrounding card face is non-foil" })],
+        ["the series in place of the set", plain, pichuReading({ set: "Neo" }), "Pichu Holo Neo 12/111"],
+    ] as const) {
+        const { initial, deep } = await readPichu(first, full, title);
+        assert.equal(initial.identityTriage, "plausible", name);
+        assert.equal(deep.identityTriage, "plausible", name);
+        assert.notEqual(deep.verdict, "conflicting-evidence", name);
+        // Without a catalog here, only the seller's words name the set, and "Neo" leaves it open.
+        assert.equal(deep.eligibleForComparison, name !== "the series in place of the set", name);
+    }
+});
+
+test("a stock photo flag removes a copy only when the listing has few photos", async () => {
+    const flagged = pichuReading({ issues: ["stock-photo"] }), images = (count: number) => Array.from({ length: count }, (_, i) => `https://i.ebayimg.com/images/g/pichu${i}/s-l1600.jpg`);
+    assert.equal((await readPichu(pichuReading({ stamp: null }), flagged, undefined, images(5))).deep.identityTriage, "plausible");
+    assert.equal((await readPichu(pichuReading({ stamp: null }), flagged, undefined, images(2))).deep.identityTriage, "rejected");
+});
+
+test("a seen logo or added stamp, another number and a plain non-holo reading still count against a copy", async () => {
+    const plain = pichuReading({ stamp: null });
+    assert.equal((await readPichu(pichuReading({ stamp: null, logo: ["present", "Pikachu 25 anniversary logo"], symbol: ["absent", "No symbol"] }), pichuReading())).initial.identityTriage, "rejected");
+    assert.equal((await readPichu(plain, pichuReading({ logo: ["present", "Pikachu 25 anniversary logo"] }))).deep.identityTriage, "rejected", "the full photos show the logo");
+    for (const stamp of ["Prerelease stamp on the artwork", "League promo stamp with a scratch through it"])
+        assert.equal((await readPichu(plain, pichuReading({ stamp: ["present", stamp] }))).deep.identityTriage, "rejected", stamp);
+    assert.equal((await readPichu(plain, pichuReading({ finish: "non-holo", foil: "No foil visible in the illustration" }))).deep.identityTriage, "rejected");
+});
