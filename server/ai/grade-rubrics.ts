@@ -47,6 +47,8 @@ export const GRADE_RUBRICS: Record<string, Record<string, string[]>> = {
         1: ["34bd9235c8acf9cceb6b4457f278742f3f0ef969048030c325175c647ddedb67"],
         // Marks are traced across photos first; reflections and marks on plastic are not wear.
         2: ["0b690f22fd75baf5925f199f4677819567f51bce72c993609746e5d6b6389f2a"],
+        // Clear plastic is no reason to refuse a grade; only a holder that covers the corners or edges is.
+        3: ["1a1f7319f15aa4a15e9a42cedb4447f158864c89a166d0e7c03b8f1b016bd517"],
     },
     // Front, back and up to ten close-ups, with a numbered photo to retake.
     user_photo_grade_v2: {
