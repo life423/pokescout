@@ -143,7 +143,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
         else if (byKeyboard) focusOption(kind);
         else setOpenOption(kind);
     };
-    // "+ Add" offers every detail, even one this card isn't likely to need.
+    // "Add a detail" offers every detail, even one this card isn't likely to need.
     const [everyPrompt, setEveryPrompt] = useState(false);
     // On a phone the heading gives its room to the search once the box is in use, until the box is empty again.
     const [engaged, setEngaged] = useState(false);
@@ -195,6 +195,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
     // Nobody has to enter a ZIP to search: a starting one is used, with a line asking for theirs.
     const [zipIsDefault, setZipIsDefault] = useState(false);
     const [zipPrompt, setZipPrompt] = useState(false);
+    const zipButton = useRef<HTMLButtonElement>(null);
     const [destinationChanged, setDestinationChanged] = useState(false);
     const [submitted, setSubmitted] = useState("");
     const [candidatesOpen, setCandidatesOpen] = useState(false);
@@ -215,7 +216,7 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
     const searchField = useRef<HTMLTextAreaElement>(null);
     const searchForm = useRef<HTMLFormElement>(null);
     const optionPanel = useRef<HTMLDivElement>(null);
-    // Back closes the open choices first, then the details "+ Add" brought in.
+    // Back closes the open choices first, then the details "Add a detail" brought in.
     useBack(openOption !== null || everyPrompt, () => openOption ? closeOption() : setEveryPrompt(false), optionPanel);
     useEffect(() => {
         if (!openOption || !window.matchMedia("(max-width: 40rem)").matches) return;
@@ -887,15 +888,15 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
             </div></div>
             <div className={styles.terms}>
                 <button type="button" className={styles.term} aria-expanded={openOption === "type"} aria-controls="search-option-panel" onClick={event => openChoices("type", event.detail === 0)}><span>{listingType === "auction" ? "Auctions" : "Buy now"}</span></button>
-                {!gate?.signedOut && <button type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
+                {!gate?.signedOut && <button ref={zipButton} type="button" className={styles.term} aria-label={zip ? `Ships to ${zip}. Change ZIP` : "Add shipping ZIP"} onClick={() => shippingError ? onShippingSettings() : setZipPrompt(true)}><span>{shippingError ? "Check ZIP" : zip ? `To ${zip}` : "Add ZIP"}</span></button>}
                 {gate?.hint && <span className={styles.balanceHint}>{gate.hint}</span>}
                 <span className={styles.termsEnd}>
                     {(form.name || result || plan) && <button type="button" className={styles.quietButton} onClick={newSearch}>New search</button>}
-                    <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)} aria-label={everyPrompt ? "Hide details" : "Add a detail"}>{everyPrompt ? "Hide" : "+ Add"}</button>
+                    <button type="button" className={styles.quietButton} onClick={() => setEveryPrompt(!everyPrompt)}>{everyPrompt ? "Hide details" : "Add a detail"}</button>
                 </span>
             </div>
             {zipIsDefault && !gate?.signedOut && <p className={styles.zipNudge}>Shipping to {DEFAULT_SHIPPING_PLACE}. <button type="button" className={styles.quietButton} onClick={() => setZipPrompt(true)}>Use your ZIP</button></p>}
-        {zipPrompt && <ZipPrompt current={zip} isDefault={zipIsDefault} onClose={() => setZipPrompt(false)} />}
+        {zipPrompt && <ZipPrompt current={zip} isDefault={zipIsDefault} returnFocus={zipButton} onClose={() => setZipPrompt(false)} />}
         </form>
         {plan && selectedCard && !choicesOpen && !(valueOpen && !phone) && <section className={styles.yourCard} aria-labelledby="your-card-name">
             {/* The card's own art, blurred into a soft glow: each search gets its color from the card, not the palette. */}
@@ -1035,6 +1036,6 @@ export function CardSearch({ onShippingSettings, gate, startQuery, start }: { st
             {phone && openCard && <ListingCard key={openCard.listing.id} {...openCard} framed onRefineSearch={field => { closeListing(); refineSearch(field); }} onClose={closeListing} />}
         </Drawer>
         <details className={styles.searchCoverage}><summary>{graded ? "About graded cards" : "About our photo grades"}</summary>{graded ? <p>We read the grading company and grade from the same label, then check the card, set, number, edition and finish. We compare matching copies by price plus shipping. A certificate number is optional. Photos cannot prove authenticity.</p> : <p>Pokescout grades each card from the seller's photos. These are not PSA or CGC grades, and they don't authenticate the card, and hidden wear can affect the actual condition. Certified slab grades are shown separately. Recommended copies receive automatic identity and condition checks before the final deal comparison.</p>}</details>
-        <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. No purchases or bids are placed here.</p>
+        <p className={styles.footnote}>Independent collector’s tool. Not affiliated with Pokémon or eBay. Searching never buys or bids on anything.</p>
     </section>;
 }

@@ -77,7 +77,12 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
     const [target, setTarget] = useState<ValueTarget>(initialTarget ?? ANY);
     // Mint has no price of its own yet. Choosing it reads Near Mint, the closest price there is.
     const [mint, setMint] = useState(false);
-    const pick = (next: ValueTarget) => { setMint(false); setTarget(next); };
+    // While another condition loads, both columns keep the height they had, so the page doesn't shrink and scroll itself away
+    // from the buttons just used.
+    const priceColumn = useRef<HTMLDivElement>(null), chartColumn = useRef<HTMLDivElement>(null);
+    const [held, setHeld] = useState({ price: 0, chart: 0 });
+    const hold = () => setHeld({ price: priceColumn.current?.offsetHeight ?? 0, chart: chartColumn.current?.offsetHeight ?? 0 });
+    const pick = (next: ValueTarget) => { hold(); setMint(false); setTarget(next); };
     // The in-store offer, opened from the Pokescout price. It stays open through a change of condition.
     const [inStore, setInStore] = useState(false);
     const closeStore = useCallback(() => setInStore(false), []);
@@ -153,7 +158,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                     {onChangePrinting && <button type="button" className={styles.change} onClick={onChangePrinting}>Change printing</button>}
                 </div>
             </div>}
-            <div className={styles.block} aria-live="polite">
+            <div ref={priceColumn} className={styles.block} aria-live="polite" style={{ minHeight: !mint && (loading || quotePending) && held.price || undefined }}>
                 <OurPrice edition={edition} target={target} mint={mint} current={current} settling={quotePending} error={error} onRetry={() => setAttempt(n => n + 1)} onPick={pick}
                     inStore={inStore} onInStore={() => setInStore(open => !open)} />
                 {inStore && !mint && <StoreOffer target={target} pokescout={current ? current.pokescout ?? null : undefined} settling={quotePending} onPick={pick} onClose={closeStore} />}
@@ -163,7 +168,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
             <span className={styles.fieldLabel}>From your scan</span>
             {suggestions.map(item => <button key={item.label} type="button" className={styles.chip} aria-pressed={!mint && sameTarget(item.target, target)} onClick={() => pick(item.target)}>{item.label}</button>)}
         </div>}
-        <Choices target={target} mint={mint} onPick={pick} onMint={() => { setTarget(NEAR_MINT); setMint(true); }} />
+        <Choices target={target} mint={mint} onPick={pick} onMint={() => { hold(); setTarget(NEAR_MINT); setMint(true); }} />
         {!mint && current?.sold && <div className={styles.marketActivity} aria-live="polite">
             <strong>JustTCG</strong>
             {quotePending ? <span>Loading sales…</span>
@@ -172,7 +177,7 @@ export function CardValuePanel({ catalogId, finish, expectedEdition, firstEditio
                 </span>) : <span>Sales unavailable for this selection</span>}
         </div>}
         </div>
-        <div className={styles.side}>
+        <div ref={chartColumn} className={styles.side} style={{ minHeight: !mint && loading && held.chart || undefined }}>
             {mint ? <div className={styles.mintGraph}><h4>Mint price over time</h4><p>The line starts once enough sold copies are graded Mint.</p></div>
                 : current ? <>
                     <TrendGraph key={targetKey(current.target)} value={current} settling={quotePending} view={view} onView={setView} mix={rawAnswer?.mix ?? null} tcgplayer={tcgplayer} firstEdition={firstEdition} />
@@ -467,9 +472,9 @@ function TrendGraph({ value, settling, view, onView, mix, tcgplayer, firstEditio
     if (comparing && !specific) return <figure className={styles.graph}>{head}
         <p className={styles.pickCondition}>Choose a condition or grade above to compare. With every condition mixed, a worn copy sold at auction would look like a bargain.</p></figure>;
     if (waiting || !prices.length) return <figure className={styles.graph}>{head}
-        {waiting ? <div className={styles.graphWait} aria-hidden="true" /> : null}
-        {!comparing && <p className={styles.graphNote}>{waiting ? "Loading the price history…"
-            : histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
+        {waiting ? <div className={styles.graphBox}><div className={styles.graphWait} data-chart aria-hidden="true" /><p className={styles.waitNote}>Loading the price history…</p>
+            <p className={styles.tipHint} data-hidden aria-hidden="true">Touch the chart to read a day.</p></div> : null}
+        {!comparing && !waiting && <p className={styles.graphNote}>{histories === "failed" || volume === "failed" ? "Price history couldn’t be loaded."
             : value.sales.some(sale => sale.counted && sale.soldOn >= rangeStart) ? "Not enough price history to draw a chart."
             : `No ${graded ? what : "raw"} sales to chart in the last ${rangeName}.`}</p>}</figure>;
 

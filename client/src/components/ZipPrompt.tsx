@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { DEFAULT_SHIPPING_PLACE } from "../../../shared/shipping-zip.ts";
 import { useBack } from "../back.ts";
 import { persistShippingZip } from "./ShippingDestination";
@@ -18,13 +18,23 @@ async function zipNear(lat: number, lon: number): Promise<ZipPlace | null> {
 
 /** Asks for the delivery ZIP right where the search is: a popover under the search box on a computer, a bottom sheet on a phone.
  * Five digits save it on their own (Enter and Save work too), then it closes. The starting ZIP is already filled in and selected, so typing replaces it. */
-export function ZipPrompt({ current, isDefault = false, onClose }: { current: string | null; isDefault?: boolean; onClose: () => void }) {
+export function ZipPrompt({ current, isDefault = false, returnFocus, onClose }: { current: string | null; isDefault?: boolean;
+    /** Gets the focus back on closing when the button that opened this is gone. */ returnFocus?: RefObject<HTMLElement | null>; onClose: () => void }) {
     const id = useId();
     const input = useRef<HTMLInputElement>(null);
     const [zip, setZip] = useState(current ?? "");
     const [state, setState] = useState<"idle" | "locating" | "saving" | "saved" | "error" | "noLocation">("idle");
     const [place, setPlace] = useState<ZipPlace | null>(null);
-    useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
+    useEffect(() => {
+        const opener = document.activeElement;
+        input.current?.focus(); input.current?.select();
+        return () => {
+            // Someone who has already moved on to another field keeps their place.
+            if (document.activeElement && document.activeElement !== document.body) return;
+            const target = opener instanceof HTMLElement && opener !== document.body && opener.isConnected ? opener : returnFocus?.current;
+            target?.focus({ preventScroll: true });
+        };
+    }, []);
     useBack(true, onClose);
     useEffect(() => {
         const key = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };

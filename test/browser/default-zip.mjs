@@ -66,7 +66,12 @@ test("a starting ZIP never blocks a search, and one tap swaps in the buyer's own
         await prompt.waitFor({ state: "detached" });
         assert.deepEqual(saved, ["60601"]);
         assert.equal(await line.count(), 0, "the line goes once a ZIP is chosen");
-        await page.getByRole("button", { name: "Ships to 60601. Change ZIP" }).waitFor();
+        const change = page.getByRole("button", { name: "Ships to 60601. Change ZIP" }), focused = button => button.evaluate(element => element === document.activeElement);
+        await change.waitFor();
+        assert.ok(await focused(change), "the focus stays by the ZIP when the button that asked for it goes");
+        await change.click(); await prompt.waitFor(); await page.keyboard.press("Escape");
+        await prompt.waitFor({ state: "detached" });
+        assert.ok(await focused(change), "Escape gives the focus back");
         await shot("saved");
 
         // Someone who lives at the starting ZIP can keep it, and is not asked again.
@@ -90,6 +95,15 @@ test("a starting ZIP never blocks a search, and one tap swaps in the buyer's own
         assert.equal(await drawer.getByRole("button", { name: "Save ZIP" }).isEnabled(), true);
         await drawer.evaluate(panel => Promise.all(panel.getAnimations().map(animation => animation.finished)));
         await shot("settings");
+        if (width < 1280) {
+            const menu = page.getByRole("button", { name: "Menu", exact: true });
+            await page.keyboard.press("Escape");
+            await drawer.waitFor({ state: "hidden" });
+            assert.ok(await focused(menu), "closing Settings returns to the menu that opened it");
+            await menu.click(); await page.keyboard.press("Tab"); await page.keyboard.press("Escape");
+            assert.deepEqual([await focused(menu), await menu.getAttribute("aria-expanded")], [true, "false"]);
+            assert.ok(await menu.evaluate(element => element.offsetWidth >= 44 && element.offsetHeight >= 44), "the menu button is a full tap target");
+        }
         assert.deepEqual(errors, []);
     }));
 });

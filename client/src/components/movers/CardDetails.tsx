@@ -122,7 +122,7 @@ export function CardDetails({ row, listWindow, generatedAt, id, onClose, onCheck
         <div className={styles.inner}>
             <button type="button" className={styles.close} aria-label="Close details" onClick={onClose}><Icon path="m6 15 6-6 6 6" size={18} /></button>
             <div className={styles.pictureCol}>
-                <Thumb className={styles.picture} row={row} />
+                <Thumb className={styles.picture} row={row} large />
                 <p className={styles.hint}>Tap the row again to close</p>
             </div>
 

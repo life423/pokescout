@@ -89,8 +89,8 @@ export function ValueLookup({ initialQuery, initialCard, initialFound, start }: 
 
         <header className={styles.intro}>
             <h2 id="value-title">Check a card's <span className={styles.gold}>value</span></h2>
-            <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see what it's worth." : scanner ? "Scan the card or type it to see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."
-                : "Type any card the way you'd say it: a name and set, a card number, even a nickname. You'll see our price, what copies recently sold for on eBay, and TCGplayer's price. The sales and prices come from PKMNPrices, a card price service."}</p>
+            <p className={styles.lede}>{scanner && phone ? "Scan it or type it to see what it's worth." : scanner ? "Scan or type a card to see what it's worth."
+                : "Type a name, set, card number or nickname to see what it's worth."}</p>
         </header>
         <div className={styles.ways}>
             {scanner && <button type="button" className={styles.scan} onClick={startScan}>

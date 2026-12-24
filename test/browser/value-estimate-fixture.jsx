@@ -67,6 +67,8 @@ const answers = {
 window.fetch = async (url, init) => {
     const { pathname, searchParams } = new URL(url, location.origin);
     if (!answers[pathname]) throw new Error("The fixture has no answer for " + pathname);
+    // Long enough to see the page wait.
+    if (caseName === "slow") await new Promise(resolve => setTimeout(resolve, 400));
     if (streamed && pathname === "/api/value") return valueStream(JSON.parse(init.body).target);
     if (caseName === "no-volume" && pathname === "/api/value/volume") return Response.json({ error: "Unavailable" }, { status: 503 });
     return Response.json(answers[pathname](searchParams, init?.body && JSON.parse(init.body)));

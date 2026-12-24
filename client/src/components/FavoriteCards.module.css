@@ -39,9 +39,12 @@
 .card:active { background: var(--surface-selected); }
 .card > span { min-width: 0; overflow-wrap: anywhere; }
 .card strong { display: block; font-size: .9375rem; font-weight: 650; }
-.card small { display: block; margin-top: var(--space-1); color: var(--quiet-action); font-size: .8125rem; }
-.card small span { white-space: nowrap; }
-.card small span::before { content: "· "; }
+/* Set and number on one line, or the number on its own when they don't fit. Each part has a dot in front of it, and the
+   one at the start of a line falls in the clipped strip, so no line ever starts with a dot. */
+.card small { --dot: .8em; display: flex; flex-wrap: wrap; margin: var(--space-1) 0 0 calc(var(--dot) * -1); clip-path: inset(0 0 0 var(--dot)); color: var(--quiet-action); font-size: .8125rem; }
+.card small span { position: relative; padding-left: var(--dot); }
+.card small span::before { content: "·"; position: absolute; left: .27em; }
+.card small span + span { white-space: nowrap; }
 .card img { flex: none; width: 64px; height: auto; aspect-ratio: 5 / 7; object-fit: contain; }
 .card img[hidden] { display: none; }
 /* Each tile is lit by its own card. Kept dim so the small set line stays at 4.5:1 or better over the brightest art. */
@@ -55,13 +58,9 @@
 @media (max-width: 46rem) {
     .grid { grid-template-columns: 1fr; gap: var(--space-2); }
 }
-@media (46rem < width <= 60rem), (max-width: 23rem) {
-    .card small span { display: block; }
-    .card small span::before { content: none; }
-}
 /* Each favorite also opens its value, in gold: the color of money and value. The tag sits in the tile's corner, apart from the search tap. */
 .tile { position: relative; min-width: 0; display: grid; }
-.tile > .card { width: 100%; padding-right: 4.5rem; }
+.tile > .card { width: 100%; padding-right: 5rem; }
 .value {
     position: absolute;
     top: 50%;

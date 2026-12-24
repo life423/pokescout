@@ -9,6 +9,7 @@ import { useBack } from "../back.ts";
 import { sellerConditionClass, sellerWarningText } from "../../../shared/condition-wording.ts";
 import { differsFromName, sellerFeedbackNote, SEVERITY_LABEL } from "../search-workflow.ts";
 import { excludedReview } from "../../../shared/search-pipeline.ts";
+import { normalizeCardNumber } from "../../../shared/card-number.ts";
 import { canonicalBaseSet2 } from "../../../shared/sets.ts";
 import { plainText } from "../../../shared/text.ts";
 import { isTwoEditionSet } from "../../../shared/catalog-photo.ts";
@@ -115,11 +116,16 @@ function differsFromSet(value: string, identified: string) {
     return !!seller && !/^(?:unknown|not specified|not listed|not provided|n a|none|does not apply)$/.test(seller) && seller !== key(identified);
 }
 
+/** "013/102" and "13/102" are one card number, so they share a row. */
+function evidenceKey(field: IdentityField, value: string) {
+    const number = field === "number" ? normalizeCardNumber(value) : null;
+    return `${field}:${number && number.number !== null ? JSON.stringify(number) : value.trim().toLowerCase().replace(/\s+/g, " ")}`;
+}
 function groupEvidence(observations: IdentityObservation[]) {
     const groups = new Map<string, { field: IdentityField; value: string; sources: IdentityObservation[] }>();
     for (const observation of observations) {
         const value = valueLabel(observation.field, observation.value);
-        const key = `${observation.field}:${value.trim().toLowerCase().replace(/\s+/g, " ")}`;
+        const key = evidenceKey(observation.field, value);
         const group = groups.get(key) ?? { field: observation.field, value, sources: [] };
         if (!group.sources.some(source => source.source === observation.source && source.photoIndex === observation.photoIndex && source.evidence === observation.evidence && source.relation === observation.relation)) group.sources.push(observation);
         groups.set(key, group);
